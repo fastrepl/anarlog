@@ -84,6 +84,15 @@ impl Storage {
         }
     }
 
+    /// Where a downloaded update waits until it installs: the channel's cache folder, which a
+    /// roaming Windows profile doesn't copy around, or the sandbox profile.
+    pub fn pending_update(&self) -> PathBuf {
+        self.channel
+            .and_then(|channel| anlg_desktop_identity::app_cache_dir(channel.identifier()))
+            .unwrap_or_else(|| self.root.clone())
+            .join("pending-update")
+    }
+
     /// The shipping app's `store.json`, which a channel run reads and writes in place.
     pub fn shipping_store(&self) -> Option<Arc<StoreJson>> {
         self.channel

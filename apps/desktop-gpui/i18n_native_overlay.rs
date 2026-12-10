@@ -9,6 +9,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ko",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} 설치 준비 완료",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Anarlog를 종료하면 설치됩니다.",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog {0}(으)로 업데이트됨"),
+            ("What's new", "새로운 기능"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "전사가 설정되지 않았습니다. 설정에서 제공업체를 선택하세요.",
             ),
@@ -155,6 +165,19 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} をインストールする準備ができました",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Anarlog を終了するとインストールされます。",
+            ),
+            (
+                "Updated to Anarlog {0}",
+                "Anarlog {0} にアップデートしました",
+            ),
+            ("What's new", "新機能"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "文字起こしが設定されていません。「設定」でプロバイダーを選んでください。",
@@ -305,6 +328,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} está listo para instalarse",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Se instalará cuando cierres Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Actualizado a Anarlog {0}"),
+            ("What's new", "Novedades"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcripción no está configurada. Elige un proveedor en Ajustes.",
@@ -465,6 +498,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "fr",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} est prêt à être installé",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "La mise à jour s'installera quand vous quitterez Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Mis à jour vers Anarlog {0}"),
+            ("What's new", "Nouveautés"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcription n'est pas configurée. Choisissez un fournisseur dans les Réglages.",
             ),
@@ -624,6 +667,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "de",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} ist bereit zur Installation",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Wird installiert, wenn Sie Anarlog beenden.",
+            ),
+            ("Updated to Anarlog {0}", "Auf Anarlog {0} aktualisiert"),
+            ("What's new", "Neuigkeiten"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Die Transkription ist nicht eingerichtet. Wählen Sie in den Einstellungen einen Anbieter aus.",
             ),
@@ -777,6 +830,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "zh",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} 已准备好安装",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "退出 Anarlog 时将自动安装。",
+            ),
+            ("Updated to Anarlog {0}", "已更新到 Anarlog {0}"),
+            ("What's new", "新功能"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "尚未设置转录。请在设置中选择提供商。",
             ),
@@ -920,6 +983,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "O Anarlog {0} está pronto para instalar",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Será instalado quando você sair do Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Atualizado para o Anarlog {0}"),
+            ("What's new", "Novidades"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "A transcrição não está configurada. Escolha um provedor em Configurações.",
@@ -1076,6 +1149,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} è pronto per l'installazione",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Verrà installato quando chiudi Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Aggiornato ad Anarlog {0}"),
+            ("What's new", "Novità"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La trascrizione non è configurata. Scegli un provider nelle Impostazioni.",
@@ -1236,6 +1319,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ru",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} готов к установке",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Обновление установится, когда вы закроете Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog обновлён до версии {0}"),
+            ("What's new", "Что нового"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Расшифровка не настроена. Выберите провайдера в настройках.",
             ),
@@ -1389,6 +1482,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ar",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} جاهز للتثبيت",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "سيتم التثبيت عند إنهاء Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "تم التحديث إلى Anarlog {0}"),
+            ("What's new", "ما الجديد"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "لم يتم إعداد النسخ النصي. اختر مزوّدًا من الإعدادات.",
             ),
@@ -1535,6 +1638,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} is klaar om te installeren",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Wordt geïnstalleerd wanneer je Anarlog afsluit.",
+            ),
+            ("Updated to Anarlog {0}", "Bijgewerkt naar Anarlog {0}"),
+            ("What's new", "Wat is er nieuw"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transcriptie is niet ingesteld. Kies een provider in Instellingen.",
@@ -1688,6 +1801,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} jest gotowy do instalacji",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Zainstaluje się po zamknięciu Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Zaktualizowano do Anarlog {0}"),
+            ("What's new", "Co nowego"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkrypcja nie jest skonfigurowana. Wybierz dostawcę w Ustawieniach.",
@@ -1845,6 +1968,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "tr",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} yüklenmeye hazır",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Anarlog'dan çıktığınızda yüklenecek.",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog {0} sürümüne güncellendi"),
+            ("What's new", "Yenilikler"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Yazıya dökme ayarlanmadı. Ayarlar'dan bir sağlayıcı seçin.",
             ),
@@ -2000,6 +2133,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "vi",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} đã sẵn sàng để cài đặt",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Bản cập nhật sẽ được cài khi bạn thoát Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Đã cập nhật lên Anarlog {0}"),
+            ("What's new", "Có gì mới"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Chưa thiết lập chép lời. Hãy chọn nhà cung cấp trong Cài đặt.",
@@ -2160,6 +2303,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "sv",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} är redo att installeras",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Installeras när du avslutar Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Uppdaterad till Anarlog {0}"),
+            ("What's new", "Nyheter"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkription är inte konfigurerad. Välj en leverantör i Inställningar.",
             ),
@@ -2316,6 +2469,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "uk",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} готовий до встановлення",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Оновлення встановиться, коли ви закриєте Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog оновлено до версії {0}"),
+            ("What's new", "Що нового"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Розшифровку не налаштовано. Виберіть постачальника в налаштуваннях.",
             ),
@@ -2462,6 +2625,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} siap dipasang",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Akan dipasang saat Anda keluar dari Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Diperbarui ke Anarlog {0}"),
+            ("What's new", "Yang baru"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkripsi belum disiapkan. Pilih penyedia di Pengaturan.",
@@ -2612,6 +2785,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            ("Anarlog {0} is ready to install", "Anarlog {0} พร้อมติดตั้งแล้ว"),
+            (
+                "It installs when you quit Anarlog.",
+                "จะติดตั้งเมื่อคุณปิด Anarlog",
+            ),
+            ("Updated to Anarlog {0}", "อัปเดตเป็น Anarlog {0} แล้ว"),
+            ("What's new", "มีอะไรใหม่"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "ยังไม่ได้ตั้งค่าการถอดเสียง เลือกผู้ให้บริการในการตั้งค่า",
@@ -2762,6 +2942,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} इंस्टॉल करने के लिए तैयार है",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Anarlog बंद करने पर यह इंस्टॉल हो जाएगा।",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog {0} में अपडेट किया गया"),
+            ("What's new", "नया क्या है"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "ट्रांसक्रिप्शन सेट अप नहीं है। सेटिंग्स में कोई प्रदाता चुनें।",

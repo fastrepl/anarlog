@@ -275,6 +275,7 @@ pub fn stored_format_for_locale(
         anlg_template_app::EnhanceSystem {
             language: Some("en".into()),
             format_override: stored.clone(),
+            dictionary_terms: Vec::new(),
         },
     ))
     .map_err(|error| error.to_string())?;

@@ -232,6 +232,7 @@ fn prepare_swift_package(swift_build_dir: &Path) {
     patch_speech_swift_manifest(swift_build_dir);
     patch_huggingface_transfer_anonymous_hub_auth(swift_build_dir);
     patch_parakeet_streaming_offline_mode(swift_build_dir);
+    patch_parakeet_joint_compute_units(swift_build_dir);
 }
 
 #[cfg(target_os = "macos")]
@@ -389,6 +390,60 @@ fn patch_parakeet_streaming_offline_mode(swift_build_dir: &Path) {
     fs::write(&path, patched).unwrap_or_else(|error| {
         panic!(
             "failed to patch Soniqo Parakeet streaming source {}: {error}",
+            path.display()
+        )
+    });
+}
+
+#[cfg(target_os = "macos")]
+include!("src/parakeet_joint.rs");
+
+#[cfg(target_os = "macos")]
+fn patch_parakeet_joint_compute_units(swift_build_dir: &Path) {
+    let path = swift_build_dir
+        .join("checkouts")
+        .join("speech-swift")
+        .join("Sources")
+        .join("ParakeetASR")
+        .join("ParakeetASR.swift");
+    let contents = fs::read_to_string(&path).unwrap_or_else(|error| {
+        panic!(
+            "failed to read Soniqo Parakeet batch source {}: {error}",
+            path.display()
+        )
+    });
+    let patched = patch_parakeet_joint_source(&contents).unwrap_or_else(|error| {
+        panic!(
+            "failed to patch Soniqo Parakeet joint compute units in {}: {error}",
+            path.display()
+        )
+    });
+
+    if patched == contents {
+        return;
+    }
+
+    let mut permissions = fs::metadata(&path)
+        .unwrap_or_else(|error| {
+            panic!(
+                "failed to read permissions for Soniqo Parakeet batch source {}: {error}",
+                path.display()
+            )
+        })
+        .permissions();
+    if permissions.readonly() {
+        permissions.set_readonly(false);
+        fs::set_permissions(&path, permissions).unwrap_or_else(|error| {
+            panic!(
+                "failed to make Soniqo Parakeet batch source writable {}: {error}",
+                path.display()
+            )
+        });
+    }
+
+    fs::write(&path, patched).unwrap_or_else(|error| {
+        panic!(
+            "failed to patch Soniqo Parakeet batch source {}: {error}",
             path.display()
         )
     });

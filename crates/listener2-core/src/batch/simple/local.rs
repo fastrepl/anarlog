@@ -9,9 +9,13 @@ use futures_util::{Stream, StreamExt};
 use owhisper_interface::batch_stream::BatchStreamEvent;
 use tracing::Instrument;
 
-use anlg_audio_chunking::{AudioChunk, SpeechChunkExt, SpeechChunkingConfig};
+use anlg_audio_chunking::{
+    AudioChunk, Chunker, SpeechChunkExt, SpeechChunker, SpeechChunkingConfig,
+};
 use anlg_audio_utils::Source;
-use anlg_transcribe_core::TARGET_SAMPLE_RATE;
+use anlg_transcribe_core::{
+    CoverageCounts, TARGET_SAMPLE_RATE, WindowStatus, classify_window, needs_speech,
+};
 
 use super::super::{
     BatchParams, BatchRunMode, BatchRunOutput, format_user_friendly_error, log_batch_failure,
@@ -27,6 +31,8 @@ pub(super) const SONIQO_PROGRESS_MAX: f64 = 0.95;
 pub(super) const SONIQO_DIRECT_MIC_MIN_RMS: f64 = 0.0008;
 pub(super) const MAX_LOCAL_BATCH_CHANNELS: usize = 8;
 const SONIQO_SPEECH_REDEMPTION_TIME: Duration = Duration::from_millis(150);
+/// About −80 dBFS: digital silence or dither, with no speech for VAD to find.
+const SILENT_WINDOW_MAX_RMS: f64 = 0.0001;
 pub(super) const LOCAL_BATCH_CANCELLED: &str = "Local transcription was cancelled.";
 
 #[derive(Debug)]
@@ -264,6 +270,7 @@ pub(in crate::batch) async fn run_apple_speech_batch(
             session_id: params.session_id,
             mode: BatchRunMode::Direct,
             response: anlg_transcribe_speechanalyzer::batch_response_from_transcripts(transcribed),
+            coverage: None,
         })
     }
     .instrument(span)
@@ -394,6 +401,7 @@ pub(in crate::batch) async fn run_soniqo_batch(
                 message,
             }
         })?;
+        let (transcribed, coverage) = transcribed;
 
         tracing::info!(
             anarlog.stt.provider.name = "soniqo",
@@ -409,6 +417,7 @@ pub(in crate::batch) async fn run_soniqo_batch(
             session_id: params.session_id,
             mode: BatchRunMode::Direct,
             response,
+            coverage: Some(coverage),
         })
     }
     .instrument(span)
@@ -422,7 +431,7 @@ fn transcribe_soniqo_file(
     num_speakers: Option<u32>,
     progress: Option<&SoniqoProgressReporter>,
     async_runtime: &tokio::runtime::Handle,
-) -> std::result::Result<Vec<anlg_transcribe_soniqo::FileTranscript>, String> {
+) -> std::result::Result<(Vec<anlg_transcribe_soniqo::FileTranscript>, CoverageCounts), String> {
     ensure_local_batch_running(progress)?;
     let source = anlg_audio_utils::source_from_path(file_path).map_err(|e| e.to_string())?;
     let channel_count = u16::from(source.channels()).max(1) as usize;
@@ -498,6 +507,7 @@ fn transcribe_soniqo_file(
     }
 
     let mut channel_results = Vec::with_capacity(transcribed_channel_count);
+    let mut coverage = CoverageCounts::default();
     let mut channel_speaker_segments = Vec::with_capacity(transcribed_channel_count);
     for (channel_index, channel) in channel_files.into_iter().enumerate() {
         ensure_local_batch_running(progress)?;
@@ -521,8 +531,14 @@ fn transcribe_soniqo_file(
             channel,
             transcribed_channel_count == 2 && channel_index == 0,
         );
-        let channel_result =
-            transcribe_soniqo_channel_chunks(model, plan, language, progress, async_runtime);
+        let channel_result = transcribe_soniqo_channel_chunks(
+            model,
+            plan,
+            language,
+            progress,
+            async_runtime,
+            &mut coverage,
+        );
         ensure_local_batch_running(progress)?;
         channel_results.push(channel_result);
         channel_speaker_segments.push(speaker_segments);
@@ -535,6 +551,19 @@ fn transcribe_soniqo_file(
         }
     }
 
+    if coverage.lost() > 0 {
+        tracing::error!(
+            anarlog.stt.provider.name = "soniqo",
+            anarlog.stt.model = %model,
+            transcript.window_count = coverage.windows,
+            transcript.failed_window_count = coverage.failed,
+            transcript.empty_on_speech_window_count = coverage.empty_on_speech,
+            transcript.truncated_window_count = coverage.truncated,
+            error.type = "incomplete_transcript",
+            "soniqo_batch_incomplete"
+        );
+    }
+
     let mut transcripts = collect_soniqo_channel_transcripts(channel_results)?;
     for (transcript, speaker_segments) in transcripts
         .iter_mut()
@@ -542,7 +571,7 @@ fn transcribe_soniqo_file(
     {
         transcript.speaker_segments = speaker_segments;
     }
-    Ok(transcripts)
+    Ok((transcripts, coverage))
 }
 
 struct SoniqoProgressReporter {
@@ -937,6 +966,7 @@ fn transcribe_soniqo_channel_chunks(
     language: Option<&str>,
     progress: Option<&SoniqoProgressReporter>,
     async_runtime: &tokio::runtime::Handle,
+    coverage: &mut CoverageCounts,
 ) -> std::result::Result<anlg_transcribe_soniqo::FileTranscript, String> {
     transcribe_soniqo_channel_chunks_with(
         model,
@@ -944,6 +974,7 @@ fn transcribe_soniqo_channel_chunks(
         language,
         progress,
         async_runtime,
+        coverage,
         transcribe_soniqo_samples,
     )
 }
@@ -954,6 +985,7 @@ fn transcribe_soniqo_channel_chunks_with<F>(
     language: Option<&str>,
     progress: Option<&SoniqoProgressReporter>,
     async_runtime: &tokio::runtime::Handle,
+    coverage: &mut CoverageCounts,
     mut transcribe: F,
 ) -> std::result::Result<anlg_transcribe_soniqo::FileTranscript, String>
 where
@@ -1023,6 +1055,7 @@ where
             }
             Err(_error) => {
                 failed_chunks += 1;
+                coverage.add(WindowStatus::Failed);
                 tracing::warn!(
                     anarlog.stt.provider.name = "soniqo",
                     anarlog.stt.model = %model,
@@ -1047,6 +1080,43 @@ where
         );
 
         let text = text.trim();
+        let window_seconds = chunk.samples.len() as f64 / TARGET_SAMPLE_RATE as f64;
+        let speech = if chunk_rms < SILENT_WINDOW_MAX_RMS || !needs_speech(text, window_seconds) {
+            Ok((0.0, None))
+        } else {
+            detect_speech(&chunk.samples)
+        };
+        let status = match speech {
+            Ok((speech_seconds, speech_end)) => {
+                classify_window(true, text, speech_seconds, speech_end, None)
+            }
+            Err(error) => {
+                tracing::warn!(
+                    anarlog.stt.provider.name = "soniqo",
+                    anarlog.stt.model = %model,
+                    channel.index = channel_index,
+                    chunk.index = chunk_index,
+                    %error,
+                    "soniqo_chunk_speech_detection_failed"
+                );
+                if text.is_empty() {
+                    WindowStatus::Silent
+                } else {
+                    WindowStatus::Ok
+                }
+            }
+        };
+        coverage.add(status);
+        if status.is_lost() {
+            tracing::warn!(
+                anarlog.stt.provider.name = "soniqo",
+                anarlog.stt.model = %model,
+                channel.index = channel_index,
+                chunk.index = chunk_index,
+                transcript.window_status = ?status,
+                "soniqo_chunk_lost_speech"
+            );
+        }
         if !text.is_empty() {
             transcript_chunks.push(anlg_transcribe_soniqo::FileTranscriptChunk {
                 text: text.to_string(),
@@ -1087,6 +1157,22 @@ where
     ))
 }
 
+/// Seconds of detected speech in a window, and where the last of it ends.
+fn detect_speech(
+    samples: &[f32],
+) -> std::result::Result<(f64, Option<f64>), anlg_audio_chunking::Error> {
+    let speech = SpeechChunker::new(SpeechChunkingConfig::speech(SONIQO_SPEECH_REDEMPTION_TIME))?
+        .chunk(samples, TARGET_SAMPLE_RATE)?;
+    let seconds = |samples: usize| samples as f64 / TARGET_SAMPLE_RATE as f64;
+    Ok((
+        speech
+            .iter()
+            .map(|chunk| seconds(chunk.sample_end - chunk.sample_start))
+            .sum(),
+        speech.last().map(|chunk| seconds(chunk.sample_end)),
+    ))
+}
+
 pub(super) fn audio_rms(samples: &[f32]) -> f64 {
     if samples.is_empty() {
         return 0.0;
@@ -1099,7 +1185,7 @@ pub(super) fn audio_rms(samples: &[f32]) -> f64 {
     (sum_of_squares / samples.len() as f64).sqrt()
 }
 
-fn transcribe_soniqo_samples(
+pub(super) fn transcribe_soniqo_samples(
     model: anlg_transcribe_soniqo::SoniqoModel,
     samples: &[f32],
     language: Option<&str>,
@@ -1199,6 +1285,7 @@ mod cancellation_tests {
             None,
             Some(&progress),
             &tokio::runtime::Handle::current(),
+            &mut CoverageCounts::default(),
             |_, _, _| {
                 calls += 1;
                 cancelled.store(true, Ordering::Release);
@@ -1212,5 +1299,104 @@ mod cancellation_tests {
 
         assert_eq!(calls, 1);
         assert_eq!(error, LOCAL_BATCH_CANCELLED);
+    }
+}
+
+#[cfg(test)]
+mod empty_on_speech_tests {
+    use super::*;
+
+    fn speech(seconds: usize) -> Vec<f32> {
+        anlg_data::english_1::AUDIO
+            .chunks_exact(2)
+            .skip(10 * TARGET_SAMPLE_RATE as usize)
+            .take(seconds * TARGET_SAMPLE_RATE as usize)
+            .map(|sample| f32::from(i16::from_le_bytes([sample[0], sample[1]])) / 32768.0)
+            .collect()
+    }
+
+    /// H3 truncation canary: speech sits at the end of each 29.5 s Parakeet window, where a
+    /// model that drops the tail of its input loses it.
+    fn window_ending_in_speech() -> Vec<f32> {
+        let speech = speech(8);
+        let mut window = vec![0.0; SONIQO_PARAKEET_MAX_CHUNK_SAMPLES - speech.len()];
+        window.extend(speech);
+        window
+    }
+
+    #[tokio::test]
+    async fn a_window_that_returns_no_words_over_speech_is_reported_not_dropped() {
+        let mut samples = window_ending_in_speech();
+        samples.extend(window_ending_in_speech());
+        samples.extend(vec![0.0; 5 * TARGET_SAMPLE_RATE as usize]);
+
+        let file = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+        let mut writer = hound::WavWriter::create(
+            file.path(),
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: TARGET_SAMPLE_RATE,
+                bits_per_sample: 32,
+                sample_format: hound::SampleFormat::Float,
+            },
+        )
+        .unwrap();
+        for sample in &samples {
+            writer.write_sample(*sample).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let plan = SoniqoChannelPlan {
+            channel_index: 0,
+            duration_seconds: samples.len() as f64 / TARGET_SAMPLE_RATE as f64,
+            is_direct_mic: false,
+            chunk_strategy: SoniqoChunkStrategy::Fixed {
+                max_samples: SONIQO_PARAKEET_MAX_CHUNK_SAMPLES,
+            },
+            channel: ResampledChannelFile {
+                file,
+                sample_count: samples.len(),
+            },
+        };
+        let mut coverage = CoverageCounts::default();
+        let mut calls = 0usize;
+
+        let transcript = transcribe_soniqo_channel_chunks_with(
+            anlg_transcribe_soniqo::SoniqoModel::ParakeetBatch,
+            plan,
+            None,
+            None,
+            &tokio::runtime::Handle::current(),
+            &mut coverage,
+            |_, _, _| {
+                calls += 1;
+                let text = if calls == 1 {
+                    "maybe this is me talking to the audience a little bit"
+                } else {
+                    ""
+                };
+                Ok(anlg_transcribe_soniqo::FileTranscript::new(
+                    text.to_string(),
+                    29.5,
+                ))
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            transcript.text,
+            "maybe this is me talking to the audience a little bit"
+        );
+        assert_eq!(
+            coverage,
+            CoverageCounts {
+                windows: 3,
+                silent: 1,
+                empty_on_speech: 1,
+                truncated: 0,
+                failed: 0,
+            }
+        );
+        assert_eq!(coverage.ratio(), Some(0.5));
     }
 }

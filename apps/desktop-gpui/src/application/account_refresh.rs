@@ -541,7 +541,7 @@ mod tests {
         };
 
         use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-        use futures::{executor::block_on, future::BoxFuture};
+        use futures::{StreamExt as _, executor::block_on, future::BoxFuture};
         use gpui::AppContext as _;
         use serde_json::json;
         use wiremock::{
@@ -579,8 +579,7 @@ mod tests {
             }
         }
 
-        #[derive(Default)]
-        struct Host(Mutex<Vec<reqwest::Url>>);
+        struct Host(futures::channel::mpsc::UnboundedSender<reqwest::Url>);
         impl CloudHost for Host {
             fn open_url(&self, _: reqwest::Url) -> BoxFuture<'static, desktop_runtime::Result<()>> {
                 Box::pin(async { Ok(()) })
@@ -590,7 +589,7 @@ mod tests {
                 url: reqwest::Url,
                 _: Handoff,
             ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
-                self.0.lock().unwrap().push(url);
+                let _ = self.0.unbounded_send(url);
                 Box::pin(async { Ok(()) })
             }
             fn copy_text(
@@ -613,19 +612,28 @@ mod tests {
             }
         }
 
-        fn wait_for(
+        fn until(
             cx: &mut gpui::TestAppContext,
-            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+            toasts: &gpui::Entity<toasts::Toasts>,
+            ready: impl Fn(&gpui::App) -> bool + 'static,
         ) {
-            for _ in 0..600 {
-                cx.executor().advance_clock(Duration::from_millis(5));
-                cx.run_until_parked();
-                if ready(cx) {
-                    return;
+            let (tx, rx) = futures::channel::oneshot::channel();
+            let _observation = cx.update(|cx| {
+                let mut tx = Some(tx);
+                if ready(cx)
+                    && let Some(tx) = tx.take()
+                {
+                    let _ = tx.send(());
                 }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            panic!("condition did not become true in time");
+                cx.observe(toasts, move |_, cx| {
+                    if ready(cx)
+                        && let Some(tx) = tx.take()
+                    {
+                        let _ = tx.send(());
+                    }
+                })
+            });
+            cx.foreground_executor().block_test(rx).unwrap();
         }
 
         const ACCOUNT: &str = "11111111-1111-4111-8111-111111111111";
@@ -690,7 +698,8 @@ mod tests {
             Zeroizing::new(session(now.saturating_sub(300)).to_string()),
         ))
         .unwrap();
-        let host = Arc::new(Host::default());
+        let (hand_offs, mut handed_off) = futures::channel::mpsc::unbounded();
+        let host = Arc::new(Host(hand_offs));
         let cloud = rt
             .block_on(CloudServices::new(
                 runtime.clone(),
@@ -705,7 +714,7 @@ mod tests {
                     device_name: "Fixture device".into(),
                 },
                 store,
-                host.clone(),
+                host,
             ))
             .unwrap();
 
@@ -728,18 +737,18 @@ mod tests {
         let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
         cx.update(|cx| app.update(cx, |app, cx| app.watch_cloud(cloud.clone(), cx)));
 
-        let offers_sign_in = |cx: &mut gpui::TestAppContext| {
-            cx.read(|cx| {
-                app.read(cx)
-                    .toasts
-                    .read(cx)
-                    .has_active_action(SESSION_EXPIRED_TOAST)
-            })
+        let toasts = cx.read(|cx| app.read(cx).toasts.clone());
+        let offers_sign_in = {
+            let toasts = toasts.clone();
+            move |cx: &gpui::App| toasts.read(cx).has_active_action(SESSION_EXPIRED_TOAST)
         };
-        wait_for(cx, offers_sign_in);
+        until(cx, &toasts, offers_sign_in.clone());
         cx.executor().advance_clock(Duration::from_secs(30));
         cx.run_until_parked();
-        assert!(offers_sign_in(cx), "the expired session stays on screen");
+        assert!(
+            cx.read(&offers_sign_in),
+            "the expired session stays on screen"
+        );
 
         let started = cx
             .update(|cx| {
@@ -749,10 +758,14 @@ mod tests {
             })
             .unwrap();
         assert!(started);
-        wait_for(cx, |_| !host.0.lock().unwrap().is_empty());
-        assert_eq!(host.0.lock().unwrap()[0].path(), "/auth");
+        let sign_in = cx
+            .foreground_executor()
+            .block_test(handed_off.next())
+            .unwrap();
+        assert_eq!(sign_in.path(), "/auth");
+        cx.run_until_parked();
         assert!(
-            offers_sign_in(cx),
+            cx.read(&offers_sign_in),
             "sign-in can be retried until the session renews"
         );
 
@@ -765,8 +778,8 @@ mod tests {
                 .mount(&server),
         );
         cloud.notify_manual_refresh(true);
-        wait_for(cx, |cx| {
-            !cx.read(|cx| toasts::is_showing(SESSION_EXPIRED_TOAST, cx))
+        until(cx, &toasts, |cx| {
+            !toasts::is_showing(SESSION_EXPIRED_TOAST, cx)
         });
 
         let _ =

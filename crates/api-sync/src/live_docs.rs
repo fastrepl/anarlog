@@ -1626,7 +1626,9 @@ mod tests {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        let server = MockServer::start().await;
+        // `join` starts a poller that can still have a request in flight when the
+        // test ends; a pooled server would hand it to the next test.
+        let server = MockServer::builder().start().await;
         let share_id = "11111111-1111-4111-8111-111111111111";
         Mock::given(method("POST"))
             .and(path("/rest/v1/rpc/read_session_share_live_document"))

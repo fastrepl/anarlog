@@ -58,6 +58,9 @@ pub struct PlanRequired;
 /// A settings page's link to another settings page.
 pub struct OpenSettingsPage(pub &'static str);
 
+/// Settings' Restart for a downloaded update, which installs it like the tray's.
+pub struct RestartToUpdate;
+
 type ProNotice = (u64, crate::workspace::resource_list::WarningToast);
 type ReferralState = Result<cloud::Referrals, String>;
 
@@ -93,6 +96,7 @@ pub struct ProductPane {
     plan_subscription: Option<Subscription>,
     surface_plan_subscription: Option<Subscription>,
     open_page_subscription: Option<Subscription>,
+    restart_subscription: Option<Subscription>,
     scope_subscription: Option<Subscription>,
     _account_subscriptions: [Subscription; 2],
 }
@@ -129,8 +133,9 @@ impl ProductPane {
                 .inline()
                 .label("Search settings")
         });
-        let subscription = cx.subscribe(&search, |_, _, event, cx| {
+        let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed | InputEvent::Rejected) {
+                this.open_matching_advanced(cx);
                 cx.notify();
             }
         });
@@ -178,6 +183,7 @@ impl ProductPane {
             plan_subscription: None,
             surface_plan_subscription: None,
             open_page_subscription: None,
+            restart_subscription: None,
             scope_subscription: None,
             _account_subscriptions: account_subscriptions,
         };
@@ -399,6 +405,10 @@ impl ProductPane {
                         this.select_page(navigation::page(id), cx)
                     },
                 ));
+                self.restart_subscription =
+                    Some(cx.subscribe(&view, |_, _, _: &RestartToUpdate, cx| {
+                        cx.emit(RestartToUpdate)
+                    }));
                 let root = cx.new(|cx| {
                     crate::i18n::LocalizedRoot::with_id("settings-locale-root", view.clone(), cx)
                 });
@@ -465,6 +475,19 @@ impl ProductPane {
         }
         self.active = page;
         self.show_surface(surface, cx);
+        self.open_matching_advanced(cx);
+    }
+
+    /// Expands the open page's Advanced group when the settings search names a row in it.
+    fn open_matching_advanced(&mut self, cx: &mut Context<Self>) {
+        let query = self.search.read(cx).buffer.text.clone();
+        let page = self.active;
+        if !navigation::opens_advanced(page, &query, crate::i18n::current_locale(cx)) {
+            return;
+        }
+        if let Some(view) = &self.preferences {
+            view.update(cx, |view, cx| view.open_advanced(page.id, cx));
+        }
     }
 }
 
@@ -590,6 +613,7 @@ impl ProductPane {
 impl EventEmitter<ProductEvent> for ProductPane {}
 impl EventEmitter<Scope> for ProductPane {}
 impl EventEmitter<OpenWorkspaceSection> for ProductPane {}
+impl EventEmitter<RestartToUpdate> for ProductPane {}
 
 impl ProductPane {
     /// `sidebar/settings.tsx`: back arrow, search field, then the grouped pages.
@@ -827,7 +851,6 @@ impl ProductPane {
             && matches!(
                 self.active.id,
                 "app"
-                    | "appearance"
                     | "notifications"
                     | "meetings"
                     | "privacy"
@@ -842,8 +865,10 @@ impl ProductPane {
             return div().child(view);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
-        if matches!(surface, None | Some(Surface::Teams | Surface::CloudSync))
-            && let Some(page) = self.account_page(colors, cx)
+        if matches!(
+            surface,
+            None | Some(Surface::Teams | Surface::CloudSync | Surface::Developers)
+        ) && let Some(page) = self.account_page(colors, cx)
         {
             return page;
         }
@@ -855,7 +880,7 @@ impl ProductPane {
             cx,
         );
         // These surfaces lay out their own title row, like shipping's pages.
-        let titled = matches!(surface, Some(Surface::Permissions | Surface::Developers))
+        let titled = matches!(surface, Some(Surface::Permissions))
             || self
                 .service
                 .as_ref()
@@ -1054,7 +1079,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn billing_opens_account_and_billing_which_links_to_insights(cx: &mut TestAppContext) {
+    fn hub_pages_open_their_linked_pages(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
@@ -1064,44 +1089,89 @@ mod tests {
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
 
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::new(
-                LaneContext {
-                    runtime: runtime.clone(),
-                },
+        for (route, hub, link, selector) in [
+            (
                 ProductRoute::Billing,
-                window,
-                cx,
-            )
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "account");
-        // Your info sits above the link and grows once its profile read lands.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !pane.read_with(cx, |pane, cx| {
-            pane.profile
-                .as_ref()
-                .is_some_and(|(_, card)| card.read(cx).loaded_for_test())
-        }) {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "timed out waiting for Your info"
-            );
+                "account",
+                "insights",
+                "page-link-insights",
+            ),
+            (
+                ProductRoute::Integrations,
+                "developers",
+                "calendar",
+                "page-link-calendar",
+            ),
+            (
+                ProductRoute::Integrations,
+                "developers",
+                "crm",
+                "page-link-crm",
+            ),
+            (
+                ProductRoute::Integrations,
+                "developers",
+                "imports",
+                "page-link-imports",
+            ),
+            (
+                ProductRoute::Integrations,
+                "developers",
+                "automations",
+                "page-link-automations",
+            ),
+        ] {
+            let (pane, cx) = cx.add_window_view(|window, cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: runtime.clone(),
+                    },
+                    route,
+                    window,
+                    cx,
+                )
+            });
+            let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let recorded = opened.clone();
+            let _subscription = cx.update(|_, cx| {
+                cx.subscribe(&pane, move |_, OpenWorkspaceSection(section), _| {
+                    recorded.lock().unwrap().push(*section);
+                })
+            });
+            cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), hub);
+            // Your info sits above the account links and grows once its profile read lands.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !pane.read_with(cx, |pane, cx| {
+                pane.profile
+                    .as_ref()
+                    .is_none_or(|(_, card)| card.read(cx).loaded_for_test())
+            }) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "timed out waiting for Your info"
+                );
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+
+            let button = cx
+                .debug_bounds(selector)
+                .unwrap_or_else(|| panic!("{hub} links to {link}"));
+            cx.simulate_click(button.center(), Modifiers::none());
+            cx.run_until_parked();
+            if navigation::opens_workspace(navigation::page(link)) {
+                assert_eq!(*opened.lock().unwrap(), vec![link]);
+                assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), hub);
+            } else {
+                assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), link);
+            }
+            drop(pane);
         }
-        cx.update(|window, cx| window.draw(cx).clear(cx));
 
-        let button = cx
-            .debug_bounds("account-open-insights")
-            .expect("Account and billing's Your insights row");
-        cx.simulate_click(button.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "insights");
-
-        drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

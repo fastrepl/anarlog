@@ -265,6 +265,7 @@ fn test_has_live_mode() {
 
     let batch_only = [
         AdapterKind::AquaVoice,
+        AdapterKind::FishAudio,
         AdapterKind::Argmax,
         AdapterKind::Pyannote,
         AdapterKind::Cohere,
@@ -467,6 +468,10 @@ fn test_direct_provider_urls_not_affected() {
     assert_eq!(
         AdapterKind::from_url_and_languages("https://api.cohere.com/v2", &en, None),
         AdapterKind::Cohere,
+    );
+    assert_eq!(
+        AdapterKind::from_url_and_languages("https://api.fish.audio/v1", &en, None),
+        AdapterKind::FishAudio,
     );
     assert_eq!(
         AdapterKind::from_url_and_languages(

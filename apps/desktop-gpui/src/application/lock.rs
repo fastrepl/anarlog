@@ -377,9 +377,12 @@ pub fn cancel_turn_on(cx: &mut App) {
 }
 
 /// A `lock_app` write failed. Only a failed turn-on falls back to the setting as last read: a
-/// failed turn-off leaves the stored setting on, and a newer turn-on stays pending.
+/// failed turn-off leaves the stored setting on, and a newer turn-on stays pending. The
+/// fallback holds even when the owner turned the lock off while the turn-on was saving, since
+/// that turn-off waited behind the failed write and was dropped with it.
 pub fn save_failed(value: &Value, cx: &mut App) {
-    if *value == Value::Bool(true) && update(cx, |lock| std::mem::take(&mut lock.turning_on)) {
+    if *value == Value::Bool(true) {
+        update(cx, |lock| lock.turning_on = false);
         let stored = read(cx, |lock| lock.stored);
         set_enabled(stored, cx);
     }
@@ -694,6 +697,12 @@ pub fn is_gated(cx: &App) -> bool {
     })
 }
 
+/// The lock is on here, whether gated now or unlocked for this session. Content that can outlive
+/// the session, such as a posted notification, stays generic while this holds.
+pub fn enforced(cx: &App) -> bool {
+    is_gated(cx) || read(cx, |lock| lock.should_lock())
+}
+
 /// Replaces the main window's content while locked, or while the setting is still unknown.
 pub fn gate(window: &Window, cx: &App) -> Option<Div> {
     let lock = cx.try_global::<AppLock>()?;
@@ -930,6 +939,36 @@ pub(crate) fn install_for_test(
         locked_notes: Some(locked_notes),
         ..Default::default()
     });
+}
+
+/// Turns the lock on over device authentication that answers every prompt with the returned
+/// flag, so the app stays locked until a test sets it and calls [`unlock_app`].
+#[cfg(test)]
+pub(crate) fn lock_for_test(cx: &mut App) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    struct Answer(Arc<AtomicBool>);
+
+    impl device_auth::DeviceAuth for Answer {
+        fn available(&self) -> bool {
+            true
+        }
+
+        fn authenticate(&self, _: &str) -> futures::channel::oneshot::Receiver<bool> {
+            let (sender, receiver) = futures::channel::oneshot::channel();
+            let _ = sender.send(self.0.load(Ordering::SeqCst));
+            receiver
+        }
+    }
+
+    let approve = Arc::new(AtomicBool::new(false));
+    cx.set_global(device_auth::Installed(Arc::new(Answer(approve.clone()))));
+    refresh_availability(cx);
+    turn_on(cx);
+    approve
 }
 
 #[cfg(test)]
