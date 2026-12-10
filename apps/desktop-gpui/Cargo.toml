@@ -181,7 +181,8 @@ ractor = { workspace = true }
 raw-window-handle = "0.6"
 regex = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream", "form"] }
-rfd = { version = "=0.16.0", default-features = false, features = ["xdg-portal", "wayland", "async-std"] }
+# Windows dialogs with custom button labels need the task dialog from Common Controls v6.
+rfd = { version = "=0.16.0", default-features = false, features = ["common-controls-v6", "xdg-portal", "wayland", "async-std"] }
 rodio = { workspace = true }
 sentry = { workspace = true, features = ["tracing"] }
 serde = { workspace = true, features = ["derive", "rc"] }
