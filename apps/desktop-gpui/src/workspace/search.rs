@@ -329,7 +329,11 @@ mod tests {
 
     #[test]
     fn merged_settings_pages_are_found_by_their_former_labels() {
-        for (query, page) in [("appearance", "app"), ("Billing", "account")] {
+        for (query, page) in [
+            ("appearance", "app"),
+            ("Billing", "account"),
+            ("developers", "developers"),
+        ] {
             let found = rows(&library(), &[], query);
             assert!(
                 found
