@@ -42,6 +42,7 @@ For default Stable desktop installations, place `managed_settings.json` in the a
 | `cloud_sync_enabled` | `false` | Locks Cloud Sync off so notes remain local-only |
 | `automatic_updates` | `false` | Locks automatic app updates off for IT-managed rollouts |
 | `model_catalog_updates` | `false` | Locks **Update model lists** off, so desktop never downloads the shared model catalog and Settings shows the lists built into the installed version, plus any live list a provider's API returns |
+| `antigravity_enabled` | `false` | Turns Google Antigravity off: Settings offers no download or Google sign-in for it, and summaries and chat never start Google's agent. Removing the key turns it back on |
 | `intelligence_disabled` | `true` or `false` | Disables (`true`) or explicitly re-enables (`false`) Intelligence features (summaries, chat, title generation). Set `"intelligence_disabled": false` when migrating devices off an offline policy, since removing the key only unlocks the stored `true` value |
 | `current_llm_provider` | `""`, `"custom"`, `"ollama"`, `"lmstudio"`, `"unsloth"`, `"apple_foundation"`, `"mistral"`, `"azure_openai"`, or `"azure_ai"` | Locks Intelligence cleared (`""`) or pinned to an on-device, EU, Azure, or internal OpenAI-compatible gateway provider |
 | `current_llm_model` | String (up to 200 characters, including `""`) | Locks Intelligence model ID (or cleared with `""`) |
@@ -54,7 +55,7 @@ For default Stable desktop installations, place `managed_settings.json` in the a
 | `ai_provider:llm:<id>` | `{ "type": "llm", "base_url": "...", "api_key": "" }` | Locks base URL for `custom`, `mistral`, `azure_openai`, `azure_ai` (`https://` only), or `ollama`, `lmstudio`, `unsloth` (`https://` or loopback `http://`). `api_key` must be `""` |
 
 <Warning>
-  Policies using EU/local provider keys or non-`"forever"` `audio_retention` values require Anarlog Desktop `2.0.4` or later. `model_catalog_updates` requires a desktop release newer than `2.0.12`. Older clients fail closed on unknown keys or values under `schema_version: 1`, so roll back `managed_settings.json` before downgrading the app.
+  Policies using EU/local provider keys or non-`"forever"` `audio_retention` values require Anarlog Desktop `2.0.4` or later. `model_catalog_updates` and `antigravity_enabled` require a desktop release newer than `2.0.12`. Older clients fail closed on unknown keys or values under `schema_version: 1`, so roll back `managed_settings.json` before downgrading the app.
 </Warning>
 
 ## Example policies
