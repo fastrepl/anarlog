@@ -109,7 +109,7 @@ impl PreferencesView {
             _ => "system",
         };
         page(i18n::t_resolved("General", cx), 32.)
-            .children(self.lock_banner(&["automatic_updates"], &colors, cx))
+            .children(self.lock_banner(&["automatic_updates", "model_catalog_updates"], &colors, cx))
             .child(
                 div()
                     .flex()
