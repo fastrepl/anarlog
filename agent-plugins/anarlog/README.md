@@ -70,7 +70,7 @@ Clients that do not install plugins can add the hosted server:
 }
 ```
 
-For a fully local agent that should not use Cloud, start `anarlog mcp` yourself. See [MCP for agents](https://docs.anarlog.so/agents/mcp). Static remote clients that cannot complete MCP OAuth can follow the [remote MCP setup](https://docs.anarlog.so/reference/api-cloud#remote-mcp) with a cloud API key.
+The plugin bundles only the hosted server. Hosts start every bundled server, so a bundled local one would show as failed for anyone without the CLI. For local MCP, add a stdio server named `anarlog-local` that runs `anarlog mcp` (`anarlog-cli mcp` on Flatpak), next to the hosted `anarlog` entry. See [MCP for agents](https://docs.anarlog.so/agents/mcp). Static remote clients that cannot complete MCP OAuth can follow the [remote MCP setup](https://docs.anarlog.so/reference/api-cloud#remote-mcp) with a cloud API key.
 
 ## Data access
 
