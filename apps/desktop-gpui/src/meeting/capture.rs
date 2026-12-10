@@ -388,6 +388,7 @@ struct ActiveCapture {
     setup: Option<super::config::Setup>,
     /// When the audio of a recording without transcription stopped and never came back.
     audio_only_outage_since: Option<u64>,
+    _app_nap: crate::platform::app_nap::Guard,
 }
 
 impl ActiveCapture {
@@ -431,6 +432,7 @@ impl ActiveCapture {
             degraded: None,
             setup: None,
             audio_only_outage_since: None,
+            _app_nap: crate::platform::app_nap::Guard::begin("Recording a meeting"),
         }
     }
 
