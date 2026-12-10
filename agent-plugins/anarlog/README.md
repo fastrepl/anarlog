@@ -75,3 +75,7 @@ For a fully local agent that should not use Cloud, start `anarlog mcp` yourself.
 ## Data access
 
 Cloud MCP is read-only hosted snapshots. Local CLI and optional local MCP read the app database through Anarlog's compatibility layer. Cloud access uploads a separate server-readable copy only after the user opts in. Encrypted Cloud Sync and connector uploads have independent freshness; neither database availability nor a meeting's `updated_at` proves that all copies are current. See [Data, privacy, and retention](https://docs.anarlog.so/data-and-privacy).
+
+## Version and MCP Registry
+
+`server.json` lists the hosted server in the [MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.fastrepl/anarlog`. To ship a plugin change, set the same new `version` in `plugin.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `server.json`, and the repository marketplaces (`.claude-plugin/marketplace.json`, `.cursor-plugin/marketplace.json`, and `.github/plugin/marketplace.json`). `node --test scripts/publish-anarlog-skill.test.mjs` checks that they match. After the change merges, run the **Publish MCP Registry** workflow on `main`. The registry rejects a version it already has.

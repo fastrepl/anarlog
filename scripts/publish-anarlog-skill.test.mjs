@@ -47,6 +47,10 @@ test("plugin manifests use one stable identity and version", async () => {
     assert.equal(manifest.version, portable.version);
     assert.equal(manifest.license, "MIT");
   }
+
+  const registry = await readJson(`${PLUGIN_ROOT}/server.json`);
+  assert.equal(registry.name, "io.github.fastrepl/anarlog");
+  assert.equal(registry.version, portable.version);
 });
 
 test("repository marketplaces list a single Anarlog plugin", async () => {
