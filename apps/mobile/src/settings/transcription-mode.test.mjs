@@ -40,6 +40,7 @@ const BATCH_ONLY_PROVIDERS = new Set([
   "pyannote",
   "cohere",
   "aquavoice",
+  "fishaudio",
   "amazon_bedrock",
   "custom",
 ]);
@@ -54,7 +55,10 @@ const MIXED_LIVE_MODELS = {
   google_generative_ai: new Set(["gemini-3.5-transcribe-live"]),
   elevenlabs: new Set(["scribe_v3_live", "scribe_v2_realtime"]),
   soniox: new Set(["stt-rt-v6"]),
-  mistral: new Set(["voxtral-mini-transcribe-realtime-2602"]),
+  mistral: new Set([
+    "voxtral-mini-transcribe-realtime-3-0",
+    "voxtral-mini-transcribe-realtime-2602",
+  ]),
   gladia: new Set(["solaria-1"]),
   smallestai: new Set(["pulse"]),
 };
@@ -110,6 +114,14 @@ test("mobile model modes classify every preset remote model consistently with de
   assert.equal(supportsLiveTranscription("soniox", "stt-async-v6"), false);
   assert.equal(supportsLiveTranscription("soniox", "stt-async-v5"), false);
   assert.equal(
+    supportsLiveTranscription("mistral", "voxtral-small-transcribe-3"),
+    false,
+  );
+  assert.equal(
+    supportsLiveTranscription("mistral", "voxtral-mini-transcribe-latest"),
+    false,
+  );
+  assert.equal(
     supportsLiveTranscription("openai", "gpt-4o-mini-transcribe-2025-12-15"),
     false,
   );
@@ -134,6 +146,11 @@ test("a saved recording uses the corresponding batch model after live failure", 
     ],
     ["elevenlabs", "scribe_v3_live", "scribe_v3"],
     ["elevenlabs", "scribe_v2_realtime", "scribe_v2"],
+    [
+      "mistral",
+      "voxtral-mini-transcribe-realtime-3-0",
+      "voxtral-mini-transcribe-3-0",
+    ],
     ["mistral", "voxtral-mini-transcribe-realtime-2602", "voxtral-mini-2602"],
     ["custom", "own-model", "own-model"],
     ["wisprflow", "flow", "flow"],

@@ -10,14 +10,16 @@ use super::{SonioxAdapter, language, words};
 use crate::adapter::parsing::ms_to_secs_opt;
 use crate::adapter::{BatchFuture, BatchSttAdapter, ClientWithMiddleware, MIXED_CAPTURE_CHANNEL};
 use crate::error::Error;
+use crate::providers::Provider;
 
 impl SonioxAdapter {
     async fn do_transcribe_file(
+        api_base: &str,
         api_key: &str,
         params: &ListenParams,
         file_path: &Path,
     ) -> Result<BatchResponse, Error> {
-        let client = crate::http_client::build_reqwest_client();
+        let client = crate::http_client::build_reqwest_client(api_base);
 
         let file_name = file_path
             .file_name()
@@ -26,12 +28,12 @@ impl SonioxAdapter {
             .to_string();
 
         tracing::info!("uploading_file_to_soniox");
-        let file_id = upload_file(&client, file_path, file_name, api_key).await?;
+        let file_id = upload_file(&client, api_base, file_path, file_name, api_key).await?;
 
         tracing::info!("soniox_file_uploaded");
-        let result = Self::transcribe_and_fetch(&client, api_key, params, &file_id).await;
+        let result = Self::transcribe_and_fetch(&client, api_base, api_key, params, &file_id).await;
 
-        if soniox::delete_file(&client, &file_id, api_key)
+        if soniox::delete_file(&client, api_base, &file_id, api_key)
             .await
             .is_err()
         {
@@ -43,6 +45,7 @@ impl SonioxAdapter {
 
     async fn transcribe_and_fetch(
         client: &reqwest::Client,
+        api_base: &str,
         api_key: &str,
         params: &ListenParams,
         file_id: &str,
@@ -64,18 +67,18 @@ impl SonioxAdapter {
             body["context"] = serde_json::json!({ "terms": params.keywords });
         }
 
-        let transcription_id = soniox::create_transcription(client, &body, api_key)
+        let transcription_id = soniox::create_transcription(client, api_base, &body, api_key)
             .await
             .map_err(soniox_err)?;
         tracing::info!("soniox_transcription_created");
 
         let result = async {
-            soniox::wait_for_completion(client, &transcription_id, api_key)
+            soniox::wait_for_completion(client, api_base, &transcription_id, api_key)
                 .await
                 .map_err(soniox_err)?;
             tracing::info!("soniox_transcription_completed");
 
-            let transcript = soniox::fetch_transcript(client, &transcription_id, api_key)
+            let transcript = soniox::fetch_transcript(client, api_base, &transcription_id, api_key)
                 .await
                 .map_err(soniox_err)?;
             tracing::info!("transcript fetched successfully");
@@ -84,7 +87,7 @@ impl SonioxAdapter {
         }
         .await;
 
-        if soniox::delete_transcription(client, &transcription_id, api_key)
+        if soniox::delete_transcription(client, api_base, &transcription_id, api_key)
             .await
             .is_err()
         {
@@ -131,8 +134,22 @@ impl SonioxAdapter {
     }
 }
 
+// An EU project's key only works on the EU host, so keep a configured Soniox host.
+// Other bases, such as the Anarlog proxy, don't serve Soniox's file API.
+fn batch_api_base(api_base: &str) -> String {
+    url::Url::parse(api_base)
+        .ok()
+        .and_then(|url| {
+            url.host_str()
+                .filter(|host| Provider::Soniox.is_host(host))
+                .map(|host| format!("https://{host}"))
+        })
+        .unwrap_or_else(|| soniox::API_HOST.to_string())
+}
+
 async fn upload_file(
     client: &reqwest::Client,
+    api_base: &str,
     file_path: &Path,
     file_name: String,
     api_key: &str,
@@ -143,7 +160,7 @@ async fn upload_file(
         .file_name(file_name);
     let form = reqwest::multipart::Form::new().part("file", part);
     let response = client
-        .post(format!("{}/v1/files", soniox::API_HOST))
+        .post(format!("{api_base}/v1/files"))
         .header("Authorization", format!("Bearer {api_key}"))
         .multipart(form)
         .send()
@@ -184,19 +201,35 @@ impl BatchSttAdapter for SonioxAdapter {
     fn transcribe_file<'a, P: AsRef<Path> + Send + 'a>(
         &'a self,
         _client: &'a ClientWithMiddleware,
-        _api_base: &'a str,
+        api_base: &'a str,
         api_key: &'a str,
         params: &'a ListenParams,
         file_path: P,
     ) -> BatchFuture<'a> {
         let path = file_path.as_ref().to_path_buf();
-        Box::pin(async move { Self::do_transcribe_file(api_key, params, &path).await })
+        let api_base = batch_api_base(api_base);
+        Box::pin(async move { Self::do_transcribe_file(&api_base, api_key, params, &path).await })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn batch_requests_keep_a_configured_soniox_host() {
+        assert_eq!(
+            batch_api_base("https://api.eu.soniox.com"),
+            "https://api.eu.soniox.com"
+        );
+        assert_eq!(batch_api_base("https://api.soniox.com/"), soniox::API_HOST);
+        assert_eq!(
+            batch_api_base("https://api.anarlog.so/listen?provider=soniox"),
+            soniox::API_HOST
+        );
+        assert_eq!(batch_api_base(""), soniox::API_HOST);
+    }
+
     #[test]
     fn speaker_labeled_tokens_use_mixed_capture_channel() {
         let transcript = soniox::TranscriptResponse {

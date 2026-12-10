@@ -37,15 +37,26 @@ pub const PAGES: &[Page] = &[
         &[
             "Start Anarlog at login",
             "Automatically install updates",
+            "Update model lists",
             "Show app in Dock",
             "Show tray icon",
             "Language & Region",
             "Main language",
-            "Use main language for summaries",
             "Additional spoken languages",
+            "Appearance",
+            "Theme",
+            "Light",
+            "Dark",
+            "System",
+            "Use 24-hour time",
             "Timezone",
             "Week starts on",
+            "Notes list",
+            "Folder",
+            "Tags",
+            "App icon",
             "Storage",
+            "Data location",
             "Export location",
         ],
         false,
@@ -53,22 +64,21 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "account",
         "App",
-        "Account",
+        "Account and billing",
         "product/UserIcon.svg",
         &[
+            "Account",
             "Your info",
             "Connected accounts",
             "Manage sign-in methods",
             "Sign out",
+            "Billing",
+            "Your plan",
+            "Manage billing",
+            "Add payment method",
+            "Invite friends",
+            "Your insights",
         ],
-        false,
-    ),
-    page_entry(
-        "billing",
-        "App",
-        "Billing",
-        "product/CreditCardIcon.svg",
-        &["Your plan", "Manage billing", "Add payment method"],
         false,
     ),
     page_entry(
@@ -99,7 +109,7 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "sync",
         "App",
-        "Sync",
+        "Notes and sync",
         "product/RefreshIcon.svg",
         &[
             "Cloud sync",
@@ -108,24 +118,6 @@ pub const PAGES: &[Page] = &[
             "Use recovery key instead",
         ],
         true,
-    ),
-    page_entry(
-        "appearance",
-        "App",
-        "Appearance",
-        "product/Sun01Icon.svg",
-        &[
-            "Theme",
-            "Light",
-            "Dark",
-            "System",
-            "Use 24-hour time",
-            "App icon",
-            "Notes list",
-            "Folder",
-            "Tags",
-        ],
-        false,
     ),
     page_entry(
         "notifications",
@@ -193,7 +185,6 @@ pub const PAGES: &[Page] = &[
         "product/Video01Icon.svg",
         &[
             "Default sharing",
-            "Primary recording device",
             "Start when meeting begins",
             "Join scheduled meetings",
             "Stop when meeting ends",
@@ -205,7 +196,6 @@ pub const PAGES: &[Page] = &[
             "Microphone",
             "Audio file retention",
             "Choose how long recordings stay on this device.",
-            "Remember speakers",
         ],
         false,
     ),
@@ -288,9 +278,16 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "developers",
         "Advanced",
-        "Developers",
+        "Integrations",
         "product/CodeIcon.svg",
         &[
+            "Connected apps",
+            "Calendars",
+            "CRM",
+            "Import notes",
+            "Imports",
+            "Automations",
+            "Developers",
             "CLI & MCP",
             "Anarlog CLI",
             "MCP server",
@@ -311,6 +308,40 @@ pub const PAGES: &[Page] = &[
     ),
 ];
 
+/// Search terms of the rows each page keeps under its collapsed Advanced group.
+const ADVANCED: &[(&str, &[&str])] = &[(
+    "app",
+    &[
+        "Timezone",
+        "Week starts on",
+        "Notes list",
+        "Folder",
+        "Tags",
+        "App icon",
+        "Storage",
+        "Data location",
+        "Export location",
+    ],
+)];
+
+/// These open from Account and billing or Integrations rather than the settings sidebar; Cmd-K
+/// still lists them.
+pub fn in_sidebar(page: Page) -> bool {
+    !matches!(
+        page.id,
+        "referrals" | "insights" | "imports" | "crm" | "automations"
+    )
+}
+
+/// Labels of pages since merged into `page`, so Cmd-K still finds their new home.
+pub fn former_labels(page: Page) -> &'static [&'static str] {
+    match page.id {
+        "app" => &["Appearance"],
+        "account" => &["Billing"],
+        _ => &[],
+    }
+}
+
 /// Pages that open a workspace view instead of a settings page.
 pub fn opens_workspace(page: Page) -> bool {
     matches!(
@@ -327,7 +358,9 @@ pub fn page(id: &str) -> Page {
         "data" => "imports",
         "personalization" => "dictionary",
         "audio" => "meetings",
+        "appearance" => "app",
         "stats" => "insights",
+        "billing" => "account",
         id => id,
     };
     PAGES
@@ -340,13 +373,39 @@ pub fn page(id: &str) -> Page {
 /// Every whitespace-separated query term must appear in the English or localized
 /// group, label, or search terms for `locale`.
 pub fn matches(page: Page, query: &str, locale: &str) -> bool {
+    matches_terms(
+        [page.group, page.label].iter().chain(page.terms),
+        query,
+        locale,
+    )
+}
+
+/// Whether `query` finds `page` and one of its words names a row the page keeps under
+/// Advanced, so the group should open to show it.
+pub fn opens_advanced(page: Page, query: &str, locale: &str) -> bool {
+    matches(page, query, locale)
+        && ADVANCED
+            .iter()
+            .find(|(id, _)| *id == page.id)
+            .is_some_and(|(_, terms)| {
+                query
+                    .split_whitespace()
+                    .any(|word| matches_terms(terms.iter(), word, locale))
+            })
+}
+
+fn matches_terms<'a>(
+    entries: impl Iterator<Item = &'a &'static str>,
+    query: &str,
+    locale: &str,
+) -> bool {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return true;
     }
     let locale = crate::i18n::resolve_display_locale(locale);
-    let mut parts: Vec<&str> = Vec::with_capacity((2 + page.terms.len()) * 2);
-    for &entry in [page.group, page.label].iter().chain(page.terms) {
+    let mut parts: Vec<&str> = Vec::with_capacity(entries.size_hint().0 * 2);
+    for &entry in entries {
         parts.push(entry);
         let translated = crate::i18n::t_static(locale, entry);
         if translated != entry {
@@ -379,7 +438,9 @@ mod tests {
             ("data", "imports"),
             ("personalization", "dictionary"),
             ("audio", "meetings"),
+            ("appearance", "app"),
             ("stats", "insights"),
+            ("billing", "account"),
         ] {
             assert_eq!(page(alias), page(canonical));
         }
@@ -389,7 +450,7 @@ mod tests {
     #[test]
     fn search_finds_pages_by_the_controls_they_contain() {
         assert_eq!(found("dock"), ["app"]);
-        assert_eq!(found(" 24-HOUR "), ["appearance"]);
+        assert_eq!(found(" 24-HOUR "), ["app"]);
         assert_eq!(
             found("api key"),
             ["transcription", "intelligence", "developers"]
@@ -401,6 +462,29 @@ mod tests {
         );
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
+    }
+
+    #[test]
+    fn search_naming_an_advanced_row_opens_advanced() {
+        let general = page("app");
+        assert!(opens_advanced(general, "week", crate::i18n::SOURCE_LOCALE));
+        assert!(opens_advanced(
+            general,
+            "general week",
+            crate::i18n::SOURCE_LOCALE
+        ));
+        assert!(opens_advanced(
+            general,
+            "data location",
+            crate::i18n::SOURCE_LOCALE
+        ));
+        assert!(!opens_advanced(general, "tray", crate::i18n::SOURCE_LOCALE));
+        assert!(!opens_advanced(
+            general,
+            "general",
+            crate::i18n::SOURCE_LOCALE
+        ));
+        assert!(!opens_advanced(general, " ", crate::i18n::SOURCE_LOCALE));
     }
 
     #[test]

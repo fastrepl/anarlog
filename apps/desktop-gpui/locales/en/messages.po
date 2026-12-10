@@ -25,6 +25,22 @@ msgstr "(default)"
 msgid "(Unavailable — using current default)"
 msgstr "(Unavailable — using current default)"
 
+#: src/product/account_view.rs
+msgid "Calendars"
+msgstr "Calendars"
+
+#: src/product/account_view.rs
+msgid "Connected apps"
+msgstr "Connected apps"
+
+#: src/product/account_view.rs
+msgid "Import notes"
+msgstr "Import notes"
+
+#: src/product/account_view.rs
+msgid "Integrations"
+msgstr "Integrations"
+
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"
@@ -294,6 +310,10 @@ msgstr "Accessibility"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Account"
 msgstr "Account"
+
+#: src/product/account_view.rs
+msgid "Account and billing"
+msgstr "Account and billing"
 
 #: src/settings/team/index.tsx
 msgid "Acme"
@@ -4152,6 +4172,10 @@ msgstr "notes"
 #: src/settings/general/account-profile.tsx
 msgid "Notes"
 msgstr "Notes"
+
+#: src/product/navigation.rs
+msgid "Notes and sync"
+msgstr "Notes and sync"
 
 #: src/settings/general/storage/data-location.tsx
 msgid "Notes database"

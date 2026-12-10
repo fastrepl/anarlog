@@ -69,17 +69,21 @@ pub(super) async fn split_batch_upload_with_channels(
     provider: &str,
     channels: u8,
 ) -> crate::Result<SegmentedUpload> {
-    let failure = |message: &str| crate::BatchFailure::DirectRequestFailed {
+    let failure = |kind, message: &str| crate::BatchFailure::DirectRequestFailed {
         provider: provider.to_string(),
+        kind,
         message: message.to_string(),
     };
 
     let temp_dir = temporary_audio_directory(file_path).map_err(|_error| {
-        tracing::error!(
+        tracing::warn!(
             error.type = "temp_dir_create_failed",
             "batch_audio_segment_temp_dir_failed"
         );
-        failure("Anarlog couldn't prepare this recording for transcription.")
+        failure(
+            crate::BatchFailureKind::Internal,
+            "Anarlog couldn't prepare this recording for transcription.",
+        )
     })?;
 
     let source = PathBuf::from(file_path);
@@ -89,22 +93,32 @@ pub(super) async fn split_batch_upload_with_channels(
     })
     .await
     .map_err(|_error| {
-        tracing::error!(
+        tracing::warn!(
             error.type = "local_task_join_failed",
             "batch_audio_segment_task_failed"
         );
-        failure("Anarlog couldn't prepare this recording for transcription.")
+        failure(
+            crate::BatchFailureKind::Internal,
+            "Anarlog couldn't prepare this recording for transcription.",
+        )
     })?
     .map_err(|_error| {
-        tracing::error!(
+        tracing::warn!(
             error.type = "audio_encode_failed",
             "batch_audio_segment_failed"
         );
-        failure("Anarlog couldn't split this recording for transcription.")
+        failure(
+            crate::BatchFailureKind::AudioUnreadable,
+            "Anarlog couldn't split this recording for transcription.",
+        )
     })?;
 
     if paths.is_empty() {
-        return Err(failure("This recording has no audio to transcribe.").into());
+        return Err(failure(
+            crate::BatchFailureKind::AudioUnreadable,
+            "This recording has no audio to transcribe.",
+        )
+        .into());
     }
 
     tracing::info!(

@@ -76,14 +76,15 @@ impl CloudServices {
         Box::pin(async move {
             this.runtime
                 .clone()
-                .service(move |_| async move {
-                    let rows = this
-                        .resource_rpc(
+                .service(move |services| async move {
+                    tokio::select! {
+                        biased;
+                        _ = services.shutdown_requested.cancelled() => Err(ServiceError::Cancelled),
+                        rows = this.resource_rpc(
                             "list_shared_resources",
                             json!({"p_resource_type": kind.as_str()}),
-                        )
-                        .await?;
-                    rows.iter().map(parse_resource).collect()
+                        ) => rows?.iter().map(parse_resource).collect(),
+                    }
                 })?
                 .receive()
                 .await

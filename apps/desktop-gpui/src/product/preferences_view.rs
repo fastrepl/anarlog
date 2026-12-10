@@ -27,7 +27,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 
-const GENERAL_SETTINGS_KEYS: &[&str] = &[
+pub(crate) const GENERAL_SETTINGS_KEYS: &[&str] = &[
     "autostart",
     "automatic_updates",
     "auto_join_scheduled_meetings",
@@ -114,12 +114,15 @@ pub struct PreferencesView {
     camera_load: u64,
     camera_adding: bool,
     camera_error: Option<String>,
+    /// Sections whose Advanced group is expanded.
+    advanced: BTreeSet<&'static str>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl EventEmitter<ServiceError> for PreferencesView {}
 impl EventEmitter<super::PlanRequired> for PreferencesView {}
 impl EventEmitter<super::OpenSettingsPage> for PreferencesView {}
+impl EventEmitter<super::RestartToUpdate> for PreferencesView {}
 
 impl PreferencesView {
     pub fn new(
@@ -181,6 +184,7 @@ impl PreferencesView {
             spoken_subscription,
             ticket_subscription,
             locale_subscription,
+            cx.observe_global::<crate::contracts::ReadyUpdate>(|_, cx| cx.notify()),
         ];
         if let Some(status) = crate::dictation::DictationStatus::global(cx) {
             subscriptions.push(cx.observe(&status, |_, _, cx| cx.notify()));
@@ -199,6 +203,7 @@ impl PreferencesView {
             runtime,
             storage_locations,
             section: "app",
+            advanced: BTreeSet::new(),
             snapshot: None,
             desired: BTreeMap::new(),
             saving: BTreeSet::new(),
@@ -471,6 +476,9 @@ impl PreferencesView {
                     }
                     Err(error) => {
                         this.desired.remove(&key);
+                        if key == "lock_app" {
+                            crate::application::lock::save_failed(&value, cx);
+                        }
                         if key == "ai_language" {
                             crate::i18n::set_locale(&this.text("ai_language"), cx);
                         }
@@ -481,6 +489,37 @@ impl PreferencesView {
             });
         })
         .detach();
+    }
+
+    /// Expands `section`'s Advanced group, as a settings search naming a row in it does.
+    pub fn open_advanced(&mut self, section: &'static str, cx: &mut Context<Self>) {
+        if self.advanced.insert(section) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn advanced_open(&self) -> bool {
+        self.advanced.contains(self.section)
+    }
+
+    /// The toggle for the current section's collapsed Advanced group.
+    pub(super) fn advanced_toggle(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let section = self.section;
+        let label = crate::i18n::t_resolved("Advanced", cx);
+        controls::disclosure(
+            SharedString::from(format!("advanced-{section}")),
+            label.text,
+            self.advanced_open(),
+            colors,
+            cx.listener(move |this, _, _, cx| {
+                if !this.advanced.remove(section) {
+                    this.advanced.insert(section);
+                }
+                cx.notify();
+            }),
+        )
+        .a11y_language(label.locale)
+        .into_any_element()
     }
 
     pub fn select(&mut self, section: &'static str, cx: &mut Context<Self>) {
@@ -917,7 +956,9 @@ impl PreferencesView {
                     this.set("lock_app", Value::Bool(next), cx);
                     // Shipping locks as soon as the lock is turned on.
                     if next {
-                        crate::application::lock::lock_app(cx);
+                        crate::application::lock::turn_on(cx);
+                    } else {
+                        crate::application::lock::cancel_turn_on(cx);
                     }
                 }
                 cx.notify();
@@ -1219,7 +1260,6 @@ impl Render for PreferencesView {
         let colors = theme(window);
         let page = match self.section {
             "app" => self.general(window, cx),
-            "appearance" => self.appearance(window, cx),
             "notifications" => self.notifications(window, cx),
             "meetings" => div()
                 .flex()

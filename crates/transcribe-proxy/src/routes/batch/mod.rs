@@ -32,6 +32,17 @@ pub async fn handler(
     mut params: QueryParams,
     body: Body,
 ) -> Response {
+    if state.config.eu_residency {
+        if params.get_first("callback").is_some() {
+            return super::eu_unavailable_response(
+                "async transcription stores audio in the US and is not available in the EU region",
+            );
+        }
+        if !should_use_anarlog_routing(params.get_first("provider")) {
+            return super::eu_unavailable_response(super::EU_ANARLOG_ROUTING_ONLY);
+        }
+    }
+
     if params.get_first("callback").is_some() {
         let body = match read_callback_body(body).await {
             Ok(body) => body,

@@ -6,13 +6,15 @@ use serde_json::{Value, json};
 
 use crate::meeting::config::ProviderKind;
 
-use super::provider_catalog;
+use super::{catalog_remote, provider_catalog};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 pub const GOOGLE_VERTEX_AI_MODELS: &[&str] = &[
     "google/gemini-3.8-flash",
+    "google/gemini-4-hydrogen",
+    "google/gemini-4-neon",
     "google/gemini-3.7-flash",
     "google/gemini-3.6-flash",
     "google/gemini-3.5-flash-lite",
@@ -39,8 +41,8 @@ pub const CLOUDFLARE_WORKERS_AI_MODELS: &[&str] = &[
 const CHATGPT_CODEX_CLIENT_VERSION: &str = "0.145.0";
 
 const CLAUDE_SUBSCRIPTION_FALLBACK_MODELS: &[&str] =
-    &["claude-sonnet-5", "claude-opus-5", "claude-haiku-4-5"];
-const GROK_SUBSCRIPTION_FALLBACK_MODELS: &[&str] = &["grok-4.6", "grok-4.5", "grok-4.3"];
+    &["claude-sonnet-5-5", "claude-opus-5-5", "claude-haiku-5-5"];
+const GROK_SUBSCRIPTION_FALLBACK_MODELS: &[&str] = &["grok-4.7", "grok-4.6", "grok-4.5"];
 const COPILOT_SUBSCRIPTION_FALLBACK_MODELS: &[&str] =
     &["gpt-5.5", "claude-sonnet-5", "gemini-3.6-flash"];
 const KIMI_CODE_FALLBACK_MODELS: &[&str] = &["kimi-for-coding"];
@@ -106,6 +108,44 @@ pub fn supports_live_models(kind: ProviderKind, provider: &str) -> bool {
 }
 
 pub fn fallback_models(kind: ProviderKind, provider: &str) -> Vec<ModelEntry> {
+    fallback_models_in(&catalog_remote::effective(), kind, provider)
+}
+
+/// The model catalog's name for `provider`'s `model`, including one no longer offered.
+pub fn catalog_label(kind: ProviderKind, provider: &str, model: &str) -> Option<String> {
+    catalog_remote::effective()
+        .label(catalog_kind(kind), provider, model)
+        .map(str::to_owned)
+}
+
+fn catalog_kind(kind: ProviderKind) -> catalog_remote::Kind {
+    match kind {
+        ProviderKind::Llm => catalog_remote::Kind::Llm,
+        ProviderKind::Stt => catalog_remote::Kind::Stt,
+    }
+}
+
+/// `provider`'s models in the model catalog, or the built-in list when the catalog has none. A
+/// built-in model the catalog has retired is left out, so retiring the last one doesn't bring it
+/// back.
+fn fallback_models_in(
+    catalog: &catalog_remote::Catalog,
+    kind: ProviderKind,
+    provider: &str,
+) -> Vec<ModelEntry> {
+    let listed = dedupe_entries(
+        catalog
+            .models(catalog_kind(kind), provider)
+            .into_iter()
+            .map(|(id, label)| ModelEntry {
+                id: id.to_owned(),
+                label: label.to_owned(),
+            })
+            .collect(),
+    );
+    if !listed.is_empty() {
+        return listed;
+    }
     let ids_as_entries = |ids: &[&str]| -> Vec<ModelEntry> {
         ids.iter()
             .map(|id| ModelEntry {
@@ -114,7 +154,7 @@ pub fn fallback_models(kind: ProviderKind, provider: &str) -> Vec<ModelEntry> {
             })
             .collect()
     };
-    match (kind, provider) {
+    let builtin: Vec<ModelEntry> = match (kind, provider) {
         (ProviderKind::Llm, "anarlog") => provider_catalog::ANARLOG_LLM_MODELS
             .iter()
             .map(|(id, label)| ModelEntry {
@@ -140,9 +180,15 @@ pub fn fallback_models(kind: ProviderKind, provider: &str) -> Vec<ModelEntry> {
             })
             .collect(),
         _ => Vec::new(),
-    }
+    };
+    builtin
+        .into_iter()
+        .filter(|entry| !catalog.is_retired(catalog_kind(kind), provider, &entry.id))
+        .collect()
 }
 
+/// The models `provider` itself lists, or none when that fails. The picker shows the effective
+/// catalog's list in their place, so a cached failure never pins an older catalog.
 pub async fn fetch_models(
     kind: ProviderKind,
     provider: &str,
@@ -174,7 +220,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "google_vertex_ai" => {
                 if let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) {
@@ -203,7 +249,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "cloudflare_workers_ai" => {
                 if let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) {
@@ -224,7 +270,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "claude" => {
                 if let (false, Some(raw)) = (trimmed_base.is_empty(), trimmed_key) {
@@ -250,7 +296,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "chatgpt" => {
                 let Some(raw) = trimmed_key else {
@@ -326,7 +372,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "grok" | "kimi_code" => {
                 if let (false, Some(raw)) = (trimmed_base.is_empty(), trimmed_key) {
@@ -345,7 +391,7 @@ pub async fn fetch_models(
                         }
                     }
                 }
-                fallback_models(kind, provider)
+                Vec::new()
             }
             "anthropic" => {
                 let (false, Some(key)) = (trimmed_base.is_empty(), trimmed_key) else {
@@ -574,16 +620,27 @@ async fn fetch_stt_models(
         .collect()
 }
 
-fn http_client() -> Option<&'static reqwest::Client> {
+fn http_client(url: &reqwest::Url) -> Option<&'static reqwest::Client> {
     static CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
-    CLIENT
+    static LOOPBACK_CLIENT: OnceLock<Option<reqwest::Client>> = OnceLock::new();
+    let loopback = url.host_str().is_some_and(anlg_http::is_loopback_host);
+    if loopback { &LOOPBACK_CLIENT } else { &CLIENT }
         .get_or_init(|| {
-            reqwest::Client::builder()
+            let builder = reqwest::Client::builder()
                 .user_agent(ANARLOG_USER_AGENT)
                 .timeout(REQUEST_TIMEOUT)
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .ok()
+                .redirect(reqwest::redirect::Policy::none());
+            // Each test drives this shared client from its own Tokio runtime, and a pooled
+            // connection dies with the runtime that opened it.
+            #[cfg(test)]
+            let builder = builder.pool_max_idle_per_host(0);
+            if loopback {
+                builder.no_proxy()
+            } else {
+                builder
+            }
+            .build()
+            .ok()
         })
         .as_ref()
 }
@@ -607,7 +664,7 @@ async fn get_json_owned(url: &str, headers: &[(&'static str, String)]) -> Option
 
 async fn get_json(url: &str, headers: &[(&'static str, &str)]) -> Option<Value> {
     let parsed = validate_url(url, !headers.is_empty())?;
-    let client = http_client()?;
+    let client = http_client(&parsed)?;
     let mut request = client.get(parsed);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -617,7 +674,7 @@ async fn get_json(url: &str, headers: &[(&'static str, &str)]) -> Option<Value> 
 
 async fn post_json(url: &str, headers: &[(&'static str, &str)], body: &Value) -> Option<Value> {
     let parsed = validate_url(url, !headers.is_empty())?;
-    let client = http_client()?;
+    let client = http_client(&parsed)?;
     let mut request = client.post(parsed).json(body);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -1453,7 +1510,7 @@ mod tests {
     };
 
     #[tokio::test]
-    async fn anarlog_llm_fetches_live_models_and_falls_back_on_error() {
+    async fn anarlog_llm_fetches_live_models_and_returns_none_on_error() {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/llm/models"))
@@ -1491,7 +1548,7 @@ mod tests {
             ]
         );
 
-        let fallback = fetch_models(
+        let failed = fetch_models(
             ProviderKind::Llm,
             "anarlog",
             "http://127.0.0.1:9",
@@ -1499,7 +1556,7 @@ mod tests {
             Some("tok-1"),
         )
         .await;
-        assert_eq!(fallback, fallback_models(ProviderKind::Llm, "anarlog"));
+        assert!(failed.is_empty());
     }
 
     #[tokio::test]
@@ -2473,6 +2530,137 @@ mod tests {
             )
             .await
             .is_empty()
+        );
+    }
+
+    fn catalog_model(id: &str, kind: &str, label: &str, route: Value, listed: bool) -> Value {
+        json!({
+            "id": id,
+            "kind": kind,
+            "label": label,
+            "route_ids": { "deepgram": route },
+            "listed": { "anarlog": listed, "char": true },
+            "deprecated": null,
+            "retired": null
+        })
+    }
+
+    /// A catalog whose Deepgram transcription default is `nova-3-general`.
+    fn deepgram_catalog(models: Vec<Value>) -> catalog_remote::Catalog {
+        serde_json::from_value(json!({
+            "schema_version": 1,
+            "models": models,
+            "defaults": { "anarlog": {
+                "llm": null,
+                "stt_live": null,
+                "stt_recorded": null,
+                "providers": { "deepgram": { "stt": "nova-3-general" } }
+            } }
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn catalog_lists_replace_builtin_lists_with_the_preselected_model_first() {
+        let catalog = deepgram_catalog(vec![
+            catalog_model(
+                "deepgram/flux",
+                "stt",
+                "Flux",
+                json!("flux-general-en"),
+                true,
+            ),
+            catalog_model(
+                "deepgram/nova-3",
+                "stt",
+                "Nova 3",
+                json!("nova-3-general"),
+                true,
+            ),
+            catalog_model("deepgram/nova-2", "stt", "Nova 2", json!("nova-2"), false),
+            catalog_model("deepgram/whisper", "stt", "Whisper", Value::Null, true),
+            catalog_model("deepgram/chat", "llm", "Chat", json!("chat"), true),
+        ]);
+
+        assert_eq!(
+            fallback_models_in(&catalog, ProviderKind::Stt, "deepgram"),
+            vec![
+                ModelEntry {
+                    id: "nova-3-general".into(),
+                    label: "Nova 3".into()
+                },
+                ModelEntry {
+                    id: "flux-general-en".into(),
+                    label: "Flux".into()
+                },
+            ]
+        );
+        assert_eq!(
+            fallback_models_in(&catalog, ProviderKind::Llm, "claude"),
+            CLAUDE_SUBSCRIPTION_FALLBACK_MODELS
+                .iter()
+                .map(|id| ModelEntry {
+                    id: (*id).into(),
+                    label: (*id).into()
+                })
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn retired_models_stay_out_of_the_picker_even_when_preselected() {
+        let mut retired = catalog_model(
+            "deepgram/nova-3",
+            "stt",
+            "Nova 3",
+            json!("nova-3-general"),
+            true,
+        );
+        retired["retired"] = json!({ "since": "2026-12-01" });
+        let catalog = deepgram_catalog(vec![
+            catalog_model(
+                "deepgram/flux",
+                "stt",
+                "Flux",
+                json!("flux-general-en"),
+                true,
+            ),
+            retired,
+            catalog_model(
+                "deepgram/flux-multi",
+                "stt",
+                "Flux Multilingual",
+                json!("flux-general-multi"),
+                true,
+            ),
+        ]);
+
+        let ids: Vec<String> = fallback_models_in(&catalog, ProviderKind::Stt, "deepgram")
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(ids, ["flux-general-en", "flux-general-multi"]);
+    }
+
+    #[test]
+    fn retiring_the_last_listed_model_does_not_restore_it_from_the_builtin_list() {
+        let mut retired = catalog_model(
+            "deepgram/nova-3",
+            "stt",
+            "Nova 3",
+            json!("nova-3-general"),
+            false,
+        );
+        retired["retired"] = json!({ "since": "2026-12-01" });
+        let catalog = deepgram_catalog(vec![retired]);
+
+        let ids: Vec<String> = fallback_models_in(&catalog, ProviderKind::Stt, "deepgram")
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        assert_eq!(
+            ids,
+            ["flux-general-multi", "flux-general-en", "nova-3-medical"]
         );
     }
 }

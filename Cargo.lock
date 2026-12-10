@@ -349,7 +349,6 @@ dependencies = [
  "posthog-rs",
  "serde",
  "serde_json",
- "sha2 0.11.0",
  "specta",
  "thiserror 2.0.18",
  "tokio",
@@ -495,6 +494,7 @@ dependencies = [
  "api-cloud",
  "api-crm",
  "api-env",
+ "api-error",
  "api-mail",
  "api-meeting-import",
  "api-messenger",
@@ -6416,6 +6416,7 @@ version = "0.1.0"
 dependencies = [
  "machine-uid",
  "sysinfo",
+ "url",
 ]
 
 [[package]]
@@ -9679,6 +9680,7 @@ dependencies = [
  "deepgram",
  "futures-util",
  "hound",
+ "http 1.4.0",
  "language",
  "observability",
  "openai-transcription",
@@ -9700,6 +9702,7 @@ dependencies = [
  "tracing-subscriber",
  "transcribe-soniqo",
  "transcribe-speechanalyzer",
+ "unicode-normalization",
  "url",
  "user-error",
  "uuid",
@@ -14770,6 +14773,7 @@ dependencies = [
  "audio-chunking",
  "audio-utils",
  "axum",
+ "data",
  "futures-util",
  "owhisper-interface",
  "serde_json",

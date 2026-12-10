@@ -54,7 +54,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const auth = useAuth();
   const { items, isLoading, error, hasMore, loadMore, retry } =
-    useTimelineSessions();
+    useTimelineSessions(auth.session?.user.id ?? null);
   const sidebarPreferences = useSidebarItemPreferences();
   const insets = useSafeAreaInsets();
   const reducedMotion = useReducedMotion();

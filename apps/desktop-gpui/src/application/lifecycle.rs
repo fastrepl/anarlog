@@ -27,11 +27,11 @@ pub use quit::{QuitKeys, QuitSignal};
 
 use super::ApplicationView;
 use crate::{
-    contracts::{MeetingIntent, ProductRoute},
+    contracts::{MeetingIntent, ProductRoute, ReadyUpdate},
     meeting::capture::Phase,
     platform::{
         tray::{ScheduleEvent, TrayAction, TrayModel, TrayState, UpdateMenu},
-        updater::NativeInstaller,
+        updater::{NativeInstaller, pending},
         windows::Restart,
     },
     product::settings,
@@ -40,6 +40,8 @@ use crate::{
 const SCHEDULE_HORIZON_DAYS: i64 = 7;
 /// Shipping's `UPDATE_CHECK_INTERVAL_MS`.
 const UPDATE_CHECK_INTERVAL: Duration = Duration::from_secs(30 * 60);
+/// How long an install waits for the feed to confirm it still offers the downloaded release.
+const INSTALL_CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const UNTITLED: [&str; 4] = [
     "untitled",
     "untitled event",
@@ -90,12 +92,13 @@ fn updater(cx: &App) -> desktop_runtime::Result<Arc<NativeUpdater>> {
     NativeUpdater::new(crate::platform::updater::config(channel_run)?).map(Arc::new)
 }
 
-/// Who asked to install: the tray's dialogs, the update toast, or automatic updates.
+/// Who asked to install: the tray's dialogs, the update toast or Settings, or a quit with
+/// automatic updates on.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Tray,
     Toast,
-    Automatic,
+    Quit,
 }
 
 /// "Automatically install updates" once preferences have loaded, which happens right after
@@ -113,18 +116,16 @@ async fn automatic_updates(this: &WeakEntity<ApplicationView>, cx: &mut AsyncApp
     Some(false)
 }
 
-/// One pass of shipping's `plugins/updater2` loop, taking and returning its install-at-open
-/// intent; `None` once the app is gone. Every pass checks the feed, which also withdraws a
-/// downloaded update the feed no longer offers. With automatic updates on, a pass outside a
-/// meeting also downloads in the background, and the startup pass installs as soon as its
-/// download completes. A meeting, a deferral or a failed install keeps the intent for the next
-/// pass; finding nothing or turning automatic updates off drops it.
+/// One pass of shipping's `plugins/updater2` loop; `None` once the app is gone. Every pass
+/// checks the feed, which also withdraws a downloaded update the feed no longer offers. With
+/// automatic updates on, a pass outside a meeting also downloads in the background, quietly: the
+/// update installs as the app quits, or at the next launch before its window opens, and never
+/// restarts the app while it's in use.
 async fn update_pass(
     this: &WeakEntity<ApplicationView>,
     updater: &Arc<NativeUpdater>,
-    install_at_open: bool,
     cx: &mut AsyncApp,
-) -> Option<bool> {
+) -> Option<()> {
     let _ = automatic_updates(this, cx).await?;
     let check = this
         .update(cx, |this, cx| {
@@ -136,67 +137,25 @@ async fn update_pass(
     if let Some(check) = check {
         match check.await {
             Ok(Some(_)) => {}
-            Ok(None) => return Some(false),
+            Ok(None) => return Some(()),
             Err(error) => {
                 tracing::warn!(%error, "update check failed");
-                return Some(install_at_open);
+                return Some(());
             }
         }
     }
-    let automatic = this
-        .read_with(cx, |this, _| {
-            this.notifications.automatic_updates() == Some(true)
-        })
-        .ok()?;
-    if !automatic {
-        return Some(false);
-    }
-    // Never download or install (which restarts the app) while a meeting is captured.
+    // Never download while a meeting is captured.
     let download = this
         .update(cx, |this, cx| {
-            (!this.meeting_live()).then(|| this.start_download(false, cx))
+            (this.notifications.automatic_updates() == Some(true) && !this.meeting_live())
+                .then(|| this.start_download(false, cx))
+                .flatten()
         })
         .ok()?;
-    let Some(download) = download else {
-        return Some(install_at_open);
-    };
-    if let Some(download) = download
-        && !download.await
-    {
-        return Some(install_at_open);
+    if let Some(download) = download {
+        download.await;
     }
-    if !install_at_open {
-        return Some(false);
-    }
-    let automatic = this
-        .read_with(cx, |this, _| {
-            this.notifications.automatic_updates() == Some(true)
-        })
-        .ok()?;
-    if !automatic {
-        return Some(false);
-    }
-    let install = this
-        .update(cx, |this, cx| this.install_update(Source::Automatic, cx))
-        .ok()?;
-    match install {
-        // A successful install quits into the new version.
-        Some(install) => {
-            if install.await {
-                Some(false)
-            } else {
-                this.read_with(cx, |this, _| {
-                    this.notifications.automatic_updates() == Some(true)
-                })
-                .ok()
-            }
-        }
-        None => this
-            .read_with(cx, |this, _| {
-                this.notifications.automatic_updates() == Some(true)
-            })
-            .ok(),
-    }
+    Some(())
 }
 
 /// Timed calendar events for the tray, like shipping's `TrayScheduleSync` (all-day and ignored
@@ -346,12 +305,19 @@ pub(super) struct Lifecycle {
     recording_title: Option<(SessionId, Option<Arc<str>>)>,
     title_task: Option<Task<()>>,
     schedule_task: Option<Task<()>>,
+    update_task: Option<Task<()>>,
     update: UpdateMenu,
     checking: bool,
     installing: bool,
     /// The release the last check found, which Download and Retry fetch.
     release: Option<(Arc<NativeUpdater>, ResolvedRelease)>,
     ready: Option<VerifiedUpdate>,
+    /// Where the downloaded update waits for the next launch (`updater::pending`).
+    pending_dir: PathBuf,
+    /// The last save or removal of the pending update; each waits for the one before it.
+    pending_task: Option<Task<()>>,
+    /// A quit installing the downloaded update before it drains.
+    quit_install: Option<Task<()>>,
     /// The "Stop recording and quit?" alert while it is open.
     quit_confirm: Option<Task<()>>,
     /// Quit hid every window while a recording finalizes.
@@ -359,7 +325,7 @@ pub(super) struct Lifecycle {
 }
 
 impl Lifecycle {
-    pub(super) fn new(tray_settings: TraySettings) -> Self {
+    pub(super) fn new(tray_settings: TraySettings, pending_dir: PathBuf) -> Self {
         Self {
             tray_settings,
             show_events: true,
@@ -367,11 +333,15 @@ impl Lifecycle {
             recording_title: None,
             title_task: None,
             schedule_task: None,
+            update_task: None,
             update: UpdateMenu::default(),
             checking: false,
             installing: false,
             release: None,
             ready: None,
+            pending_dir,
+            pending_task: None,
+            quit_install: None,
             quit_confirm: None,
             quit_hidden: false,
         }
@@ -393,6 +363,26 @@ impl ApplicationView {
         self.lifecycle.installing
     }
 
+    /// Tests and the screens harness: an update downloaded and ready to install, without a feed.
+    #[cfg(any(test, debug_assertions))]
+    pub fn show_ready_update(&mut self, version: &str, cx: &mut Context<Self>) {
+        self.lifecycle.update = UpdateMenu::RestartToApply(version.into());
+        cx.notify();
+    }
+
+    /// Publishes the update a restart would install, for Settings.
+    pub(super) fn publish_ready_update(&mut self, cx: &mut Context<Self>) {
+        let ready = match &self.lifecycle.update {
+            UpdateMenu::RestartToApply(version) if !self.lifecycle.installing => {
+                Some(version.clone())
+            }
+            _ => None,
+        };
+        if cx.try_global::<ReadyUpdate>().map(|published| &published.0) != Some(&ready) {
+            cx.set_global(ReadyUpdate(ready));
+        }
+    }
+
     /// Capture is starting or live.
     pub(super) fn recording_in_progress(&self) -> bool {
         self.capture_phase()
@@ -406,14 +396,21 @@ impl ApplicationView {
         })
     }
 
-    pub fn tray_model(&self) -> TrayModel {
+    /// The capture phase the Dock's recording badge follows.
+    pub fn dock_phase(&self) -> Phase {
+        self.capture_phase()
+            .map_or(Phase::Idle, |(phase, ..)| phase)
+    }
+
+    /// The menu-bar tray, which a locked app keeps free of the recording note's title.
+    pub fn tray_model(&self, cx: &App) -> TrayModel {
         let (phase, session, degraded) = self.capture_phase().unwrap_or((Phase::Idle, None, false));
         let recording = matches!(phase, Phase::Loading | Phase::Listening);
         let recording_title = self
             .lifecycle
             .recording_title
             .as_ref()
-            .filter(|(id, _)| Some(id) == session.as_ref())
+            .filter(|(id, _)| Some(id) == session.as_ref() && !super::lock::is_gated(cx))
             .and_then(|(_, title)| title.clone());
         let now_ms = Utc::now().timestamp_millis() as f64;
         TrayModel::new(
@@ -448,8 +445,9 @@ impl ApplicationView {
         match crate::platform::windows::hide_main(window, cx) {
             Ok(()) => {
                 self.main_window_active = false;
-                self.sync_floating_bar(cx);
+                self.sync_product_window_hidden(cx);
                 super::lock::main_hidden(cx);
+                self.sync_floating_bar(cx);
             }
             Err(ServiceError::Unsupported(_)) => self.request_quit(cx),
             Err(error) => self.status(&error.to_string(), cx),
@@ -529,7 +527,7 @@ impl ApplicationView {
     /// A real quit. When a draft or pending save holds it back, the main window shows why.
     pub(super) fn quit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.request_quit(cx);
-        if !self.closing && !self.drained {
+        if !self.closing && !self.drained && self.lifecycle.quit_install.is_none() {
             self.show_main(window, cx);
         }
     }
@@ -572,8 +570,9 @@ impl ApplicationView {
                 match crate::platform::windows::hide_main(window, cx) {
                     Ok(()) => {
                         self.main_window_active = false;
-                        self.sync_floating_bar(cx);
+                        self.sync_product_window_hidden(cx);
                         super::lock::main_hidden(cx);
+                        self.sync_floating_bar(cx);
                     }
                     Err(error) => self.status(&error.to_string(), cx),
                 }
@@ -795,7 +794,9 @@ impl ApplicationView {
                 let replace = !this.lifecycle.installing
                     && replaces_on_check(&this.lifecycle.update, found.as_ref());
                 if replace {
-                    this.lifecycle.ready = None;
+                    if this.lifecycle.ready.take().is_some() {
+                        this.clear_pending_update(cx);
+                    }
                     this.lifecycle.update = found
                         .clone()
                         .map_or(UpdateMenu::CheckForUpdate, UpdateMenu::Available);
@@ -809,8 +810,11 @@ impl ApplicationView {
     }
 
     /// Like shipping's updater, a build with a feed runs [`update_pass`] at startup and every
-    /// 30 minutes.
+    /// 30 minutes. Starts once, whether or not native services start.
     pub(super) fn watch_updates(&mut self, cx: &mut Context<Self>) {
+        if self.lifecycle.update_task.is_some() {
+            return;
+        }
         let updater = match updater(cx) {
             Ok(updater) => updater,
             Err(error) => {
@@ -818,14 +822,11 @@ impl ApplicationView {
                 return;
             }
         };
-        cx.spawn(async move |this, cx| {
-            let mut install_at_open = true;
-            while let Some(next) = update_pass(&this, &updater, install_at_open, cx).await {
-                install_at_open = next;
+        self.lifecycle.update_task = Some(cx.spawn(async move |this, cx| {
+            while update_pass(&this, &updater, cx).await.is_some() {
                 cx.background_executor().timer(UPDATE_CHECK_INTERVAL).await;
             }
-        })
-        .detach();
+        }));
     }
 
     /// Shipping's "Check for Updates" item (`tray_check_update.rs`) and its dialogs.
@@ -952,9 +953,14 @@ impl ApplicationView {
                     Ok(update) => {
                         this.lifecycle.ready = Some(update);
                         this.lifecycle.update = UpdateMenu::RestartToApply(version);
+                        this.save_pending_update(cx);
                         None
                     }
                     Err(error) => {
+                        crate::telemetry::track(
+                            "update_failed",
+                            &crate::telemetry::failure_properties(&error, "download"),
+                        );
                         // Shipping's toast shows the download error; its tray, a dialog.
                         let message = if from_tray {
                             "Failed to download update.".into()
@@ -991,28 +997,24 @@ impl ApplicationView {
     }
 
     /// Installs the downloaded update, then quits through the drain into it: the new package
-    /// relaunches, or on Windows the NSIS installer runs and relaunches it. The install resolves
-    /// to whether it succeeded; `None` when it doesn't start. An automatic install waits,
-    /// silently, for a meeting to end and for onboarding or a settings page to close.
+    /// relaunches, or on Windows the NSIS installer runs and relaunches it. A quit's install
+    /// relaunches nothing, and on Windows the installer runs once the app has quit. The install
+    /// resolves to whether it succeeded; `None` when it doesn't start. Nothing installs while
+    /// a meeting is captured.
     fn install_update(&mut self, source: Source, cx: &mut Context<Self>) -> Option<Task<bool>> {
-        let automatic = source == Source::Automatic;
+        let quit = source == Source::Quit;
         let ready = matches!(self.lifecycle.update, UpdateMenu::RestartToApply(_));
         if self.lifecycle.installing
             || self.closing
             || self.drained
             || self.shutdown_begun()
-            || (automatic && !ready)
+            || (quit && !ready)
         {
             return None;
         }
-        let onboarding = self
-            .product
-            .as_ref()
-            .is_some_and(|view| matches!(view.read(cx).route, ProductRoute::Onboarding));
         let installer = NativeUpdater::permit_install(InstallConditions {
             meeting_active: self.meeting_live(),
-            onboarding,
-            automatic,
+            ..Default::default()
         })
         .and_then(|()| NativeInstaller::current());
         let installer = match installer {
@@ -1022,14 +1024,11 @@ impl ApplicationView {
                 match source {
                     Source::Tray => notify("Update Failed", message, cx),
                     Source::Toast => super::toasts::error(message, cx),
-                    Source::Automatic => tracing::info!(%error, "automatic update deferred"),
+                    Source::Quit => tracing::info!(%error, "update not installed at quit"),
                 }
                 return None;
             }
         };
-        if automatic && self.product.is_some() {
-            return None;
-        }
         if self
             .product
             .as_ref()
@@ -1051,6 +1050,7 @@ impl ApplicationView {
         let runtime = self.runtime.clone();
         let updater_for_check = updater.clone();
         let runtime_for_check = runtime.clone();
+        let executor = cx.background_executor().clone();
         Some(cx.spawn(async move |this, cx| {
             // `Withdrawn` when the feed no longer offers the downloaded release.
             let expected = update.release.version.clone();
@@ -1061,23 +1061,34 @@ impl ApplicationView {
                 || {
                     let updater = updater_for_check.clone();
                     let runtime = runtime_for_check.clone();
+                    // A quit waits on this check, so a feed that doesn't answer fails it.
+                    let timeout = executor.timer(INSTALL_CHECK_TIMEOUT);
                     async move {
-                        updater
-                            .check(&runtime, CancellationToken::new())?
-                            .receive()
-                            .await
-                            .map(|offered| offered.map(|offered| offered.version))
+                        let check = async {
+                            updater
+                                .check(&runtime, CancellationToken::new())?
+                                .receive()
+                                .await
+                                .map(|offered| offered.map(|offered| offered.version))
+                        };
+                        futures::pin_mut!(check, timeout);
+                        match futures::future::select(check, timeout).await {
+                            futures::future::Either::Left((offered, _)) => offered,
+                            futures::future::Either::Right(_) => Err(ServiceError::Failed(
+                                "The update feed didn't answer in time.".into(),
+                            )),
+                        }
                     }
                 },
                 |cx| {
                     this.update(cx, |this, cx| {
-                        this.can_install_now(automatic, cx)
+                        this.can_install_now(quit, cx)
                             .then(|| this.pause_writers(cx))
                     })
                     .map_err(|_| ServiceError::Closed)
                 },
                 |cx| {
-                    this.update(cx, |this, cx| this.can_install_now(automatic, cx))
+                    this.update(cx, |this, cx| this.can_install_now(quit, cx))
                         .map_err(|_| ServiceError::Closed)
                 },
                 |update| async move {
@@ -1093,7 +1104,16 @@ impl ApplicationView {
                 cx.notify();
                 match outcome {
                     Ok(InstallOutcome::Installed(restart)) => {
-                        crate::platform::windows::request_restart(restart);
+                        let restart = match restart {
+                            Restart::Installer(installer) if quit => {
+                                Some(Restart::Install(installer))
+                            }
+                            _ if quit => None,
+                            restart => Some(restart),
+                        };
+                        if let Some(restart) = restart {
+                            crate::platform::windows::request_restart(restart);
+                        }
                         this.request_quit_after_update(cx);
                         (true, None)
                     }
@@ -1110,6 +1130,7 @@ impl ApplicationView {
                         }
                         this.lifecycle.update = UpdateMenu::CheckForUpdate;
                         this.lifecycle.release = None;
+                        this.clear_pending_update(cx);
                         (
                             false,
                             Some(ServiceError::Unsupported(
@@ -1118,6 +1139,10 @@ impl ApplicationView {
                         )
                     }
                     Err(error) => {
+                        crate::telemetry::track(
+                            "update_failed",
+                            &crate::telemetry::failure_properties(&error, "install"),
+                        );
                         // The verified bytes were consumed; Retry downloads the release again.
                         this.lifecycle.update =
                             UpdateMenu::Failed(version, error.to_string().into());
@@ -1138,23 +1163,105 @@ impl ApplicationView {
                 )
                 .await;
             }
+            // Automatic updates hide the update toast that would otherwise report this.
+            if source == Source::Toast
+                && let Ok((_, Some(error))) = &outcome
+            {
+                let message = format!("Failed to install update: {error}");
+                let _ = this.update(cx, |this, cx| {
+                    if this.notifications.automatic_updates() == Some(true) {
+                        super::toasts::error(message, cx);
+                    }
+                });
+            }
             matches!(outcome, Ok((true, _)))
         }))
     }
 
-    fn can_install_now(&mut self, automatic: bool, cx: &mut Context<Self>) -> bool {
+    /// The guards every install re-checks before pausing writers and again right before it
+    /// installs. A quit's install also needs automatic updates to still be on.
+    fn can_install_now(&mut self, quit: bool, cx: &mut Context<Self>) -> bool {
         !(self.closing
             || self.drained
             || self.shutdown_begun()
             || self.meeting_live()
-            || (automatic
-                && (self.product.is_some()
-                    || self.notifications.automatic_updates() != Some(true)))
-            || (!automatic
-                && self
-                    .product
-                    .as_ref()
-                    .is_some_and(|view| !view.update(cx, |view, cx| view.can_close(cx)))))
+            || (quit && self.notifications.automatic_updates() != Some(true))
+            || self
+                .product
+                .as_ref()
+                .is_some_and(|view| !view.update(cx, |view, cx| view.can_close(cx))))
+    }
+
+    /// A quit with automatic updates on installs the downloaded update first, through the same
+    /// guards as Restart, and never relaunches. A live meeting, an install that can't start or
+    /// one that fails leaves it to the next launch, and the quit goes on as usual. A deb update
+    /// never installs here (`installs_automatically`).
+    pub(super) fn install_at_quit(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.lifecycle.quit_install.is_some() {
+            return true;
+        }
+        // A relaunch the app asked for (Retry after a failed startup) quits as it always did.
+        if self.notifications.automatic_updates() != Some(true)
+            || !crate::platform::updater::installs_automatically()
+            || crate::platform::windows::restart_requested()
+        {
+            return false;
+        }
+        let Some(install) = self.install_update(Source::Quit, cx) else {
+            return false;
+        };
+        self.hide_windows_for_quit(cx);
+        self.lifecycle.quit_install = Some(cx.spawn(async move |this, cx| {
+            let installed = install.await;
+            let _ = this.update(cx, |this, cx| {
+                this.lifecycle.quit_install = None;
+                if !installed {
+                    this.request_quit_with(false, cx);
+                }
+                if !this.closing && !this.drained {
+                    this.show_windows_after_quit_stopped(cx);
+                }
+            });
+        }));
+        true
+    }
+
+    /// Keeps the downloaded update on disk, so the next launch installs it before its window
+    /// opens if this run doesn't install it as it quits.
+    fn save_pending_update(&mut self, cx: &mut Context<Self>) {
+        let Some(update) = self.lifecycle.ready.clone() else {
+            return;
+        };
+        if self.notifications.automatic_updates() != Some(true)
+            || !crate::platform::updater::installs_automatically()
+        {
+            return;
+        }
+        let dir = self.lifecycle.pending_dir.clone();
+        self.pending_update_task(cx, move || {
+            let version = release_version(&update.release);
+            if let Err(error) = pending::save(&dir, &version, update.bytes()) {
+                tracing::warn!(%error, "the downloaded update was not kept for the next launch");
+            }
+        });
+    }
+
+    /// Drops the update the next launch would install: withdrawn, replaced, or automatic
+    /// updates turned off.
+    pub(super) fn clear_pending_update(&mut self, cx: &mut Context<Self>) {
+        let dir = self.lifecycle.pending_dir.clone();
+        self.pending_update_task(cx, move || pending::clear(&dir));
+    }
+
+    /// Saves and removals run in the order they were asked for, so the last one wins.
+    fn pending_update_task(&mut self, cx: &mut Context<Self>, run: impl FnOnce() + Send + 'static) {
+        let previous = self.lifecycle.pending_task.take();
+        self.lifecycle.pending_task = Some(cx.background_executor().spawn(async move {
+            if let Some(previous) = previous {
+                previous.await;
+            }
+            run();
+        }));
     }
 }
 
@@ -2955,9 +3062,13 @@ mod tests {
                     && cx.read(|cx| fixture.app_entity.read(cx).meeting_live())
             });
             cx.update(|cx| {
-                fixture
-                    .app_entity
-                    .update(cx, |app, cx| assert!(!app.can_install_now(false, cx)));
+                fixture.app_entity.update(cx, |app, cx| {
+                    assert!(!app.can_install_now(false, cx));
+                    assert!(
+                        !app.can_install_now(true, cx),
+                        "a quit never installs mid-meeting"
+                    );
+                });
             });
 
             check2_release_tx.send(()).unwrap();
@@ -3028,6 +3139,130 @@ mod tests {
         });
         wait_until(cx, |_| marker.exists());
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn an_update_launch_offers_whats_new_without_opening_it_and_settings_restart_installs(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query(
+                        "INSERT INTO app_settings (id, value_json) VALUES (?, 'false'), ('gpui_last_seen_version', '\"0.0.1\"')",
+                    )
+                    .bind(crate::product::onboarding::NEEDED_KEY)
+                    .execute(services.db.pool())
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let root = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                runtime.clone(),
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root.clone(),
+                    database_dir: root.clone(),
+                    pointer: Some(root.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| app.read(cx).notifications.updated.is_some())
+        });
+        cx.read(|cx| {
+            let app = app.read(cx);
+            assert_eq!(
+                app.notifications.updated,
+                Some(crate::workspace::changelog::current_version())
+            );
+            assert_ne!(
+                app.workspace.read(cx).current_route(),
+                crate::workspace::navigation::Route::Changelog,
+                "What's new waits for the notice's link"
+            );
+        });
+
+        // A downloaded update is offered in Settings, whose Restart takes the manual install
+        // path; this test build has no package to replace, so it reports why.
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
+        cx.run_until_parked();
+        cx.read(|cx| {
+            assert_eq!(
+                cx.try_global::<ReadyUpdate>(),
+                Some(&ReadyUpdate(Some("9.9.9".into())))
+            )
+        });
+        window
+            .update(cx, |app, window, cx| {
+                app.open_product(ProductRoute::Settings, window, cx)
+            })
+            .unwrap();
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| app.read(cx).product.is_some())
+        });
+        cx.update(|cx| {
+            let product = app.read(cx).product.clone().unwrap();
+            product.update(cx, |_, cx| cx.emit(crate::product::RestartToUpdate));
+        });
+        let failed = format!(
+            "Failed to install update: {}",
+            NativeInstaller::current().unwrap_err()
+        );
+        wait_until(cx, |cx| {
+            cx.read(|cx| crate::application::toasts::is_showing(&failed, cx))
+        });
+
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                crate::application::release_notes::open_whats_new(app, cx)
+            })
+        });
+        cx.read(|cx| {
+            let app = app.read(cx);
+            assert!(app.product.is_none(), "What's new leaves Settings");
+            assert_eq!(
+                app.workspace.read(cx).current_route(),
+                crate::workspace::navigation::Route::Changelog
+            );
+            assert_eq!(app.notifications.updated, None);
+        });
+
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 
     #[gpui::test]
@@ -3185,7 +3420,7 @@ mod tests {
                 assert!(!app.native_ready());
                 assert_eq!(
                     app.workspace.read(cx).current_route(),
-                    crate::workspace::navigation::Route::Empty
+                    crate::workspace::navigation::Route::Home
                 );
                 assert!(app.pending_product.is_none());
             });
@@ -3202,7 +3437,7 @@ mod tests {
             let _ = futures::executor::block_on(runtime.shutdown());
         }
 
-        // Case 3: tray-origin Settings requested from Route::Empty cancels if the user navigates away.
+        // Case 3: tray-origin Settings requested from Route::Home cancels if the user navigates away.
         {
             let _quit_guard = QUIT_TEST_LOCK
                 .lock()
@@ -3291,6 +3526,183 @@ mod tests {
                 let app = app.read(cx);
                 let product = app.product.as_ref().unwrap().read(cx);
                 assert_eq!(product.active_section(), "intelligence");
+            });
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+
+        // Case 5: the update notice's What's new cancels a queued Settings section.
+        {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let (_profile, runtime, window, app) = start_app(cx);
+            let main_window: gpui::AnyWindowHandle = window.into();
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    assert!(!app.native_ready());
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.open_route(
+                            crate::workspace::navigation::Route::settings("intelligence"),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+            });
+            cx.read(|cx| {
+                assert!(app.read(cx).pending_product.is_some());
+            });
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    crate::application::release_notes::open_whats_new(app, cx);
+                });
+            });
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| app.read(cx).native_ready())
+            });
+            cx.read(|cx| {
+                let app = app.read(cx);
+                assert!(app.product.is_none() && app.pending_product.is_none());
+                assert_eq!(
+                    app.workspace.read(cx).current_route(),
+                    crate::workspace::navigation::Route::Changelog
+                );
+            });
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+
+        let retry_shown = |window: gpui::AnyWindowHandle, cx: &mut gpui::TestAppContext| {
+            let mut visual = gpui::VisualTestContext::from_window(window, cx);
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            visual.run_until_parked();
+            visual.debug_bounds("native-startup-retry").is_some()
+        };
+
+        // Case 5: a failed native startup shows its error and Retry instead of loading forever.
+        {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let (release, held) = futures::channel::oneshot::channel();
+            cx.update(|cx| {
+                cx.set_global(crate::application::HeldStartup(std::sync::Mutex::new(
+                    Some(held),
+                )))
+            });
+            let (_profile, runtime, window, app) = start_app(cx);
+            // The window stays blank until the lock setting is read.
+            wait_until(cx, |cx| {
+                cx.read(|cx| !crate::application::lock::is_gated(cx))
+            });
+            let main_window: gpui::AnyWindowHandle = window.into();
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.open_route(
+                            crate::workspace::navigation::Route::settings("transcription"),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+            });
+            assert!(!retry_shown(main_window, cx));
+            release
+                .send(Err(ServiceError::Failed("disk is full".into())))
+                .unwrap();
+            wait_until(cx, |cx| cx.read(|cx| app.read(cx).startup_error.is_some()));
+            cx.read(|cx| {
+                let app = app.read(cx);
+                assert!(!app.native_ready());
+                assert!(app.product.is_none());
+            });
+            assert!(retry_shown(main_window, cx));
+            let retry_focused = cx
+                .update(|cx| {
+                    cx.update_window(main_window, |_, window, cx| {
+                        app.read(cx)
+                            .workspace
+                            .read(cx)
+                            .startup_retry
+                            .is_focused(window)
+                    })
+                })
+                .unwrap();
+            assert!(retry_focused, "keyboard users land on Retry");
+            // Automatic updates still apply, so a build that can't start can update itself.
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| app.read(cx).notifications.automatic_updates().is_some())
+            });
+            retry_shown(main_window, cx);
+            assert!(
+                !cx.read(|cx| crate::application::toasts::is_showing("missing-stt", cx)),
+                "setup nudges don't bury the startup error"
+            );
+            let _ = cx
+                .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+
+        // Case 6: a stalled native startup turns into an error with Retry once it times out, and
+        // still opens the requested Settings section if it finishes later.
+        {
+            let _quit_guard = QUIT_TEST_LOCK
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let (release, held) = futures::channel::oneshot::channel();
+            cx.update(|cx| {
+                cx.set_global(crate::application::HeldStartup(std::sync::Mutex::new(
+                    Some(held),
+                )))
+            });
+            let (_profile, runtime, window, app) = start_app(cx);
+            // The window stays blank until the lock setting is read.
+            wait_until(cx, |cx| {
+                cx.read(|cx| !crate::application::lock::is_gated(cx))
+            });
+            let main_window: gpui::AnyWindowHandle = window.into();
+            cx.update(|cx| {
+                app.update(cx, |app, cx| {
+                    app.workspace.update(cx, |workspace, cx| {
+                        workspace.open_route(
+                            crate::workspace::navigation::Route::settings("transcription"),
+                            false,
+                            cx,
+                        );
+                    });
+                });
+            });
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(crate::application::NATIVE_STARTUP_TIMEOUT);
+            wait_until(cx, |cx| cx.read(|cx| app.read(cx).startup_error.is_some()));
+            assert!(retry_shown(main_window, cx));
+            assert!(cx.read(|cx| {
+                crate::application::toasts::is_showing(crate::application::STARTUP_FAILED_TOAST, cx)
+            }));
+            release.send(Ok(())).unwrap();
+            wait_until(cx, |cx| {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| {
+                    let app = app.read(cx);
+                    app.native_ready() && app.product.is_some()
+                })
+            });
+            cx.read(|cx| {
+                let app = app.read(cx);
+                assert!(app.startup_error.is_none());
+                assert!(!crate::application::toasts::is_showing(
+                    crate::application::STARTUP_FAILED_TOAST,
+                    cx
+                ));
+                let product = app.product.as_ref().unwrap().read(cx);
+                assert_eq!(product.active_section(), "transcription");
             });
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
@@ -3712,7 +4124,6 @@ mod tests {
         let provider_services = crate::meeting::config::ProviderServices {
             runtime: fixture.runtime.clone(),
             api_url: stt_url.clone(),
-            device_fingerprint: "fixture-device".into(),
             cloud: Arc::new(|| {
                 Box::pin(async {
                     Ok(crate::meeting::config::CloudAccess {
@@ -3730,6 +4141,7 @@ mod tests {
             secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
         let storage = Arc::new(super::super::ProfileStorage {
             root: fixture._profile.path().to_path_buf(),
@@ -4048,6 +4460,228 @@ mod tests {
         drop(server);
         let _ =
             cx.update(|cx| cx.update_window(fixture.main_window, |_, win, _| win.remove_window()));
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_failed_recording_without_transcription_drops_its_audio_saved_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::config::Setup;
+
+        let fixture = open_app_with_detached_note(cx);
+        fixture.app_entity.update(cx, |app, cx| {
+            app.capture_setup = Some(Setup::Provider);
+            app.recording_without_transcript(Setup::Provider, cx);
+        });
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_phase_failed(None, cx));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn recording_without_transcription_setup_keeps_its_audio_to_transcribe_once_set_up(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{config::Setup, live::CaptureMode};
+        use owhisper_interface::batch::{Alternatives, Channel, Response, Results, Word};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let provider_services = crate::meeting::config::ProviderServices {
+            runtime: fixture.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| {
+                Box::pin(async {
+                    Err(ServiceError::Failed(
+                        crate::meeting::config::SIGN_IN_FOR_AI.into(),
+                    ))
+                })
+            }),
+            local: Arc::new(|_| {
+                Box::pin(async { Err(ServiceError::Unsupported("No on-device engine.".into())) })
+            }),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let storage = Arc::new(super::super::ProfileStorage {
+            root: fixture._profile.path().to_path_buf(),
+            vault: fixture._profile.path().to_path_buf(),
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            storage,
+            provider_services.start_resolver(),
+        )
+        .unwrap();
+        let mut ready_rx = capture.devices().unwrap();
+        wait_until(cx, |_| ready_rx.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+
+        // With no transcription provider, Record still records and says how to get a transcript.
+        let mut start_rx = capture.start(session.clone()).unwrap();
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            matches!(start_rx.try_recv(), Ok(Ok(())))
+        });
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx))
+        });
+        cx.read(|cx| {
+            let live = crate::meeting::live::LiveState::global(cx).unwrap();
+            assert_eq!(
+                live.read(cx).session(&session).map(|live| live.capture),
+                Some(CaptureMode::SetupRequired(Setup::Provider))
+            );
+            // Settings can't open mid-recording, so the toast offers nothing to click yet.
+            assert!(
+                !fixture
+                    .app_entity
+                    .read(cx)
+                    .toasts
+                    .read(cx)
+                    .has_active_action("capture-setup")
+            );
+        });
+
+        let mut stop_rx = capture.stop().unwrap();
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            matches!(stop_rx.try_recv(), Ok(Ok(())))
+        });
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            capture.take_update(u64::MAX).phase == crate::meeting::capture::Phase::Idle
+        });
+        assert!(capture.take_update(u64::MAX).error.is_none());
+        let audio =
+            futures::executor::block_on(capture.audio_path(session.clone()).unwrap()).unwrap();
+        assert!(audio.unwrap().is_file(), "the recording keeps its audio");
+
+        // Once it ends, the toast's action opens the transcription settings.
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                fixture
+                    .app_entity
+                    .read(cx)
+                    .toasts
+                    .read(cx)
+                    .has_active_action("capture-setup")
+            })
+        });
+        let triggered = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, cx| {
+                crate::application::toasts::trigger_action("capture-setup", window, cx)
+            })
+            .unwrap()
+        });
+        assert!(triggered);
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                fixture
+                    .app_entity
+                    .read(cx)
+                    .product
+                    .as_ref()
+                    .is_some_and(|product| product.read(cx).active_section() == "transcription")
+            })
+        });
+
+        // Once transcription is set up, "Transcribe now" transcribes the kept audio.
+        let transcriber: crate::meeting::upload::Transcriber = Arc::new(|_, _, _, _, _| {
+            let words = ["Kept", "audio."]
+                .iter()
+                .enumerate()
+                .map(|(index, text)| Word {
+                    word: text.to_lowercase(),
+                    start: index as f64 * 0.5,
+                    end: index as f64 * 0.5 + 0.4,
+                    confidence: 1.,
+                    channel: 0,
+                    speaker: Some(0),
+                    punctuated_word: Some((*text).into()),
+                })
+                .collect();
+            Box::pin(async move {
+                Ok(crate::meeting::upload::Transcription {
+                    response: Response {
+                        metadata: json!({}),
+                        results: Results {
+                            channels: vec![Channel {
+                                alternatives: vec![Alternatives {
+                                    transcript: "Kept audio.".into(),
+                                    confidence: 1.,
+                                    words,
+                                }],
+                            }],
+                        },
+                    },
+                    provider: "deepgram".into(),
+                    model: "nova-3".into(),
+                })
+            })
+        });
+        let transcribed = Arc::new(std::sync::Mutex::new(Vec::<SessionId>::new()));
+        let transcribed_sink = transcribed.clone();
+        let _uploads_sub = cx.update(|cx| {
+            cx.set_global(crate::meeting::upload::TranscriberGlobal(transcriber));
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.retranscribe(&fixture.runtime, session.clone(), cx)
+            });
+            cx.subscribe(&uploads, move |_, event, _| {
+                if let crate::meeting::upload::UploadEvent::Transcribed(session) = event {
+                    transcribed_sink.lock().unwrap().push(session.clone());
+                }
+            })
+        });
+        let store = crate::meeting::store::TranscriptStore(fixture.runtime.clone());
+        wait_until(cx, |_| {
+            futures::executor::block_on(
+                store
+                    .load(session.clone(), CancellationToken::new())
+                    .unwrap()
+                    .receive(),
+            )
+            .is_ok_and(|loaded| {
+                loaded.transcripts.iter().any(|transcript| {
+                    transcript
+                        .words
+                        .iter()
+                        .any(|word| word.text.trim() == "Kept")
+                })
+            })
+        });
+        // The summary request follows, as after any recording.
+        wait_until(cx, |_| transcribed.lock().unwrap().contains(&session));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
@@ -5295,6 +5929,68 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "opens a real dialog, so it needs a Windows desktop session (FAS-478)"]
+    fn windows_quit_confirm_buttons_say_stop_and_quit_and_keep_recording() {
+        use windows::{
+            Win32::{
+                Foundation::{HWND, LPARAM, WPARAM},
+                UI::WindowsAndMessaging::{
+                    BM_CLICK, EnumChildWindows, FindWindowW, GetClassNameW, GetWindowTextW,
+                    PostMessageW,
+                },
+            },
+            core::{BOOL, HSTRING, w},
+        };
+
+        unsafe extern "system" fn collect_button(hwnd: HWND, buttons: LPARAM) -> BOOL {
+            let mut class = [0u16; 32];
+            let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+            if String::from_utf16_lossy(&class[..len]) == "Button" {
+                let mut text = [0u16; 128];
+                let len = unsafe { GetWindowTextW(hwnd, &mut text) }.max(0) as usize;
+                let buttons = unsafe { &mut *(buttons.0 as *mut Vec<(HWND, String)>) };
+                buttons.push((hwnd, String::from_utf16_lossy(&text[..len])));
+            }
+            true.into()
+        }
+
+        let title = "A recording is in progress";
+        for (pick, confirmed) in [("Stop and Quit", true), ("Keep Recording", false)] {
+            let answer = std::thread::spawn(move || {
+                futures::executor::block_on(alert(
+                    title,
+                    "Stop recording and quit? What was recorded is saved.",
+                    Some(("Stop and Quit", "Keep Recording")),
+                ))
+            });
+            let mut buttons = Vec::<(HWND, String)>::new();
+            for _ in 0..200 {
+                buttons.clear();
+                if let Ok(dialog) = unsafe { FindWindowW(w!("#32770"), &HSTRING::from(title)) } {
+                    let _ = unsafe {
+                        EnumChildWindows(
+                            Some(dialog),
+                            Some(collect_button),
+                            LPARAM(&mut buttons as *mut Vec<(HWND, String)> as isize),
+                        )
+                    };
+                    if !buttons.is_empty() {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let mut labels: Vec<&str> = buttons.iter().map(|(_, label)| label.as_str()).collect();
+            labels.sort_unstable();
+            assert_eq!(labels, ["Keep Recording", "Stop and Quit"]);
+            let (button, _) = buttons.iter().find(|(_, label)| label == pick).unwrap();
+            unsafe { PostMessageW(Some(*button), BM_CLICK, WPARAM(0), LPARAM(0)) }.unwrap();
+            assert_eq!(answer.join().unwrap(), confirmed, "clicked {pick}");
+        }
+    }
+
     #[gpui::test]
     fn quit_during_a_recording_keeps_it_unless_stopping_it_is_confirmed(
         cx: &mut gpui::TestAppContext,
@@ -5348,6 +6044,160 @@ mod tests {
         assert!(!cx.read(|cx| fixture.app_entity.read(cx).meeting_live()));
         let _ = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn stop_and_quit_quits_once_the_recording_saves_without_waiting_for_a_tick(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let provider_services = crate::meeting::config::ProviderServices {
+            runtime: fixture.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| {
+                Box::pin(async {
+                    Err(ServiceError::Failed(
+                        crate::meeting::config::SIGN_IN_FOR_AI.into(),
+                    ))
+                })
+            }),
+            local: Arc::new(|_| {
+                Box::pin(async { Err(ServiceError::Unsupported("No on-device engine.".into())) })
+            }),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+        };
+        let storage = Arc::new(super::super::ProfileStorage {
+            root: fixture._profile.path().to_path_buf(),
+            vault: fixture._profile.path().to_path_buf(),
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            storage,
+            provider_services.start_resolver(),
+        )
+        .unwrap();
+        let mut ready_rx = capture.devices().unwrap();
+        wait_until(cx, |_| ready_rx.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+
+        // The native loop's tick marks the note as recording.
+        let mut start_rx = capture.start(session.clone()).unwrap();
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            matches!(start_rx.try_recv(), Ok(Ok(())))
+        });
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            cx.read(|cx| {
+                crate::meeting::live::LiveState::global(cx)
+                    .unwrap()
+                    .read(cx)
+                    .session(&session)
+                    .is_some_and(|live| live.live())
+            })
+        });
+
+        // "Stop and Quit", with no tick between the capture stopping and the quit's checks.
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit_inner(false, cx));
+        });
+        // Short steps keep the fake clock under the quit's 30 s capture cap.
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained || !app.closing
+            })
+        });
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(
+                app.drained,
+                "a confirmed Stop and Quit must quit once the recording is saved"
+            );
+            assert!(!app.meeting_live());
+        });
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_locked_app_replaces_the_detached_note_window_title(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let title = |cx: &mut gpui::TestAppContext| {
+            gpui::VisualTestContext::from_window(fixture.detached_window, cx).window_title()
+        };
+        assert_eq!(title(cx).as_deref(), Some("Quit drain note"));
+
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        cx.run_until_parked();
+        assert_eq!(title(cx).as_deref(), Some("Anarlog"));
+
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        cx.run_until_parked();
+        assert_eq!(title(cx).as_deref(), Some("Quit drain note"));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_locked_app_keeps_the_recording_title_out_of_the_tray(cx: &mut gpui::TestAppContext) {
+        let fixture = open_app_with_detached_note(cx);
+        let mut gated = install_gated_capture(&fixture, cx);
+        let _start = gated.capture.start(fixture.session_id.clone()).unwrap();
+        let tray_title = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                fixture.app_entity.update(cx, |app, cx| {
+                    app.native_tick(cx);
+                    app.tray_model(cx).title
+                })
+            })
+        };
+        wait_until(cx, |cx| {
+            tray_title(cx).as_deref() == Some("Quit drain note")
+        });
+
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        cx.run_until_parked();
+        assert_eq!(tray_title(cx), None);
+
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        cx.run_until_parked();
+        assert_eq!(tray_title(cx).as_deref(), Some("Quit drain note"));
+
+        if let Some(release) = gated.resolver_release_tx.take() {
+            let _ = release.send(());
+        }
+        wait_until(cx, |cx| {
+            cx.read(|cx| !fixture.app_entity.read(cx).recording_in_progress())
+        });
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }

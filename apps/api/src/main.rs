@@ -17,7 +17,7 @@ use std::time::SystemTime;
 
 use axum::{
     Json, Router, body::Body, extract::MatchedPath, http::HeaderMap, http::Request,
-    http::StatusCode,
+    http::StatusCode, http::Uri,
 };
 use sentry::integrations::tower::{NewSentryLayer, SentryHttpLayer};
 use sentry::protocol::{Context, Value};
@@ -33,7 +33,7 @@ use tower_http::{
 #[cfg(test)]
 use auth::AuthState;
 use env::env;
-use service::Service;
+use service::{Region, Service};
 
 #[cfg(test)]
 use routes::build_sync_routes;
@@ -132,6 +132,7 @@ async fn app_with_session_gate(
     }
     let subsystem_health_state = SubsystemHealthState {
         service,
+        region: env.anarlog_region,
         integrations_configured: env.nango.is_some(),
         billing_configured: env.subscription.is_some(),
         billing_webhooks: env.anarlog_billing_webhooks,
@@ -163,7 +164,7 @@ async fn app_with_session_gate(
         .route("/drain", axum::routing::get(drain_status))
         .with_state(session_gate);
 
-    Router::new()
+    let app = Router::new()
         .route("/health", axum::routing::get(version))
         .route("/openapi.json", axum::routing::get(openapi_json))
         .merge(subsystem_health_routes)
@@ -181,141 +182,194 @@ async fn app_with_session_gate(
                 .expose_headers([axum::http::header::HeaderName::from_static(
                     REQUEST_ID_HEADER,
                 )]),
-        )
-        .layer(
-            ServiceBuilder::new()
-                .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
-                .layer(PropagateRequestIdLayer::x_request_id())
-                .layer(NewSentryLayer::<Request<Body>>::new_from_top())
-                .layer(SentryHttpLayer::new().enable_transaction())
-                .layer(
-                    TraceLayer::new_for_http()
-                        .make_span_with(|request: &Request<Body>| {
-                            let path = request.uri().path();
+        );
+    observe_requests(app, env)
+}
 
-                            if path == "/health" || path == "/drain" {
-                                return tracing::Span::none();
-                            }
+/// Marks a 5xx response that is not a failed request of this service: an answer forwarded
+/// from the service that handled (and reported) the request, or a readiness probe answer.
+#[derive(Clone, Copy)]
+pub(crate) struct NoFailureReport;
 
-                            let method = request.method();
-                            let matched_path = request
-                                .extensions()
-                                .get::<MatchedPath>()
-                                .map(MatchedPath::as_str)
-                                .unwrap_or("<unmatched>");
-                            let scheme = request_scheme(request);
-                            let (server_address, server_port) =
-                                request_server_endpoint(request, &scheme);
-                            let span_op = match path {
-                                p if p.starts_with("/llm")
-                                    || p.starts_with("/chat/completions") =>
-                                {
-                                    "http.server.llm"
-                                }
-                                p if p.starts_with("/stt") || p.starts_with("/listen") => {
-                                    "http.server.stt"
-                                }
-                                _ => "http.server",
-                            };
+/// Whether a 5xx response still needs a Sentry report. Each failed request is reported once,
+/// by the service that failed it: not again after its handler captured an error, and not by
+/// the gateway that forwarded it. Fly replays a `fly-replay` answer on another machine, so no
+/// client sees it.
+fn needs_failure_report(response: &axum::http::Response<Body>) -> bool {
+    response.status().is_server_error()
+        && response.extensions().get::<NoFailureReport>().is_none()
+        && !response.headers().contains_key("fly-replay")
+        && sentry::Hub::current().last_event_id().is_none()
+}
 
-                            let span = tracing::info_span!(
-                                "http_request",
-                                http.request.method = %method,
-                                http.route = %matched_path,
-                                url.scheme = %scheme,
-                                http.response.status_code = tracing::field::Empty,
-                                server.address = tracing::field::Empty,
-                                server.port = tracing::field::Empty,
-                                anarlog.subsystem = "edge",
-                                anarlog.stt.provider.name = tracing::field::Empty,
-                                anarlog.stt.routing_strategy = tracing::field::Empty,
-                                anarlog.stt.model = tracing::field::Empty,
-                                anarlog.stt.language_codes = tracing::field::Empty,
-                                anarlog.audio.sample_rate_hz = tracing::field::Empty,
-                                anarlog.audio.channel_count = tracing::field::Empty,
-                                gen_ai.provider.name = tracing::field::Empty,
-                                anarlog.gen_ai.request.streaming = tracing::field::Empty,
-                                anarlog.gen_ai.request.message_count = tracing::field::Empty,
-                                error.type = tracing::field::Empty,
-                                otel.status_code = tracing::field::Empty,
-                                otel.kind = "server",
-                                otel.name = %format!("{} {}", method, matched_path),
-                                span.op = %span_op,
-                            );
-                            if let Some(server_address) = server_address.as_deref() {
-                                span.record("server.address", server_address);
+#[derive(Clone)]
+struct UriHiddenFromSentry(Uri);
+
+/// SentryHttpLayer copies the request URL and every header it doesn't consider sensitive onto
+/// the transaction, which skips `before_send`. Query strings carry user data (STT keyword hints
+/// hold participant names), and client headers carry the device fingerprint and the usage-data
+/// opt-out. So SentryHttpLayer sees only the path and sensitive headers, and
+/// `restore_request_uri` puts the full URI back before the handlers run.
+async fn hide_request_from_sentry(mut request: Request<Body>) -> Request<Body> {
+    for value in request.headers_mut().values_mut() {
+        value.set_sensitive(true);
+    }
+    if request.uri().query().is_some() {
+        let mut parts = request.uri().clone().into_parts();
+        parts.path_and_query = request.uri().path().parse().ok();
+        let without_query = Uri::from_parts(parts).unwrap_or_else(|_| Uri::from_static("/"));
+        let uri = std::mem::replace(request.uri_mut(), without_query);
+        request.extensions_mut().insert(UriHiddenFromSentry(uri));
+    }
+    request
+}
+
+async fn restore_request_uri(mut request: Request<Body>) -> Request<Body> {
+    if let Some(UriHiddenFromSentry(uri)) = request.extensions_mut().remove() {
+        *request.uri_mut() = uri;
+    }
+    request
+}
+
+fn observe_requests(router: Router, env: &'static Env) -> Router {
+    router.layer(
+        ServiceBuilder::new()
+            .layer(SetRequestIdLayer::x_request_id(MakeRequestUuid))
+            .layer(PropagateRequestIdLayer::x_request_id())
+            .layer(NewSentryLayer::<Request<Body>>::new_from_top())
+            .layer(axum::middleware::map_request(hide_request_from_sentry))
+            .layer(SentryHttpLayer::new().enable_transaction())
+            .layer(axum::middleware::map_request(restore_request_uri))
+            .layer(
+                TraceLayer::new_for_http()
+                    .make_span_with(|request: &Request<Body>| {
+                        let path = request.uri().path();
+
+                        if path == "/health" || path == "/drain" {
+                            return tracing::Span::none();
+                        }
+
+                        let method = request.method();
+                        let matched_path = request
+                            .extensions()
+                            .get::<MatchedPath>()
+                            .map(MatchedPath::as_str)
+                            .unwrap_or("<unmatched>");
+                        let scheme = request_scheme(request);
+                        let (server_address, server_port) =
+                            request_server_endpoint(request, &scheme);
+                        let span_op = match path {
+                            p if p.starts_with("/llm") || p.starts_with("/chat/completions") => {
+                                "http.server.llm"
                             }
-                            if let Some(server_port) = server_port {
-                                span.record("server.port", server_port as i64);
+                            p if p.starts_with("/stt") || p.starts_with("/listen") => {
+                                "http.server.stt"
                             }
-                            anlg_observability::set_remote_parent(&span, request.headers());
-                            span
-                        })
-                        .on_request(|request: &Request<Body>, span: &tracing::Span| {
-                            // Skip logging for liveness and drain checks. Subsystem readiness
-                            // checks remain traced so failures have debugging context.
-                            if request.uri().path() == "/health" || request.uri().path() == "/drain"
-                            {
+                            _ => "http.server",
+                        };
+
+                        let span = tracing::info_span!(
+                            "http_request",
+                            http.request.method = %method,
+                            http.route = %matched_path,
+                            url.scheme = %scheme,
+                            http.response.status_code = tracing::field::Empty,
+                            server.address = tracing::field::Empty,
+                            server.port = tracing::field::Empty,
+                            anarlog.subsystem = "edge",
+                            anarlog.stt.provider.name = tracing::field::Empty,
+                            anarlog.stt.routing_strategy = tracing::field::Empty,
+                            anarlog.stt.model = tracing::field::Empty,
+                            anarlog.stt.language_codes = tracing::field::Empty,
+                            anarlog.audio.sample_rate_hz = tracing::field::Empty,
+                            anarlog.audio.channel_count = tracing::field::Empty,
+                            gen_ai.provider.name = tracing::field::Empty,
+                            anarlog.gen_ai.request.streaming = tracing::field::Empty,
+                            anarlog.gen_ai.request.message_count = tracing::field::Empty,
+                            error.type = tracing::field::Empty,
+                            otel.status_code = tracing::field::Empty,
+                            otel.kind = "server",
+                            otel.name = %format!("{} {}", method, matched_path),
+                            span.op = %span_op,
+                        );
+                        if let Some(server_address) = server_address.as_deref() {
+                            span.record("server.address", server_address);
+                        }
+                        if let Some(server_port) = server_port {
+                            span.record("server.port", server_port as i64);
+                        }
+                        anlg_observability::set_remote_parent(&span, request.headers());
+                        span
+                    })
+                    .on_request(|request: &Request<Body>, span: &tracing::Span| {
+                        // Skip logging for liveness and drain checks. Subsystem readiness
+                        // checks remain traced so failures have debugging context.
+                        if request.uri().path() == "/health" || request.uri().path() == "/drain" {
+                            return;
+                        }
+                        configure_sentry_trace_scope(span, env, SystemTime::now());
+                        tracing::info!(
+                            parent: span,
+                            http.request.method = %request.method(),
+                            "http_request_started"
+                        );
+                    })
+                    .on_response(
+                        |response: &axum::http::Response<axum::body::Body>,
+                         latency: std::time::Duration,
+                         span: &tracing::Span| {
+                            if span.is_disabled() {
                                 return;
                             }
-                            configure_sentry_trace_scope(span, env, SystemTime::now());
+                            span.record(
+                                "http.response.status_code",
+                                response.status().as_u16() as i64,
+                            );
+                            if response.status().is_server_error() {
+                                anlg_observability::mark_span_as_error(
+                                    span,
+                                    &response.status().as_u16().to_string(),
+                                );
+                            }
                             tracing::info!(
                                 parent: span,
-                                http.request.method = %request.method(),
-                                "http_request_started"
+                                http.response.status_code = %response.status().as_u16(),
+                                anarlog.duration_ms = %latency.as_millis(),
+                                "http_request_finished"
                             );
-                        })
-                        .on_response(
-                            |response: &axum::http::Response<axum::body::Body>,
-                             latency: std::time::Duration,
-                             span: &tracing::Span| {
-                                if span.is_disabled() {
-                                    return;
-                                }
-                                span.record(
-                                    "http.response.status_code",
-                                    response.status().as_u16() as i64,
-                                );
-                                if response.status().is_server_error() {
-                                    anlg_observability::mark_span_as_error(
-                                        span,
-                                        &response.status().as_u16().to_string(),
-                                    );
-                                }
-                                tracing::info!(
-                                    parent: span,
-                                    http.response.status_code = %response.status().as_u16(),
-                                    anarlog.duration_ms = %latency.as_millis(),
-                                    "http_request_finished"
-                                );
-                            },
-                        )
-                        .on_failure(
-                            |failure_class: ServerErrorsFailureClass,
-                             latency: std::time::Duration,
-                             span: &tracing::Span| {
-                                if span.is_disabled() {
-                                    return;
-                                }
-                                let error_type = match &failure_class {
-                                    ServerErrorsFailureClass::StatusCode(status) => {
-                                        status.as_u16().to_string()
-                                    }
-                                    ServerErrorsFailureClass::Error(_) => {
-                                        "http_server_failure".to_string()
-                                    }
-                                };
-                                anlg_observability::mark_span_as_error(span, error_type.as_str());
+                            if needs_failure_report(response) {
                                 tracing::error!(
                                     parent: span,
-                                    error.type = %error_type,
+                                    error.type = %response.status().as_u16(),
                                     anarlog.duration_ms = %latency.as_millis(),
                                     "http_request_failed"
                                 );
-                            },
-                        ),
-                ),
-        )
+                            }
+                        },
+                    )
+                    .on_failure(
+                        |failure_class: ServerErrorsFailureClass,
+                         latency: std::time::Duration,
+                         span: &tracing::Span| {
+                            // on_response already handled 5xx statuses. A body error comes from a
+                            // stream whose producer reports it: an upstream LLM stream or the
+                            // service behind this gateway.
+                            if span.is_disabled()
+                                || matches!(failure_class, ServerErrorsFailureClass::StatusCode(_))
+                            {
+                                return;
+                            }
+                            anlg_observability::mark_span_as_error(span, "http_server_failure");
+                            tracing::warn!(
+                                parent: span,
+                                error.type = "http_server_failure",
+                                anarlog.duration_ms = %latency.as_millis(),
+                                "http_request_failed"
+                            );
+                        },
+                    ),
+            ),
+    )
 }
 
 fn build_analytics_client(env: &Env) -> Arc<anlg_analytics::AnalyticsClient> {
@@ -479,6 +533,7 @@ fn main() -> std::io::Result<()> {
 #[derive(Clone)]
 struct SubsystemHealthState {
     service: Service,
+    region: Region,
     integrations_configured: bool,
     billing_configured: bool,
     billing_webhooks: bool,
@@ -555,7 +610,7 @@ impl SubsystemReadiness {
 async fn service_readiness(
     axum::extract::Path(expected): axum::extract::Path<String>,
     axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
-) -> (StatusCode, Json<serde_json::Value>) {
+) -> axum::response::Response {
     let configured = match state.service {
         Service::Ai => state.transcription_configured && state.llm_configured,
         Service::Sync => state.sync_configured,
@@ -573,7 +628,8 @@ async fn service_readiness(
     let expected_role = expected == state.service.name()
         || (expected == "billing-unified"
             && state.service == Service::Billing
-            && state.billing_webhooks);
+            && state.billing_webhooks)
+        || (expected == "eu-ai" && state.service == Service::Ai && state.region == Region::Eu);
     let phase = state.session_gate.phase();
     let readiness = ServiceReadiness::evaluate(expected_role, configured, webhook_ready, phase);
     let ready = readiness.is_ready();
@@ -591,22 +647,22 @@ async fn service_readiness(
     )
 }
 
-fn subsystem_health_response(
-    ok: bool,
-    body: serde_json::Value,
-) -> (StatusCode, Json<serde_json::Value>) {
+fn subsystem_health_response(ok: bool, body: serde_json::Value) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
     let status = if ok {
         StatusCode::OK
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    (status, Json(body))
+    // A 503 here takes the machine out of Fly's rotation; no client request failed.
+    (status, axum::Extension(NoFailureReport), Json(body)).into_response()
 }
 
 fn subsystem_readiness_response(
     configured: bool,
     phase: anlg_transcribe_proxy::DrainPhase,
-) -> (StatusCode, Json<serde_json::Value>) {
+) -> axum::response::Response {
     let readiness = SubsystemReadiness::evaluate(configured, phase);
     let draining = phase == anlg_transcribe_proxy::DrainPhase::Draining;
     subsystem_health_response(
@@ -621,19 +677,19 @@ fn subsystem_readiness_response(
 
 async fn sync_health(
     axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
-) -> (StatusCode, Json<serde_json::Value>) {
+) -> axum::response::Response {
     subsystem_readiness_response(state.sync_configured, state.session_gate.phase())
 }
 
 async fn transcription_health(
     axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
-) -> (StatusCode, Json<serde_json::Value>) {
+) -> axum::response::Response {
     subsystem_readiness_response(state.transcription_configured, state.session_gate.phase())
 }
 
 async fn llm_health(
     axum::extract::State(state): axum::extract::State<SubsystemHealthState>,
-) -> (StatusCode, Json<serde_json::Value>) {
+) -> axum::response::Response {
     subsystem_readiness_response(state.llm_configured, state.session_gate.phase())
 }
 

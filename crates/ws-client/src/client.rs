@@ -73,6 +73,7 @@ pub struct WebSocketClient {
     keep_alive: Option<KeepAliveConfig>,
     connect_policy: WebSocketConnectPolicy,
     on_retry: Option<WebSocketRetryCallback>,
+    request_headers: Option<crate::retry::RequestHeaders>,
     proxy: Matcher,
     initial_response_type: Option<&'static str>,
     initial_response_field: &'static str,
@@ -86,6 +87,7 @@ impl WebSocketClient {
             keep_alive: None,
             connect_policy: WebSocketConnectPolicy::default(),
             on_retry: None,
+            request_headers: None,
             proxy: Matcher::from_system(),
             initial_response_type: None,
             initial_response_field: "type",
@@ -127,6 +129,19 @@ impl WebSocketClient {
         self
     }
 
+    /// Adds headers chosen for each connection attempt from the handshake's destination, so a
+    /// retry sends what applies when it is made rather than what applied to the first attempt.
+    pub fn with_request_headers(
+        mut self,
+        headers: impl Fn(&tokio_tungstenite::tungstenite::http::Uri) -> Vec<(String, String)>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.request_headers = Some(std::sync::Arc::new(headers));
+        self
+    }
+
     pub fn with_proxy(mut self, proxy: Matcher) -> Self {
         self.proxy = proxy;
         self
@@ -149,6 +164,7 @@ impl WebSocketClient {
             &self.connect_policy,
             &self.proxy,
             self.on_retry.as_ref(),
+            self.request_headers.as_ref(),
         )
         .await?;
 

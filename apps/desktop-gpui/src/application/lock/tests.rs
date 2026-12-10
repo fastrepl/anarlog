@@ -160,13 +160,21 @@ fn the_lock_setting_loads_when_the_library_opens_after_the_window(cx: &mut TestA
         });
         watch(&runtime, cx);
     });
-    for _ in 0..400 {
-        cx.run_until_parked();
-        if cx.read(|cx| app_locked(cx) && note_lock_known(cx)) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let (loaded, settled) = oneshot::channel();
+    let _observation = cx.update(|cx| {
+        let mut loaded = Some(loaded);
+        let mut check = move |cx: &mut App| {
+            if app_locked(cx)
+                && note_lock_known(cx)
+                && let Some(loaded) = loaded.take()
+            {
+                let _ = loaded.send(());
+            }
+        };
+        check(cx);
+        cx.observe_global::<AppLock>(check)
+    });
+    cx.foreground_executor().block_test(settled).unwrap();
     cx.read(|cx| {
         assert!(app_locked(cx), "the library must stay locked");
         assert!(note_lock_known(cx), "note locks must load");
@@ -820,7 +828,6 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     let providers = ProviderServices {
         runtime: runtime.clone(),
         api_url: server_url.clone(),
-        device_fingerprint: "fixture-device".into(),
         cloud: Arc::new(|| {
             Box::pin(async {
                 Ok(CloudAccess {
@@ -841,6 +848,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
         secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
         subscription_coordinator: Default::default(),
+        antigravity: None,
     };
 
     let start_resolver: StartResolver = {
@@ -870,6 +878,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: Some(recovery),
+                    setup: None,
                 })
             })
         })
@@ -965,6 +974,12 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         .is_empty()
     };
 
+    // Recovery and Discard delete the marker before they drop the note's activity lease, which
+    // Record needs.
+    let settled = |session: &SessionId| {
+        !has_marker(session) && capture.activities.acquire(session.clone()).is_ok()
+    };
+
     let stop_capture = || {
         let _ = block_on(capture.stop().unwrap());
         for _ in 0..200 {
@@ -982,7 +997,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     let reveal_ok = window.app.update(|cx| reveal_note(ok_session.clone(), cx));
     answer_auth(true);
     assert!(block_on(reveal_ok));
-    wait_until(&|| !has_marker(&ok_session));
+    wait_until(&|| settled(&ok_session));
     assert!(!ok_chunk.exists());
     let loaded = block_on(
         TranscriptStore(runtime.clone())
@@ -1028,7 +1043,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         "unreadable partial must remain until user chooses Discard"
     );
     window.press(discard.id);
-    wait_until(&|| !has_marker(&fail_session));
+    wait_until(&|| settled(&fail_session));
     assert!(!fail_partial.exists());
     block_on(capture.start(fail_session.clone()).unwrap())
         .unwrap()
@@ -1170,7 +1185,6 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
     let providers = ProviderServices {
         runtime: runtime.clone(),
         api_url: "http://127.0.0.1:1".into(),
-        device_fingerprint: "fixture-device".into(),
         cloud: Arc::new(|| {
             Box::pin(async {
                 Ok(CloudAccess {
@@ -1185,6 +1199,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
         secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
         secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
         subscription_coordinator: Default::default(),
+        antigravity: None,
     };
     let start_resolver: StartResolver = {
         let recovery = providers.recovery_resolver();
@@ -1213,6 +1228,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: Some(recovery),
+                    setup: None,
                 })
             })
         })
@@ -1362,4 +1378,142 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
     block_on(runtime.shutdown()).unwrap();
     access::close(&permanent_session.0);
     access::close(&revealed_session.0);
+}
+
+/// A stored `lock_app` this build cannot read, such as one a newer version wrote, decoded as
+/// the default and turned the lock off.
+#[test]
+fn an_unreadable_lock_value_keeps_the_app_locked() {
+    let row = |id: &str, value: &str| serde_json::json!({ "id": id, "value_json": value, "oversized": 0, "source_rank": 0 });
+    let legacy = |value: &str| row("legacy_settings_document", value);
+    assert!(lock_setting(&[row("lock_app", r#"{"enabled":false}"#)]));
+    assert!(lock_setting(&[legacy(r#"{"general":{"lock_app":"no"}}"#)]));
+    assert!(lock_setting(&[legacy("{")]));
+    assert!(!lock_setting(&[row("lock_app", "false"), legacy("{")]));
+    assert!(!lock_setting(&[legacy(r#"{"general":{}}"#)]));
+    let main = row("legacy_main_values_document", "{");
+    assert!(!lock_setting(&[
+        legacy(r#"{"general":{"lock_app":false}}"#),
+        main
+    ]));
+    let oversized = |id: &str| serde_json::json!({ "id": id, "value_json": null, "oversized": 1, "source_rank": 0 });
+    assert!(lock_setting(&[oversized("lock_app")]));
+    assert!(!lock_setting(&[
+        row("lock_app", "false"),
+        oversized("legacy_main_values_document")
+    ]));
+}
+
+/// An unread setting opened the gate when device auth was unavailable, and a library that
+/// closed before the lock read it counted the setting as off, though notes may have been read.
+#[gpui::test]
+fn a_library_closed_before_the_lock_reads_it_keeps_the_gate_closed(cx: &mut TestAppContext) {
+    use futures::executor::block_on;
+
+    cx.executor().allow_parking();
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+        database: directory.path().join("library.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    block_on(runtime.shutdown()).unwrap();
+    cx.update(|cx| {
+        cx.set_global(AppLock::default());
+        watch(&runtime, cx);
+    });
+    // The runtime is already closed, so the watch reports `Closed` on its first poll.
+    cx.run_until_parked();
+    assert!(cx.read(is_gated));
+}
+
+/// Turning the lock on waited for the settings watch to read the write back, so a failed read
+/// left the app open, and a read from before the write could turn it off again. A failed turn-on
+/// restores the setting as last read, and a later turn-off lets the next read apply.
+#[gpui::test]
+fn turning_the_lock_on_holds_until_the_setting_is_read_back(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(device_auth::Installed(Arc::new(FakeAuth::default())));
+        cx.set_global(AppLock {
+            available: true,
+            enabled: Some(false),
+            ..Default::default()
+        });
+        turn_on(cx);
+        assert!(app_locked(cx));
+        set_enabled(Some(false), cx);
+        assert!(
+            app_locked(cx),
+            "a read from before the write must not turn it off"
+        );
+        set_enabled(Some(true), cx);
+        set_enabled(Some(false), cx);
+        assert!(!app_locked(cx), "once read back, turning it off applies");
+        turn_on(cx);
+        save_failed(&Value::Bool(false), cx);
+        assert!(
+            app_locked(cx),
+            "a failed older turn-off must not undo a newer turn-on"
+        );
+        save_failed(&Value::Bool(true), cx);
+        assert!(
+            !app_locked(cx),
+            "a failed turn-on restores the setting as last read"
+        );
+        turn_on(cx);
+        cancel_turn_on(cx);
+        set_enabled(Some(false), cx);
+        assert!(
+            !app_locked(cx),
+            "after a later turn-off the next read applies"
+        );
+    });
+}
+
+/// Turning the lock off while its turn-on was still saving queued the turn-off behind that write.
+/// When the turn-on then failed, both were dropped and the setting stayed off, but the app
+/// stayed locked until some other setting changed.
+#[gpui::test]
+fn a_failed_turn_on_cancelled_while_saving_restores_the_stored_setting(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(device_auth::Installed(Arc::new(FakeAuth::default())));
+        cx.set_global(AppLock {
+            available: true,
+            ..Default::default()
+        });
+        set_enabled(Some(false), cx);
+        turn_on(cx);
+        cancel_turn_on(cx);
+        assert!(
+            app_locked(cx),
+            "turning it off applies once it is read back"
+        );
+        save_failed(&Value::Bool(true), cx);
+        assert!(
+            !app_locked(cx),
+            "the failed turn-on restores the stored off"
+        );
+    });
+}
+
+/// An unreadable setting acts as on: locked where device auth can unlock it, and as open as a
+/// stored on where it cannot.
+#[gpui::test]
+fn an_unreadable_lock_value_acts_as_on_with_and_without_device_auth(cx: &mut TestAppContext) {
+    let row = |value: &str| serde_json::json!({ "id": "lock_app", "value_json": value, "oversized": 0, "source_rank": 0 });
+    cx.update(|cx| {
+        cx.set_global(device_auth::Installed(Arc::new(FakeAuth::default())));
+        for available in [true, false] {
+            let gated = |value: &str, cx: &mut App| {
+                cx.set_global(AppLock {
+                    available,
+                    ..Default::default()
+                });
+                set_enabled(Some(lock_setting(&[row(value)])), cx);
+                is_gated(cx)
+            };
+            assert_eq!(gated("1", cx), gated("true", cx));
+            assert_eq!(gated("1", cx), available);
+        }
+    });
 }

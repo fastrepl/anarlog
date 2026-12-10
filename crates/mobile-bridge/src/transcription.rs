@@ -3,10 +3,10 @@ use std::{io::Write, path::Path, time::Duration};
 use owhisper_client::{
     AdapterKind, AmazonBedrockAdapter, AquaVoiceAdapter, AssemblyAIAdapter, AwsTranscribeAdapter,
     AzureSpeechAdapter, BatchSttAdapter, CartesiaAdapter, CohereAdapter, DeepgramAdapter,
-    ElevenLabsAdapter, GladiaAdapter, GoogleCloudAdapter, GoogleGenerativeAiAdapter, GroqAdapter,
-    MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RevAiAdapter,
-    SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter,
-    XaiAdapter, ZaiAdapter,
+    ElevenLabsAdapter, FishAudioAdapter, GladiaAdapter, GoogleCloudAdapter,
+    GoogleGenerativeAiAdapter, GroqAdapter, MistralAdapter, OpenAIAdapter, OpenRouterAdapter,
+    PyannoteAdapter, RevAiAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter,
+    SpeechmaticsAdapter, TogetherAdapter, XaiAdapter, ZaiAdapter,
 };
 use owhisper_interface::{ListenParams, batch::Response};
 use reqwest_middleware::ClientWithMiddleware;
@@ -179,6 +179,7 @@ async fn dispatch(
         Cohere => CohereAdapter,
         Deepgram => DeepgramAdapter,
         ElevenLabs => ElevenLabsAdapter,
+        FishAudio => FishAudioAdapter,
         Gladia => GladiaAdapter,
         GoogleCloud => GoogleCloudAdapter,
         GoogleGenerativeAi => GoogleGenerativeAiAdapter,
@@ -268,6 +269,7 @@ mod tests {
             "cohere",
             "deepgram",
             "elevenlabs",
+            "fishaudio",
             "gladia",
             "google_cloud",
             "google_generative_ai",

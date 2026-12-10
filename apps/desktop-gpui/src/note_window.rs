@@ -50,8 +50,19 @@ pub struct NoteWindow {
     status: String,
     /// Width added so the note keeps its minimum beside the chat's right panel.
     widened: Option<Pixels>,
+    title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The native title shows outside the window (window menus, switchers), so the app lock replaces
+/// it along with the content.
+fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {
+    if crate::application::lock::is_gated(cx) {
+        "Anarlog"
+    } else {
+        title
+    }
 }
 
 /// Shipping's `STANDALONE_NOTE_SURFACE_MIN_WIDTH_PX` and the right panel's minimum.
@@ -84,7 +95,8 @@ impl NoteWindow {
             chat.set_route(Route::Session(id.clone()), cx);
             chat
         });
-        window.set_window_title(&session.summary.title);
+        let title = session.summary.title.clone();
+        window.set_window_title(window_title(&title, cx));
         let root = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let _ = root.update(cx, |this, cx| this.close(window, cx));
@@ -115,7 +127,8 @@ impl NoteWindow {
                 window,
                 |this, _, event: &NoteEvent, window, cx| match event {
                     NoteEvent::TitleUpdated(session) => {
-                        window.set_window_title(&session.summary.title);
+                        this.title = session.summary.title.clone();
+                        window.set_window_title(window_title(&this.title, cx));
                         if this.close_state == CloseState::WaitingForTitle {
                             this.close_state = CloseState::Open;
                             this.close(window, cx);
@@ -126,9 +139,15 @@ impl NoteWindow {
                         this.status = "Close paused; the title was not saved.".into();
                         cx.notify();
                     }
-                    NoteEvent::Request(_) | NoteEvent::OpenTemplates => cx.emit(event.clone()),
+                    NoteEvent::Request(_) | NoteEvent::OpenTemplates | NoteEvent::Open(_) => {
+                        cx.emit(event.clone())
+                    }
                     _ => {}
                 },
+            ),
+            cx.observe_global_in::<crate::application::lock::AppLock>(
+                window,
+                |this, window, cx| window.set_window_title(window_title(&this.title, cx)),
             ),
             // Summary editors' links and chips go where the memo's do.
             cx.subscribe(&note, |_, _, event: &EditorEvent, cx| {
@@ -154,6 +173,7 @@ impl NoteWindow {
             paused: false,
             status: String::new(),
             widened: None,
+            title,
             editor_subscriptions: Vec::new(),
             _subscriptions: subscriptions,
         }
@@ -723,6 +743,50 @@ mod tests {
         });
 
         drop((editor, note_window));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_note_window_passes_routes_its_note_opens_to_the_main_window(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("note-window-routes.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
+        let runtime_view = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            NoteWindow::new(
+                runtime_view,
+                open,
+                vault,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let seen = opened.clone();
+        let _subscription = cx.update(|_, cx| {
+            cx.subscribe(&note_window, move |_, event: &NoteEvent, _| {
+                if let NoteEvent::Open(route) = event {
+                    seen.borrow_mut().push(route.clone());
+                }
+            })
+        });
+
+        let note = note_window.read_with(cx, |win, _| win.note());
+        note.update(cx, |_, cx| {
+            cx.emit(NoteEvent::Open(Route::settings("transcription")))
+        });
+        cx.run_until_parked();
+
+        assert_eq!(*opened.borrow(), [Route::settings("transcription")]);
+        drop((note, note_window));
         block_on(runtime.shutdown()).unwrap();
     }
 

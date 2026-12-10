@@ -265,6 +265,7 @@ fn subsystem_health_app(
         .route("/health/llm", get(llm_health))
         .with_state(SubsystemHealthState {
             service: Service::All,
+            region: Region::Us,
             integrations_configured: false,
             billing_configured: false,
             billing_webhooks: false,
@@ -902,6 +903,144 @@ async fn llm_models_bypasses_completion_rate_limit() {
 }
 
 #[tokio::test]
+async fn eu_region_verifies_us_tokens_and_serves_only_eu_routes() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/auth/v1/.well-known/jwks.json"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "keys": [{
+                "kty": "EC",
+                "use": "sig",
+                "crv": "P-256",
+                "kid": TEST_KEY_ID,
+                "x": "w7JAoU_gJbZJvV-zCOvU9yFJq0FNC_edCMRM78P8eQQ",
+                "y": "wQg1EytcsEmGrM70Gb53oluoDbVhCZ3Uq3hHMslHVb4",
+                "alg": "ES256"
+            }]
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/rest/v1/rpc/get_llm_spend_today"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(1_000.0))
+        .mount(&server)
+        .await;
+
+    let mut env = deserialize_api_env([
+        ("ANARLOG_SERVICE", "ai"),
+        ("ANARLOG_REGION", "eu"),
+        ("DEEPGRAM_API_KEY", "deepgram-key"),
+        ("EXA_API_KEY", "exa-key"),
+        ("JINA_API_KEY", "jina-key"),
+    ]);
+    env.supabase.supabase_url = server.uri();
+    let config = crate::env::RuntimeConfig::resolve(env).unwrap();
+    let app = routes::build_ai_routes(
+        &config,
+        anlg_transcribe_proxy::SessionGate::new(),
+        build_analytics_client(&config),
+        routes::llm_rate_limit_builder().build(),
+    );
+    let token = token_with_entitlements(&["hyprnote_pro"]);
+    let request = |method: Method, uri: &str| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let models = app
+        .clone()
+        .oneshot(request(Method::GET, "/llm/models"))
+        .await
+        .unwrap();
+    assert_eq!(models.status(), StatusCode::OK);
+    let models: Value = serde_json::from_slice(&response_bytes(models).await).unwrap();
+    let ids: Vec<_> = models["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert!(ids.contains(&"~anthropic/claude-sonnet-latest"));
+    assert!(!ids.contains(&"~x-ai/grok-latest"));
+
+    let trial = token_with_billing(json!({
+        "entitlements": ["hyprnote_pro"],
+        "subscription_status": "trialing",
+        "trial_end": SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 86_400,
+    }));
+    let trial_models = app
+        .clone()
+        .oneshot(
+            Request::get("/llm/models")
+                .header(header::AUTHORIZATION, format!("Bearer {trial}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let trial_models: Value = serde_json::from_slice(&response_bytes(trial_models).await).unwrap();
+    let trial_ids: Vec<_> = trial_models["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|model| model["id"].as_str().unwrap())
+        .collect();
+    assert!(trial_ids.contains(&"google/gemini-4-hydrogen"));
+    assert!(!trial_ids.contains(&"google/gemini-4-neon"));
+    assert!(!trial_ids.contains(&"~anthropic/claude-opus-latest"));
+
+    let exhausted = app
+        .clone()
+        .oneshot(
+            Request::post("/llm/chat/completions")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"messages":[{"role":"user","content":"hi"}]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(exhausted.status(), StatusCode::TOO_MANY_REQUESTS);
+
+    for (method, uri, expected) in [
+        (
+            Method::POST,
+            "/listen?provider=deepgram",
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            Method::POST,
+            "/listen?provider=hyprnote&callback=https://example.com",
+            StatusCode::BAD_REQUEST,
+        ),
+        (Method::GET, "/stt/status/pipeline", StatusCode::NOT_FOUND),
+        (
+            Method::POST,
+            "/stt/callback/deepgram/job",
+            StatusCode::NOT_FOUND,
+        ),
+        (Method::POST, "/search", StatusCode::NOT_FOUND),
+    ] {
+        let response = app.clone().oneshot(request(method, uri)).await.unwrap();
+        assert_eq!(response.status(), expected, "{uri}");
+        if expected == StatusCode::BAD_REQUEST {
+            let body: Value = serde_json::from_slice(&response_bytes(response).await).unwrap();
+            assert_eq!(body["error"], "unavailable_in_eu_region", "{uri}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn llm_routes_apply_the_callers_plan_and_shared_daily_budget() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -1012,6 +1151,7 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
         let gate = anlg_transcribe_proxy::SessionGate::new();
         let state = SubsystemHealthState {
             service,
+            region: Region::Us,
             integrations_configured: true,
             billing_configured: true,
             billing_webhooks: false,
@@ -1039,6 +1179,20 @@ async fn readiness_requires_the_expected_role_configuration_and_accepting_state(
             request_status(&app, Method::GET, "/health/ready/billing-unified").await,
             StatusCode::SERVICE_UNAVAILABLE
         );
+        assert_eq!(
+            request_status(&app, Method::GET, "/health/ready/eu-ai").await,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        if service == Service::Ai {
+            let eu = router(SubsystemHealthState {
+                region: Region::Eu,
+                ..state.clone()
+            });
+            assert_eq!(
+                request_status(&eu, Method::GET, "/health/ready/eu-ai").await,
+                StatusCode::OK
+            );
+        }
         let mut incomplete = state;
         match service {
             Service::Ai | Service::All => incomplete.transcription_configured = false,
@@ -1276,4 +1430,364 @@ async fn sync_live_session_gate_adapter_shares_api_session_gate() {
     tokio::time::timeout(Duration::from_secs(1), gate.wait_until_idle())
         .await
         .unwrap();
+}
+
+// tracing-core caches each callsite's interest process-wide, and while only one
+// dispatcher is registered it takes that interest from whichever thread registers
+// the callsite first. A parallel test without a subscriber can then switch off the
+// shared request span and events this capture needs (tokio-rs/tracing#3611).
+// Keeping a second dispatcher registered makes tracing-core combine every
+// registered dispatcher instead; the rebuild covers a callsite registered while
+// the second one was arriving.
+fn with_sentry_tracing<R>(f: impl FnOnce() -> R) -> R {
+    use tracing_subscriber::prelude::*;
+
+    static SECOND_DISPATCHER: std::sync::LazyLock<tracing::Dispatch> =
+        std::sync::LazyLock::new(|| {
+            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+        });
+    std::sync::LazyLock::force(&SECOND_DISPATCHER);
+
+    let subscriber = tracing_subscriber::registry().with(observability::sentry_layer());
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::callsite::rebuild_interest_cache();
+        f()
+    })
+}
+
+async fn serve_observed(router: Router, env: &'static Env) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = observe_requests(router, env);
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}")
+}
+
+#[test]
+fn each_failed_request_is_reported_once_by_the_service_that_failed_it() {
+    let env: &'static Env = Box::leak(Box::new(deserialize_api_env([])));
+    let events = sentry::test::with_captured_events_options(
+        || {
+            with_sentry_tracing(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let origin = Router::new()
+                            .route(
+                                "/reported",
+                                get(|| async {
+                                    anlg_api_error::error_response(
+                                        StatusCode::INTERNAL_SERVER_ERROR,
+                                        "test_failure",
+                                        "failed",
+                                    )
+                                }),
+                            )
+                            .route("/unreported", get(|| async { StatusCode::BAD_GATEWAY }))
+                            .route(
+                                "/replayed",
+                                get(|| async { proxy::draining_replay_response() }),
+                            )
+                            .merge(subsystem_health_app(
+                                false,
+                                true,
+                                true,
+                                anlg_transcribe_proxy::SessionGate::new(),
+                            ));
+                        let origin = serve_observed(origin, env).await;
+                        let gateway = proxy::route(
+                            Router::new()
+                                .route("/{*path}", get(|| async { StatusCode::IM_A_TEAPOT })),
+                            &Some(origin),
+                            &anlg_transcribe_proxy::SessionGate::new(),
+                            "test-signing-key",
+                        );
+                        let gateway = serve_observed(gateway, env).await;
+
+                        for (path, status) in [
+                            ("/reported", StatusCode::INTERNAL_SERVER_ERROR),
+                            ("/unreported", StatusCode::BAD_GATEWAY),
+                            ("/replayed", StatusCode::SERVICE_UNAVAILABLE),
+                            ("/health/sync", StatusCode::SERVICE_UNAVAILABLE),
+                        ] {
+                            let response = reqwest::get(format!("{gateway}{path}")).await.unwrap();
+                            assert_eq!(response.status(), status, "{path}");
+                            response.bytes().await.unwrap();
+                        }
+                    });
+            });
+        },
+        sentry::ClientOptions {
+            traces_sample_rate: 1.0,
+            before_send: Some(Arc::new(anlg_user_error::sanitize_sentry_event)),
+            ..Default::default()
+        },
+    );
+
+    let reports = events
+        .iter()
+        .map(|event| {
+            (
+                event.message.as_deref().unwrap_or_default(),
+                event.tags.get("error.type").map(String::as_str),
+                event.tags.get("http.route").map(String::as_str),
+                event
+                    .tags
+                    .get("http.response.status_code")
+                    .map(String::as_str),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reports,
+        vec![
+            (
+                "api_error_response",
+                Some("test_failure"),
+                Some("/reported"),
+                Some("500"),
+            ),
+            (
+                "http_request_failed",
+                Some("502"),
+                Some("/unreported"),
+                Some("502"),
+            ),
+        ]
+    );
+}
+
+#[test]
+fn only_error_events_carry_the_signed_in_account_id() {
+    let account = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
+    let not_an_account = "synthetic@example.invalid";
+    let env: &'static Env = Box::leak(Box::new(deserialize_api_env([])));
+    let envelopes = sentry::test::with_captured_envelopes_options(
+        || {
+            with_sentry_tracing(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let app = observe_requests(
+                            Router::new()
+                                .route(
+                                    "/failed",
+                                    get(|| async {
+                                        anlg_api_error::error_response(
+                                            StatusCode::INTERNAL_SERVER_ERROR,
+                                            "test_failure",
+                                            "failed",
+                                        )
+                                    }),
+                                )
+                                .route_layer(axum::middleware::from_fn(auth::sentry_and_analytics)),
+                            env,
+                        );
+
+                        for sub in [Some(account), Some(not_an_account), None] {
+                            let mut request = Request::get("/failed");
+                            if let Some(sub) = sub {
+                                request = request.extension(anlg_api_auth::AuthContext {
+                                    token: "token".to_string(),
+                                    claims: anlg_api_auth::Claims {
+                                        sub: sub.to_string(),
+                                        email: Some("person@example.com".to_string()),
+                                        entitlements: Vec::new(),
+                                        subscription_status: None,
+                                        trial_end: None,
+                                        has_payment_method: None,
+                                        referral_extension: None,
+                                    },
+                                });
+                            }
+                            let response = app
+                                .clone()
+                                .oneshot(request.body(Body::empty()).unwrap())
+                                .await
+                                .unwrap();
+                            assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+                        }
+                    });
+            });
+        },
+        sentry::ClientOptions {
+            traces_sample_rate: 1.0,
+            before_send: Some(Arc::new(anlg_user_error::sanitize_sentry_event)),
+            ..Default::default()
+        },
+    );
+
+    let error_users = envelopes
+        .iter()
+        .filter_map(|envelope| envelope.event())
+        .map(|event| event.user.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        error_users,
+        [
+            Some(sentry::User {
+                id: Some(account.to_string()),
+                ..Default::default()
+            }),
+            None,
+            None,
+        ]
+    );
+
+    let transactions = envelopes
+        .iter()
+        .flat_map(|envelope| envelope.items())
+        .filter_map(|item| match item {
+            sentry::protocol::EnvelopeItem::Transaction(transaction) => Some(transaction),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        transactions
+            .iter()
+            .filter(|transaction| transaction.name.as_deref() == Some("GET /failed"))
+            .count(),
+        3
+    );
+    assert!(
+        transactions
+            .iter()
+            .all(|transaction| transaction.user.is_none())
+    );
+    for envelope in envelopes
+        .iter()
+        .filter(|envelope| envelope.event().is_none())
+    {
+        let mut serialized = Vec::new();
+        envelope.to_writer(&mut serialized).unwrap();
+        let serialized = String::from_utf8(serialized).unwrap();
+        assert!(!serialized.contains(account));
+        assert!(!serialized.contains(not_an_account));
+    }
+}
+
+fn observe_one_request(
+    router: Router,
+    request: Request<Body>,
+) -> (axum::body::Bytes, Vec<sentry::Envelope>) {
+    let env: &'static Env = Box::leak(Box::new(deserialize_api_env([])));
+    let mut body = None;
+    let envelopes = sentry::test::with_captured_envelopes_options(
+        || {
+            body = Some(
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap()
+                    .block_on(async {
+                        let response = observe_requests(router, env)
+                            .oneshot(request)
+                            .await
+                            .unwrap();
+                        to_bytes(response.into_body(), usize::MAX).await.unwrap()
+                    }),
+            );
+        },
+        sentry::ClientOptions {
+            traces_sample_rate: 1.0,
+            ..Default::default()
+        },
+    );
+    (body.unwrap(), envelopes)
+}
+
+fn transactions(envelopes: &[sentry::Envelope]) -> Vec<&sentry::protocol::Transaction<'static>> {
+    envelopes
+        .iter()
+        .flat_map(|envelope| envelope.items())
+        .filter_map(|item| match item {
+            sentry::protocol::EnvelopeItem::Transaction(transaction) => Some(transaction),
+            _ => None,
+        })
+        .collect()
+}
+
+fn serialized(envelopes: &[sentry::Envelope]) -> String {
+    let mut serialized = Vec::new();
+    for envelope in envelopes {
+        envelope.to_writer(&mut serialized).unwrap();
+    }
+    String::from_utf8(serialized).unwrap()
+}
+
+#[test]
+fn transactions_carry_no_client_request_headers() {
+    let (body, envelopes) = observe_one_request(
+        Router::new().route(
+            "/usage",
+            get(|headers: axum::http::HeaderMap| async move {
+                headers
+                    .get(anlg_analytics::USAGE_DATA_HEADER)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or_default()
+                    .to_string()
+            }),
+        ),
+        Request::get("/usage")
+            .header(anlg_analytics::USAGE_DATA_HEADER, "off")
+            .header("x-device-fingerprint", "synthetic-device-fingerprint")
+            .header(header::USER_AGENT, "synthetic-agent")
+            .body(Body::empty())
+            .unwrap(),
+    );
+
+    assert_eq!(&body[..], b"off");
+    assert_eq!(transactions(&envelopes).len(), 1);
+    let serialized = serialized(&envelopes);
+    assert!(!serialized.contains(anlg_analytics::USAGE_DATA_HEADER));
+    assert!(!serialized.contains("synthetic-device-fingerprint"));
+    assert!(!serialized.contains("synthetic-agent"));
+}
+
+#[test]
+fn transactions_carry_no_request_query() {
+    let (body, envelopes) = observe_one_request(
+        Router::new().route(
+            "/listen",
+            get(|uri: Uri| async move { uri.query().unwrap_or_default().to_string() }),
+        ),
+        Request::get("/listen?keyword=Alice&language=en")
+            .header(header::HOST, "api.anarlog.test")
+            .body(Body::empty())
+            .unwrap(),
+    );
+
+    assert_eq!(&body[..], b"keyword=Alice&language=en");
+    let captured = transactions(&envelopes);
+    assert_eq!(captured.len(), 1);
+    assert_eq!(captured[0].name.as_deref(), Some("GET /listen"));
+    let request = captured[0].request.as_ref().unwrap();
+    assert_eq!(
+        request.url.as_ref().map(|url| url.as_str()),
+        Some("http://api.anarlog.test/listen")
+    );
+    let payload = serialized(&envelopes);
+    assert!(!payload.contains("Alice"));
+    assert!(!payload.contains("keyword"));
+
+    let (body, envelopes) = observe_one_request(
+        Router::new().route("/listen", get(|uri: Uri| async move { uri.to_string() })),
+        Request::get("https://api.anarlog.test/listen?keyword=Alice")
+            .body(Body::empty())
+            .unwrap(),
+    );
+    assert_eq!(&body[..], b"https://api.anarlog.test/listen?keyword=Alice");
+    assert_eq!(
+        transactions(&envelopes)[0]
+            .request
+            .as_ref()
+            .and_then(|request| request.url.as_ref())
+            .map(|url| url.as_str()),
+        Some("https://api.anarlog.test/listen")
+    );
+    assert!(!serialized(&envelopes).contains("Alice"));
 }

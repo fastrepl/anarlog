@@ -28,7 +28,7 @@ use crate::limits::{
     LlmAccount, LlmPlan, MeteredCompletion, fallback_cost_usd, restrict_request,
     seconds_until_budget_reset,
 };
-use crate::model::{ANARLOG_MODELS, CharTask, ModelContext, SelectableModel};
+use crate::model::{CharTask, ModelContext, SelectableModel};
 use crate::types::{ChatCompletionRequest, ToolChoice, has_audio_content};
 
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -37,11 +37,16 @@ pub struct ModelsResponse {
     pub data: Vec<SelectableModel>,
 }
 
-async fn models_handler(account: Option<Extension<LlmAccount>>) -> Json<ModelsResponse> {
+async fn models_handler(
+    State(state): State<AppState>,
+    account: Option<Extension<LlmAccount>>,
+) -> Json<ModelsResponse> {
     let plan = account.map_or(LlmPlan::Free, |Extension(account)| account.plan);
     Json(ModelsResponse {
         object: "list",
-        data: ANARLOG_MODELS
+        data: state
+            .config
+            .models
             .iter()
             .filter(|model| model.id == "Auto" || plan.allows_model(model.id))
             .copied()
@@ -63,9 +68,19 @@ const COST_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Records a finished generation against the caller's daily budget, then reports it to analytics
 /// in the background.
-async fn settle(state: &AppState, spender: Option<&MeteredCompletion>, mut event: GenerationEvent) {
+async fn settle(
+    state: &AppState,
+    spender: Option<&MeteredCompletion>,
+    mut event: GenerationEvent,
+    analytics_opted_out: bool,
+) {
     let ledger = state.config.spend_ledger.as_ref().zip(spender);
-    if ledger.is_none() && state.config.analytics.is_none() {
+    let analytics = state
+        .config
+        .analytics
+        .clone()
+        .filter(|_| !analytics_opted_out);
+    if ledger.is_none() && analytics.is_none() {
         return;
     }
     if event.total_cost.is_none() {
@@ -91,7 +106,7 @@ async fn settle(state: &AppState, spender: Option<&MeteredCompletion>, mut event
             );
         }
     }
-    if let Some(analytics) = state.config.analytics.clone() {
+    if let Some(analytics) = analytics {
         tokio::spawn(async move { analytics.report_generation(event).await }.in_current_span());
     }
 }
@@ -255,11 +270,11 @@ pub fn chat_completions_router(config: LlmProxyConfig) -> Router {
         .with_state(make_state(config))
 }
 
-use anlg_analytics::{AuthenticatedUserId, DeviceFingerprint};
+use anlg_analytics::{AnalyticsOptOut, AuthenticatedUserId};
 
 pub struct AnalyticsContext {
-    pub fingerprint: Option<String>,
     pub user_id: Option<String>,
+    pub opted_out: bool,
 }
 
 impl<S> FromRequestParts<S> for AnalyticsContext
@@ -269,18 +284,12 @@ where
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let fingerprint = parts
-            .extensions
-            .get::<DeviceFingerprint>()
-            .map(|id| id.0.clone());
         let user_id = parts
             .extensions
             .get::<AuthenticatedUserId>()
             .map(|id| id.0.clone());
-        Ok(AnalyticsContext {
-            fingerprint,
-            user_id,
-        })
+        let opted_out = parts.extensions.get::<AnalyticsOptOut>().is_some();
+        Ok(AnalyticsContext { user_id, opted_out })
     }
 }
 

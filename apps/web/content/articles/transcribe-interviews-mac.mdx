@@ -1,7 +1,7 @@
 ---
-meta_title: "How to Transcribe Interviews on Mac: Live Calls and Audio Files (2026)"
+meta_title: "Best Transcription Software to Transcribe Interviews for Mac"
 display_title: "How to Transcribe Interviews on a Mac Without Bots or Cloud Lock-In"
-meta_description: "Step-by-step guide to transcribing live Zoom, Meet, Teams, phone, and recorded interviews on Mac. Compare Anarlog, MacWhisper, Apple Notes, and Voice Memos."
+meta_description: "Which transcription software is best to transcribe interviews on Mac? Compare Anarlog, MacWhisper, Apple Notes, and Voice Memos for live and recorded."
 author: "John Jeong"
 featured: false
 category: "Guides"
@@ -43,7 +43,7 @@ Here is the step-by-step setup in **Anarlog** (native Rust + GPUI `2.0` on macOS
 4. **Take brief anchor notes during the interview.** Start recording at the beginning of the interview. Instead of transcribing every word manually, write short cues in the Anarlog editor: candidate concerns, exact quote markers, follow-up prompts, or product reactions.
 5. **Apply an interview template and export.** When you stop recording, Anarlog pairs your anchor notes with the local transcript to build a structured summary, keeping canonical notes, transcripts, and summaries in local SQLite (`app.db`) while saving the audio recording as a separate local file inside each session's folder (`sessions/<session-id>/` in your data folder; legacy or custom installs may keep `app.db` under a different root, verifiable via **Settings -> General -> Storage** or `anarlog --json doctor`), with cleanup controlled by **Settings -> Meetings -> Audio file retention**. Export to Markdown when you are ready to move quotes into an article draft, UX repository, or ATS scorecard.
 
-Keep one architectural boundary in mind: Anarlog Pro adds encrypted Cloud Sync across unlimited desktop and mobile devices plus hosted AI, whereas signing out and selecting local STT plus local Ollama or LM Studio keeps interview processing on your Mac.
+Keep one architectural boundary in mind: Anarlog Pro adds encrypted Cloud Sync across unlimited devices plus hosted AI, whereas signing out and selecting local STT plus local Ollama or LM Studio keeps interview processing on your Mac.
 
 ## How do you transcribe recorded interview files on Mac (MP3, M4A, WAV)?
 

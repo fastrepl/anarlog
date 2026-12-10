@@ -72,6 +72,23 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
     }
 }
 
+/// How long native services may take after the runtime is ready before startup counts as failed.
+/// A start that finishes later still installs.
+const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Every native-startup failure toast shares this id, so a late success can clear it.
+const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
+
+/// Tests and the screens harness hold native startup here, after the runtime is ready, and
+/// release it with a result.
+#[cfg(any(test, debug_assertions))]
+pub struct HeldStartup(
+    pub std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
+);
+
+#[cfg(any(test, debug_assertions))]
+impl gpui::Global for HeldStartup {}
+
 struct PendingProduct {
     route: ProductRoute,
     workspace_route: Route,
@@ -95,6 +112,9 @@ pub struct ApplicationView {
     editor: Option<Entity<EditorPane>>,
     meeting: Option<Entity<MeetingPane>>,
     meeting_host: MeetingHost,
+    /// The welcome note recording whose demo page may still stop it, and the token that closes
+    /// the page's completion address when that recording ends.
+    welcome_demo: Option<(SessionId, desktop_runtime::CancellationToken)>,
     main_window_active: bool,
     floating_pinned_session: Option<SessionId>,
     automation: Entity<crate::meeting::automation::MeetingAutomation>,
@@ -119,6 +139,10 @@ pub struct ApplicationView {
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
     capture_session: Option<SessionId>,
+    /// Why the current recording is made without transcription.
+    capture_setup: Option<crate::meeting::config::Setup>,
+    /// The last active phase seen for `capture_session`, so a failure reports where it stopped.
+    capture_phase: Phase,
     closing: bool,
     drain_timed_out: bool,
     drained: bool,
@@ -216,6 +240,7 @@ impl ApplicationView {
                     } else if let Some(product) = &this.product {
                         product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
+                    this.sync_product_window_hidden(cx);
                     this.sync_floating_bar(cx);
                 }
             }),
@@ -246,6 +271,7 @@ impl ApplicationView {
                 WorkspaceAction::OpenShared(id) => this.mount_shared(id.to_string(), false, cx),
                 WorkspaceAction::NewNoteWindow => this.open_note_window(None, cx),
                 WorkspaceAction::OpenNoteWindow(id) => this.open_note_window(Some(id.clone()), cx),
+                WorkspaceAction::RetryStartup => this.relaunch(cx),
                 WorkspaceAction::PinnedChanged(routes) => this.save_pins(routes.clone(), cx),
                 WorkspaceAction::OpenFloatingPanel => {
                     this.floating_pinned_session = this
@@ -313,6 +339,7 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
@@ -362,13 +389,14 @@ impl ApplicationView {
                 Err(error) => this.status(&error.to_string(), cx),
             });
             let _ = this.update(cx, |_, cx| {
-                release_notes::open_after_update(pins_runtime.clone(), cx)
+                release_notes::offer_after_update(pins_runtime.clone(), cx)
             });
         })
         .detach();
         let startup_runtime = runtime.clone();
         let telemetry_store = shipping_store.clone();
         let editor_vault = storage.vault();
+        let pending_update = storage.pending_update();
         let tray_settings = match shipping_store.clone() {
             Some(store) => lifecycle::TraySettings::Shipping(store),
             None => lifecycle::TraySettings::File(profile.join("tray.json")),
@@ -441,6 +469,13 @@ impl ApplicationView {
         let test_capture = cx
             .try_global::<crate::meeting::capture::TestCapture>()
             .cloned();
+        #[cfg(any(test, debug_assertions))]
+        let held_startup = cx.try_global::<HeldStartup>().and_then(|held| {
+            held.0
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take()
+        });
         let startup = cx.background_executor().spawn(async move {
             let mut state = startup_runtime.state();
             loop {
@@ -452,6 +487,10 @@ impl ApplicationView {
                     _ => {}
                 }
                 state.changed().await.map_err(|_| ServiceError::Closed)?;
+            }
+            #[cfg(any(test, debug_assertions))]
+            if let Some(held) = held_startup {
+                held.await.map_err(|_| ServiceError::Closed)??;
             }
             if let Some(store) = shipping_store {
                 let imported =
@@ -471,15 +510,23 @@ impl ApplicationView {
                     crate::telemetry::sync_settings_properties(&snapshot);
                 }
             }
-            crate::telemetry::track("app_started", &[]);
-            crate::telemetry::track("app_opened", &[]);
-            crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
             if let Some(mirror) = shipping_webview {
                 crate::shipping_webview::import(&mirror, &profile);
             }
+            // Startup events and settings wait for native services to restore the saved sign-in.
             let native =
-                NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host)
-                    .await?;
+                NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host).await;
+            crate::telemetry::restore_identity_finished();
+            crate::telemetry::track(
+                "app_started",
+                &[(
+                    "app_start_ms",
+                    serde_json::json!(crate::telemetry::app_start_ms()),
+                )],
+            );
+            crate::telemetry::track("app_opened", &[]);
+            crate::telemetry::track_first_open_if_needed(telemetry_store.as_ref());
+            let native = native?;
             let storage = Arc::new(ProfileStorage {
                 root: profile,
                 vault: vault.clone(),
@@ -534,10 +581,39 @@ impl ApplicationView {
                 .ai_services(Arc::new(move |session| capture.is_active(session)))?;
             Ok((services, native, ai, interrupted, recovery_error))
         });
+        let ready_runtime = runtime.clone();
+        let executor = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let result = startup.await;
+            let deadline = async move {
+                if runtime_bridge::ready(&ready_runtime).await {
+                    executor.timer(NATIVE_STARTUP_TIMEOUT).await;
+                } else {
+                    futures::future::pending::<()>().await;
+                }
+            };
+            futures::pin_mut!(deadline);
+            let mut startup = startup;
+            let result = match futures::future::select(&mut startup, deadline).await {
+                futures::future::Either::Left((result, _)) => result,
+                futures::future::Either::Right(_) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.native_startup_failed(
+                            format!(
+                                "native services did not start within {} seconds",
+                                NATIVE_STARTUP_TIMEOUT.as_secs()
+                            ),
+                            cx,
+                        )
+                    });
+                    startup.await
+                }
+            };
             let _ = this.update(cx, |this, cx| match result {
                 Ok((services, native, ai, interrupted, recovery_error)) => {
+                    this.startup_error = None;
+                    toasts::dismiss(STARTUP_FAILED_TOAST, cx);
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.set_native_startup(Ok(()), cx));
                     cx.set_global(services.clone());
                     cx.set_global(ai);
                     cx.set_global(native.providers.clone());
@@ -605,8 +681,7 @@ impl ApplicationView {
                 }
                 Err(error) => {
                     this.pending_product = None;
-                    this.startup_error = Some(error.to_string());
-                    this.status(&format!("Meeting startup failed: {error}"), cx);
+                    this.native_startup_failed(error.to_string(), cx);
                 }
             });
         })
@@ -670,6 +745,7 @@ impl ApplicationView {
             editor: None,
             meeting: None,
             meeting_host,
+            welcome_demo: None,
             main_window_active: window.is_window_active(),
             floating_pinned_session: None,
             automation,
@@ -690,9 +766,11 @@ impl ApplicationView {
             #[cfg(test)]
             host_effects,
             background_cancel: desktop_runtime::CancellationToken::new(),
-            lifecycle: lifecycle::Lifecycle::new(tray_settings),
+            lifecycle: lifecycle::Lifecycle::new(tray_settings, pending_update),
             toasts,
             capture_session: None,
+            capture_setup: None,
+            capture_phase: Phase::Idle,
             meeting_open: false,
             closing: false,
             drain_timed_out: false,
@@ -754,35 +832,13 @@ impl ApplicationView {
                         self.open_shared(request_id, true, cx)
                     }
                     Ok(desktop_runtime::deeplink::DeepLink::OnboardingComplete) => {
-                        let Some(services) = self.services.clone() else {
-                            return;
-                        };
-                        let Some(session) = services.capture.take_update(u64::MAX).session else {
-                            return;
-                        };
-                        let active = session.clone();
-                        let reply = self.runtime.read(desktop_runtime::CancellationToken::new(), move |services| async move {
-                        let rows = services.executor.execute("SELECT id FROM sessions WHERE id=? AND deleted_at IS NULL AND CASE WHEN json_valid(event_json) THEN json_extract(event_json,'$.tracking_id') END='anarlog-onboarding-demo-v1'".into(), vec![serde_json::json!(session.0)]).await.map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-                        Ok(!rows.is_empty())
-                    });
-                        cx.spawn(async move |this, cx| {
-                            let result: desktop_runtime::Result<()> = async {
-                                if reply?.receive().await? && services.capture.is_active(&active) {
-                                    services
-                                        .capture
-                                        .stop()?
-                                        .await
-                                        .map_err(|_| ServiceError::Closed)??;
-                                }
-                                Ok(())
-                            }
-                            .await;
-                            if let Err(error) = result {
-                                let _ =
-                                    this.update(cx, |this, cx| this.status(&error.to_string(), cx));
-                            }
-                        })
-                        .detach();
+                        if let Some(session) = self
+                            .services
+                            .as_ref()
+                            .and_then(|services| services.capture.take_update(u64::MAX).session)
+                        {
+                            self.stop_welcome_demo(session, cx)
+                        }
                     }
                     Ok(desktop_runtime::deeplink::DeepLink::Integration(callback)) => {
                         let Some(native) = &self.native else {
@@ -836,6 +892,12 @@ impl ApplicationView {
                                 matches!(link, desktop_runtime::deeplink::DeepLink::Auth { .. });
                             let billing =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
+                            let download_labels = match &link {
+                                desktop_runtime::deeplink::DeepLink::Auth(callback) => {
+                                    callback.download_labels()
+                                }
+                                _ => Vec::new(),
+                            };
                             let result = match url::Url::parse(&raw) {
                                 Ok(url) if is_auth => {
                                     use crate::product::processing;
@@ -854,7 +916,13 @@ impl ApplicationView {
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(_) => {
                                     if is_auth {
-                                        crate::telemetry::track("user_signed_in", &[]);
+                                        let properties = download_labels
+                                            .into_iter()
+                                            .map(|(key, value)| {
+                                                (key, serde_json::Value::String(value))
+                                            })
+                                            .collect::<Vec<_>>();
+                                        crate::telemetry::track("user_signed_in", &properties);
                                     } else if !billing {
                                         cloud.notify_manual_refresh(false);
                                     }
@@ -959,11 +1027,32 @@ impl ApplicationView {
                         &[("provider", serde_json::json!(update.provider.as_ref()))],
                     );
                 }
-                self.capture_session = update.session
+                if let Some(setup) = update.setup
+                    && self.capture_setup.replace(setup).is_none()
+                {
+                    self.recording_without_transcript(setup, cx);
+                }
+                self.capture_session = update.session;
+                self.capture_phase = update.phase;
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
                     crate::telemetry::track("recording_completed", &[]);
+                    if let Some(setup) = self.capture_setup.take() {
+                        self.recorded_without_transcript(setup, cx);
+                    }
+                    if let Some(stopped_at_ms) = update.audio_stopped_at_ms {
+                        crate::telemetry::track(
+                            "recording_failed",
+                            &[
+                                ("failure_stage", serde_json::json!("capture")),
+                                ("error_code", serde_json::json!("capture_interrupted")),
+                                ("retryable", serde_json::json!(false)),
+                                ("attempt", serde_json::json!(1)),
+                            ],
+                        );
+                        self.audio_stopped(stopped_at_ms, cx);
+                    }
                     lock::capture_ended(&session, cx);
                     crate::meeting::automation::capture_completed(cx);
                     if !self.closing && !self.shutdown_begun() {
@@ -980,14 +1069,28 @@ impl ApplicationView {
                     });
                 }
             }
-            Phase::Failed => {
-                if let Some(session) = self.capture_session.take() {
-                    crate::telemetry::track("recording_failed", &[]);
-                    lock::capture_ended(&session, cx);
-                }
-            }
+            Phase::Failed => self.capture_phase_failed(update.error.as_ref(), cx),
         }
         self.schedule_capture_phase(cx);
+    }
+
+    fn capture_phase_failed(&mut self, error: Option<&ServiceError>, cx: &mut Context<Self>) {
+        if self.capture_setup.take().is_some() {
+            self.recording_without_transcript_failed(cx);
+        }
+        if let Some(session) = self.capture_session.take() {
+            let stage = match self.capture_phase {
+                Phase::Loading => "start",
+                Phase::Listening => "recording",
+                _ => "finalize",
+            };
+            let properties = error.map_or(
+                crate::telemetry::failure_code_properties(stage, "unknown"),
+                |error| crate::telemetry::failure_properties(error, stage),
+            );
+            crate::telemetry::track("recording_failed", &properties);
+            lock::capture_ended(&session, cx);
+        }
     }
 
     pub(super) fn has_window_chrome(&self) -> bool {
@@ -1537,6 +1640,37 @@ impl ApplicationView {
         toasts::error(message.to_owned(), cx);
     }
 
+    fn native_startup_failed(&mut self, error: String, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.set_native_startup(Err(error.clone().into()), cx)
+        });
+        self.startup_failed_toast(format!("Meeting startup failed: {error}"), cx);
+        self.startup_error = Some(error);
+        // The update feed and "Automatically install updates" don't need native services, so a
+        // build that can't start them can still update to one that can.
+        self.watch_preferences(cx);
+        self.watch_updates(cx);
+    }
+
+    /// Native services start once per launch, so retrying relaunches the app.
+    fn startup_failed_toast(&mut self, message: String, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let retry = crate::i18n::t_resolved("Retry", cx);
+        toasts::show(
+            toasts::Toast::error(message)
+                .id(STARTUP_FAILED_TOAST)
+                .localized_action(retry, move |_, cx| {
+                    let _ = view.update(cx, |this, cx| this.relaunch(cx));
+                }),
+            cx,
+        );
+    }
+
+    fn relaunch(&mut self, cx: &mut Context<Self>) {
+        crate::platform::windows::request_restart(crate::platform::windows::Restart::App);
+        self.request_quit(cx);
+    }
+
     fn workspace_event(
         &mut self,
         event: &WorkspaceEvent,
@@ -1748,9 +1882,91 @@ impl ApplicationView {
         }
     }
 
+    /// Shipping's welcome note "Join & record": once its recording starts, the prerecorded demo
+    /// meeting opens and its end stops the recording, so the note goes on to its summary. The
+    /// page's completion address lives only as long as this recording.
+    fn join_welcome_demo(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let runtime = self.runtime.clone();
+        let stop = desktop_runtime::CancellationToken::new();
+        if let Some((_, previous)) = self.welcome_demo.replace((session.clone(), stop.clone())) {
+            previous.cancel();
+        }
+        cx.spawn(async move |this, cx| {
+            let result: desktop_runtime::Result<()> = async {
+                if !crate::product::onboarding::demo::is_welcome(&runtime, session.clone()).await? {
+                    return Ok(());
+                }
+                let token = crate::product::onboarding::demo::token();
+                let (bound, port) = futures::channel::oneshot::channel();
+                let ended = runtime.service({
+                    let token = token.clone();
+                    let stop = stop.clone();
+                    move |services| async move {
+                        tokio::select! {
+                            _ = services.shutdown_requested.cancelled() => Ok(false),
+                            ended = crate::product::onboarding::demo::wait_for_end(bound, token, stop) => ended,
+                        }
+                    }
+                })?;
+                let Ok(port) = port.await else {
+                    return ended.receive().await.map(|_| ());
+                };
+                if stop.is_cancelled() {
+                    return Ok(());
+                }
+                this.update(cx, |_, cx| {
+                    cx.open_url(&crate::product::onboarding::demo::link(port, &token))
+                })
+                .map_err(|_| ServiceError::Closed)?;
+                if ended.receive().await? {
+                    this.update(cx, |this, cx| this.stop_welcome_demo(session, cx))
+                        .map_err(|_| ServiceError::Closed)?;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+            }
+        })
+        .detach();
+    }
+
+    /// The demo video ended: stop listening if the welcome note is still the one recording.
+    fn stop_welcome_demo(&mut self, session: SessionId, cx: &mut Context<Self>) {
+        let Some(services) = self.services.clone() else {
+            return;
+        };
+        let runtime = self.runtime.clone();
+        cx.spawn(async move |this, cx| {
+            let result: desktop_runtime::Result<()> = async {
+                if crate::product::onboarding::demo::is_welcome(&runtime, session.clone()).await?
+                    && services.capture.is_active(&session)
+                {
+                    services
+                        .capture
+                        .stop()?
+                        .await
+                        .map_err(|_| ServiceError::Closed)??;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(error) = result {
+                let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
+            }
+        })
+        .detach();
+    }
+
     /// Live recording markers and the floating bar follow the live meeting.
     fn live_changed(&mut self, cx: &mut Context<Self>) {
         for (session, active) in self.meeting_host.recording_changes(cx) {
+            if !active
+                && let Some((_, stop)) = self.welcome_demo.take_if(|(demo, _)| *demo == session)
+            {
+                stop.cancel();
+            }
             self.workspace.update(cx, |workspace, cx| {
                 workspace.set_recording(session, active, cx)
             });
@@ -1766,7 +1982,14 @@ impl ApplicationView {
             return;
         }
         let Some(services) = self.services.clone() else {
-            self.status("Meeting services are still starting or recovery failed. Retry after resolving the startup error.", cx);
+            match &self.startup_error {
+                Some(error) => self
+                    .startup_failed_toast(format!("Meeting services failed to start: {error}"), cx),
+                None => self.status(
+                    "Meeting services are still starting. Try again shortly.",
+                    cx,
+                ),
+            }
             return;
         };
         self.pending_product = None;
@@ -1777,11 +2000,22 @@ impl ApplicationView {
             MeetingIntent::Open(_) => None,
         };
         if let Some(reply) = reply {
-            cx.spawn(async move |this, cx| {
-                if let Err(error) = host::acknowledged(reply).await {
-                    let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
-                }
-            })
+            let started = match &intent {
+                MeetingIntent::Start { session_id } => Some(session_id.clone()),
+                _ => None,
+            };
+            cx.spawn(
+                async move |this, cx| match host::acknowledged(reply).await {
+                    Ok(()) => {
+                        if let Some(session) = started {
+                            let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
+                        }
+                    }
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
+                    }
+                },
+            )
             .detach();
             return;
         }
@@ -1808,7 +2042,7 @@ impl ApplicationView {
                 MeetingEvent::OpenSession(id) => this
                     .workspace
                     .update(cx, |workspace, cx| workspace.open_session(id.clone(), cx)),
-                MeetingEvent::Failed(error) => this.status(&error.to_string(), cx),
+                MeetingEvent::Failed(error) => this.capture_failed(error, cx),
             }
         }));
         self.meeting = Some(meeting);
@@ -1829,19 +2063,19 @@ impl ApplicationView {
     ) {
         let Some(native) = &self.native else {
             if let Some(error) = &self.startup_error {
-                self.status(&format!("Native services failed to start: {error}"), cx);
-            } else {
-                let workspace_route = self.workspace.read(cx).current_route();
-                let settings_section = section.or_else(|| match (&route, &workspace_route) {
-                    (ProductRoute::Settings, Route::Settings(section)) => Some(section.to_string()),
-                    _ => None,
-                });
-                self.pending_product = Some(PendingProduct {
-                    route,
-                    workspace_route,
-                    settings_section,
-                });
+                self.startup_failed_toast(format!("Native services failed to start: {error}"), cx);
             }
+            // A start that timed out can still finish and open the queued page.
+            let workspace_route = self.workspace.read(cx).current_route();
+            let settings_section = section.or_else(|| match (&route, &workspace_route) {
+                (ProductRoute::Settings, Route::Settings(section)) => Some(section.to_string()),
+                _ => None,
+            });
+            self.pending_product = Some(PendingProduct {
+                route,
+                workspace_route,
+                settings_section,
+            });
             return;
         };
         self.pending_product = None;
@@ -1893,10 +2127,14 @@ impl ApplicationView {
         self.product_subscriptions = vec![
             cx.observe(&product, |_, _, cx| cx.notify()),
             cx.subscribe(&product, |this, _, event, cx| match event {
-                ProductEvent::NavigateWorkspace => this.leave_product(Route::Empty, cx),
+                ProductEvent::NavigateWorkspace => this.leave_product(Route::Home, cx),
                 ProductEvent::OpenSession(id) => this.leave_product(Route::Session(id.clone()), cx),
                 ProductEvent::Failed(error) => this.status(&error.to_string(), cx),
             }),
+            cx.subscribe(
+                &product,
+                |this, _, _: &crate::product::RestartToUpdate, cx| this.apply_update(false, cx),
+            ),
             cx.subscribe(&product, |this, _, event: &OpenWorkspaceSection, cx| {
                 let route = match event.0 {
                     "contacts" => Route::Contacts,
@@ -1912,6 +2150,7 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        self.sync_product_window_hidden(cx);
         cx.notify();
     }
 
@@ -1967,8 +2206,16 @@ impl ApplicationView {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        self.request_quit_with(true, cx);
+    }
+
+    /// `install_update`: a downloaded automatic update installs first (`install_at_quit`).
+    fn request_quit_with(&mut self, install_update: bool, cx: &mut Context<Self>) {
         if !self.closing && !self.drained && self.recording_in_progress() {
             self.confirm_quit_while_recording(cx);
+            return;
+        }
+        if install_update && self.install_at_quit(cx) {
             return;
         }
         self.request_quit_inner(false, cx);
@@ -2123,6 +2370,13 @@ impl ApplicationView {
                         }
                     }
                 }
+                // The workspace marks a stopped recording only on the native loop's next tick.
+                this.update(cx, |this, cx| {
+                    if let Some(services) = &this.services {
+                        this.meeting_host.tick(services, cx);
+                    }
+                })
+                .map_err(|_| ServiceError::Closed)?;
                 let runtime = this.update(cx, |this, cx| {
                     // The mounted editor's flush finished above; its dirty flag can lag that save.
                     let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
@@ -2476,6 +2730,7 @@ impl Render for ApplicationView {
                 .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
+                .children(self.top_row(window, cx))
                 .child(
                     div()
                         .id("application-content-scope")
@@ -2688,6 +2943,7 @@ fn quit_drained(cx: &mut gpui::App) {
         );
         tracing::error!(%error, "the app could not relaunch");
     }
+    crate::telemetry::close_sentry(Duration::from_secs(2));
     cx.quit();
 }
 
@@ -3368,6 +3624,15 @@ mod attachment_pause_tests {
         };
 
         let note = cx.read(|cx| app_entity.read(cx).workspace.read(cx).note().clone());
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !cx.read(|cx| note.read(cx).brief_loaded_for_test()) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "timed out waiting for the note's model and brief"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
         cx.update(|cx| note.update(cx, |note, cx| note.start_test_brief(cx)));
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while cx.read(|cx| memo.read(cx).is_pristine()) {

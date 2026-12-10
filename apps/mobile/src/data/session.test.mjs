@@ -39,16 +39,20 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-const { saveSessionNote, useSessionDetail } = await import("./session.ts");
+const { createSession, saveSessionNote, useSessionDetail } =
+  await import("./session.ts");
 const { useSessionVersionHistory, restoreHistoryEntry } =
   await import("./conflicts.ts");
 const { createNoteDraft } = await import("../note/note-draft.ts");
 for (const name of [
+  "20260414120000_calendars_events.sql",
   "20260710223922_canonical_data_model.sql",
   "20260717120000_e2ee_replica.sql",
   "20260723120000_e2ee_dirty_rows.sql",
   "20260909140000_e2ee_edit_conflicts.sql",
   "20260909150000_session_document_versions.sql",
+  "20260916043000_local_library_connections.sql",
+  "20261208090000_note_home_rules.sql",
 ])
   db.exec(
     readFileSync(
@@ -302,5 +306,37 @@ test("restoring a deleted meeting rejects without resolving its conflict", async
       )
       .get().body,
     "# Planning\n\nRemote",
+  );
+});
+
+test("new notes join the default note home", async () => {
+  db.exec(`INSERT INTO app_settings (id, value_json) VALUES
+    ('cloudsync_workspace_binding', '{"workspace_id":"personal","account_user_id":null}'),
+    ('device_home_workspace_id', '"device"'),
+    ('note_home_default', '"device"')`);
+  const device = await createSession({ trackCreated: false });
+  db.exec(
+    `UPDATE app_settings SET value_json = '"gone"' WHERE id = 'note_home_default'`,
+  );
+  const fallback = await createSession({ trackCreated: false });
+  db.exec(`DELETE FROM app_settings WHERE id = 'note_home_default'`);
+  const personal = await createSession({ trackCreated: false });
+  const homes = (sessionId) =>
+    db
+      .prepare(
+        `SELECT workspace_id FROM sessions WHERE id = ?1
+         UNION ALL SELECT workspace_id FROM session_documents WHERE session_id = ?1`,
+      )
+      .all(sessionId)
+      .map((row) => row.workspace_id);
+  assert.deepEqual(homes(personal), ["personal", "personal"]);
+  assert.deepEqual(homes(device), ["device", "device"]);
+  assert.deepEqual(homes(fallback), ["personal", "personal"]);
+  assert.deepEqual(
+    db
+      .prepare("SELECT workspace_id FROM humans")
+      .all()
+      .map((row) => row.workspace_id),
+    ["personal"],
   );
 });

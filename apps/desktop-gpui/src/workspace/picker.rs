@@ -31,7 +31,8 @@ use crate::{
 };
 
 /// Local notes newest first (ties keep shipping's `created_at DESC, id`), then the viewer's
-/// shared notes that are not already a managed local note.
+/// shared notes that are not already a managed local note. `+d.kind` keeps the note-body
+/// lookups on the session index, as in the runtime's library query.
 pub(super) const NOTES_QUERY: &str = "WITH base AS (
     SELECT id, substr(title,1,4096) AS title, created_at, event_id, owner_user_id, locked,
         CASE WHEN json_valid(event_json) THEN event_json END AS saved,
@@ -75,12 +76,12 @@ SELECT kind, id, title, created_at, event_start, event_end, has_event, has_relat
         s.created_at, s.event_start, s.event_end, s.has_event, s.has_related_content,
         CASE WHEN s.has_related_content = 0 THEN COALESCE(
             (SELECT d.body FROM session_documents d
-                WHERE d.session_id = s.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                WHERE d.session_id = s.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                 ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
         ELSE '' END AS note_body,
         CASE WHEN s.has_related_content = 0 THEN COALESCE(
             (SELECT d.body_format FROM session_documents d
-                WHERE d.session_id = s.id AND d.kind = 'note' AND d.deleted_at IS NULL
+                WHERE d.session_id = s.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                 ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
         ELSE '' END AS note_format
     FROM local_sessions s
@@ -440,7 +441,7 @@ impl NotePicker {
     }
 
     fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.input.read(cx).buffer.marked.is_some() {
+        if self.input.read(cx).buffer.marked.is_some() || event.prefer_character_input {
             return;
         }
         let modifiers = event.keystroke.modifiers;
@@ -828,7 +829,7 @@ impl Render for NotePicker {
                     .h(top)
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         cx.stop_propagation();
-                        window.start_window_move();
+                        crate::platform::windows::start_window_move(window);
                     }),
             )
             .child(

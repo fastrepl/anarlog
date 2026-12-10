@@ -29,7 +29,7 @@ use crate::session_gate::SessionPermit;
 
 use super::AppState;
 
-use anlg_analytics::{AuthenticatedUserId, DeviceFingerprint};
+use anlg_analytics::{AnalyticsOptOut, AuthenticatedUserId};
 
 pub enum ProxyBuildError {
     SessionInitFailed(String),
@@ -51,8 +51,8 @@ pub fn parse_param<T: std::str::FromStr>(params: &QueryParams, key: &str, defaul
 
 #[derive(Clone)]
 pub struct AnalyticsContext {
-    pub fingerprint: Option<String>,
     pub user_id: Option<String>,
+    pub opted_out: bool,
 }
 
 pub struct DrainPermit(SessionPermit);
@@ -87,20 +87,20 @@ pub fn build_on_close_callback(
     provider: Provider,
     analytics_ctx: &AnalyticsContext,
 ) -> Option<OnCloseCallback> {
+    if analytics_ctx.opted_out {
+        return None;
+    }
     let analytics = config.analytics.as_ref()?.clone();
     let provider_name = format!("{:?}", provider).to_lowercase();
-    let fingerprint = analytics_ctx.fingerprint.clone();
     let user_id = analytics_ctx.user_id.clone();
 
     Some(Arc::new(move |duration| {
         let analytics = analytics.clone();
         let provider_name = provider_name.clone();
-        let fingerprint = fingerprint.clone();
         let user_id = user_id.clone();
         Box::pin(async move {
             analytics
                 .report_stt(crate::analytics::SttEvent {
-                    fingerprint,
                     user_id,
                     provider: provider_name,
                     duration,
@@ -117,18 +117,12 @@ where
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let fingerprint = parts
-            .extensions
-            .get::<DeviceFingerprint>()
-            .map(|id| id.0.clone());
         let user_id = parts
             .extensions
             .get::<AuthenticatedUserId>()
             .map(|id| id.0.clone());
-        Ok(AnalyticsContext {
-            fingerprint,
-            user_id,
-        })
+        let opted_out = parts.extensions.get::<AnalyticsOptOut>().is_some();
+        Ok(AnalyticsContext { user_id, opted_out })
     }
 }
 
@@ -163,7 +157,7 @@ fn record_session_observability(
     } else {
         "direct"
     };
-    let model = params.get_first("model").unwrap_or("default");
+    let model = super::model_resolution::telemetry_model(provider, params.get_first("model"));
     let sample_rate: u32 = parse_param(params, "sample_rate", 16000);
     let channels: u8 = parse_param(params, "channels", 1);
     let languages = params.get_languages();
@@ -554,6 +548,13 @@ pub async fn handler(
 
     let is_anarlog_routing = should_use_anarlog_routing(params.get_first("provider"));
 
+    if state.config.eu_residency && !is_anarlog_routing {
+        return record_selection_failure(
+            &span,
+            super::eu_unavailable_response(super::EU_ANARLOG_ROUTING_ONLY),
+        );
+    }
+
     if is_anarlog_routing {
         if state.router.is_none() {
             tracing::warn!(parent: &span, "anarlog_routing_not_configured");
@@ -682,4 +683,83 @@ pub async fn handler(
         .handle_upgrade_with_guard(ws, permit)
         .await
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stt_sessions_with_usage_data_off_report_no_analytics() {
+        let supabase = anlg_api_env::SupabaseEnv {
+            supabase_url: String::new(),
+            supabase_anon_key: String::new(),
+            supabase_service_role_key: String::new(),
+        };
+        let config = crate::config::SttProxyConfig::new(&crate::Env::default(), &supabase)
+            .with_analytics(Arc::new(
+                anlg_analytics::AnalyticsClientBuilder::default().build(),
+            ));
+        let context = |opted_out| AnalyticsContext {
+            user_id: Some("user-1".to_string()),
+            opted_out,
+        };
+
+        assert!(build_on_close_callback(&config, Provider::Deepgram, &context(false)).is_some());
+        assert!(build_on_close_callback(&config, Provider::Deepgram, &context(true)).is_none());
+    }
+
+    #[test]
+    fn stt_transactions_record_only_known_models() {
+        use tracing_subscriber::layer::SubscriberExt;
+
+        let transaction_for = |model: &str| {
+            let mut params = QueryParams::default();
+            params.insert("model".to_string(), QueryValue::Single(model.to_string()));
+            params.insert(
+                "keyword".to_string(),
+                QueryValue::Single("Alice Smith".to_string()),
+            );
+            let envelopes = sentry::test::with_captured_envelopes_options(
+                || {
+                    let subscriber = tracing_subscriber::registry()
+                        .with(sentry::integrations::tracing::layer().enable_span_attributes());
+                    tracing::subscriber::with_default(subscriber, || {
+                        let transaction = sentry::start_transaction(
+                            sentry::TransactionContext::new("GET /listen", "http.server"),
+                        );
+                        sentry::configure_scope(|scope| {
+                            scope.set_span(Some(transaction.clone().into()))
+                        });
+                        let span = tracing::info_span!(
+                            "stt.ws.upgrade",
+                            anarlog.stt.provider.name = tracing::field::Empty,
+                            anarlog.stt.routing_strategy = tracing::field::Empty,
+                            anarlog.stt.model = tracing::field::Empty,
+                            anarlog.stt.language_codes = tracing::field::Empty,
+                            anarlog.audio.sample_rate_hz = tracing::field::Empty,
+                            anarlog.audio.channel_count = tracing::field::Empty,
+                        );
+                        record_session_observability(&span, Provider::Deepgram, false, &params);
+                        drop(span);
+                        transaction.finish();
+                    });
+                },
+                sentry::ClientOptions {
+                    traces_sample_rate: 1.0,
+                    ..Default::default()
+                },
+            );
+            let mut serialized = Vec::new();
+            for envelope in &envelopes {
+                envelope.to_writer(&mut serialized).unwrap();
+            }
+            String::from_utf8(serialized).unwrap()
+        };
+
+        let unknown = transaction_for("Alice Smith");
+        assert!(unknown.contains(r#""anarlog.stt.model":"other""#));
+        assert!(!unknown.contains("Alice"));
+        assert!(transaction_for("nova-3").contains(r#""anarlog.stt.model":"nova-3""#));
+    }
 }

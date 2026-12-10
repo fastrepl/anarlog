@@ -128,6 +128,7 @@ impl HostEffects for Effects {
             let (kind, provider) = match &model {
                 anlg_local_model::LocalModel::Soniqo(_) => ("stt", "soniqo"),
                 anlg_local_model::LocalModel::AppleSpeech(_) => ("stt", "apple_speech"),
+                anlg_local_model::LocalModel::Whisper(_) => ("stt", "local_file"),
                 anlg_local_model::LocalModel::GgufLlm(_) => ("llm", "local"),
                 _ => ("stt", "anarlog"),
             };
@@ -212,11 +213,8 @@ impl NativeServices {
         host: Arc<NativeHost>,
     ) -> Result<Self> {
         let api = std::env::var("VITE_API_URL").unwrap_or_else(|_| "https://api.anarlog.so".into());
+        anlg_host::set_first_party_api(&api);
         let cloud_config = config(&runtime, &storage, &api).await;
-        let provider_fingerprint = cloud_config
-            .as_ref()
-            .map(|config| config.device_fingerprint.clone())
-            .unwrap_or_else(|_| anlg_host::fingerprint());
         let shipping_store = storage.shipping_store();
         let profile = storage.root;
         // A channel run uses the shipping channel's secure store and names, so the secrets the
@@ -268,6 +266,7 @@ impl NativeServices {
             .map(PathBuf::from)
             .ok_or_else(|| failure("No home directory configured"))?;
         let capture_effects = Arc::downgrade(&effects);
+        let languages_runtime = runtime.clone();
         let models = Arc::new(
             ModelService::new(
                 profile.join("models"),
@@ -281,6 +280,14 @@ impl NativeServices {
                 capture_effects
                     .upgrade()
                     .is_some_and(|effects| effects.is_capturing())
+            }))
+            .with_meeting_languages(Arc::new(move || {
+                let runtime = languages_runtime.clone();
+                Box::pin(async move {
+                    crate::meeting::config::preferences(&runtime)
+                        .await?
+                        .languages()
+                })
             })),
         );
         let model_runtime = runtime.clone();
@@ -288,10 +295,13 @@ impl NativeServices {
         let on_device_runtime = runtime.clone();
         let on_device_models = models.clone();
         let provider_cloud = cloud.clone();
+        let antigravity = desktop_antigravity::Antigravity::new(
+            profile.join("antigravity"),
+            crate::platform::package::VERSION,
+        );
         let providers = ProviderServices {
             runtime: runtime.clone(),
             api_url: api.clone(),
-            device_fingerprint: provider_fingerprint,
             cloud: Arc::new(move || {
                 let cloud = provider_cloud.configured();
                 Box::pin(async move { cloud?.provider_access().await })
@@ -304,12 +314,7 @@ impl NativeServices {
                     runtime
                         .service(move |services| async move {
                             if let Some(path) = request.file {
-                                if !path.is_file() {
-                                    return Err(failure(
-                                        "The selected local model file does not exist",
-                                    ));
-                                }
-                                return Ok(path.to_string_lossy().into_owned());
+                                return models.start_file(&path).await;
                             }
                             let model = ModelService::resolve(&request.model)?;
                             let cancel = services.shutdown_requested.clone();
@@ -329,43 +334,14 @@ impl NativeServices {
                 Box::pin(async move {
                     let result = async {
                         runtime
-                            .service(move |_| async move {
-                                let soniqo_available =
-                                    anlg_local_model::SoniqoModel::ParakeetStreaming
-                                        .is_available_on_current_platform();
-                                let apple_speech_available = tokio::task::spawn_blocking(|| {
-                                    anlg_transcribe_speechanalyzer::AppleSpeechModel::Default
-                                        .is_available_on_current_platform()
-                                })
-                                .await
-                                .unwrap_or(false);
-                                let mut installed_stt_models = std::collections::BTreeSet::new();
-                                for model in ModelService::registry() {
-                                    if matches!(
-                                        model,
-                                        anlg_local_model::LocalModel::Soniqo(_)
-                                            | anlg_local_model::LocalModel::AppleSpeech(_)
-                                    ) && models
-                                        .state(model.clone())
-                                        .await
-                                        .is_ok_and(|state| state.installed)
-                                    {
-                                        installed_stt_models.insert(model.cli_name().to_owned());
+                            .service(move |services| async move {
+                                tokio::select! {
+                                    biased;
+                                    _ = services.shutdown_requested.cancelled() => {
+                                        Err(ServiceError::Cancelled)
                                     }
+                                    status = on_device_status(models) => status,
                                 }
-                                let apple_foundation_unavailable =
-                                    match crate::meeting::foundation::availability().await {
-                                        crate::meeting::foundation::Availability::Available => None,
-                                        crate::meeting::foundation::Availability::Unavailable(
-                                            reason,
-                                        ) => Some(reason),
-                                    };
-                                Ok(crate::meeting::config::OnDeviceStatus {
-                                    soniqo_available,
-                                    apple_speech_available,
-                                    installed_stt_models,
-                                    apple_foundation_unavailable,
-                                })
                             })?
                             .receive()
                             .await
@@ -377,12 +353,36 @@ impl NativeServices {
             secret: crate::meeting::config::keyring_secrets(identifier.into()),
             secret_write: crate::meeting::subscription::keyring_writer(identifier.into()),
             subscription_coordinator: Default::default(),
+            antigravity: Some(antigravity.clone()),
         };
         let stop_models = models.clone();
         runtime
             .register_shutdown(
                 desktop_runtime::ShutdownPhase::StopServices,
                 Box::new(move || Box::pin(async move { stop_models.stop().await })),
+            )?
+            .receive()
+            .await?;
+        // A reply that quit cuts short deletes the agent's copy of the conversation first.
+        runtime
+            .register_shutdown(
+                desktop_runtime::ShutdownPhase::StopServices,
+                Box::new(move || {
+                    Box::pin(async move {
+                        let closed = tokio::time::timeout(
+                            std::time::Duration::from_secs(8),
+                            antigravity.close(),
+                        )
+                        .await;
+                        // Quit goes on regardless: holding it would keep the agent running too.
+                        if closed.is_err() {
+                            tracing::warn!(
+                                "Google Antigravity didn't stop within 8 seconds of quit; its session files may remain until sign-out"
+                            );
+                        }
+                        Ok(())
+                    })
+                }),
             )?
             .receive()
             .await?;
@@ -412,6 +412,43 @@ impl NativeServices {
             providers,
         })
     }
+}
+
+async fn on_device_status(
+    models: Arc<ModelService>,
+) -> Result<crate::meeting::config::OnDeviceStatus> {
+    let soniqo_available =
+        anlg_local_model::SoniqoModel::ParakeetStreaming.is_available_on_current_platform();
+    let apple_speech_available = tokio::task::spawn_blocking(|| {
+        anlg_transcribe_speechanalyzer::AppleSpeechModel::Default.is_available_on_current_platform()
+    })
+    .await
+    .unwrap_or(false);
+    let mut installed_stt_models = std::collections::BTreeSet::new();
+    for model in ModelService::registry() {
+        if matches!(
+            model,
+            anlg_local_model::LocalModel::Soniqo(_)
+                | anlg_local_model::LocalModel::AppleSpeech(_)
+                | anlg_local_model::LocalModel::Whisper(_)
+        ) && models
+            .state(model.clone())
+            .await
+            .is_ok_and(|state| state.installed)
+        {
+            installed_stt_models.insert(model.cli_name().to_owned());
+        }
+    }
+    let apple_foundation_unavailable = match crate::meeting::foundation::availability().await {
+        crate::meeting::foundation::Availability::Available => None,
+        crate::meeting::foundation::Availability::Unavailable(reason) => Some(reason),
+    };
+    Ok(crate::meeting::config::OnDeviceStatus {
+        soniqo_available,
+        apple_speech_available,
+        installed_stt_models,
+        apple_foundation_unavailable,
+    })
 }
 
 async fn config(runtime: &RuntimeHandle, storage: &Storage, api: &str) -> Result<CloudConfig> {

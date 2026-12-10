@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::model::MODEL_LATEST_SONNET;
+use crate::model::{EU_GEMINI_HYDROGEN, MODEL_LATEST_SONNET};
 use crate::types::ChatCompletionRequest;
 
 /// Output tokens a single completion may request. Clients that omit `max_tokens` get this cap.
@@ -33,12 +33,15 @@ const TRIAL_MODELS: &[&str] = &[
     "~openai/gpt-terra-latest",
     "~openai/gpt-luna-latest",
     "~google/gemini-flash-latest",
+    "~google/gemini-hydrogen-latest",
     "~x-ai/grok-latest",
     "~moonshotai/kimi-latest",
+    "~moonshotai/kimi-pro-latest",
     "~deepseek/deepseek-pro-latest",
     "~deepseek/deepseek-flash-latest",
     "~z-ai/glm-latest",
     "~z-ai/glm-flash-latest",
+    EU_GEMINI_HYDROGEN,
 ];
 
 /// Bounds each ledger call, so a stalled database delays a completion by at most this long.

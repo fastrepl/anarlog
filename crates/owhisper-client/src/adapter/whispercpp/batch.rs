@@ -39,9 +39,9 @@ impl WhisperCppAdapter {
             .map_err(|e| Error::AudioProcessing(format!("failed to inspect file: {e}")))?
             .len();
 
-        let url = build_batch_url(api_base, params);
+        let url = build_batch_url(api_base, params)?;
 
-        let response = crate::http_client::build_reqwest_client()
+        let response = crate::http_client::build_reqwest_client(url.as_str())
             .post(url.as_str())
             .header("Content-Type", &content_type)
             .header("Accept", "text/event-stream")
@@ -134,8 +134,10 @@ fn audio_duration_secs(path: &Path) -> f64 {
     count / channels / sample_rate
 }
 
-fn build_batch_url(api_base: &str, params: &ListenParams) -> url::Url {
-    let mut url: url::Url = api_base.parse().expect("invalid api_base URL");
+fn build_batch_url(api_base: &str, params: &ListenParams) -> Result<url::Url, Error> {
+    let mut url: url::Url = api_base.parse().map_err(|error| {
+        Error::provider_configuration("whisper.cpp", format!("invalid base URL: {error}"))
+    })?;
 
     if !url.path().ends_with("/listen") {
         let path = url.path().trim_end_matches('/').to_string();
@@ -155,7 +157,7 @@ fn build_batch_url(api_base: &str, params: &ListenParams) -> url::Url {
         url.query_pairs_mut().append_pair("model", model);
     }
 
-    url
+    Ok(url)
 }
 
 struct SseParserState<S> {
@@ -475,6 +477,21 @@ fn find_sse_block_end(text: &str) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_base_url_that_is_not_a_url_fails_the_job_instead_of_panicking() {
+        let result = WhisperCppAdapter::transcribe_file_streaming(
+            "/models/ggml-base.en.bin",
+            &ListenParams::default(),
+            anlg_data::english_1::AUDIO_PATH,
+        )
+        .await;
+
+        let Err(error) = result else {
+            panic!("expected an invalid base URL error");
+        };
+        assert!(error.to_string().contains("invalid base URL"), "{error}");
+    }
 
     #[test]
     fn incomplete_sse_frame_at_eof_is_a_terminal_error() {

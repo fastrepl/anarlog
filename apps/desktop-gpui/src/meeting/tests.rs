@@ -39,7 +39,6 @@ impl Fixture {
         super::config::ProviderServices {
             runtime: self.runtime.clone(),
             api_url: url.clone(),
-            device_fingerprint: "fixture-device".into(),
             cloud: Arc::new(|| {
                 Box::pin(async {
                     Ok(super::config::CloudAccess {
@@ -57,6 +56,7 @@ impl Fixture {
             secret: Arc::new(|_, _| Box::pin(async { Ok(Some("fixture-key".into())) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         }
     }
 }
@@ -240,6 +240,18 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
         .setting("current_stt_model", json!("local-file"))
         .await;
     assert!(services.capture(fixture.session.clone()).await.is_err());
+    // A downloaded Whisper model needs no file of the person's own.
+    fixture
+        .setting("current_stt_model", json!("whisper-small"))
+        .await;
+    let downloaded = services.capture(fixture.session.clone()).await.unwrap();
+    assert!(matches!(
+        downloaded.params.effective_transcription_mode(),
+        anlg_listener_core::TranscriptionMode::Batch
+    ));
+    fixture
+        .setting("current_stt_model", json!("local-file"))
+        .await;
     fixture
         .setting("local_stt_model_path", json!("/fixture/model.bin"))
         .await;
@@ -249,6 +261,210 @@ async fn canonical_provider_settings_cloud_admission_and_local_paths() {
         local.params.effective_transcription_mode(),
         anlg_listener_core::TranscriptionMode::Batch
     ));
+    fixture.close().await;
+}
+
+/// 2.0 refused to record when transcription needed setup; 1.x recorded the audio anyway. A start
+/// now uses an installed on-device engine, else records audio only and names the fix, and with
+/// "Don't save audio" it still refuses since nothing could be transcribed later.
+#[tokio::test]
+async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only() {
+    use super::config::{CloudAccess, OnDeviceStatus, SIGN_IN_FOR_AI, Setup};
+
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://127.0.0.1:4321");
+    let audio_only = |config: super::capture::CaptureConfig| {
+        assert_eq!(
+            config.params.transcription_mode,
+            anlg_listener_core::TranscriptionMode::Batch
+        );
+        assert_eq!(config.params.retain_audio, Some(true));
+        assert!(config.params.base_url.is_empty() && config.params.api_key.is_empty());
+        assert!(config.recovery.is_none());
+        config.setup
+    };
+    assert_eq!(
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
+        Some(Setup::Provider)
+    );
+    // "Transcribe now" before setup names the same fix where no on-device engine stands in.
+    let mut without_cloud = services.clone();
+    without_cloud.cloud =
+        Arc::new(|| Box::pin(async { panic!("cloud resolver must not be called") }));
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&without_cloud, &request)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(Setup::of(&error), Some(Setup::Provider));
+    fixture.setting("audio_retention", json!("none")).await;
+    assert_eq!(
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        ),
+        Some(Setup::Provider)
+    );
+    fixture.setting("audio_retention", json!("oneMonth")).await;
+
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    let secret = services.secret.clone();
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    assert_eq!(
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
+        Some(Setup::ApiKey)
+    );
+    services.secret = secret;
+    fixture.setting("current_stt_provider", json!("")).await;
+    fixture.setting("current_stt_model", json!("")).await;
+    services.local = Arc::new(|request| {
+        Box::pin(async move {
+            assert_eq!(request.model, "soniqo-parakeet-streaming");
+            Ok(anlg_transcribe_soniqo::LOCAL_BASE_URL.into())
+        })
+    });
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-streaming".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let fallback = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(fallback.provider, "soniqo");
+    assert_eq!(fallback.setup, None);
+    assert_eq!(
+        fallback.params.base_url,
+        anlg_transcribe_soniqo::LOCAL_BASE_URL
+    );
+    let batch = services
+        .batch(fixture.session.clone(), "/fixture/audio.wav".into())
+        .await;
+    assert_eq!(
+        Setup::of(&batch.expect_err("batch runs Soniqo's batch model, which isn't downloaded")),
+        Some(Setup::Provider)
+    );
+    fixture.setting("spoken_languages", json!("[\"ja\"]")).await;
+    assert_eq!(
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
+        Some(Setup::Provider),
+        "Parakeet can't transcribe a Japanese meeting"
+    );
+    let local = services.local.clone();
+    let on_device = services.on_device.clone();
+    services.local = Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:4322".into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: [
+                    "soniqo-parakeet-streaming".to_owned(),
+                    "whisper-small-en".to_owned(),
+                    "whisper-large-turbo".to_owned(),
+                ]
+                .into(),
+                ..Default::default()
+            }
+        })
+    });
+    assert_eq!(
+        services
+            .capture(fixture.session.clone())
+            .await
+            .unwrap()
+            .params
+            .model,
+        "whisper-large-turbo",
+        "an English-only Whisper model can't transcribe a Japanese meeting"
+    );
+    services.local = local;
+    services.on_device = on_device;
+    fixture.setting("spoken_languages", json!("")).await;
+
+    fixture
+        .setting("current_stt_provider", json!("anarlog"))
+        .await;
+    fixture.setting("current_stt_model", json!("cloud")).await;
+    services.cloud = Arc::new(|| {
+        Box::pin(async {
+            Ok(CloudAccess {
+                access_token: "fixture".into(),
+                user_id: "owner".into(),
+                is_paid: false,
+            })
+        })
+    });
+    assert_eq!(
+        services
+            .capture(fixture.session.clone())
+            .await
+            .unwrap()
+            .provider,
+        "soniqo"
+    );
+    services.cloud = Arc::new(|| Box::pin(async { Err(ServiceError::Failed("offline".into())) }));
+    assert!(
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        )
+        .is_none(),
+        "a transient error is not a setup step and keeps its cause"
+    );
+
+    services.on_device = Arc::new(|| Box::pin(async { Default::default() }));
+    services.cloud =
+        Arc::new(|| Box::pin(async { Err(ServiceError::Failed(SIGN_IN_FOR_AI.into())) }));
+    assert_eq!(
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
+        Some(Setup::SignIn)
+    );
+    services.cloud = Arc::new(|| {
+        Box::pin(async {
+            Ok(CloudAccess {
+                access_token: "fixture".into(),
+                user_id: "owner".into(),
+                is_paid: false,
+            })
+        })
+    });
+    assert_eq!(
+        audio_only(services.capture(fixture.session.clone()).await.unwrap()),
+        Some(Setup::Plan)
+    );
+    services.local =
+        Arc::new(|_| Box::pin(async { Ok(anlg_transcribe_soniqo::LOCAL_BASE_URL.into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    fixture.setting("audio_retention", json!("none")).await;
+    assert_eq!(
+        Setup::of(
+            &services
+                .capture(fixture.session.clone())
+                .await
+                .err()
+                .unwrap()
+        ),
+        Some(Setup::Plan),
+        "without saved audio, a batch-only engine can't record"
+    );
     fixture.close().await;
 }
 
@@ -357,6 +573,34 @@ async fn canonical_context_http_stream_and_tool_approval_persist() {
         .unwrap();
     drop(chat);
     drop(views);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_saved_summary_completes_the_meeting_note_or_the_welcome_demo() {
+    let fixture = Fixture::new().await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("meeting_note_completed")
+    );
+    fixture
+        .sql(
+            "UPDATE sessions SET event_json = ? WHERE id = ?",
+            vec![
+                json!(json!({ "tracking_id": "anarlog-onboarding-demo-v1" }).to_string()),
+                json!(fixture.session),
+            ],
+        )
+        .await;
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, fixture.session.clone()).await,
+        Some("welcome_meeting_note_completed")
+    );
+    assert_eq!(
+        super::ai::meeting_note_completion_event(&fixture.runtime, SessionId("missing".into()))
+            .await,
+        None
+    );
     fixture.close().await;
 }
 
@@ -518,6 +762,8 @@ async fn first_chat_send_creates_its_group_without_creating_a_summary() {
 #[tokio::test]
 async fn provider_admission_failure_exits_preparing_and_allows_retry() {
     let fixture = Fixture::new().await;
+    // With "Don't save audio", a missing provider refuses to start, so the failure path is exercised.
+    fixture.setting("audio_retention", json!("none")).await;
     let services = fixture.providers("http://127.0.0.1");
     let capture = super::capture::CaptureService::spawn(
         fixture.runtime.clone(),
@@ -569,6 +815,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -643,6 +890,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let inherited = marker["inheritedCaptures"]
         .as_array()
@@ -683,6 +931,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -751,6 +1000,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let targets = marker["inheritedCaptures"]
         .as_array()
@@ -982,6 +1232,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: a.into(),
@@ -994,6 +1245,7 @@ async fn backdated_retry_keeps_earlier_chunk_with_distinct_recorder_timestamp() 
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: true,
+        audio_only: None,
     }];
     // The earlier chunk must resolve to the inherited attempt, not the backdated retry.
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
@@ -1033,6 +1285,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let inherited = vec![super::recovery::CaptureTarget {
         transcript: uuid::Uuid::new_v4().to_string().into(),
@@ -1045,6 +1298,7 @@ async fn release_attempt_chunks_releases_current_past_a_full_page_of_inherited()
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: true,
+        audio_only: None,
     }];
     super::capture::release_attempt_chunks(&directory, &primary, &inherited, i64::MAX, true)
         .await
@@ -1455,6 +1709,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         retention: Retention::Forever,
         memo: String::new(),
         recovery: None,
+        setup: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -1507,6 +1762,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     super::capture::release_attempt_chunks(
         &directory,
@@ -3074,6 +3330,239 @@ async fn interrupted_mock_capture_recovers_through_configured_batch_provider() {
     fixture.close().await;
 }
 
+/// Mock audio whose capture loses both channels after a few frames and never gets them back.
+struct LosesAudio(anlg_audio_mock::MockAudio);
+
+impl anlg_audio::AudioProvider for LosesAudio {
+    fn open_capture(
+        &self,
+        config: anlg_audio::CaptureConfig,
+    ) -> Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+        let lost = [
+            anlg_audio::CaptureChannel::Speaker,
+            anlg_audio::CaptureChannel::Mic,
+        ]
+        .map(|channel| {
+            Ok(anlg_audio::CaptureEvent::ChannelFailed {
+                channel,
+                error: anlg_audio::Error::SpeakerStreamSetupFailed,
+            })
+        });
+        let events = futures::stream::unfold(self.0.open_capture(config)?, |mut capture| async {
+            capture.next_event().await.map(|event| (event, capture))
+        });
+        Ok(anlg_audio::CaptureStream::with_events(
+            events
+                .take(5)
+                .chain(futures::stream::iter(lost))
+                .chain(futures::stream::pending()),
+        ))
+    }
+    fn open_speaker_capture(
+        &self,
+        sample_rate: u32,
+        chunk_size: usize,
+    ) -> Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+        self.0.open_speaker_capture(sample_rate, chunk_size)
+    }
+    fn open_mic_capture(
+        &self,
+        device: Option<String>,
+        sample_rate: u32,
+        chunk_size: usize,
+    ) -> Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+        self.0.open_mic_capture(device, sample_rate, chunk_size)
+    }
+    fn default_device_name(&self) -> String {
+        self.0.default_device_name()
+    }
+    fn list_mic_devices(&self) -> Vec<String> {
+        self.0.list_mic_devices()
+    }
+    fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+        self.0.play_silence()
+    }
+    fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+        self.0.play_bytes(bytes)
+    }
+    fn probe_mic(&self, device: Option<String>) -> Result<(), anlg_audio::Error> {
+        self.0.probe_mic(device)
+    }
+    fn probe_speaker(&self) -> Result<(), anlg_audio::Error> {
+        self.0.probe_speaker()
+    }
+}
+
+#[tokio::test]
+async fn audio_lost_for_the_rest_of_a_recording_keeps_what_was_captured() {
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+        .await;
+    let capture = super::capture::CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(LosesAudio(anlg_audio_mock::MockAudio::new(1))),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        fixture.providers(&server.url).start_resolver(),
+    )
+    .unwrap();
+    capture
+        .start(fixture.session.clone())
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(30), async {
+        while capture.take_update(0).health.mic != Some(false) {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    capture.stop().unwrap().await.unwrap().unwrap();
+    let update = tokio::time::timeout(std::time::Duration::from_secs(40), async {
+        loop {
+            let update = capture.take_update(0);
+            assert_ne!(
+                update.phase,
+                super::capture::Phase::Failed,
+                "{:?}",
+                update.error
+            );
+            if update.phase == super::capture::Phase::Idle {
+                break update;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(update.audio_stopped_at_ms.is_some());
+    assert!(
+        fixture
+            .sql(
+                "SELECT id FROM app_settings WHERE id LIKE 'capture_lifecycle_pending:%'",
+                vec![]
+            )
+            .await
+            .is_empty()
+    );
+    let loaded = fixture
+        .store
+        .load(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    assert!(loaded.transcripts.iter().any(|transcript| {
+        transcript
+            .words
+            .iter()
+            .any(|word| word.text.trim() == "résumé")
+    }));
+    drop(capture);
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn batch_capture_saves_its_recording_when_a_chunk_has_no_speech() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    for (transcript, saved) in [("", true), ("hello", false)] {
+        let fixture = Fixture::new().await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "metadata": {},
+                "results": {"channels": [{"alternatives": [{"transcript": transcript, "confidence": 1.0, "words": []}]}]},
+            })))
+            .mount(&server)
+            .await;
+        fixture
+            .setting("current_stt_provider", json!("deepgram"))
+            .await;
+        fixture.setting("current_stt_model", json!("nova-3")).await;
+        fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+        fixture
+            .setting(
+                "ai_provider:stt:deepgram",
+                json!({"base_url": server.uri()}),
+            )
+            .await;
+        let services = fixture.providers(&server.uri());
+        let start = services.start_resolver();
+        let capture = super::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(FixtureStorage(fixture.directory.clone())),
+            Arc::new(move |session| {
+                let start = start.clone();
+                Box::pin(async move {
+                    let mut config = start(session).await?;
+                    config.params.transcription_mode = anlg_listener_core::TranscriptionMode::Batch;
+                    Ok(config)
+                })
+            }),
+        )
+        .unwrap();
+        capture
+            .start(fixture.session.clone())
+            .unwrap()
+            .await
+            .unwrap()
+            .unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            while capture.take_update(0).amplitude == (0, 0) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        capture.stop().unwrap().await.unwrap().unwrap();
+        let phase = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            loop {
+                let phase = capture.take_update(0).phase;
+                if matches!(
+                    phase,
+                    super::capture::Phase::Idle | super::capture::Phase::Failed
+                ) {
+                    break phase;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            phase == super::capture::Phase::Idle,
+            saved,
+            "{transcript:?}"
+        );
+        assert!(!server.received_requests().await.unwrap().is_empty());
+        assert_eq!(
+            fixture
+                .sql(
+                    "SELECT id FROM app_settings WHERE id LIKE 'capture_lifecycle_pending:%'",
+                    vec![]
+                )
+                .await
+                .is_empty(),
+            saved,
+            "{transcript:?}"
+        );
+        drop(capture);
+        fixture.close().await;
+    }
+}
+
 impl Fixture {
     async fn new() -> Self {
         let tempdir = tempfile::tempdir().unwrap();
@@ -3720,6 +4209,135 @@ async fn transcription_keeps_the_main_language_with_additional_ones() {
     fixture.close().await;
 }
 
+#[tokio::test]
+async fn transcribe_now_without_a_provider_choice_does_not_upload_to_pro_cloud() {
+    let fixture = Fixture::new().await;
+    let services = fixture.providers("http://cloud.invalid");
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .map(|target| target.provider)
+        .unwrap_err();
+    assert_eq!(
+        super::config::Setup::of(&error),
+        Some(super::config::Setup::Provider)
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn transcribe_now_without_a_provider_choice_uses_an_installed_engine_for_its_languages() {
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://cloud.invalid");
+    services.local = Arc::new(|_| Box::pin(async { Ok("soniqo://local".into()) }));
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            super::config::OnDeviceStatus {
+                installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let target = async |language: &str| {
+        fixture.setting("ai_language", json!(language)).await;
+        let request = crate::dictation::transcribe::Request {
+            preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+        };
+        crate::dictation::transcribe::target(&services, &request)
+            .await
+            .map(|target| target.provider)
+    };
+
+    assert!(matches!(
+        target("en").await,
+        Ok(anlg_listener2_core::BatchProvider::Soniqo)
+    ));
+    assert_eq!(
+        super::config::Setup::of(&target("ja").await.unwrap_err()),
+        Some(super::config::Setup::Provider),
+        "Parakeet can't transcribe Japanese, and Pro cloud was never chosen"
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
+    use super::config::Setup;
+
+    let fixture = Fixture::new().await;
+    fixture
+        .setting("current_stt_provider", json!("anarlog"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("local-file"))
+        .await;
+    fixture
+        .setting("local_stt_model_path", json!("/models/ggml-base.bin"))
+        .await;
+    let mut services = fixture.providers("http://cloud.invalid");
+    services.local = Arc::new(|_| {
+        Box::pin(async {
+            Err(crate::product::local::failure(
+                crate::product::local::models::MODEL_NOT_DOWNLOADED,
+            ))
+        })
+    });
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let error = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .map(|target| target.provider)
+        .unwrap_err();
+    assert_eq!(Setup::of(&error), Some(Setup::Model));
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn apple_speech_readiness_targets_the_meeting_language_not_the_primary_locale() {
+    let fixture = Fixture::new().await;
+    fixture.setting("ai_language", json!("en")).await;
+    let preferences = super::config::preferences(&fixture.runtime).await.unwrap();
+    let german_primary = ["de-DE".to_owned(), "en-US".to_owned()];
+    assert_eq!(
+        crate::product::local::models::apple_speech_locale(
+            &german_primary,
+            &preferences.languages().unwrap(),
+        )
+        .unwrap(),
+        "en-US"
+    );
+    let korean: anlg_language::Language = "ko".parse().unwrap();
+    assert!(matches!(
+        crate::product::local::models::apple_speech_locale(&german_primary, &[korean]),
+        Err(anlg_transcribe_speechanalyzer::Error::NoSupportedSystemLanguage)
+    ));
+    fixture.close().await;
+}
+
+#[test]
+fn an_apple_speech_fallback_must_have_every_language_it_transcribes_in_batch() {
+    let languages = |codes: &[&str]| -> Vec<anlg_language::Language> {
+        codes.iter().map(|code| code.parse().unwrap()).collect()
+    };
+    let ready = |preferred: &[&str], codes: &[&str], batch: bool| {
+        let preferred: Vec<String> = preferred.iter().map(|&locale| locale.to_owned()).collect();
+        super::config::apple_speech_ready(&preferred, &languages(codes), batch, |locale| {
+            locale == "en-US"
+        })
+    };
+
+    assert!(ready(&["en-US"], &["en"], true));
+    assert!(!ready(&["en-US"], &["en", "hi"], true));
+    assert!(!ready(&["en-US", "hi-IN"], &["en", "hi"], true));
+    assert!(
+        ready(&["en-US"], &["en", "hi"], false),
+        "a live meeting still runs its first language"
+    );
+}
+
 /// A tenth of a second of silence; recovery chunks keep their `.mp3` name, decoders probe content.
 fn silent_chunk(path: &std::path::Path) {
     let spec = hound::WavSpec {
@@ -3810,6 +4428,93 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
             .iter()
             .any(|word| word.start_ms >= 129_000)
     );
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn recovery_transcribes_a_configured_attempt_after_an_audio_only_one() {
+    let fixture = Fixture::new().await;
+    let server = provider_fixture().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+    fixture
+        .setting("ai_provider:stt:deepgram", json!({"base_url":server.url}))
+        .await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    silent_chunk(&directory.join("audio.wav"));
+    silent_chunk(&chunks.join("500-0-100-0.mp3"));
+    silent_chunk(&chunks.join("1000-0-1000-0.mp3"));
+    // An audio-only attempt is still pending when a configured attempt is interrupted.
+    let marker = json!({
+        "version": 1, "sessionId": fixture.session, "transcriptId": fixture.transcript,
+        "retainAudio": true, "startedAt": 1000, "exactChunkStamp": true,
+        "untranscribedAudio": true,
+        "inheritedCaptures": [{
+            "transcriptId": "audio-only-earlier", "startedAt": 500, "retainAudio": true,
+            "exactChunkStamp": true, "audioOnly": true, "audioOffsetMs": 0,
+        }],
+    });
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            marker,
+        )
+        .await;
+    let transcribed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let recovery = fixture.providers(&server.url).recovery_resolver();
+    let seen = transcribed.clone();
+    let resolver: super::recovery::RecoveryResolver = Arc::new(move |session, path| {
+        seen.lock().unwrap().push(path.clone());
+        recovery(session, path)
+    });
+
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        resolver,
+    )
+    .await
+    .unwrap();
+
+    assert!(reports[0].result.is_ok(), "{:?}", reports[0].result);
+    let transcribed = transcribed.lock().unwrap().clone();
+    assert!(!transcribed.is_empty());
+    assert!(
+        transcribed.iter().all(|path| path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("1000-")),
+        "{transcribed:?}"
+    );
+    assert!(
+        !fixture
+            .store
+            .snapshot(fixture.transcript.clone())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .words
+            .is_empty()
+    );
+    let rows = fixture
+        .sql(
+            "SELECT json_extract(metadata_json, '$.transcript_status') AS status,
+                    json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed
+             FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'",
+            vec![json!(fixture.session)],
+        )
+        .await;
+    assert_eq!(rows[0]["status"], "processing");
+    assert_eq!(rows[0]["untranscribed"], 1);
     fixture.close().await;
 }
 
@@ -3907,6 +4612,20 @@ async fn startup_recovery_skips_malformed_marker_without_blocking_valid_captures
             }),
         )
         .await;
+    let malformed_audio_only_key = "capture_lifecycle_pending:0001-malformed-audio-only";
+    fixture
+        .setting(
+            malformed_audio_only_key,
+            json!({
+                "version": 1,
+                "sessionId": "0001-malformed-audio-only",
+                "transcriptId": "audio-only-transcript",
+                "retainAudio": true,
+                "startedAt": 1000,
+                "audioOnly": "yes",
+            }),
+        )
+        .await;
     fixture
         .setting(
             &format!("capture_lifecycle_pending:{}", fixture.session.0),
@@ -3935,12 +4654,17 @@ async fn startup_recovery_skips_malformed_marker_without_blocking_valid_captures
 
     let remaining = fixture
         .sql(
-            "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*'",
+            "SELECT id FROM app_settings WHERE id GLOB 'capture_lifecycle_pending:*' ORDER BY id",
             vec![],
         )
         .await;
-    assert_eq!(remaining.len(), 1);
-    assert_eq!(remaining[0]["id"], json!(malformed_key));
+    assert_eq!(
+        remaining,
+        vec![
+            json!({"id": malformed_key}),
+            json!({"id": malformed_audio_only_key})
+        ]
+    );
     fixture.close().await;
 }
 
@@ -5313,6 +6037,43 @@ async fn retention_cleanup_skips_unreadable_recording_and_cleans_remaining_sessi
 }
 
 #[tokio::test]
+async fn retention_never_expires_audio_recorded_without_a_transcript_once_discarded() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("audio.wav"), b"RIFF-audio-only").unwrap();
+    super::upload::catalog_session_audio_file(
+        &fixture.runtime,
+        directory.join("audio.wav"),
+        fixture.session.clone(),
+        true,
+    )
+    .await
+    .unwrap();
+    // The flag, not the processing status, is what keeps it.
+    fixture
+        .sql(
+            "UPDATE session_attachments SET metadata_json = json_set(metadata_json, '$.transcript_status', 'discarded') WHERE session_id = ?",
+            vec![json!(fixture.session)],
+        )
+        .await;
+
+    let expired = super::retention::cleanup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        Retention::Days(1),
+        i64::MAX,
+    )
+    .await
+    .unwrap();
+    assert!(expired.is_empty());
+    assert!(directory.join("audio.wav").exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn retention_cleanup_invalidates_transferring_download_and_records_evicted_version() {
     let fixture = Fixture::new().await;
     let nested_dir = fixture
@@ -6640,6 +7401,144 @@ async fn summaries_reject_notes_active_capture_and_stale_targets() {
     fixture.close().await;
 }
 
+/// Apple Intelligence's on-device model: a request over its window fails instead of truncating.
+struct SmallWindowProvider(Arc<std::sync::Mutex<Vec<String>>>, &'static str);
+
+impl ProviderAdapter for SmallWindowProvider {
+    fn stream(
+        &self,
+        request: Request,
+    ) -> BoxFuture<
+        'static,
+        desktop_runtime::Result<BoxStream<'static, desktop_runtime::Result<ProviderEvent>>>,
+    > {
+        let prompt = request
+            .messages
+            .iter()
+            .flat_map(|message| &message.parts)
+            .filter_map(|part| match part {
+                Part::Text { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.0.lock().unwrap().push(prompt.clone());
+        let notes = self.1;
+        Box::pin(async move {
+            if prompt.len() / 4 + 300 > 4096 {
+                return Err(super::model::failure("Exceeded model context window size"));
+            }
+            let reply = if prompt.contains("# Transcript") {
+                "# Pricing\n- Bob owns the pricing page"
+            } else {
+                notes
+            };
+            Ok(futures::stream::iter([Ok(ProviderEvent::Text(reply.into()))]).boxed())
+        })
+    }
+
+    fn context_window(&self) -> Option<usize> {
+        Some(4096)
+    }
+}
+
+#[tokio::test]
+async fn small_context_models_summarize_hour_long_meetings_from_condensed_parts() {
+    let fixture = Fixture::new().await;
+    let base = fixture
+        .runtime
+        .open_session(fixture.session.clone(), CancellationToken::new())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap()
+        .note
+        .unwrap();
+    fixture
+        .sql(
+            "UPDATE session_documents SET kind = 'summary' WHERE id = ?",
+            vec![json!(base.id)],
+        )
+        .await;
+    let prompts = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let small_window = |notes: &'static str| {
+        let provider: Arc<dyn ProviderAdapter> =
+            Arc::new(SmallWindowProvider(prompts.clone(), notes));
+        AiServices::new(
+            fixture.runtime.clone(),
+            Arc::new(move |_| {
+                let provider = provider.clone();
+                Box::pin(async move { Ok(provider) })
+            }),
+            Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+            Arc::new(|_| false),
+        )
+        .unwrap()
+    };
+    let services = small_window("- Bob owns the pricing page");
+
+    let short = services
+        .summarize(
+            base,
+            summary_context(),
+            CancellationToken::new(),
+            Arc::new(|_| {}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prompts.lock().unwrap().len(), 1);
+
+    let mut context = summary_context();
+    let mut segments: Vec<anlg_template_app::Segment> = (0..600)
+        .map(|index| anlg_template_app::Segment {
+            text: format!("Item {index}: Bob will own the pricing page and report back on Thursday with numbers."),
+            speaker: ["Alice", "Bob"][index % 2].into(),
+            start_ms: None,
+        })
+        .collect();
+    segments.push(anlg_template_app::Segment {
+        text: "가격 페이지 논의 ".repeat(400),
+        speaker: "Chen".into(),
+        start_ms: None,
+    });
+    context.user.transcripts = vec![anlg_template_app::Transcript {
+        segments,
+        started_at: None,
+        ended_at: None,
+        now_ms: None,
+    }];
+    let transcripts = context.user.transcripts.clone();
+    prompts.lock().unwrap().clear();
+    let saved = services
+        .summarize(short, context, CancellationToken::new(), Arc::new(|_| {}))
+        .await
+        .unwrap();
+    assert!(saved.body.contains("Pricing"));
+    let sent = prompts.lock().unwrap().clone();
+    assert!(sent.len() > 2);
+    assert!(sent.iter().all(|prompt| prompt.len() / 4 + 300 <= 4096));
+    assert!(sent.last().unwrap().contains("Notes on part 1 of"));
+
+    // A part the model returns no notes for fails the summary rather than leaving it out.
+    let mut context = summary_context();
+    context.user.transcripts = transcripts;
+    prompts.lock().unwrap().clear();
+    assert!(
+        small_window("")
+            .summarize(saved, context, CancellationToken::new(), Arc::new(|_| {}))
+            .await
+            .is_err()
+    );
+    assert!(
+        prompts
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|prompt| !prompt.contains("Notes on part"))
+    );
+    fixture.close().await;
+}
+
 #[test]
 fn generated_summaries_leave_a_blank_line_before_each_section_that_follows_content() {
     let markdown = "# Weekly sync\n## Decisions\n- Ship the pricing page\n\nLegal signs off first.\n### Open questions\n- Reseller terms\n## Action items\n1. Maya sends the copy";
@@ -6921,6 +7820,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: None,
+                    setup: None,
                 })
             })
         }),
@@ -7013,6 +7913,55 @@ fn playback_centers_both_recording_channels_without_clipping() {
 }
 
 #[tokio::test]
+async fn local_models_resolve_without_a_desktop_keyring() {
+    let fixture = Fixture::new().await;
+    let mut services = fixture.providers("http://127.0.0.1:9");
+    services.secret = Arc::new(|_, _| {
+        Box::pin(async {
+            Err(super::model::failure(
+                "Linux Secret Service is unavailable. Start your desktop keyring service, then try again.",
+            ))
+        })
+    });
+
+    for (provider, base_url) in [
+        ("ollama", "http://127.0.0.1:11434/v1"),
+        ("lmstudio", "http://127.0.0.1:1234/v1"),
+    ] {
+        fixture
+            .setting("current_llm_provider", json!(provider))
+            .await;
+        fixture.setting("current_llm_model", json!("qwen3")).await;
+        let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+        let connection = services
+            .connection(&prefs, super::config::ProviderKind::Llm, false)
+            .await
+            .unwrap();
+        assert_eq!(connection.base_url, base_url);
+        assert_eq!(connection.api_key, "");
+    }
+
+    fixture
+        .setting(
+            "ai_provider:llm:ollama",
+            json!({"base_url": "https://ollama.example.com/v1"}),
+        )
+        .await;
+    for provider in ["ollama", "openai"] {
+        fixture
+            .setting("current_llm_provider", json!(provider))
+            .await;
+        let prefs = super::config::preferences(&fixture.runtime).await.unwrap();
+        let error = services
+            .connection(&prefs, super::config::ProviderKind::Llm, false)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("Secret Service is unavailable"));
+    }
+}
+
+#[tokio::test]
 async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
     let fixture = Fixture::new().await;
     let server = provider_fixture().await;
@@ -7058,10 +8007,13 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         });
     }
 
-    // 1. Anarlog Pro Cloud STT
+    // 1. Anarlog Pro Cloud STT, including a choice saved without its model
     fixture
         .setting("current_stt_provider", json!("anarlog"))
         .await;
+    fixture.setting("current_stt_model", json!("")).await;
+    let capture = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(capture.params.base_url, format!("{}/stt", server.url));
     fixture.setting("current_stt_model", json!("cloud")).await;
     let capture = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(capture.params.base_url, format!("{}/stt", server.url));
@@ -7327,6 +8279,33 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         .await;
     assert!(resolver(fixture.session.clone()).await.is_ok());
 
+    // 8a. Google Antigravity answers only through Google's agent: when the agent can't run, or
+    // once an administrator turns it off, it stops with the reason instead of using another
+    // model. Both are decided before any agent on PATH is looked for.
+    fixture
+        .setting("current_llm_provider", json!("antigravity"))
+        .await;
+    fixture
+        .setting("current_llm_model", json!("gemini-3-pro"))
+        .await;
+    let error = resolver(fixture.session.clone()).await.err().unwrap();
+    assert!(error.to_string().contains("Google Antigravity"));
+    services.antigravity = Some(desktop_antigravity::Antigravity::new(
+        fixture.tempdir.path().join("antigravity"),
+        "0.0.0",
+    ));
+    let antigravity = services.ai_resolver();
+    for table in ["app_settings", "managed_app_settings"] {
+        fixture
+            .sql(
+                &format!("INSERT OR REPLACE INTO {table} (id, value_json) VALUES (?, ?)"),
+                vec![json!("antigravity_enabled"), json!("false")],
+            )
+            .await;
+    }
+    let error = antigravity(fixture.session.clone()).await.err().unwrap();
+    assert_eq!(error.to_string(), super::antigravity::MANAGED_OFF);
+
     // 8b. Keyless self-hosted NVIDIA Speech NIM resolves without an API key and selects Nvidia live
     fixture
         .setting("current_stt_provider", json!("nvidia"))
@@ -7468,11 +8447,22 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
             else {
                 panic!("expected model service rejection for uninstalled {model_id}");
             };
-            let expected_error = expected_error.to_string();
-            let Err(capture_error) = services.capture(fixture.session.clone()).await else {
-                panic!("expected local capture error for uninstalled {model_id}");
+            // A model that isn't downloaded yet names its fix, and recording keeps the audio to
+            // transcribe once it is.
+            let capture = services.capture(fixture.session.clone()).await;
+            let expected_error = match expected_error.to_string() {
+                error if error == crate::product::local::models::MODEL_NOT_DOWNLOADED => {
+                    assert_eq!(capture.unwrap().setup, Some(super::config::Setup::Model));
+                    super::config::Setup::Model.message().to_owned()
+                }
+                error => {
+                    let Err(capture_error) = capture else {
+                        panic!("expected local capture error for uninstalled {model_id}");
+                    };
+                    assert_eq!(capture_error.to_string(), error);
+                    error
+                }
             };
-            assert_eq!(capture_error.to_string(), expected_error);
             let Err(batch_error) = services
                 .batch(fixture.session.clone(), PathBuf::from("meeting.wav"))
                 .await
@@ -7507,6 +8497,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let inherited = vec![
         super::recovery::CaptureTarget {
@@ -7520,6 +8511,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             retained: true,
             exact_chunk_stamp: false,
             allow_legacy_pre_start: true,
+            audio_only: None,
         },
         super::recovery::CaptureTarget {
             transcript: "newer".into(),
@@ -7532,6 +8524,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
             retained: true,
             exact_chunk_stamp: false,
             allow_legacy_pre_start: true,
+            audio_only: None,
         },
     ];
     let target = super::recovery::resolve_chunk_target(&chunk, &primary, &inherited).unwrap();
@@ -7558,6 +8551,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let target =
         super::recovery::resolve_chunk_target(&legacy_pre_start, &backdated_retry, &inherited[..1])
@@ -7585,6 +8579,7 @@ fn resolve_chunk_target_prefers_started_capture_before_tolerance() {
         retained: true,
         exact_chunk_stamp: false,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     let target =
         super::recovery::resolve_chunk_target(&legacy_post_start, &legacy_primary, &[]).unwrap();
@@ -7649,76 +8644,4 @@ async fn startup_recovery_finalizes_already_repaired_inherited_transcript_on_ret
             .is_empty()
     );
     fixture.close().await;
-}
-
-#[tokio::test]
-async fn http_provider_sends_device_fingerprint_only_to_anarlog() {
-    use futures::StreamExt;
-    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
-
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "text/event-stream")
-                .set_body_string("data: [DONE]\n\n"),
-        )
-        .mount(&server)
-        .await;
-
-    let anarlog = super::provider::HttpProvider::new(super::config::Connection {
-        provider: "anarlog".into(),
-        model: "anarlog-llm".into(),
-        base_url: server.uri(),
-        api_key: "tok".into(),
-        self_human_id: None,
-        device_fingerprint: "dev-fp-123".into(),
-    })
-    .unwrap();
-    let mut stream = anarlog
-        .stream(super::ai::Request {
-            session: SessionId("s-anarlog".into()),
-            messages: Vec::new(),
-            tools_allowed: false,
-            structured: None,
-            cancellation: CancellationToken::new(),
-        })
-        .await
-        .unwrap();
-    while stream.next().await.is_some() {}
-
-    let byok = super::provider::HttpProvider::new(super::config::Connection {
-        provider: "openai".into(),
-        model: "gpt-4o".into(),
-        base_url: server.uri(),
-        api_key: "sk-test".into(),
-        self_human_id: None,
-        device_fingerprint: "dev-fp-123".into(),
-    })
-    .unwrap();
-    let mut stream = byok
-        .stream(super::ai::Request {
-            session: SessionId("s-openai".into()),
-            messages: Vec::new(),
-            tools_allowed: false,
-            structured: None,
-            cancellation: CancellationToken::new(),
-        })
-        .await
-        .unwrap();
-    while stream.next().await.is_some() {}
-
-    let requests = server.received_requests().await.unwrap();
-    assert_eq!(requests.len(), 2);
-    assert_eq!(
-        requests[0]
-            .headers
-            .get("x-device-fingerprint")
-            .and_then(|value| value.to_str().ok()),
-        Some("dev-fp-123")
-    );
-    assert!(
-        !requests[1].headers.contains_key("x-device-fingerprint"),
-        "non-anarlog LLM provider must not receive x-device-fingerprint"
-    );
 }

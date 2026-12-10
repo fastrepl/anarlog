@@ -106,7 +106,8 @@ fn build_upstream_url_with_adapter(
         | Provider::Nari
         | Provider::SmallestAI
         | Provider::Meta
-        | Provider::GoogleGenerativeAi => {
+        | Provider::GoogleGenerativeAi
+        | Provider::FishAudio => {
             unreachable!("direct BYOK provider is not configured in the proxy")
         }
     }
@@ -157,7 +158,8 @@ fn build_initial_message_with_adapter(
         | Provider::Nari
         | Provider::SmallestAI
         | Provider::Meta
-        | Provider::GoogleGenerativeAi => {
+        | Provider::GoogleGenerativeAi
+        | Provider::FishAudio => {
             unreachable!("direct BYOK provider is not configured in the proxy")
         }
     };
@@ -211,7 +213,8 @@ fn build_response_transformer(
             | Provider::Nari
             | Provider::SmallestAI
             | Provider::Meta
-            | Provider::GoogleGenerativeAi => {
+            | Provider::GoogleGenerativeAi
+            | Provider::FishAudio => {
                 unreachable!("direct BYOK provider is not configured in the proxy")
             }
         };
@@ -499,8 +502,54 @@ pub async fn build_proxy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::anarlog_routing::RoutingMode;
     use crate::query_params::QueryValue;
     use anlg_language::ISO639;
+
+    #[test]
+    fn eu_residency_keeps_live_audio_on_eu_endpoints_with_deepgram_opted_out() {
+        let mut env = crate::Env::default();
+        env.stt.soniox_api_key = Some("soniox-key".to_string());
+        env.stt.deepgram_api_key = Some("deepgram-key".to_string());
+        env.stt.openai_api_key = Some("openai-key".to_string());
+        let supabase = anlg_api_env::SupabaseEnv {
+            supabase_url: String::new(),
+            supabase_anon_key: String::new(),
+            supabase_service_role_key: String::new(),
+        };
+        let config = SttProxyConfig::new(&env, &supabase)
+            .with_anarlog_routing(Default::default())
+            .with_eu_residency();
+        let state = crate::routes::make_state(config, Default::default());
+        let mut params = QueryParams::default();
+        params.insert("language".to_string(), QueryValue::Single("en".to_string()));
+
+        let chain = state.resolve_anarlog_provider_chain_for_mode(RoutingMode::Live, &params);
+        let providers: Vec<_> = chain.iter().map(SelectedProvider::provider).collect();
+        assert_eq!(providers, [Provider::Soniox, Provider::Deepgram]);
+
+        let listen_params = build_listen_params(&params);
+        let urls: Vec<_> = chain
+            .iter()
+            .map(|selected| {
+                build_upstream_url_with_adapter(
+                    selected.provider(),
+                    selected.upstream_url().unwrap(),
+                    &listen_params,
+                    1,
+                    None,
+                )
+            })
+            .collect();
+        assert_eq!(urls[0].host_str(), Some("stt-rt.eu.soniox.com"));
+        assert_eq!(urls[1].host_str(), Some("api.eu.deepgram.com"));
+        let opt_outs: Vec<_> = urls[1]
+            .query_pairs()
+            .filter(|(key, _)| key == "mip_opt_out")
+            .map(|(_, value)| value.into_owned())
+            .collect();
+        assert_eq!(opt_outs, ["true"]);
+    }
 
     #[test]
     fn build_listen_params_parses_and_normalizes_query() {

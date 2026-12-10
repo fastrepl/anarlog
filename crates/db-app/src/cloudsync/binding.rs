@@ -165,6 +165,7 @@ async fn claim_cloudsync_workspace_in_transaction(
     if super::library::has_library_connections(transaction, &binding.workspace_id).await? {
         return Err(CloudsyncWorkspaceError::AccountMismatch);
     }
+    let bound_workspace_id = binding.workspace_id.clone();
     let binding = release_vestigial_binding(transaction, binding, account_user_id).await?;
     if binding.workspace_id == account_user_id
         && binding.account_user_id.as_deref() == Some(account_user_id)
@@ -172,12 +173,18 @@ async fn claim_cloudsync_workspace_in_transaction(
         return Ok(());
     }
 
+    let device_home_workspace_id: Option<String> =
+        sqlx::query_scalar("SELECT json_extract(value_json, '$') FROM app_settings WHERE id = ?")
+            .bind(crate::DEVICE_HOME_SETTING_ID)
+            .fetch_optional(&mut **transaction)
+            .await?;
     for table_name in crate::E2EE_DOMAIN_TABLES {
         reject_foreign_workspace_rows_in_batches(
             transaction,
             table_name,
             &binding.workspace_id,
             account_user_id,
+            device_home_workspace_id.as_deref(),
             is_cancelled,
         )
         .await?;
@@ -193,6 +200,14 @@ async fn claim_cloudsync_workspace_in_transaction(
         )
         .await?;
     }
+    sqlx::query(
+        "UPDATE note_home_rules SET home_workspace_id = ?1 WHERE home_workspace_id IN (?2, ?3)",
+    )
+    .bind(account_user_id)
+    .bind(&binding.workspace_id)
+    .bind(&bound_workspace_id)
+    .execute(&mut **transaction)
+    .await?;
 
     rekey_local_user_identity(
         transaction,
@@ -284,6 +299,65 @@ async fn workspace_owns_local_rows(
     Ok(false)
 }
 
+/// Claiming or connecting this library uploads its rows to the given account, so
+/// neither may happen while it holds rows that another account created or synced.
+/// Rows owned by no account, or by an unclaimed binding's local id, may move.
+pub async fn local_library_holds_other_account_rows(
+    pool: &SqlitePool,
+    account_user_id: &str,
+) -> Result<bool, CloudsyncWorkspaceError> {
+    let account_user_id = validated_account_user_id(account_user_id)?;
+    let Some(value_json) =
+        sqlx::query_scalar::<_, String>("SELECT value_json FROM app_settings WHERE id = ?")
+            .bind(CLOUDSYNC_WORKSPACE_BINDING_ID)
+            .fetch_optional(pool)
+            .await?
+    else {
+        return Ok(false);
+    };
+    let binding = parse_binding(&value_json)?;
+    if binding.account_user_id.as_deref() == Some(account_user_id) {
+        return Ok(false);
+    }
+    let connected: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM local_library_connections
+         WHERE account_user_id = ? AND library_workspace_id = ?)",
+    )
+    .bind(account_user_id)
+    .bind(&binding.workspace_id)
+    .fetch_one(pool)
+    .await?;
+    if connected {
+        return Ok(false);
+    }
+    let local_owner = if binding.account_user_id.is_none() {
+        binding.workspace_id.as_str()
+    } else {
+        account_user_id
+    };
+    for (table_name, _) in USER_ID_REFERENCES.iter().filter(|(table_name, column)| {
+        *column == "owner_user_id" && crate::E2EE_DOMAIN_TABLES.contains(table_name)
+    }) {
+        let mut query = QueryBuilder::<Sqlite>::new(format!(
+            "SELECT EXISTS(SELECT 1 FROM {table_name} WHERE workspace_id IN ('', "
+        ));
+        query
+            .push_bind(&binding.workspace_id)
+            .push(") AND owner_user_id NOT IN ('', ")
+            .push_bind(LEGACY_DEFAULT_USER_ID)
+            .push(", ")
+            .push_bind(account_user_id)
+            .push(", ")
+            .push_bind(local_owner)
+            .push("))");
+        let holds_rows: bool = query.build_query_scalar().fetch_one(pool).await?;
+        if holds_rows {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn check_workspace_claim_cancellation(
     is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), CloudsyncWorkspaceError> {
@@ -309,6 +383,7 @@ async fn reject_foreign_workspace_rows_in_batches(
     table_name: &str,
     local_workspace_id: &str,
     account_user_id: &str,
+    device_home_workspace_id: Option<&str>,
     is_cancelled: &mut impl FnMut() -> bool,
 ) -> Result<(), CloudsyncWorkspaceError> {
     let mut after_id = None;
@@ -322,6 +397,7 @@ async fn reject_foreign_workspace_rows_in_batches(
             !workspace_id.is_empty()
                 && workspace_id != local_workspace_id
                 && workspace_id != account_user_id
+                && Some(workspace_id.as_str()) != device_home_workspace_id
         }) {
             return Err(CloudsyncWorkspaceError::ForeignWorkspace {
                 table: table_name.to_string(),

@@ -17,6 +17,7 @@ pub mod deepgram;
 mod deepgram_compat;
 pub(crate) mod elevenlabs;
 mod fireworks;
+pub(crate) mod fishaudio;
 mod gladia;
 mod google_cloud;
 pub(crate) mod google_generative_ai;
@@ -26,7 +27,7 @@ pub mod http;
 mod inworld;
 mod language;
 pub(crate) mod meta;
-mod mistral;
+pub(crate) mod mistral;
 mod modulate;
 pub(crate) mod nari;
 mod nvidia;
@@ -61,6 +62,7 @@ pub use dashscope::*;
 pub use deepgram::*;
 pub use elevenlabs::*;
 pub use fireworks::*;
+pub use fishaudio::*;
 pub use gladia::*;
 pub use google_cloud::*;
 pub use google_generative_ai::*;
@@ -548,6 +550,8 @@ pub enum AdapterKind {
     WisprFlow,
     #[strum(serialize = "aquavoice")]
     AquaVoice,
+    #[strum(serialize = "fishaudio")]
+    FishAudio,
     #[strum(serialize = "cartesia")]
     Cartesia,
     #[strum(serialize = "argmax")]
@@ -733,6 +737,10 @@ impl AdapterKind {
             // Base64 and JSON must fit in 50 MiB. Hour-long mono MP3 segments
             // at 64 kbps stay below that bound even after encoding.
             Self::ZoomScribe => (36 * 1024 * 1024, Duration::from_secs(60 * 60)),
+            // Pro models cap requests at 60 minutes. The body cap is undocumented
+            // beyond an hour of 128 kbps MP3 (~55 MiB) fitting; a 55-minute mono
+            // 64 kbps MP3 segment is ~26 MB.
+            Self::FishAudio => (50 * 1024 * 1024, Duration::from_secs(55 * 60)),
             // Six-minute API limit; PCM16 mono at 16 kHz also stays below 25 MB.
             Self::WisprFlow => (u64::MAX, Duration::from_secs(350)),
             // Pre-recorded requests cap at 250 MB and time out after 10 minutes,
@@ -754,6 +762,7 @@ impl AdapterKind {
         match self {
             Self::AmazonBedrock
             | Self::AquaVoice
+            | Self::FishAudio
             | Self::Argmax
             | Self::Pyannote
             | Self::Cohere
@@ -806,7 +815,7 @@ impl AdapterKind {
             Self::Nvidia => NvidiaAdapter::language_support_live(languages, model),
             Self::AmazonBedrock => LanguageSupport::NotSupported,
             Self::WisprFlow => WisprFlowAdapter::language_support(languages),
-            Self::AquaVoice => LanguageSupport::NotSupported,
+            Self::AquaVoice | Self::FishAudio => LanguageSupport::NotSupported,
             Self::Cartesia => CartesiaAdapter::language_support_live(languages),
             Self::Deepgram => {
                 let model = model.and_then(|m| m.parse::<deepgram::DeepgramModel>().ok());
@@ -854,6 +863,7 @@ impl AdapterKind {
             Self::AmazonBedrock => OpenAIAdapter::language_support_batch(languages),
             Self::WisprFlow => WisprFlowAdapter::language_support(languages),
             Self::AquaVoice => AquaVoiceAdapter::language_support_batch(languages),
+            Self::FishAudio => FishAudioAdapter::language_support_batch(languages),
             Self::Cartesia => CartesiaAdapter::language_support_batch(languages),
             Self::Deepgram => {
                 let model = model.and_then(|m| m.parse::<deepgram::DeepgramModel>().ok());
@@ -870,7 +880,7 @@ impl AdapterKind {
             Self::ElevenLabs => ElevenLabsAdapter::language_support_batch(languages),
             Self::DashScope => DashScopeAdapter::language_support_batch(languages),
             Self::Argmax => ArgmaxAdapter::language_support_batch(languages, model),
-            Self::Mistral => MistralAdapter::language_support_batch(languages),
+            Self::Mistral => MistralAdapter::language_support_batch(languages, model),
             Self::ZoomScribe => ZoomScribeAdapter::language_support_batch(languages, model),
             Self::Meta => MetaAdapter::language_support_batch(languages),
             Self::Pyannote => PyannoteAdapter::language_support_batch(languages, model),
@@ -934,6 +944,7 @@ impl From<crate::providers::Provider> for AdapterKind {
         use crate::providers::Provider;
         match p {
             Provider::AquaVoice => Self::AquaVoice,
+            Provider::FishAudio => Self::FishAudio,
             Provider::Cartesia => Self::Cartesia,
             Provider::Deepgram => Self::Deepgram,
             Provider::AssemblyAI => Self::AssemblyAI,

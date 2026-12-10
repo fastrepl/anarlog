@@ -12,6 +12,7 @@ use anlg_listener_core::{
     SessionLifecycleEvent, SessionProgressEvent, TranscriptionMode,
     actors::{RootActor, RootArgs, RootMsg, SessionParams, recorder::DELETE_ON_STOP},
 };
+use anlg_listener2_core::BatchFailureKind;
 use anlg_storage::StorageRuntime;
 use anlg_transcription_core::meeting::{MeetingAudioRouter, MeetingError, MeetingRuntime};
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
@@ -20,7 +21,7 @@ use ractor::{Actor, ActorRef};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use super::model::{Retention, failure};
+use super::model::{Retention, TranscriptionError, failure};
 use super::persistence::{PersistenceGroup, PersistenceLease, PersistenceRetirer};
 use super::recovery::{
     CaptureTarget, Recovery, RecoveryResolver, chunk_interval, delete_transcribed,
@@ -42,6 +43,8 @@ pub struct CaptureConfig {
     pub retention: Retention,
     pub memo: String,
     pub recovery: Option<RecoveryResolver>,
+    /// Why transcription can't run yet: the meeting is recorded without one, to transcribe later.
+    pub setup: Option<super::config::Setup>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -84,6 +87,9 @@ pub struct CaptureUpdate {
     pub degraded: Option<DegradedError>,
     pub stalled: bool,
     pub provider: Arc<str>,
+    pub setup: Option<super::config::Setup>,
+    /// A saved recording whose audio stopped before the end: how far into it, in milliseconds.
+    pub audio_stopped_at_ms: Option<u64>,
 }
 
 #[derive(Clone)]
@@ -137,8 +143,12 @@ enum IncidentKind {
     Transcription,
     /// Audio storage or channel/stream incident whose coverage must reach the incident timestamp.
     AudioBoundary,
+    /// Recorded audio that failed to be stored: an `AudioBoundary` that an outage ending the
+    /// recording doesn't waive.
+    AudioStorage,
     /// Total audio-source outage (`audio_capture_unavailable` or all channels unavailable), which
-    /// remains unresolved until capture resumes AND audio through the outage is repaired.
+    /// remains unresolved until capture resumes AND audio through the outage is repaired. One that
+    /// never resumes ends the recording where the audio stopped.
     SourceOutage,
 }
 
@@ -151,7 +161,11 @@ enum RepairProgress {
         incident_observed: bool,
         repaired_since_incident: bool,
         require_boundary_coverage: bool,
-        source_outage_unresolved: bool,
+        /// When an audio outage that hasn't recovered began, in capture milliseconds.
+        source_outage_since: Option<u64>,
+        /// How far repair must reach for audio storage failures, even once an outage ends the
+        /// recording.
+        storage_through_ms: u64,
         unfinalized_parts_remain: bool,
     },
 }
@@ -169,7 +183,8 @@ impl RepairProgress {
                 incident_observed: false,
                 repaired_since_incident: false,
                 require_boundary_coverage: false,
-                source_outage_unresolved: false,
+                source_outage_since: None,
+                storage_through_ms: 0,
                 unfinalized_parts_remain: false,
             };
         }
@@ -178,7 +193,7 @@ impl RepairProgress {
     fn record_incident(&mut self, elapsed_ms: u64, kind: IncidentKind) {
         let require_boundary = matches!(
             kind,
-            IncidentKind::AudioBoundary | IncidentKind::SourceOutage
+            IncidentKind::AudioBoundary | IncidentKind::AudioStorage | IncidentKind::SourceOutage
         );
         let source_outage = kind == IncidentKind::SourceOutage;
         match self {
@@ -189,7 +204,12 @@ impl RepairProgress {
                     incident_observed: true,
                     repaired_since_incident: false,
                     require_boundary_coverage: require_boundary,
-                    source_outage_unresolved: source_outage,
+                    source_outage_since: source_outage.then_some(elapsed_ms),
+                    storage_through_ms: if kind == IncidentKind::AudioStorage {
+                        elapsed_ms
+                    } else {
+                        0
+                    },
                     unfinalized_parts_remain: false,
                 };
             }
@@ -198,25 +218,49 @@ impl RepairProgress {
                 incident_observed,
                 repaired_since_incident,
                 require_boundary_coverage,
-                source_outage_unresolved,
+                source_outage_since,
+                storage_through_ms,
                 ..
             } => {
                 *through_ms = (*through_ms).max(elapsed_ms);
                 *incident_observed = true;
                 *repaired_since_incident = false;
                 *require_boundary_coverage |= require_boundary;
-                *source_outage_unresolved |= source_outage;
+                // Counted whatever its order: the writer can fail while flushing audio buffered
+                // before the outage, after the outage was already reported.
+                if kind == IncidentKind::AudioStorage {
+                    *storage_through_ms = (*storage_through_ms).max(elapsed_ms);
+                }
+                if source_outage {
+                    source_outage_since.get_or_insert(elapsed_ms);
+                }
             }
         }
     }
 
     fn mark_source_recovered(&mut self) {
         if let Self::Pending {
-            source_outage_unresolved,
+            source_outage_since,
             ..
         } = self
         {
-            *source_outage_unresolved = false;
+            *source_outage_since = None;
+        }
+    }
+
+    /// After a finalizing pass repaired every recorded chunk, an audio outage that never recovered
+    /// leaves nothing to recover unless recorded audio also failed to be stored: the capture
+    /// millisecond it began.
+    fn stopped_at(&self) -> Option<u64> {
+        match self {
+            Self::Pending {
+                source_outage_since: Some(since),
+                storage_through_ms,
+                recovered_through_ms,
+                unfinalized_parts_remain: false,
+                ..
+            } if recovered_through_ms >= storage_through_ms => Some(*since),
+            _ => None,
         }
     }
 
@@ -229,7 +273,8 @@ impl RepairProgress {
                     incident_observed: false,
                     repaired_since_incident: false,
                     require_boundary_coverage: false,
-                    source_outage_unresolved: false,
+                    source_outage_since: None,
+                    storage_through_ms: 0,
                     unfinalized_parts_remain: true,
                 };
             }
@@ -270,8 +315,9 @@ impl RepairProgress {
             incident_observed,
             repaired_since_incident,
             require_boundary_coverage,
-            source_outage_unresolved,
+            source_outage_since,
             unfinalized_parts_remain: parts_remain,
+            ..
         } = self
         else {
             return false;
@@ -288,12 +334,12 @@ impl RepairProgress {
                 !batch_active
                     && !unfinalized_parts_remain
                     && !*parts_remain
-                    && !*source_outage_unresolved
+                    && source_outage_since.is_none()
                     && *repaired_since_incident
                     && *recovered_through_ms >= *through_ms
             }
             RepairPass::Finalizing => {
-                if *source_outage_unresolved {
+                if source_outage_since.is_some() {
                     false
                 } else if *require_boundary_coverage {
                     *repaired_since_incident && *recovered_through_ms >= *through_ms
@@ -329,6 +375,9 @@ struct ActiveCapture {
     last_final: Instant,
     audible: Instant,
     capture_start: Instant,
+    live_at: Option<Instant>,
+    first_final_at: Option<Instant>,
+    stopped_at: Option<Instant>,
     repair_progress: RepairProgress,
     batch: bool,
     health: Health,
@@ -336,6 +385,9 @@ struct ActiveCapture {
     requested_live: Option<bool>,
     live_active: Option<bool>,
     degraded: Option<DegradedError>,
+    setup: Option<super::config::Setup>,
+    /// When the audio of a recording without transcription stopped and never came back.
+    audio_only_outage_since: Option<u64>,
 }
 
 impl ActiveCapture {
@@ -367,6 +419,9 @@ impl ActiveCapture {
             last_final: now,
             audible: now,
             capture_start: now,
+            live_at: None,
+            first_final_at: None,
+            stopped_at: None,
             repair_progress: RepairProgress::Complete,
             batch: false,
             health: Health::default(),
@@ -374,6 +429,8 @@ impl ActiveCapture {
             requested_live: None,
             live_active: None,
             degraded: None,
+            setup: None,
+            audio_only_outage_since: None,
         }
     }
 
@@ -388,6 +445,14 @@ impl ActiveCapture {
 
     fn record_incident(&mut self, kind: IncidentKind) {
         let elapsed = self.capture_start.elapsed().as_millis() as u64;
+        // A recording made without transcription has no transcript to repair, only where its
+        // audio stopped.
+        if self.setup.is_some() {
+            if kind == IncidentKind::SourceOutage {
+                self.audio_only_outage_since.get_or_insert(elapsed);
+            }
+            return;
+        }
         self.repair_progress.record_incident(elapsed, kind);
         self.repair.recovery.incident();
     }
@@ -405,7 +470,7 @@ impl ActiveCapture {
         self.requested_live = Some(requested_transcription_mode == TranscriptionMode::Live);
         self.live_active = Some(current_transcription_mode == TranscriptionMode::Live);
         self.degraded = error.clone();
-        self.batch = current_transcription_mode == TranscriptionMode::Batch;
+        self.batch = current_transcription_mode == TranscriptionMode::Batch && self.setup.is_none();
         if self.batch {
             self.repair_progress.mark_batch();
         }
@@ -418,6 +483,7 @@ impl ActiveCapture {
 
 struct FinishSnapshot {
     capture_id: String,
+    transcribed: bool,
     retirer: PersistenceRetirer,
     transcript: Arc<str>,
     retained: bool,
@@ -426,6 +492,8 @@ struct FinishSnapshot {
     batch: bool,
     live_active: bool,
     requested_live: bool,
+    stopped_at: Instant,
+    first_transcript_latency: Option<Duration>,
     repair: RepairContext,
     audio_locks: super::retention::SessionAudioLocks,
 }
@@ -437,6 +505,7 @@ enum IdleState {
     Saved {
         session: SessionId,
         status: Arc<str>,
+        audio_stopped_at_ms: Option<u64>,
     },
     Failed {
         session: Option<SessionId>,
@@ -538,7 +607,8 @@ impl Lifecycle {
         let Self::Listening(active) = self else {
             return false;
         };
-        active.audible.elapsed() < Duration::from_secs(45)
+        active.setup.is_none()
+            && active.audible.elapsed() < Duration::from_secs(45)
             && (active.last_activity.elapsed() > Duration::from_secs(45)
                 || active.last_final.elapsed() > Duration::from_secs(90))
     }
@@ -556,6 +626,7 @@ impl Lifecycle {
                 let Self::Starting(mut active) = std::mem::take(self) else {
                     unreachable!();
                 };
+                active.live_at.get_or_insert_with(Instant::now);
                 active.apply_active_event(
                     requested_transcription_mode,
                     current_transcription_mode,
@@ -603,6 +674,7 @@ impl Lifecycle {
         };
         let mut active = active;
         active.status = "Finalizing transcript…".into();
+        active.stopped_at = Some(Instant::now());
         *self = Self::Finalizing(active);
         true
     }
@@ -630,6 +702,7 @@ impl Lifecycle {
         };
         Some(FinishSnapshot {
             capture_id: active.capture.capture_id.clone(),
+            transcribed: active.setup.is_none(),
             retirer: active.persistence.retirer(),
             transcript: active.transcript.clone(),
             retained: active.retention != Retention::Never,
@@ -638,12 +711,22 @@ impl Lifecycle {
             batch: active.batch,
             live_active: active.live_active == Some(true),
             requested_live: active.requested_live == Some(true),
+            stopped_at: active.stopped_at.unwrap_or_else(Instant::now),
+            first_transcript_latency: active
+                .live_at
+                .zip(active.first_final_at)
+                .and_then(|(live, first)| first.checked_duration_since(live)),
             repair: active.repair.clone(),
             audio_locks: active.activity.session_audio_locks(),
         })
     }
 
-    fn complete_finish(&mut self, capture_id: &str, status: Arc<str>) -> Option<ActiveCapture> {
+    fn complete_finish(
+        &mut self,
+        capture_id: &str,
+        status: Arc<str>,
+        audio_stopped_at_ms: Option<u64>,
+    ) -> Option<ActiveCapture> {
         let matches = matches!(
             self,
             Self::Finalizing(active) if active.capture.capture_id == capture_id
@@ -657,6 +740,7 @@ impl Lifecycle {
         *self = Self::Idle(IdleState::Saved {
             session: active.session.clone(),
             status,
+            audio_stopped_at_ms,
         });
         Some(active)
     }
@@ -735,6 +819,9 @@ struct State {
     post_prepare_hook: Option<Box<dyn FnOnce() + Send>>,
     #[cfg(test)]
     before_root_start_hook: Option<Box<dyn FnOnce() + Send>>,
+    /// Stops finishing right after the recovery chunks are released, as an app exit would.
+    #[cfg(test)]
+    exit_after_release: bool,
 }
 
 struct Adapter {
@@ -797,7 +884,19 @@ impl ListenerRuntime for Adapter {
                     },
                 );
             }
-            SessionLifecycleEvent::Active { .. } => {}
+            SessionLifecycleEvent::Active { session_id, .. } => {
+                // Final words can land before the worker takes this event off the queue, so the
+                // capture counts as live from here.
+                let mut state = self
+                    .state
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner());
+                if let Lifecycle::Starting(active) = &mut state.lifecycle
+                    && active.matches(session_id, capture_id)
+                {
+                    active.live_at.get_or_insert_with(Instant::now);
+                }
+            }
         }
         if self
             .events
@@ -874,6 +973,7 @@ impl ListenerRuntime for Adapter {
                     active.record_incident(kind);
                 } else if !health.is_capture_unavailable() {
                     active.repair_progress.mark_source_recovered();
+                    active.audio_only_outage_since = None;
                 }
                 state.revision += 1;
             }
@@ -888,7 +988,9 @@ impl ListenerRuntime for Adapter {
                 let storage_failed = audio && error.starts_with("audio_storage_");
                 active.audio_interrupted |= audio && !storage_failed;
                 active.error = Some(failure(error));
-                let kind = if audio {
+                let kind = if storage_failed {
+                    IncidentKind::AudioStorage
+                } else if audio {
                     IncidentKind::AudioBoundary
                 } else {
                     IncidentKind::Transcription
@@ -937,7 +1039,9 @@ impl ListenerRuntime for Adapter {
                     .iter()
                     .any(|word| word.state == anlg_transcript::WordState::Final)
                 {
-                    active.last_final = Instant::now();
+                    let now = Instant::now();
+                    active.last_final = now;
+                    active.first_final_at.get_or_insert(now);
                 }
                 let persistence = active.persistence.handle();
                 drop(state);
@@ -1177,6 +1281,7 @@ mod callback_tests {
             retention: Retention::Forever,
             memo: String::new(),
             recovery: None,
+            setup: None,
         };
         let prepared = prepare(runtime, session, transcript.clone(), &config, 0)
             .await
@@ -1287,6 +1392,87 @@ mod callback_tests {
         );
         assert!(!adapter.capture_is_current(&capture.capture_id));
         assert!(meeting_runtime.active().is_none());
+    }
+
+    #[test]
+    fn first_transcript_latency_counts_from_the_listener_going_live() {
+        let (events, mut queued) = mpsc::channel(4);
+        let activities = Activities::default();
+        let mut state = sync_listening_state(SessionId("fixture".into()), "cap-live", &activities);
+        let Lifecycle::Listening(active) = std::mem::take(&mut state.lifecycle) else {
+            unreachable!();
+        };
+        state.lifecycle = Lifecycle::Starting(active);
+        let state = Arc::new(Mutex::new(state));
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let adapter = Adapter {
+            runtime: None,
+            storage: Arc::new(Storage),
+            state: state.clone(),
+            meeting_runtime,
+            meeting_router,
+            events,
+            overload: tokio::sync::Notify::new(),
+        };
+
+        adapter.emit_capture_lifecycle(
+            SessionLifecycleEvent::Active {
+                session_id: "fixture".into(),
+                requested_transcription_mode: TranscriptionMode::Live,
+                current_transcription_mode: TranscriptionMode::Live,
+                error: None,
+            },
+            Some("cap-live"),
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        // The first words arrive before the worker takes the Active event off the queue.
+        adapter.emit_data(SessionDataEvent::TranscriptDelta {
+            session_id: "fixture".into(),
+            delta: Box::new(anlg_listener_core::LiveTranscriptDelta {
+                new_words: vec![anlg_transcript::FinalizedWord {
+                    id: "w1".into(),
+                    text: "hello".into(),
+                    start_ms: 0,
+                    end_ms: 100,
+                    channel: 0,
+                    state: anlg_transcript::WordState::Final,
+                    speaker_index: None,
+                }],
+                replaced_ids: Vec::new(),
+                partials: Vec::new(),
+            }),
+        });
+        let (
+            SessionLifecycleEvent::Active {
+                session_id,
+                requested_transcription_mode,
+                current_transcription_mode,
+                error,
+            },
+            capture_id,
+        ) = queued.try_recv().unwrap()
+        else {
+            unreachable!();
+        };
+        let mut state = state.lock().unwrap();
+        assert!(state.lifecycle.on_active_event(
+            &session_id,
+            capture_id.as_deref(),
+            requested_transcription_mode,
+            current_transcription_mode,
+            error,
+        ));
+        let snapshot = state
+            .lifecycle
+            .begin_finish("fixture", Some("cap-live"))
+            .unwrap();
+        assert!(
+            snapshot
+                .first_transcript_latency
+                .is_some_and(|latency| latency >= Duration::from_millis(20)),
+            "{:?}",
+            snapshot.first_transcript_latency
+        );
     }
 
     #[tokio::test]
@@ -1635,6 +1821,7 @@ mod callback_tests {
                     retention: Retention::Forever,
                     memo: String::new(),
                     recovery: None,
+                    setup: None,
                 })
             })
         })
@@ -2337,6 +2524,702 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn recording_without_transcription_stops_cleanly_and_keeps_its_audio_to_transcribe_later()
+    {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let audio_file = audio_dir.join("audio.wav");
+        std::fs::write(&audio_file, b"RIFF-audio-only-recording").unwrap();
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            audio_dir.clone(),
+            "cap-audio-only",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        {
+            let mut state = state.lock().unwrap();
+            let active = state.lifecycle.active_mut().unwrap();
+            active.setup = Some(super::super::config::Setup::Provider);
+            active.apply_active_event(
+                TranscriptionMode::Batch,
+                TranscriptionMode::Batch,
+                None,
+                true,
+            );
+            // A lost channel leaves no transcript to repair when none is being made.
+            active.record_incident(IncidentKind::AudioBoundary);
+            assert!(!active.repair_progress.is_incomplete());
+        }
+        assert_eq!(count_prepared_rows(&runtime, &session_id).await.0, 1);
+
+        handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session_id.clone(),
+                audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                error: None,
+            },
+            Some("cap-audio-only".into()),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            count_prepared_rows(&runtime, &session_id).await.0,
+            0,
+            "startup recovery has nothing to retry"
+        );
+        assert!(audio_file.is_file());
+        let query_id = session_id.clone();
+        let status = runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute(
+                        "SELECT json_extract(metadata_json, '$.transcript_status') AS status
+                         FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'"
+                            .into(),
+                        vec![json!(query_id)],
+                    )
+                    .await
+                    .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(
+            status[0]["status"], "processing",
+            "retention keeps the audio until it is transcribed"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recording_without_transcription_reports_where_its_audio_stopped_for_good() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-outage.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        for (recovered, part_pending) in [(false, false), (true, false), (false, true)] {
+            let session = runtime
+                .create_note("Audio only outage".into())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+                .summary
+                .id;
+            let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+            std::fs::create_dir_all(&audio_dir).unwrap();
+            let audio_file = audio_dir.join("audio.wav");
+            std::fs::write(&audio_file, b"RIFF-eight-minutes-before-the-outage").unwrap();
+            let activities = Activities::default();
+            let state = prepare_listening_state(
+                &runtime,
+                &session,
+                audio_dir.clone(),
+                "cap-audio-only-outage",
+                &activities,
+                false,
+                0,
+            )
+            .await;
+            let part = {
+                let mut state = state.lock().unwrap();
+                let active = state.lifecycle.active_mut().unwrap();
+                active.setup = Some(super::super::config::Setup::Provider);
+                active.apply_active_event(
+                    TranscriptionMode::Batch,
+                    TranscriptionMode::Batch,
+                    None,
+                    true,
+                );
+                active.capture_start = Instant::now()
+                    .checked_sub(Duration::from_secs(8 * 60))
+                    .unwrap_or_else(Instant::now);
+                audio_dir
+                    .join("audio-recovery")
+                    .join(format!("{}-1000-1000.part", active.repair.started))
+            };
+            if part_pending {
+                std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+                std::fs::write(&part, b"unfinalized-audio").unwrap();
+            }
+            let (events, _receiver) = mpsc::channel(4);
+            let (meeting_runtime, meeting_router) = test_meeting();
+            let adapter = Adapter {
+                runtime: None,
+                storage: storage.clone(),
+                state: state.clone(),
+                meeting_runtime,
+                meeting_router: meeting_router.clone(),
+                events,
+                overload: tokio::sync::Notify::new(),
+            };
+            let audio_event = |error: &str| SessionErrorEvent::AudioError {
+                session_id: session.0.to_string(),
+                error: error.into(),
+                device: None,
+                is_fatal: false,
+            };
+            adapter.emit_error(audio_event("audio_capture_unavailable"));
+            if recovered {
+                adapter.emit_error(audio_event("audio_capture_ready"));
+            }
+
+            let stopped = handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session.0.to_string(),
+                    audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                    error: None,
+                },
+                Some("cap-audio-only-outage".into()),
+            )
+            .await;
+            if part_pending {
+                let error = stopped.unwrap_err();
+                assert!(error.to_string().contains("incomplete"), "{error}");
+                assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Failed);
+                assert!(part.exists(), "a pending part stays for recovery");
+                assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 1);
+                continue;
+            }
+            stopped.unwrap();
+
+            let lifecycle = &state.lock().unwrap().lifecycle;
+            if recovered {
+                assert!(matches!(
+                    lifecycle,
+                    Lifecycle::Idle(IdleState::Saved {
+                        audio_stopped_at_ms: None,
+                        ..
+                    })
+                ));
+            } else {
+                assert!(matches!(
+                    lifecycle,
+                    Lifecycle::Idle(IdleState::Saved {
+                        audio_stopped_at_ms: Some(480_000..),
+                        ..
+                    })
+                ));
+            }
+        }
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recording_without_transcription_keeps_its_chunks_when_no_archive_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-no-archive.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, no archive".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks_dir = audio_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks_dir).unwrap();
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            audio_dir.clone(),
+            "cap-no-archive",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let chunk = {
+            let mut state = state.lock().unwrap();
+            let active = state.lifecycle.active_mut().unwrap();
+            active.setup = Some(super::super::config::Setup::Provider);
+            active.apply_active_event(
+                TranscriptionMode::Batch,
+                TranscriptionMode::Batch,
+                None,
+                true,
+            );
+            chunks_dir.join(format!("{}-0-1000-0.mp3", active.repair.started))
+        };
+        std::fs::write(&chunk, b"chunk").unwrap();
+
+        let finished = handle_lifecycle(
+            &runtime,
+            &state,
+            &meeting_router,
+            &storage,
+            SessionLifecycleEvent::Inactive {
+                session_id: session_id.clone(),
+                audio_path: None,
+                error: None,
+            },
+            Some("cap-no-archive".into()),
+        )
+        .await;
+
+        assert!(finished.is_err(), "a recording with no saved audio failed");
+        assert!(chunk.is_file());
+        assert_eq!(count_prepared_rows(&runtime, &session_id).await.0, 1);
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recovering_an_audio_only_capture_that_stopped_before_cataloging_keeps_its_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-crash.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, crashed".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let archive = |ms: u32| {
+            let spec = hound::WavSpec {
+                channels: 2,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut writer = hound::WavWriter::create(audio_dir.join("audio.wav"), spec).unwrap();
+            for _ in 0..ms * 16 * 2 {
+                writer.write_sample(0_i16).unwrap();
+            }
+            writer.finalize().unwrap();
+        };
+        let config = CaptureConfig {
+            params: SessionParams {
+                session_id: session.0.to_string(),
+                retain_audio: Some(true),
+                languages: Vec::new(),
+                onboarding: false,
+                transcription_mode: TranscriptionMode::Batch,
+                model: String::new(),
+                base_url: String::new(),
+                api_key: String::new(),
+                keywords: Vec::new(),
+                mic_device: None,
+                participant_human_ids: Vec::new(),
+                self_human_id: None,
+                speaker_assignments: Vec::new(),
+                capture_started_at_ms: None,
+                preserve_existing_archive: false,
+            },
+            provider: String::new(),
+            retention: Retention::Forever,
+            memo: String::new(),
+            recovery: None,
+            setup: Some(super::super::config::Setup::Provider),
+        };
+        let prepared = prepare(
+            &runtime,
+            &session,
+            uuid::Uuid::new_v4().to_string().into(),
+            &config,
+            0,
+        )
+        .await
+        .unwrap();
+        let chunk = audio_dir
+            .join("audio-recovery")
+            .join(format!("{}-0-1000-0.mp3", prepared.started));
+        std::fs::create_dir_all(chunk.parent().unwrap()).unwrap();
+        std::fs::write(&chunk, b"chunk").unwrap();
+
+        let recover = async || {
+            let resolver: RecoveryResolver =
+                Arc::new(|_, _| Box::pin(async { Err(failure("transcription isn't set up")) }));
+            super::super::recovery::recover_startup(
+                &runtime,
+                storage.vault_base().unwrap(),
+                Activities::default(),
+                resolver,
+            )
+            .await
+            .unwrap()
+        };
+
+        // Startup turned an unfinished part into a tail the archive never saved, so it's the only
+        // copy of that audio, and a retry still measures it from the attempt's first chunk.
+        let tail = audio_dir
+            .join("audio-recovery")
+            .join(format!("{}-1000-1500-1000.mp3", prepared.started));
+        std::fs::write(&tail, b"tail").unwrap();
+        archive(1_000);
+        for _ in 0..2 {
+            let reports = recover().await;
+            assert!(reports.iter().any(|report| report.result.is_err()));
+            assert!(chunk.exists() && tail.exists());
+            assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 1);
+        }
+
+        archive(1_500);
+        let reports = recover().await;
+        assert!(reports.iter().all(|report| report.result.is_ok()));
+        assert!(!chunk.exists() && !tail.exists());
+        assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 0);
+
+        let query_id = session.0.to_string();
+        let (status, untranscribed): (String, i64) = runtime
+            .submit(move |services| async move {
+                sqlx::query_as(
+                    "SELECT json_extract(metadata_json, '$.transcript_status'),
+                            json_extract(metadata_json, '$.untranscribed_audio')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!((status.as_str(), untranscribed), ("processing", 1));
+        let expired = super::super::retention::cleanup(
+            &runtime,
+            storage.vault_base().unwrap(),
+            Activities::default(),
+            Retention::Days(1),
+            i64::MAX,
+        )
+        .await
+        .unwrap();
+        assert!(expired.is_empty());
+        assert!(audio_dir.join("audio.wav").exists());
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn discarding_an_interrupted_audio_only_capture_keeps_its_archive_flagged() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-discard.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, discarded".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let vault = storage.vault_base().unwrap();
+        let audio_dir = session_directory(&vault, &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        std::fs::write(audio_dir.join("audio.wav"), b"RIFF-audio-only-recording").unwrap();
+        let config = CaptureConfig {
+            params: SessionParams {
+                session_id: session.0.to_string(),
+                retain_audio: Some(true),
+                languages: Vec::new(),
+                onboarding: false,
+                transcription_mode: TranscriptionMode::Batch,
+                model: String::new(),
+                base_url: String::new(),
+                api_key: String::new(),
+                keywords: Vec::new(),
+                mic_device: None,
+                participant_human_ids: Vec::new(),
+                self_human_id: None,
+                speaker_assignments: Vec::new(),
+                capture_started_at_ms: None,
+                preserve_existing_archive: false,
+            },
+            provider: String::new(),
+            retention: Retention::Forever,
+            memo: String::new(),
+            recovery: None,
+            setup: Some(super::super::config::Setup::Provider),
+        };
+        let transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
+        prepare(&runtime, &session, transcript.clone(), &config, 0)
+            .await
+            .unwrap();
+
+        super::super::recovery::discard(
+            &runtime,
+            &vault,
+            session.clone(),
+            transcript,
+            true,
+            Activities::default(),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(count_prepared_rows(&runtime, session.0.as_ref()).await.0, 0);
+        let query_id = session.0.to_string();
+        let flagged: i64 = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar(
+                    "SELECT json_extract(metadata_json, '$.untranscribed_audio')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(flagged, 1);
+        assert!(audio_dir.join("audio.wav").exists());
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn an_exit_while_finishing_audio_only_keeps_the_archive_out_of_retention() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-exit.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, app exits".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let audio_file = audio_dir.join("audio.wav");
+        std::fs::write(&audio_file, b"RIFF-audio-only-recording").unwrap();
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            audio_dir.clone(),
+            "cap-exit",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        {
+            let mut state = state.lock().unwrap();
+            state.exit_after_release = true;
+            let active = state.lifecycle.active_mut().unwrap();
+            active.setup = Some(super::super::config::Setup::Provider);
+            active.apply_active_event(
+                TranscriptionMode::Batch,
+                TranscriptionMode::Batch,
+                None,
+                true,
+            );
+        }
+        assert!(
+            handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session_id.clone(),
+                    audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                    error: None,
+                },
+                Some("cap-exit".into()),
+            )
+            .await
+            .is_err()
+        );
+        drop(state);
+        assert_eq!(count_prepared_rows(&runtime, &session_id).await.0, 1);
+
+        let resolver: RecoveryResolver =
+            Arc::new(|_, _| Box::pin(async { Err(failure("transcription isn't set up")) }));
+        super::super::recovery::recover_startup(
+            &runtime,
+            storage.vault_base().unwrap(),
+            Activities::default(),
+            resolver,
+        )
+        .await
+        .unwrap();
+
+        let query_id = session_id.clone();
+        let status: String = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar(
+                    "SELECT json_extract(metadata_json, '$.transcript_status')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(status, "processing");
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_later_capture_in_the_note_keeps_earlier_untranscribed_audio_processing() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("audio-only-then-live.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = runtime
+            .create_note("Audio only, then live".into())
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
+            .summary
+            .id;
+        let session_id = session.0.to_string();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let audio_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        std::fs::create_dir_all(&audio_dir).unwrap();
+        let audio_file = audio_dir.join("audio.wav");
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let activities = Activities::default();
+        for (capture_id, setup, archive) in [
+            (
+                "cap-audio-only",
+                Some(super::super::config::Setup::Provider),
+                b"RIFF-first-part".as_slice(),
+            ),
+            ("cap-live", None, b"RIFF-first-part-then-second".as_slice()),
+        ] {
+            std::fs::write(&audio_file, archive).unwrap();
+            let state = prepare_listening_state(
+                &runtime,
+                &session,
+                audio_dir.clone(),
+                capture_id,
+                &activities,
+                false,
+                0,
+            )
+            .await;
+            if setup.is_some() {
+                let mut state = state.lock().unwrap();
+                let active = state.lifecycle.active_mut().unwrap();
+                active.setup = setup;
+                active.apply_active_event(
+                    TranscriptionMode::Batch,
+                    TranscriptionMode::Batch,
+                    None,
+                    true,
+                );
+            }
+            handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session_id.clone(),
+                    audio_path: Some(audio_file.to_string_lossy().into_owned()),
+                    error: None,
+                },
+                Some(capture_id.into()),
+            )
+            .await
+            .unwrap();
+        }
+        let query_id = session_id.clone();
+        let status: String = runtime
+            .submit(move |services| async move {
+                sqlx::query_scalar(
+                    "SELECT json_extract(metadata_json, '$.transcript_status')
+                     FROM session_attachments
+                     WHERE session_id = ? AND source_type = 'session_audio' AND deleted_at IS NULL",
+                )
+                .bind(&query_id)
+                .fetch_one(services.db.pool())
+                .await
+                .map_err(failure)
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        assert_eq!(
+            status, "processing",
+            "the live capture transcribed only its own part of the archive"
+        );
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn live_capture_finalization_catalogs_retained_audio_marks_transcription_complete_and_deletes_cleanly()
      {
         let dir = tempfile::tempdir().unwrap();
@@ -2964,6 +3847,72 @@ mod callback_tests {
     }
 
     #[tokio::test]
+    async fn a_failed_repair_while_recording_is_not_rerun_every_few_seconds() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("repair-loop.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let session = SessionId(format!("s-repair-loop-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = dir.path().join("session");
+        let chunks_dir = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks_dir).unwrap();
+        let activities = Activities::default();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-repair-loop",
+            &activities,
+            true,
+            0,
+        )
+        .await;
+        let attempts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = attempts.clone();
+        let resolver: RecoveryResolver = Arc::new(move |_, _| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async { Err(failure("whisper.cpp: invalid base URL")) })
+        });
+        let (transcript, started) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(resolver);
+            (active.transcript.clone(), active.repair.started)
+        };
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer =
+            hound::WavWriter::create(chunks_dir.join(format!("{started}-0-1000-0.mp3")), spec)
+                .unwrap();
+        for _ in 0..3_200 {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let repair = tokio::spawn(repair_while_capturing(
+            runtime.clone(),
+            state.clone(),
+            transcript,
+            Duration::from_millis(10),
+        ));
+        tokio::time::timeout(Duration::from_secs(5), repair)
+            .await
+            .expect("a failed pass ends the background repair")
+            .unwrap();
+        assert_eq!(attempts.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let guard = state.lock().unwrap();
+        let error = guard.lifecycle.active().unwrap().error.as_ref().unwrap();
+        assert!(error.to_string().contains("invalid base URL"), "{error}");
+    }
+
+    #[tokio::test]
     async fn zero_chunk_stop_and_exact_or_late_incident_repair_clear_incomplete() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -3029,6 +3978,7 @@ mod callback_tests {
                         retention: Retention::Forever,
                         memo: String::new(),
                         recovery: Some(recovery),
+                        setup: None,
                     })
                 })
             }),
@@ -3528,69 +4478,160 @@ mod callback_tests {
         runtime.shutdown().await.unwrap();
     }
 
+    type SentryReports = Arc<std::sync::Mutex<Vec<::sentry::protocol::Event<'static>>>>;
+
+    fn capture_sentry_reports() -> (SentryReports, ::sentry::ClientInitGuard) {
+        let reports = SentryReports::default();
+        let sink = reports.clone();
+        let guard = ::sentry::init((
+            "https://public@example.ingest.sentry.io/123456",
+            ::sentry::ClientOptions {
+                before_send: Some(Arc::new(move |event| {
+                    sink.lock().unwrap().push(event);
+                    None
+                })),
+                ..Default::default()
+            },
+        ));
+        (reports, guard)
+    }
+
+    /// A batch provider that answers every request with 503 once it has read the body.
+    async fn serve_unavailable_provider() -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    request.extend_from_slice(&buffer[..count]);
+                    let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                    let complete = text.find("\r\n\r\n").is_some_and(|end| {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .map_or(0, |value| value.trim().parse::<usize>().unwrap());
+                        request.len() >= end + 4 + length
+                    });
+                    if count == 0 || complete {
+                        break;
+                    }
+                }
+                stream
+                    .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+            }
+        });
+        (url, task)
+    }
+
+    fn deepgram_resolver(base_url: String) -> RecoveryResolver {
+        Arc::new(move |session, path| {
+            let base_url = base_url.clone();
+            Box::pin(async move {
+                Ok(anlg_listener2_core::BatchParams {
+                    session_id: session.0.to_string(),
+                    provider: anlg_listener2_core::BatchProvider::Deepgram,
+                    file_path: path.to_string_lossy().into_owned(),
+                    model: Some("nova-3".into()),
+                    base_url,
+                    api_key: "fixture-key".into(),
+                    languages: Vec::new(),
+                    keywords: Vec::new(),
+                    num_speakers: None,
+                    min_speakers: None,
+                    max_speakers: None,
+                    known_speakers: Vec::new(),
+                })
+            })
+        })
+    }
+
+    fn write_silent_chunk(path: PathBuf) {
+        let mut writer = hound::WavWriter::create(
+            path,
+            hound::WavSpec {
+                channels: 1,
+                sample_rate: 16_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            },
+        )
+        .unwrap();
+        for _ in 0..3_200 {
+            writer.write_sample(0_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+    }
+
     #[tokio::test]
-    async fn zero_chunk_stop_after_capture_outage_preserves_failure_and_recovery_marker() {
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_finalizing_repair_sends_one_report_tagged_with_its_kind() {
         let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let _consent = crate::telemetry::consent_test_guard();
+        let (reports, _sentry) = capture_sentry_reports();
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: dir.path().join("zero-chunk-outage.sqlite"),
+            database: dir.path().join("finalizing-failure.sqlite"),
         })
         .unwrap();
         ready.receive().await.unwrap();
+        let (server_url, server_task) = serve_unavailable_provider().await;
 
         let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
-        let session = SessionId(format!("s-outage-zero-{}", uuid::Uuid::new_v4()).into());
-        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
-        std::fs::create_dir_all(session_dir.join("audio-recovery")).unwrap();
-
+        let (_meeting_runtime, meeting_router) = test_meeting();
         let activities = Activities::default();
+        let session = SessionId(format!("s-fin-fail-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
         let state = prepare_listening_state(
             &runtime,
             &session,
             session_dir,
-            "cap-outage-zero",
+            "cap-fin-fail",
             &activities,
             false,
             0,
         )
         .await;
-        let unused_recovery: RecoveryResolver = Arc::new(|_, _| {
-            Box::pin(async { Err(failure("zero-chunk outage has no audio chunk to repair")) })
-        });
-        state
-            .lock()
-            .unwrap()
-            .lifecycle
-            .active_mut()
-            .unwrap()
-            .repair
-            .resolver = Some(unused_recovery);
-
-        let (events, _receiver) = mpsc::channel(4);
-        let (meeting_runtime, meeting_router) = test_meeting();
-        let adapter = Adapter {
-            runtime: None,
-            storage: storage.clone(),
-            state: state.clone(),
-            meeting_runtime,
-            meeting_router: meeting_router.clone(),
-            events,
-            overload: tokio::sync::Notify::new(),
+        let started = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            active.repair.resolver = Some(deepgram_resolver(server_url));
+            active.repair.started
         };
-        adapter.emit_error(SessionErrorEvent::AudioError {
-            session_id: session.0.to_string(),
-            error: "audio_capture_unavailable".into(),
-            device: None,
-            is_fatal: false,
-        });
-        {
-            let guard = state.lock().unwrap();
-            let active = guard.lifecycle.active().unwrap();
-            assert!(active.health.unavailable);
-            assert!(active.repair_progress.is_incomplete());
-        }
+        write_silent_chunk(chunks.join(format!("{started}-0-1000-0.mp3")));
 
-        let err = handle_lifecycle(
+        crate::telemetry::set_crash_reporting_enabled(true);
+        for event in [
+            SessionLifecycleEvent::Finalizing {
+                session_id: session.0.to_string(),
+            },
+            SessionLifecycleEvent::Active {
+                session_id: session.0.to_string(),
+                requested_transcription_mode: TranscriptionMode::Live,
+                current_transcription_mode: TranscriptionMode::Batch,
+                error: Some(DegradedError::ConnectionTimeout),
+            },
+        ] {
+            handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                event,
+                Some("cap-fin-fail".into()),
+            )
+            .await
+            .unwrap();
+        }
+        let finished = handle_lifecycle(
             &runtime,
             &state,
             &meeting_router,
@@ -3600,34 +4641,310 @@ mod callback_tests {
                 audio_path: None,
                 error: None,
             },
-            Some("cap-outage-zero".into()),
+            Some("cap-fin-fail".into()),
         )
-        .await
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("incomplete"),
-            "unexpected error: {err}"
-        );
-        {
-            let guard = state.lock().unwrap();
-            assert_eq!(guard.lifecycle.phase(), Phase::Failed);
-            assert!(matches!(
-                &guard.lifecycle,
-                Lifecycle::Idle(IdleState::Failed { status, .. })
-                    if status.as_ref() != "Recording saved"
-            ));
-        }
-        let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
+        .await;
+        crate::telemetry::set_crash_reporting_enabled(false);
+        server_task.abort();
+        runtime.shutdown().await.unwrap();
+
+        assert!(finished.is_err());
+        let reports = std::mem::take(&mut *reports.lock().unwrap());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(reports[0].message.as_deref(), Some("transcription"));
         assert_eq!(
-            markers, 1,
-            "zero-chunk stop after capture outage must retain its recovery marker"
+            reports[0].tags.get("error.code").map(String::as_str),
+            Some("provider_unavailable")
         );
+    }
+
+    #[test]
+    fn a_batch_stopped_by_cancellation_is_a_cancellation_not_a_failure() {
+        let cancelled = anlg_listener2_core::Error::from(
+            anlg_listener2_core::BatchFailure::DirectRequestFailed {
+                provider: "deepgram".into(),
+                kind: BatchFailureKind::Cancelled,
+                message: "cancelled".into(),
+            },
+        );
+        assert!(matches!(
+            TranscriptionError::from(cancelled),
+            TranscriptionError {
+                error: ServiceError::Cancelled,
+                kind: None
+            }
+        ));
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn inherited_repair_leaves_audio_recorded_without_transcription_for_recovery() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("inherited-audio-only.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let activities = Activities::default();
+        let session = SessionId(format!("s-inh-audio-only-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-inh-audio-only",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let target = |transcript: Arc<str>, started: u64, audio_only: Option<u64>| CaptureTarget {
+            transcript,
+            started: started as i64,
+            provider: String::new(),
+            model: String::new(),
+            memo: String::new(),
+            created_at: None,
+            owner_user_id: String::new(),
+            retained: true,
+            exact_chunk_stamp: true,
+            allow_legacy_pre_start: false,
+            audio_only,
+        };
+        let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = requested.clone();
+        let (repair, primary, audio_only, ordinary) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            let audio_only = active.repair.started - 60_000;
+            let ordinary = active.repair.started - 30_000;
+            active.repair.resolver = Some(Arc::new(move |_, path: PathBuf| {
+                seen.lock().unwrap().push(path);
+                Box::pin(async { Err(failure("provider is offline")) })
+            }));
+            active.repair.earliest = audio_only;
+            active.repair.inherited = vec![
+                target(
+                    format!("t-audio-only-{}", uuid::Uuid::new_v4()).into(),
+                    audio_only,
+                    Some(0),
+                ),
+                target(
+                    format!("t-ordinary-{}", uuid::Uuid::new_v4()).into(),
+                    ordinary,
+                    None,
+                ),
+            ];
+            let primary = target(active.transcript.clone(), active.repair.started, None);
+            (active.repair.clone(), primary, audio_only, ordinary)
+        };
+        let audio_only_chunk = chunks.join(format!("{audio_only}-0-1000-0.mp3"));
+        let ordinary_chunk = chunks.join(format!("{ordinary}-0-1000-0.mp3"));
+        write_silent_chunk(audio_only_chunk.clone());
+        write_silent_chunk(ordinary_chunk.clone());
+
+        repair_inherited_once(&runtime, &session, &repair, &primary).await;
+
+        assert_eq!(*requested.lock().unwrap(), vec![ordinary_chunk]);
+        assert!(audio_only_chunk.exists());
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn a_failed_inherited_repair_sends_one_report_tagged_with_its_kind() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let _consent = crate::telemetry::consent_test_guard();
+        let (reports, _sentry) = capture_sentry_reports();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("inherited-failure.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let (server_url, server_task) = serve_unavailable_provider().await;
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        let activities = Activities::default();
+        let session = SessionId(format!("s-inh-fail-{}", uuid::Uuid::new_v4()).into());
+        let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+        let chunks = session_dir.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
+        let state = prepare_listening_state(
+            &runtime,
+            &session,
+            session_dir,
+            "cap-inh-fail",
+            &activities,
+            false,
+            0,
+        )
+        .await;
+        let target = |transcript: Arc<str>, started: u64| CaptureTarget {
+            transcript,
+            started: started as i64,
+            provider: "deepgram".into(),
+            model: "nova-3".into(),
+            memo: String::new(),
+            created_at: None,
+            owner_user_id: String::new(),
+            retained: false,
+            exact_chunk_stamp: true,
+            allow_legacy_pre_start: false,
+            audio_only: None,
+        };
+        let (repair, primary, earlier) = {
+            let mut guard = state.lock().unwrap();
+            let active = guard.lifecycle.active_mut().unwrap();
+            let earlier = active.repair.started - 60_000;
+            active.repair.resolver = Some(deepgram_resolver(server_url));
+            active.repair.earliest = earlier;
+            active.repair.inherited = vec![target(
+                format!("t-inherited-{}", uuid::Uuid::new_v4()).into(),
+                earlier,
+            )];
+            let primary = target(active.transcript.clone(), active.repair.started);
+            (active.repair.clone(), primary, earlier)
+        };
+        write_silent_chunk(chunks.join(format!("{earlier}-0-1000-0.mp3")));
+
+        crate::telemetry::set_crash_reporting_enabled(true);
+        repair_inherited_once(&runtime, &session, &repair, &primary).await;
+        crate::telemetry::set_crash_reporting_enabled(false);
+        server_task.abort();
+        runtime.shutdown().await.unwrap();
+
+        let reports = std::mem::take(&mut *reports.lock().unwrap());
+        assert_eq!(reports.len(), 1);
+        assert_eq!(
+            reports[0]
+                .tags
+                .get("anarlog.error.stage")
+                .map(String::as_str),
+            Some("inherited_repair")
+        );
+        // The repair runs on the current provider settings, not the earlier capture's provider.
+        assert_eq!(reports[0].tags.get("anarlog.stt.provider.name"), None);
+        assert_eq!(
+            reports[0].tags.get("error.code").map(String::as_str),
+            Some("provider_unavailable")
+        );
+    }
+
+    #[tokio::test]
+    async fn zero_chunk_stop_after_capture_outage_saves_unless_a_part_is_pending() {
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("zero-chunk-outage.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
+        for part_pending in [false, true] {
+            let session = SessionId(format!("s-outage-zero-{}", uuid::Uuid::new_v4()).into());
+            let session_dir = session_directory(&storage.vault_base().unwrap(), &session).unwrap();
+            let recovery_dir = session_dir.join("audio-recovery");
+            std::fs::create_dir_all(&recovery_dir).unwrap();
+
+            let activities = Activities::default();
+            let state = prepare_listening_state(
+                &runtime,
+                &session,
+                session_dir,
+                "cap-outage-zero",
+                &activities,
+                false,
+                0,
+            )
+            .await;
+            let unused_recovery: RecoveryResolver = Arc::new(|_, _| {
+                Box::pin(async { Err(failure("zero-chunk outage has no audio chunk to repair")) })
+            });
+            let started = {
+                let mut guard = state.lock().unwrap();
+                let active = guard.lifecycle.active_mut().unwrap();
+                active.repair.resolver = Some(unused_recovery);
+                active.repair.started
+            };
+            let part = recovery_dir.join(format!("{started}-1000-1000.part"));
+            if part_pending {
+                std::fs::write(&part, b"unfinalized-audio").unwrap();
+            }
+
+            let (events, _receiver) = mpsc::channel(4);
+            let (meeting_runtime, meeting_router) = test_meeting();
+            let adapter = Adapter {
+                runtime: None,
+                storage: storage.clone(),
+                state: state.clone(),
+                meeting_runtime,
+                meeting_router: meeting_router.clone(),
+                events,
+                overload: tokio::sync::Notify::new(),
+            };
+            adapter.emit_error(SessionErrorEvent::AudioError {
+                session_id: session.0.to_string(),
+                error: "audio_capture_unavailable".into(),
+                device: None,
+                is_fatal: false,
+            });
+            {
+                let guard = state.lock().unwrap();
+                let active = guard.lifecycle.active().unwrap();
+                assert!(active.health.unavailable);
+                assert!(active.repair_progress.is_incomplete());
+            }
+
+            let stopped = handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session.0.to_string(),
+                    audio_path: None,
+                    error: None,
+                },
+                Some("cap-outage-zero".into()),
+            )
+            .await;
+            let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
+            if part_pending {
+                let err = stopped.unwrap_err();
+                assert!(
+                    err.to_string().contains("incomplete"),
+                    "unexpected error: {err}"
+                );
+                assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Failed);
+                assert!(part.exists(), "a pending part stays for recovery");
+                assert_eq!(markers, 1, "a pending part keeps its recovery marker");
+            } else {
+                stopped.unwrap();
+                assert!(matches!(
+                    &state.lock().unwrap().lifecycle,
+                    Lifecycle::Idle(IdleState::Saved {
+                        audio_stopped_at_ms: Some(_),
+                        ..
+                    })
+                ));
+                assert_eq!(
+                    markers, 0,
+                    "a capture outage with no chunk left to repair has nothing to recover"
+                );
+            }
+        }
 
         runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]
-    async fn earlier_chunk_repair_does_not_clear_unresolved_audio_source_outage() {
+    async fn earlier_chunk_repair_before_unresolved_audio_source_outage_saves_the_recording() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let _lock = CAPTURE_TEST_LOCK.lock().await;
@@ -3781,7 +5098,7 @@ mod callback_tests {
             is_fatal: false,
         });
 
-        let err = handle_lifecycle(
+        handle_lifecycle(
             &runtime,
             &state,
             &meeting_router,
@@ -3794,24 +5111,18 @@ mod callback_tests {
             Some("cap-outage-chunk".into()),
         )
         .await
-        .unwrap_err();
-        assert!(
-            err.to_string().contains("incomplete"),
-            "unexpected error: {err}"
-        );
-        {
-            let guard = state.lock().unwrap();
-            assert_eq!(guard.lifecycle.phase(), Phase::Failed);
-            assert!(matches!(
-                &guard.lifecycle,
-                Lifecycle::Idle(IdleState::Failed { status, .. })
-                    if status.as_ref() != "Recording saved"
-            ));
-        }
+        .unwrap();
+        assert!(matches!(
+            &state.lock().unwrap().lifecycle,
+            Lifecycle::Idle(IdleState::Saved {
+                audio_stopped_at_ms: Some(15_000..),
+                ..
+            })
+        ));
         let (markers, _) = count_prepared_rows(&runtime, session.0.as_ref()).await;
         assert_eq!(
-            markers, 1,
-            "repairing an earlier 0-10s chunk must not clear an unresolved audio-source outage"
+            markers, 0,
+            "repairing every chunk before an unresolved audio-source outage leaves nothing to recover"
         );
         let snapshot = TranscriptStore(runtime.clone())
             .snapshot(transcript_id)
@@ -3829,6 +5140,50 @@ mod callback_tests {
 
         server_task.abort();
         runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn unrecovered_audio_source_outage_still_needs_repair_through_a_storage_failure() {
+        use IncidentKind::{AudioBoundary, AudioStorage, SourceOutage};
+        for (incidents, recovered_through_ms, stopped_at) in [
+            (
+                [(20_000, AudioStorage), (30_000, SourceOutage)],
+                10_000,
+                None,
+            ),
+            (
+                [(20_000, AudioStorage), (30_000, SourceOutage)],
+                20_000,
+                Some(30_000),
+            ),
+            (
+                [(30_000, SourceOutage), (31_000, AudioStorage)],
+                10_000,
+                None,
+            ),
+            (
+                [(20_000, AudioBoundary), (30_000, SourceOutage)],
+                10_000,
+                Some(30_000),
+            ),
+        ] {
+            let mut progress = RepairProgress::Complete;
+            for (elapsed_ms, kind) in incidents {
+                progress.record_incident(elapsed_ms, kind);
+            }
+            assert!(!progress.finish_pass(
+                RepairPass::Finalizing,
+                recovered_through_ms,
+                true,
+                false,
+                false
+            ));
+            assert_eq!(
+                progress.stopped_at(),
+                stopped_at,
+                "{incidents:?} {recovered_through_ms}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -4659,8 +6014,14 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                setup: None,
+                audio_stopped_at_ms: None,
             },
-            Lifecycle::Idle(IdleState::Saved { session, status }) => CaptureUpdate {
+            Lifecycle::Idle(IdleState::Saved {
+                session,
+                status,
+                audio_stopped_at_ms,
+            }) => CaptureUpdate {
                 session: Some(session.clone()),
                 phase,
                 status: status.clone(),
@@ -4676,6 +6037,8 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                setup: None,
+                audio_stopped_at_ms: *audio_stopped_at_ms,
             },
             Lifecycle::Idle(IdleState::Failed {
                 session,
@@ -4697,6 +6060,8 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                setup: None,
+                audio_stopped_at_ms: None,
             },
             Lifecycle::Preparing { session, status } => CaptureUpdate {
                 session: Some(session.clone()),
@@ -4714,6 +6079,8 @@ impl CaptureService {
                 degraded: None,
                 stalled: false,
                 provider: "".into(),
+                setup: None,
+                audio_stopped_at_ms: None,
             },
             Lifecycle::Starting(active)
             | Lifecycle::Listening(active)
@@ -4741,17 +6108,29 @@ impl CaptureService {
                     degraded: active.degraded.clone(),
                     stalled,
                     provider: active.provider.clone(),
+                    setup: active.setup,
+                    audio_stopped_at_ms: None,
                 }
             }
         }
     }
 }
 
-fn report_start_failure(stage: &'static str, error: &ServiceError, provider: Option<&str>) {
+/// `error_code` names the failed step where the call site knows it better than the error does.
+fn report_start_failure(
+    stage: &'static str,
+    error_code: Option<&'static str>,
+    error: &ServiceError,
+    provider: Option<&str>,
+) {
     if matches!(error, ServiceError::Cancelled | ServiceError::Busy) {
         return;
     }
-    crate::telemetry::track("session_start_failed", &[("failure_stage", json!(stage))]);
+    let properties = match error_code {
+        Some(error_code) => crate::telemetry::failure_code_properties(stage, error_code),
+        None => crate::telemetry::failure_properties(error, stage),
+    };
+    crate::telemetry::track("session_start_failed", &properties);
     crate::telemetry::capture_operational_error(
         "session_start",
         Some(stage),
@@ -4894,6 +6273,7 @@ async fn start(
     account_id: &str,
     extension_start: Option<&str>,
 ) -> Result<()> {
+    let requested = Instant::now();
     {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         if state.lifecycle.is_busy() {
@@ -4909,22 +6289,28 @@ async fn start(
         let mut config = match resolver(session.clone()).await {
             Ok(config) => config,
             Err(error) => {
-                report_start_failure("capture_start", &error, None);
+                report_start_failure("capture_start", None, &error, None);
                 return Err(error);
             }
         };
         let stt_provider = config.provider.clone();
         let stt_model = config.params.model.clone();
+        let transcription_mode = match (config.setup, config.params.transcription_mode) {
+            (Some(_), _) => "batch_only_setup_required",
+            (None, anlg_listener_core::TranscriptionMode::Live) => "live",
+            (None, anlg_listener_core::TranscriptionMode::Batch) => "batch",
+        };
+        let setup_reason = config.setup.map(crate::telemetry::setup_reason);
         if config.params.session_id != session.0.as_ref() {
             let error = ServiceError::Conflict;
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         if config.retention == Retention::Never
             && config.params.transcription_mode == anlg_listener_core::TranscriptionMode::Batch
         {
-            let error = ServiceError::Unsupported("This provider needs saved audio for batch transcription. Choose a live provider for Don’t save.".into());
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            let error = ServiceError::Unsupported(super::config::NEEDS_SAVED_AUDIO.into());
+            report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         config.params.retain_audio = Some(config.retention != Retention::Never);
@@ -4932,7 +6318,7 @@ async fn start(
         let activity = match activities.acquire(session.clone()) {
             Ok(activity) => activity,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -4943,7 +6329,12 @@ async fn start(
         {
             Ok(directory) => directory,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("storage"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
@@ -4986,13 +6377,18 @@ async fn start(
             {
                 Ok(result) => result,
                 Err(error) => {
-                    report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                    report_start_failure(
+                        "capture_start",
+                        Some("storage"),
+                        &error,
+                        Some(stt_provider.as_ref()),
+                    );
                     return Err(error);
                 }
             };
         config.params.preserve_existing_archive |= existing_retained_archive;
         if let Err(error) = drain_pending_prepared_cleanups(runtime, shared, &session).await {
-            report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+            report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
             return Err(error);
         }
         let capture_guard = match begin_capture(
@@ -5004,7 +6400,7 @@ async fn start(
         ) {
             Ok(capture) => CaptureGuard::new(meeting_router, capture),
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5020,7 +6416,7 @@ async fn start(
         {
             Ok(prepared) => prepared,
             Err(error) => {
-                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+                report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5059,7 +6455,12 @@ async fn start(
             drop(capture_guard);
             cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             let error = failure(MeetingError::AccountMismatch);
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure(
+                "capture_start",
+                Some("account_changed"),
+                &error,
+                Some(stt_provider.as_ref()),
+            );
             return Err(error);
         }
         let group = match shared
@@ -5072,7 +6473,7 @@ async fn start(
                 drop(capture_guard);
                 cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker)
                     .await;
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure("capture_start", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5082,7 +6483,7 @@ async fn start(
                 drop(capture_guard);
                 cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker)
                     .await;
-                report_start_failure("recovery_marker", &error, Some(stt_provider.as_ref()));
+                report_start_failure("recovery_marker", None, &error, Some(stt_provider.as_ref()));
                 return Err(error);
             }
         };
@@ -5091,7 +6492,12 @@ async fn start(
             drop(capture_guard);
             cleanup_prepared_start(runtime, shared, &session, &transcript, previous_marker).await;
             let error = failure(MeetingError::AccountMismatch);
-            report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+            report_start_failure(
+                "capture_start",
+                Some("account_changed"),
+                &error,
+                Some(stt_provider.as_ref()),
+            );
             return Err(error);
         }
         let capture_identity = capture_guard.disarm();
@@ -5109,7 +6515,7 @@ async fn start(
         };
         {
             let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            state.lifecycle = Lifecycle::Starting(ActiveCapture::new(
+            let mut active = ActiveCapture::new(
                 session.clone(),
                 capture_identity,
                 transcript.clone(),
@@ -5118,7 +6524,9 @@ async fn start(
                 repair_context.clone(),
                 config.retention,
                 config.provider.as_str().into(),
-            ));
+            );
+            active.setup = config.setup;
+            state.lifecycle = Lifecycle::Starting(active);
             state.changes.clear();
             state.history.clear();
         }
@@ -5141,13 +6549,18 @@ async fn start(
         {
             Ok(response) => response,
             Err(error) => {
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("recorder_unreachable"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
-        let result = match response
-            .success_or_else(|| failure("Capture start timed out; its recovery marker is retained."))
-        {
+        let result = match response.success_or_else(|| {
+            failure("Capture start timed out; its recovery marker is retained.")
+        }) {
             Ok(result) => result,
             Err(error) => {
                 let root = root.clone();
@@ -5160,54 +6573,26 @@ async fn start(
                         )
                         .await;
                 });
-                report_start_failure("capture_start", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_start",
+                    Some("recorder_timeout"),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 return Err(error);
             }
         };
         match result {
             Ok(()) => {
-                let background_state = shared.clone();
-                let background_runtime = runtime.clone();
-                let capture = transcript.clone();
-                tokio::spawn(async move {
-                    loop {
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                        {
-                            let state = background_state
-                                .lock()
-                                .unwrap_or_else(|poison| poison.into_inner());
-                            if !state.lifecycle.is_active_transcript(&capture) {
-                                break;
-                            }
-                        }
-                        let result = match repair_current_once(
-                            &background_runtime,
-                            &background_state,
-                            RepairPass::DuringCapture,
-                        )
-                        .await
-                        {
-                            Ok(()) => release_chunks(&background_state, false).await,
-                            error => error,
-                        };
-                        if let Err(error) = result
-                            && !matches!(error, ServiceError::Cancelled)
-                        {
-                            let mut state = background_state
-                                .lock()
-                                .unwrap_or_else(|poison| poison.into_inner());
-                            if let Some(active) = state.lifecycle.active_mut()
-                                && active.transcript == capture
-                            {
-                                active.error = Some(error);
-                                state.revision += 1;
-                            }
-                        }
-                    }
-                });
+                tokio::spawn(repair_while_capturing(
+                    runtime.clone(),
+                    shared.clone(),
+                    transcript.clone(),
+                    Duration::from_secs(5),
+                ));
                 // Process inherited chunks on an independent, cancellable task that never holds the
                 // current attempt's repair lock or the capture worker. Stop cancels it immediately and
-                // leaves any remaining inherited chunks in the marker for startup recovery.
+                // leaves any remaining or failed inherited chunks in the marker for startup recovery.
                 if !repair_context.inherited.is_empty() && repair_context.resolver.is_some() {
                     let inherited_runtime = runtime.clone();
                     let inherited_state = shared.clone();
@@ -5224,49 +6609,44 @@ async fn start(
                         retained: config.retention != Retention::Never,
                         exact_chunk_stamp: true,
                         allow_legacy_pre_start: false,
+                        audio_only: None,
                     };
                     tokio::spawn(async move {
-                        loop {
-                            {
-                                let state = inherited_state
-                                    .lock()
-                                    .unwrap_or_else(|poison| poison.into_inner());
-                                if !state.lifecycle.is_capturing_transcript(&inherited_capture) {
-                                    break;
-                                }
-                            }
-                            if repair_context
+                        let capturing = inherited_state
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .lifecycle
+                            .is_capturing_transcript(&inherited_capture);
+                        if capturing
+                            && !repair_context
                                 .inherited_recovery
                                 .cancellation
                                 .is_cancelled()
-                            {
-                                break;
-                            }
-                            if !repair_inherited_once(
+                        {
+                            repair_inherited_once(
                                 &inherited_runtime,
                                 &inherited_session,
                                 &repair_context,
                                 &inherited_primary,
                             )
-                            .await
-                            {
-                                break;
-                            }
-                            tokio::select! {
-                                _ = repair_context.inherited_recovery.cancellation.cancelled() => break,
-                                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
-                            }
+                            .await;
                         }
                     });
                 }
-                crate::telemetry::track(
-                    "session_started",
-                    &[
-                        ("has_calendar_event", json!(has_calendar_event)),
-                        ("stt_provider", json!(stt_provider.as_str())),
-                        ("stt_model", json!(stt_model)),
-                    ],
-                );
+                let mut properties = vec![
+                    ("has_calendar_event", json!(has_calendar_event)),
+                    ("stt_provider", json!(stt_provider.as_str())),
+                    ("stt_model", json!(stt_model)),
+                    ("transcription_mode", json!(transcription_mode)),
+                    (
+                        "start_latency_ms",
+                        json!(requested.elapsed().as_millis() as u64),
+                    ),
+                ];
+                if let Some(setup_reason) = setup_reason {
+                    properties.push(("setup_reason", json!(setup_reason)));
+                }
+                crate::telemetry::track("session_started", &properties);
                 Ok(())
             }
             Err(anlg_listener_core::StartSessionError::CaptureEnded) => {
@@ -5290,19 +6670,39 @@ async fn start(
                     .account()
                     .filter(|id| !id.is_empty())
                     .unwrap_or_else(|| LOCAL_ACCOUNT.to_string());
-                let error = if current_account != account_id {
-                    failure(MeetingError::AccountMismatch)
+                let (reason, error) = if current_account != account_id {
+                    ("account_changed", failure(MeetingError::AccountMismatch))
                 } else {
-                    failure("Capture ended before starting.")
+                    ("capture_ended", failure("Capture ended before starting."))
                 };
-                report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_rejected",
+                    Some(reason),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 Err(error)
             }
             Err(error) => {
+                let reason = match error {
+                    anlg_listener_core::StartSessionError::SessionAlreadyRunning => {
+                        "already_recording"
+                    }
+                    anlg_listener_core::StartSessionError::FailedToResolveSessionsDir => "storage",
+                    anlg_listener_core::StartSessionError::FailedToStartSession => {
+                        "recorder_start_failed"
+                    }
+                    anlg_listener_core::StartSessionError::CaptureEnded => "capture_ended",
+                };
                 let error = failure(format!(
                     "Capture failed: {error:?}; recovery marker retained."
                 ));
-                report_start_failure("capture_rejected", &error, Some(stt_provider.as_ref()));
+                report_start_failure(
+                    "capture_rejected",
+                    Some(reason),
+                    &error,
+                    Some(stt_provider.as_ref()),
+                );
                 Err(error)
             }
         }
@@ -5391,6 +6791,7 @@ pub(super) async fn prepare_at(
     let memo = config.memo.clone();
     let retained = config.retention != Retention::Never;
     let existing_archive = config.params.preserve_existing_archive;
+    let audio_only = config.setup.is_some();
     runtime.submit(move |services| async move {
         let rows = services.executor.execute("SELECT owner_user_id, created_at, (COALESCE(event_id, '') <> '') AS has_event_id FROM sessions WHERE id = ? AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))".into(), vec![json!(session), super::access::param()]).await.map_err(failure)?;
         let row = rows.first().ok_or(ServiceError::Conflict)?;
@@ -5406,6 +6807,7 @@ pub(super) async fn prepare_at(
             .map_err(failure)?;
         let mut previous_marker = None;
         let mut previous_preserve = false;
+        let mut previous_untranscribed = false;
         let mut inherited_entries = Vec::new();
         if let Some(pending) = pending.first() {
             let raw = string(pending, "value_json")?;
@@ -5416,6 +6818,7 @@ pub(super) async fn prepare_at(
             previous_preserve = previous["preserveExistingArchive"]
                 .as_bool()
                 .unwrap_or(false);
+            previous_untranscribed = previous["untranscribedAudio"].as_bool().unwrap_or(false);
             if previous
                 .get("inheritedCaptures")
                 .is_some_and(|value| !value.is_null() && !value.is_array())
@@ -5471,6 +6874,14 @@ pub(super) async fn prepare_at(
         });
         if existing_archive_preserved {
             marker["preserveExistingArchive"] = json!(true);
+        }
+        if audio_only {
+            marker["audioOnly"] = json!(true);
+        }
+        // Recovery keeps an archive holding audio recorded without transcription out of
+        // retention even when the capture stopped before cataloging it.
+        if audio_only || previous_untranscribed {
+            marker["untranscribedAudio"] = json!(true);
         }
         if !inherited_markers.is_empty() {
             marker["inheritedCaptures"] = json!(inherited_markers);
@@ -5795,54 +7206,79 @@ async fn handle_lifecycle(
 }
 
 fn emit_capture_finish_events(
-    duration_seconds: u64,
-    transcription_requested: bool,
-    provider: &str,
-    batch: bool,
-    live_active: bool,
-    error: Option<(&'static str, &str)>,
+    snapshot: &FinishSnapshot,
+    error: Option<(&'static str, &str, Option<BatchFailureKind>)>,
 ) {
+    let transcription_requested = snapshot.live_active || snapshot.requested_live || snapshot.batch;
+    let provider = snapshot.provider.as_ref();
+    let latency_ms = json!(snapshot.stopped_at.elapsed().as_millis() as u64);
     crate::telemetry::track(
         "session_completed",
         &[
-            ("duration_seconds", json!(duration_seconds)),
+            ("duration_seconds", json!(snapshot.duration_seconds)),
             ("transcription_requested", json!(transcription_requested)),
             ("completion_reason", json!("capture_stopped")),
         ],
     );
     match error {
         None => {
-            if batch {
+            if snapshot.batch {
                 crate::telemetry::track(
                     "transcription_completed",
-                    &[("mode", json!("batch")), ("provider", json!(provider))],
+                    &[
+                        ("mode", json!("batch")),
+                        ("provider", json!(provider)),
+                        ("transcription_latency_ms", latency_ms),
+                    ],
                 );
-            } else if live_active || transcription_requested {
-                crate::telemetry::track("transcription_completed", &[("mode", json!("live"))]);
+            } else if snapshot.live_active || transcription_requested {
+                crate::telemetry::track(
+                    "transcription_completed",
+                    &[
+                        ("mode", json!("live")),
+                        ("transcription_latency_ms", latency_ms),
+                        (
+                            "first_transcript_latency_ms",
+                            json!(
+                                snapshot
+                                    .first_transcript_latency
+                                    .map(|latency| latency.as_millis() as u64)
+                            ),
+                        ),
+                    ],
+                );
             }
         }
-        Some((stage, message)) => {
+        Some((stage, message, kind)) => {
             let mode = if stage == "batch_repair" {
                 "post_capture"
-            } else if batch {
+            } else if snapshot.batch {
                 "batch"
             } else {
                 "live"
+            };
+            let [failure_stage, error_code, retryable, attempt] = match kind {
+                Some(kind) => crate::telemetry::failure_code_properties(stage, kind.as_str()),
+                None => crate::telemetry::failure_properties_text(message, stage),
             };
             crate::telemetry::track(
                 "transcription_failed",
                 &[
                     ("mode", json!(mode)),
-                    ("failure_stage", json!(stage)),
                     ("provider", json!(provider)),
+                    ("transcription_latency_ms", latency_ms),
+                    failure_stage,
+                    error_code,
+                    retryable,
+                    attempt,
                 ],
             );
-            crate::telemetry::capture_operational_error(
+            crate::telemetry::capture_operational_error_with_code(
                 "transcription",
                 Some(stage),
                 message,
                 Some(provider),
-                None,
+                kind.map(BatchFailureKind::as_str),
             );
         }
     }
@@ -5914,7 +7350,6 @@ async fn finish_inner(
     // inherited batch requests; unfinished inherited chunks stay in the marker for later recovery.
     snapshot.repair.inherited_recovery.cancellation.cancel();
     let session = SessionId(session_id.as_str().into());
-    let transcription_requested = snapshot.live_active || snapshot.requested_live || snapshot.batch;
     snapshot.retirer.retire().await?;
     let validated_audio = if snapshot.retained
         && let Some(raw_audio_path) = audio_path.as_deref()
@@ -5942,70 +7377,85 @@ async fn finish_inner(
     } else {
         None
     };
-    if let Some(validated_path) = validated_audio.clone()
-        && let Err(catalog_error) =
-            super::upload::catalog_session_audio_file(runtime, validated_path, session.clone())
-                .await
-    {
-        tracing::warn!(
-            session_id = %session.0,
-            %catalog_error,
-            "failed to catalog recorded audio"
-        );
+    let mut audio_cataloged = false;
+    if let Some(validated_path) = validated_audio.clone() {
+        match super::upload::catalog_session_audio_file(
+            runtime,
+            validated_path,
+            session.clone(),
+            !snapshot.transcribed,
+        )
+        .await
+        {
+            Ok(()) => audio_cataloged = true,
+            Err(catalog_error) => tracing::warn!(
+                session_id = %session.0,
+                %catalog_error,
+                "failed to catalog recorded audio"
+            ),
+        }
     }
     if let Some(error) = error {
-        emit_capture_finish_events(
-            snapshot.duration_seconds,
-            transcription_requested,
-            snapshot.provider.as_ref(),
-            snapshot.batch,
-            snapshot.live_active,
-            Some(("persist", &error)),
-        );
+        emit_capture_finish_events(snapshot, Some(("persist", &error, None)));
         return Err(failure(error));
     }
-    if let Err(error) = repair_current_once(runtime, shared, RepairPass::Finalizing).await {
+    if let Err(TranscriptionError { error, kind }) =
+        repair_current_once(runtime, shared, RepairPass::Finalizing).await
+    {
         if !matches!(error, ServiceError::Cancelled) {
             let stage = if snapshot.batch {
                 "provider"
             } else {
                 "batch_repair"
             };
-            emit_capture_finish_events(
-                snapshot.duration_seconds,
-                transcription_requested,
-                snapshot.provider.as_ref(),
-                snapshot.batch,
-                snapshot.live_active,
-                Some((stage, &error.to_string())),
-            );
+            emit_capture_finish_events(snapshot, Some((stage, &error.to_string(), kind)));
         }
         return Err(error);
     }
     snapshot.repair.inherited_recovery.stop().await;
     snapshot.repair.recovery.stop().await;
-    let incomplete = {
-        let state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        state
+    // An outage that never recovered leaves nothing to repair, so what was recorded is kept.
+    let (incomplete, audio_stopped_at_ms) = {
+        let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+        match state
             .lifecycle
-            .active()
+            .active_mut()
             .filter(|active| active.capture.capture_id == snapshot.capture_id)
-            .is_some_and(|active| active.repair_progress.is_incomplete())
+        {
+            Some(active) => {
+                // Unfinished parts keep an audio-only capture for recovery, as they do others.
+                let stopped_at = active.repair_progress.stopped_at().or(active
+                    .audio_only_outage_since
+                    .filter(|_| !active.repair_progress.is_incomplete()));
+                if stopped_at.is_some() {
+                    active.repair_progress = RepairProgress::Complete;
+                }
+                (active.repair_progress.is_incomplete(), stopped_at)
+            }
+            None => (false, None),
+        }
     };
     if incomplete {
         let error =
             "Recording stopped with an incomplete transcript; its audio is kept for recovery.";
-        emit_capture_finish_events(
-            snapshot.duration_seconds,
-            transcription_requested,
-            snapshot.provider.as_ref(),
-            snapshot.batch,
-            snapshot.live_active,
-            Some(("persist", error)),
-        );
+        emit_capture_finish_events(snapshot, Some(("persist", error, None)));
+        return Err(failure(error));
+    }
+    // Without a transcript, the recovery chunks are the only copy until the archive is cataloged.
+    if !snapshot.transcribed && !audio_cataloged {
+        let error = "Recording stopped before its audio was saved; it is kept for recovery.";
+        emit_capture_finish_events(snapshot, Some(("persist", error, None)));
         return Err(failure(error));
     }
     release_chunks(shared, true).await?;
+    #[cfg(test)]
+    if shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .exit_after_release
+    {
+        return Err(ServiceError::Closed);
+    }
     let unresolved = inherited_chunks_remain(&snapshot.repair, &snapshot.transcript).await?;
     let inherited: Vec<Arc<str>> = snapshot
         .repair
@@ -6043,14 +7493,7 @@ async fn finish_inner(
         if !delete_transcribed(snapshot.repair.directory.clone(), eviction_sha.clone()).await? {
             let error =
                 "Don’t save audio is still waiting for transcription; it is kept for recovery.";
-            emit_capture_finish_events(
-                snapshot.duration_seconds,
-                transcription_requested,
-                snapshot.provider.as_ref(),
-                snapshot.batch,
-                snapshot.live_active,
-                Some(("persist", error)),
-            );
+            emit_capture_finish_events(snapshot, Some(("persist", error, None)));
             return Err(failure(error));
         }
         if let Some(expected_sha256) = eviction_sha {
@@ -6065,7 +7508,11 @@ async fn finish_inner(
     // Only mark the primary session audio catalog row complete when this finish finalized the
     // current retained archive or settled a pending retained attempt that owned it — never merely
     // because an older (for example, discarded) archive on disk was preserved.
-    if (validated_audio.is_some() || settles_retained_inherited) && !unresolved {
+    // Audio recorded without transcription stays `processing`, so retention keeps it until then.
+    if snapshot.transcribed
+        && (validated_audio.is_some() || settles_retained_inherited)
+        && !unresolved
+    {
         super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     }
     let transcript = snapshot.transcript.clone();
@@ -6102,9 +7549,10 @@ async fn finish_inner(
     };
     let finished_active = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        let active = state
-            .lifecycle
-            .complete_finish(&snapshot.capture_id, status);
+        let active =
+            state
+                .lifecycle
+                .complete_finish(&snapshot.capture_id, status, audio_stopped_at_ms);
         if active.is_some() {
             state.revision += 1;
         }
@@ -6117,14 +7565,7 @@ async fn finish_inner(
     {
         super::hooks::spawn_after_listening_stopped(vault_base, directory);
     }
-    emit_capture_finish_events(
-        snapshot.duration_seconds,
-        transcription_requested,
-        snapshot.provider.as_ref(),
-        snapshot.batch,
-        snapshot.live_active,
-        None,
-    );
+    emit_capture_finish_events(snapshot, None);
     Ok(())
 }
 
@@ -6166,6 +7607,7 @@ async fn inherited_chunks_remain(repair: &RepairContext, transcript: &Arc<str>) 
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     has_inherited_recovery_audio(
         &repair.directory,
@@ -6182,7 +7624,7 @@ async fn repair_current_once(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
     pass: RepairPass,
-) -> Result<()> {
+) -> std::result::Result<(), TranscriptionError> {
     let (capture_id, repair, session, transcript, persistence) = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
         let stalled = state.lifecycle.is_stalled();
@@ -6199,7 +7641,8 @@ async fn repair_current_once(
         if needs_repair && active.repair.resolver.is_none() {
             return Err(failure(
                 "Transcript is incomplete and this provider has no batch recovery adapter.",
-            ));
+            )
+            .into());
         }
         (
             active.capture.capture_id.clone(),
@@ -6235,7 +7678,8 @@ async fn repair_current_once(
         let Some(resolver) = resolver else {
             return Err(failure(
                 "Transcript is incomplete and this provider has no batch recovery adapter.",
-            ));
+            )
+            .into());
         };
         let store = TranscriptStore(runtime.clone());
         let primary = CaptureTarget {
@@ -6249,6 +7693,7 @@ async fn repair_current_once(
             retained: true,
             exact_chunk_stamp: true,
             allow_legacy_pre_start: false,
+            audio_only: None,
         };
         let mut cursor: Option<(u64, u64)> = None;
         loop {
@@ -6317,33 +7762,70 @@ async fn repair_current_once(
     Ok(())
 }
 
+/// Repairs and releases recovery chunks every `interval` while `capture` records. A failed pass
+/// ends it: rerunning the same chunk fails the same way for the rest of the recording, so the error
+/// stays on the capture and the finalizing pass at stop transcribes what remains once.
+async fn repair_while_capturing(
+    runtime: RuntimeHandle,
+    shared: Arc<Mutex<State>>,
+    capture: Arc<str>,
+    interval: Duration,
+) {
+    loop {
+        tokio::time::sleep(interval).await;
+        if !shared
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .lifecycle
+            .is_active_transcript(&capture)
+        {
+            return;
+        }
+        let result = match repair_current_once(&runtime, &shared, RepairPass::DuringCapture).await {
+            Ok(()) => release_chunks(&shared, false).await,
+            Err(failed) => Err(failed.error),
+        };
+        match result {
+            Ok(()) | Err(ServiceError::Cancelled) => {}
+            Err(error) => {
+                let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+                if let Some(active) = state.lifecycle.active_mut()
+                    && active.transcript == capture
+                {
+                    active.error = Some(error);
+                    state.revision += 1;
+                }
+                return;
+            }
+        }
+    }
+}
+
 /// Best-effort, cancellable background repair for inherited targets while a retry is recording.
-/// Returns `true` when unresolved inherited chunks failed and should be retried later; returns
-/// `false` once cancelled or once no inherited chunks remain.
+/// Chunks it cannot transcribe stay in the marker for startup recovery.
 async fn repair_inherited_once(
     runtime: &RuntimeHandle,
     session: &SessionId,
     repair: &RepairContext,
     primary: &CaptureTarget,
-) -> bool {
+) {
     let Some(resolver) = repair.resolver.clone() else {
-        return false;
+        return;
     };
     let cancellation = repair.inherited_recovery.cancellation.clone();
     let store = TranscriptStore(runtime.clone());
     let mut prepared = HashSet::new();
     let mut failed_targets = HashSet::new();
     let mut cursor: Option<(u64, u64)> = None;
-    let mut any_failed = false;
     loop {
         if cancellation.is_cancelled() {
-            return false;
+            return;
         }
         let chunks = tokio::select! {
-            _ = cancellation.cancelled() => return false,
+            _ = cancellation.cancelled() => return,
             result = Recovery::chunks_after(repair.directory.clone(), cursor) => match result {
                 Ok(chunks) => chunks,
-                Err(_) => return true,
+                Err(_) => return,
             },
         };
         if chunks.is_empty() {
@@ -6351,7 +7833,7 @@ async fn repair_inherited_once(
         }
         for chunk in chunks {
             if cancellation.is_cancelled() {
-                return false;
+                return;
             }
             cursor = Some((chunk.capture_started_at, chunk.start_ms));
             if chunk.capture_started_at < repair.earliest {
@@ -6360,21 +7842,20 @@ async fn repair_inherited_once(
             let Some(target) = resolve_chunk_target(&chunk, primary, &repair.inherited) else {
                 continue;
             };
-            if target.transcript == primary.transcript {
+            // Audio recorded without transcription stays with the marker for startup recovery.
+            if target.transcript == primary.transcript || target.audio_only.is_some() {
                 continue;
             }
             if failed_targets.contains(&target.transcript) {
-                any_failed = true;
                 continue;
             }
             if !prepared.contains(&target.transcript) {
                 let ready = tokio::select! {
-                    _ = cancellation.cancelled() => return false,
+                    _ = cancellation.cancelled() => return,
                     result = ensure_transcript_ready(runtime, &store, session, target) => result,
                 };
                 if ready.is_err() {
                     failed_targets.insert(target.transcript.clone());
-                    any_failed = true;
                     continue;
                 }
                 prepared.insert(target.transcript.clone());
@@ -6393,15 +7874,23 @@ async fn repair_inherited_once(
                 .await
             {
                 Ok(()) => {}
-                Err(ServiceError::Cancelled) => return false,
-                Err(_) => {
+                Err(TranscriptionError {
+                    error: ServiceError::Cancelled,
+                    ..
+                }) => return,
+                Err(TranscriptionError { error, kind }) => {
+                    crate::telemetry::capture_operational_error_with_code(
+                        "transcription",
+                        Some("inherited_repair"),
+                        &error.to_string(),
+                        None,
+                        kind.map(BatchFailureKind::as_str),
+                    );
                     failed_targets.insert(target.transcript.clone());
-                    any_failed = true;
                 }
             }
         }
     }
-    any_failed
 }
 
 /// Shipping's `createCaptureAudioRecovery`: a complete capture releases each recovery chunk once
@@ -6434,6 +7923,7 @@ async fn release_chunks(shared: &Arc<Mutex<State>>, settled: bool) -> Result<()>
         retained: true,
         exact_chunk_stamp: true,
         allow_legacy_pre_start: false,
+        audio_only: None,
     };
     release_attempt_chunks(
         &repair.directory,

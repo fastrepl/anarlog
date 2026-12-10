@@ -39,11 +39,23 @@
           "401": {
             "description": "Unauthorized"
           },
+          "403": {
+            "description": "Calendar provider denied access to the calendar"
+          },
+          "404": {
+            "description": "Calendar is no longer available from the provider"
+          },
           "424": {
             "description": "Calendar connection requires reconnect"
           },
+          "429": {
+            "description": "Calendar provider is rate limiting requests"
+          },
           "500": {
             "description": "Internal server error"
+          },
+          "502": {
+            "description": "Calendar provider is unavailable"
           }
         },
         "security": [
@@ -83,11 +95,23 @@
           "401": {
             "description": "Unauthorized"
           },
+          "403": {
+            "description": "Calendar provider denied access to the calendar"
+          },
+          "404": {
+            "description": "Calendar is no longer available from the provider"
+          },
           "424": {
             "description": "Calendar connection requires reconnect"
           },
+          "429": {
+            "description": "Calendar provider is rate limiting requests"
+          },
           "500": {
             "description": "Internal server error"
+          },
+          "502": {
+            "description": "Calendar provider is unavailable"
           }
         },
         "security": [
@@ -127,11 +151,23 @@
           "401": {
             "description": "Unauthorized"
           },
+          "403": {
+            "description": "Calendar provider denied access to the calendar"
+          },
+          "404": {
+            "description": "Calendar is no longer available from the provider"
+          },
           "424": {
             "description": "Calendar connection requires reconnect or mailbox is unavailable"
           },
+          "429": {
+            "description": "Calendar provider is rate limiting requests"
+          },
           "500": {
             "description": "Internal server error"
+          },
+          "502": {
+            "description": "Calendar provider is unavailable"
           }
         },
         "security": [
@@ -171,11 +207,23 @@
           "401": {
             "description": "Unauthorized"
           },
+          "403": {
+            "description": "Calendar provider denied access to the calendar"
+          },
+          "404": {
+            "description": "Calendar is no longer available from the provider"
+          },
           "424": {
             "description": "Calendar connection requires reconnect or mailbox is unavailable"
           },
+          "429": {
+            "description": "Calendar provider is rate limiting requests"
+          },
           "500": {
             "description": "Internal server error"
+          },
+          "502": {
+            "description": "Calendar provider is unavailable"
           }
         },
         "security": [
@@ -11106,6 +11154,11 @@
           "recipients"
         ],
         "properties": {
+          "footer": {
+            "type": "boolean",
+            "description": "Ends the email with a \"Made with Anarlog\" line. Senders can turn it off.",
+            "default": true
+          },
           "recipients": {
             "type": "array",
             "items": {

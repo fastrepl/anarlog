@@ -49,7 +49,7 @@ test("detects the download platform from the user agent", () => {
 test("orders the detected platform first", () => {
   assert.deepEqual(
     getOrderedDownloadSections("windows").map((section) => section.platform),
-    ["windows", "macos", "linux", "ios", "android"],
+    ["windows", "macos", "linux"],
   );
   for (const platform of ["ios", "android"] as const) {
     assert.equal(getOrderedDownloadSections(platform)[0].platform, "macos");

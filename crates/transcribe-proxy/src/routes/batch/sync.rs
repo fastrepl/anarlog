@@ -337,7 +337,8 @@ pub(super) async fn transcribe_with_provider(
         | Provider::Nari
         | Provider::SmallestAI
         | Provider::Meta
-        | Provider::GoogleGenerativeAi => {
+        | Provider::GoogleGenerativeAi
+        | Provider::FishAudio => {
             return Err(BatchAttemptError::Unsupported(format!(
                 "{provider:?} is a direct BYOK provider",
             )));
@@ -477,6 +478,7 @@ mod tests {
                     api_base_url: None,
                     secret: None,
                 },
+                eu_residency: false,
             },
             Default::default(),
         )

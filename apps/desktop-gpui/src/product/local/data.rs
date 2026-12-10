@@ -10,7 +10,6 @@ use uuid::Uuid;
 
 use super::failure;
 
-const WELCOME_ID: &str = "anarlog-onboarding-demo-v1";
 const SPEAKER_ONLY_IMPORTED_HUMANS_KEY: &str = "speaker_only_imported_humans";
 const WELCOME: &str = "Welcome to Anarlog 👋\n\nThis note is a quick way to see how Anarlog works.\n\nClick **Join & record** in the top-right corner. It will open a private, prerecorded demo meeting, so you don't have to worry about your camera or microphone. Anarlog will save the audio. To create a transcript and notes, choose a provider in **Settings → Transcription**; if one is not ready, Anarlog will show you a setup shortcut.\n\nWhen the video ends, Anarlog will stop listening. If transcription and intelligence are configured, it will start creating your summary automatically.";
 
@@ -18,7 +17,7 @@ pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
     runtime.submit(|services| async move {
         let existing = services.executor.execute(
             "SELECT id FROM sessions WHERE deleted_at IS NULL AND CASE WHEN json_valid(event_json) THEN json_extract(event_json, '$.tracking_id') END = ? ORDER BY created_at, id LIMIT 1".into(),
-            vec![json!(WELCOME_ID)],
+            vec![json!(crate::product::onboarding::demo::TRACKING_ID)],
         ).await.map_err(failure)?;
         let id = existing.first().and_then(|row| row["id"].as_str())
             .map(str::to_owned).unwrap_or_else(|| Uuid::new_v4().to_string());
@@ -28,9 +27,9 @@ pub async fn complete_onboarding(runtime: &RuntimeHandle) -> Result<SessionId> {
             statements.push(statement(
                 "INSERT INTO sessions (id,title,kind,event_json) VALUES (?,'Welcome to Anarlog','meeting',?)",
                 vec![json!(id), json!(json!({
-                    "tracking_id": WELCOME_ID, "calendar_id": "", "title": "Welcome to Anarlog",
+                    "tracking_id": crate::product::onboarding::demo::TRACKING_ID, "calendar_id": "", "title": "Welcome to Anarlog",
                     "started_at": now, "ended_at": "", "is_all_day": false,
-                    "has_recurrence_rules": false, "meeting_link": "https://anarlog.so/onboarding-demo/",
+                    "has_recurrence_rules": false, "meeting_link": crate::product::onboarding::demo::URL,
                     "description": "A private, prerecorded introduction to Anarlog."
                 }).to_string())],
             ));

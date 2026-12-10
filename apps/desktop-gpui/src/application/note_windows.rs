@@ -80,6 +80,13 @@ impl ApplicationView {
                     this.workspace
                         .update(cx, |view, cx| view.open_route(Route::Templates, false, cx))
                 }),
+                NoteEvent::Open(route) => {
+                    let route = route.clone();
+                    this.in_main_window(true, cx, move |this, _, cx| {
+                        this.workspace
+                            .update(cx, |view, cx| view.open_route(route, true, cx))
+                    })
+                }
                 _ => {}
             }),
         ]

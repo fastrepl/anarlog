@@ -412,9 +412,8 @@ mod tests {
     fn reveal_outside_tokio_selects_the_file_before_opening_its_parent() {
         use std::{
             io::BufRead,
-            os::unix::fs::PermissionsExt,
             path::{Path, PathBuf},
-            process::{Command, Stdio},
+            process::Stdio,
             time::Duration,
         };
 
@@ -446,16 +445,14 @@ mod tests {
         let file = directory.path().join("export.txt");
         std::fs::write(&file, "exported note").unwrap();
         let opener = directory.path().join("xdg-open");
-        std::fs::write(
+        crate::platform::process::write_test_script(
             &opener,
             "#!/bin/sh\nprintf '%s' \"$1\" > \"$ANLG_REVEAL_TEST_RESULT\"\n",
-        )
-        .unwrap();
-        std::fs::set_permissions(&opener, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let reveal = |bus: &str, expected: &str, file_manager: bool| {
             let result = directory.path().join("revealed");
             let _ = std::fs::remove_file(&result);
-            let mut child = Command::new(std::env::current_exe().unwrap());
+            let mut child = crate::platform::process::command(std::env::current_exe().unwrap());
             child
                 .args([
                     "--exact",
@@ -499,7 +496,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let mut bus = Command::new("dbus-daemon")
+        let mut bus = crate::platform::process::command("dbus-daemon")
             .arg(format!("--config-file={}", config.display()))
             .args(["--nofork", "--print-address"])
             .stdout(Stdio::piped())

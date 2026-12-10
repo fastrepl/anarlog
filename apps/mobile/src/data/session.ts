@@ -1,3 +1,4 @@
+import { ACCOUNT_SCOPE_CTE, visibleToAccount } from "@/data/account-scope";
 import {
   markdownWithTitle,
   plainTextToDoc,
@@ -18,10 +19,7 @@ INSERT INTO sessions (
   id, workspace_id, owner_user_id, title, event_json, created_at,
   updated_at, deleted_at
 ) VALUES (
-  ?, NULLIF((
-    SELECT json_extract(value_json, '$.workspace_id')
-    FROM app_settings WHERE id = 'cloudsync_workspace_binding'
-  ), ''), COALESCE(
+  ?, (SELECT workspace_id FROM new_note_homes WHERE event_id = ''), COALESCE(
     (SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
     NULLIF(NULLIF(?, ''), '00000000-0000-0000-0000-000000000000'),
     NULLIF((
@@ -45,7 +43,10 @@ WHERE id = ? AND deleted_at IS NULL
 
 const SELF_HUMAN_UPSERT_SQL = `
 INSERT INTO humans (id, workspace_id, owner_user_id, updated_at, deleted_at)
-SELECT session.owner_user_id, session.workspace_id, session.owner_user_id, ?, NULL
+SELECT session.owner_user_id, NULLIF((
+    SELECT json_extract(value_json, '$.workspace_id')
+    FROM app_settings WHERE id = 'cloudsync_workspace_binding'
+  ), ''), session.owner_user_id, ?, NULL
 FROM sessions AS session WHERE session.id = ? AND session.deleted_at IS NULL
 ON CONFLICT(id) DO UPDATE SET deleted_at = NULL, updated_at = excluded.updated_at
 `;
@@ -151,6 +152,7 @@ export async function createSession(options?: {
 export type { SessionDetail } from "@/data/session-detail";
 
 const SESSION_DETAIL_SQL = `
+WITH ${ACCOUNT_SCOPE_CTE}
 SELECT
   sessions.id,
   sessions.title,
@@ -191,9 +193,13 @@ LEFT JOIN session_documents AS note
     )
   )
 WHERE sessions.id = ? AND sessions.deleted_at IS NULL
+  AND ${visibleToAccount("sessions")}
 `;
 
-export function useSessionDetail(sessionId: string): {
+export function useSessionDetail(
+  sessionId: string,
+  accountUserId: string | null = null,
+): {
   data: SessionDetail | null;
   isLoading: boolean;
 } {
@@ -202,7 +208,7 @@ export function useSessionDetail(sessionId: string): {
     SessionDetail | null
   >({
     sql: SESSION_DETAIL_SQL,
-    params: [sessionId],
+    params: [accountUserId, sessionId],
     mapRows: mapSessionDetailRows,
   });
   return { data: data ?? null, isLoading };

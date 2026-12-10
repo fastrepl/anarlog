@@ -3,6 +3,7 @@ import { hasGlobalPrivacyControl } from "./global-privacy-control.ts";
 export const COOKIE_CONSENT_NAME = "anlg_cookie_consent";
 export const COOKIE_CONSENT_SYNC_KEY = "anlg_cookie_consent_sync";
 export const COOKIE_CONSENT_CHANNEL_NAME = "anlg_cookie_consent";
+export const DOWNLOAD_ATTRIBUTION_STORAGE_KEY = "anarlog.download-attribution";
 
 export type ConsentState = { analytics: boolean; marketing: boolean };
 export type ConsentChangeSource = "local" | "external";
@@ -24,9 +25,9 @@ function extractConsentCookieValue(cookieHeader: string): string | null {
   return raw ?? null;
 }
 
-export function parseConsentCookie(cookieHeader: string): ConsentState {
+function parseConsentCategories(cookieHeader: string): unknown[] | null {
   const raw = extractConsentCookieValue(cookieHeader);
-  if (!raw) return DENIED;
+  if (!raw) return null;
 
   try {
     const value = JSON.parse(decodeURIComponent(raw)) as unknown;
@@ -34,14 +35,30 @@ export function parseConsentCookie(cookieHeader: string): ConsentState {
       typeof value === "object" && value !== null
         ? Reflect.get(value, "categories")
         : undefined;
-    if (!Array.isArray(categories)) return DENIED;
-    return {
-      analytics: categories.includes("analytics"),
-      marketing: categories.includes("marketing"),
-    };
+    return Array.isArray(categories) ? categories : null;
   } catch {
-    return DENIED;
+    return null;
   }
+}
+
+export function parseConsentCookie(cookieHeader: string): ConsentState {
+  const categories = parseConsentCategories(cookieHeader);
+  if (!categories) return DENIED;
+  return {
+    analytics: categories.includes("analytics"),
+    marketing: categories.includes("marketing"),
+  };
+}
+
+export type AnalyticsConsentStatus = "granted" | "denied" | "pending";
+
+// "pending" means the banner has no stored answer, so it is still showing.
+export function parseAnalyticsConsentStatus(
+  cookieHeader: string,
+): AnalyticsConsentStatus {
+  const categories = parseConsentCategories(cookieHeader);
+  if (!categories) return "pending";
+  return categories.includes("analytics") ? "granted" : "denied";
 }
 
 export function resolveConsent(
@@ -72,7 +89,9 @@ export function clearPostHogStorage() {
   if (typeof window === "undefined") return;
   try {
     for (const key of Object.keys(window.localStorage)) {
-      if (key.startsWith("ph_")) window.localStorage.removeItem(key);
+      if (key.startsWith("ph_") || key === DOWNLOAD_ATTRIBUTION_STORAGE_KEY) {
+        window.localStorage.removeItem(key);
+      }
     }
   } catch {}
 }

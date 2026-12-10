@@ -26,6 +26,7 @@ base64 = { workspace = true }
 bytes = { workspace = true }
 futures-util = { workspace = true }
 hound = { workspace = true, optional = true }
+http = { workspace = true }
 reqwest = { workspace = true, features = ["json", "multipart", "stream"] }
 reqwest-middleware = { workspace = true, features = ["json", "multipart"] }
 reqwest-tracing = { workspace = true }
@@ -37,6 +38,7 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-util"] }
 tokio-stream = { workspace = true }
 tracing = { workspace = true }
+unicode-normalization = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 

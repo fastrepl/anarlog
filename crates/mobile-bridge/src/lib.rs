@@ -692,6 +692,13 @@ impl MobileDbBridge {
                 Err(error) => return Err(cloudsync_error(error)),
             };
             if !claimed {
+                if anlg_db_app::local_library_holds_other_account_rows(db.pool(), &workspace_id)
+                    .await
+                    .map_err(cloudsync_error)?
+                {
+                    e2ee_sync_hook.clear();
+                    return Ok("account_mismatch".to_string());
+                }
                 match anlg_db_app::claim_cloudsync_workspace(db.pool(), &workspace_id).await {
                     Ok(()) => {}
                     Err(error)
@@ -740,6 +747,16 @@ impl MobileDbBridge {
         if hook.activity_paused() {
             return Err(cloudsync_error(
                 "Finish the current recording before connecting this library",
+            ));
+        }
+        if block_on(
+            &runtime,
+            anlg_db_app::local_library_holds_other_account_rows(db.pool(), &account_user_id),
+        )
+        .map_err(cloudsync_error)?
+        {
+            return Err(cloudsync_error(
+                "This library holds notes from another account. They stay on this device and sync only with that account.",
             ));
         }
         self.stop_cloudsync()?;
@@ -1542,6 +1559,55 @@ mod tests {
         );
         assert!(hook.has_workspace("user-a"));
         assert!(hook.activity_paused());
+    }
+
+    #[test]
+    fn another_accounts_notes_never_move_into_the_signed_in_account() {
+        let (_dir, bridge) = new_bridge(None);
+        let library: serde_json::Value = serde_json::from_str(
+            &bridge
+                .execute(
+                    "SELECT json_extract(value_json, '$.workspace_id') AS workspace_id FROM app_settings WHERE id = 'cloudsync_workspace_binding'".to_string(),
+                    "[]".to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        let library = library[0]["workspace_id"].as_str().unwrap().to_string();
+        bridge
+            .execute(
+                "INSERT INTO sessions (id, workspace_id, owner_user_id, title) VALUES ('note-a', ?, 'user-a', 'A')".to_string(),
+                serde_json::json!([library]).to_string(),
+            )
+            .unwrap();
+        let key = anlg_e2ee::RecoveryKey::generate().unwrap();
+
+        let result = bridge
+            .configure_e2ee_replica(
+                "user-b".to_string(),
+                "http://127.0.0.1:9/sync/e2ee/witness/user-b".to_string(),
+                "access-token".to_string(),
+                key.expose_code().to_string(),
+            )
+            .unwrap();
+        let connected = bridge.connect_local_library("user-b".to_string(), library.clone());
+
+        assert_eq!(result, "account_mismatch");
+        assert!(connected.is_err());
+        let state: serde_json::Value = serde_json::from_str(
+            &bridge
+                .execute(
+                    "SELECT (SELECT workspace_id FROM sessions WHERE id = 'note-a') AS workspace_id,
+                       (SELECT COUNT(*) FROM local_library_connections) AS connections,
+                       (SELECT COUNT(*) FROM e2ee_dirty_rows WHERE workspace_id = 'user-b') AS uploads".to_string(),
+                    "[]".to_string(),
+                )
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(state[0]["workspace_id"], library.as_str());
+        assert_eq!(state[0]["connections"], 0);
+        assert_eq!(state[0]["uploads"], 0);
     }
 
     #[test]

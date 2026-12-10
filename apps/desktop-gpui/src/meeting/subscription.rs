@@ -1463,6 +1463,23 @@ pub async fn resolve_with_endpoints(
     if is_fresh_credential(&credential, now) {
         return Ok(secret);
     }
+    // The provider rotates the refresh token once it accepts the request, so a refresh runs to
+    // its commit even when the caller (a summary, chat, or brief) is cancelled meanwhile.
+    tokio::spawn(refresh_stored_credential(
+        services.clone(),
+        provider.to_owned(),
+        endpoints.clone(),
+    ))
+    .await
+    .map_err(failure)?
+}
+
+async fn refresh_stored_credential(
+    services: ProviderServices,
+    provider: String,
+    endpoints: OAuthEndpoints,
+) -> Result<String> {
+    let (services, provider, endpoints) = (&services, provider.as_str(), &endpoints);
     let coord = services.subscription_coordinator.provider(provider);
     let _refresh_lock = coord.refresh.lock().await;
 
@@ -2169,7 +2186,6 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
@@ -2198,6 +2214,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         // 1. Transient 503 and 429 (even with OAuth error codes) stay retryable.
@@ -2497,7 +2514,6 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
@@ -2526,6 +2542,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let expired = serialize(&Credential {
@@ -2811,7 +2828,6 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
@@ -2840,6 +2856,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let legacy_cred = serialize(&Credential {
@@ -3064,13 +3081,13 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
             secret: super::super::config::store_secrets(make_store()),
             secret_write: store_writer(make_store()),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         // Write a chunked credential (> 1280 UTF-16 units) and drop one chunk to simulate corruption.
@@ -3176,7 +3193,6 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
@@ -3205,6 +3221,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let account_a_v1 = serialize(&Credential {
@@ -3392,7 +3409,6 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
@@ -3426,6 +3442,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let live_cred = serialize(&Credential {
@@ -3657,7 +3674,6 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
@@ -3686,6 +3702,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let expired_copilot = serialize(&Credential {
@@ -3783,7 +3800,6 @@ mod tests {
         let services = ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
-            device_fingerprint: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
             local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
             on_device: Arc::new(|| Box::pin(async { Default::default() })),
@@ -3817,6 +3833,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let legacy_cred = serialize(&Credential {
@@ -4062,6 +4079,113 @@ mod tests {
                 .map(|c| c.access),
             Some("new-access".into())
         );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refresh_cancelled_mid_request_still_saves_the_rotated_credential() {
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    Box::pin(async move {
+                        secrets.lock().unwrap().insert((kind, provider), value);
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let expired = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "refresh-1".into(),
+            access: "access-1".into(),
+            expires: 1,
+            account_id: None,
+            reauth_required: None,
+        })
+        .unwrap();
+        secrets
+            .lock()
+            .unwrap()
+            .insert((ProviderKind::Llm, "claude".into()), expired.clone());
+        // The provider rotates the refresh token as soon as it accepts the request, so a caller
+        // cancelled while the response is in flight must not discard the new one.
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(500))
+                    .set_body_json(json!({
+                        "access_token": "access-2",
+                        "refresh_token": "refresh-2",
+                        "expires_in": 28800
+                    })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let cancellation = CancellationToken::new();
+        let refresh = resolve_with_endpoints(&services, "claude", expired, &endpoints);
+        let cancel_once_sent = async {
+            while server
+                .received_requests()
+                .await
+                .unwrap_or_default()
+                .is_empty()
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            cancellation.cancel();
+        };
+        tokio::select! {
+            _ = refresh => panic!("refresh finished before the caller was cancelled"),
+            _ = async { cancel_once_sent.await; cancellation.cancelled().await } => {}
+        }
+
+        let mut stored = None;
+        for _ in 0..100 {
+            stored = secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, "claude".into()))
+                .and_then(|raw| parse(raw));
+            if stored.as_ref().is_some_and(|c| c.refresh == "refresh-2") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let stored = stored.unwrap();
+        assert_eq!(stored.refresh, "refresh-2");
+        assert_eq!(stored.access, "access-2");
 
         runtime.shutdown().await.unwrap();
     }
