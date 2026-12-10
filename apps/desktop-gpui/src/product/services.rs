@@ -40,7 +40,7 @@ impl Surface {
             Self::Exports => "Export meeting",
             Self::Models => "Local models",
             Self::Calendar => "Calendar",
-            Self::Developers => "Developers",
+            Self::Developers => "Integrations",
             Self::Onboarding => "Welcome to Anarlog",
             Self::Storage => "Storage",
         }

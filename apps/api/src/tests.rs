@@ -1432,6 +1432,29 @@ async fn sync_live_session_gate_adapter_shares_api_session_gate() {
         .unwrap();
 }
 
+// tracing-core caches each callsite's interest process-wide, and while only one
+// dispatcher is registered it takes that interest from whichever thread registers
+// the callsite first. A parallel test without a subscriber can then switch off the
+// shared request span and events this capture needs (tokio-rs/tracing#3611).
+// Keeping a second dispatcher registered makes tracing-core combine every
+// registered dispatcher instead; the rebuild covers a callsite registered while
+// the second one was arriving.
+fn with_sentry_tracing<R>(f: impl FnOnce() -> R) -> R {
+    use tracing_subscriber::prelude::*;
+
+    static SECOND_DISPATCHER: std::sync::LazyLock<tracing::Dispatch> =
+        std::sync::LazyLock::new(|| {
+            tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default())
+        });
+    std::sync::LazyLock::force(&SECOND_DISPATCHER);
+
+    let subscriber = tracing_subscriber::registry().with(observability::sentry_layer());
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::callsite::rebuild_interest_cache();
+        f()
+    })
+}
+
 async fn serve_observed(router: Router, env: &'static Env) -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -1442,13 +1465,10 @@ async fn serve_observed(router: Router, env: &'static Env) -> String {
 
 #[test]
 fn each_failed_request_is_reported_once_by_the_service_that_failed_it() {
-    use tracing_subscriber::prelude::*;
-
     let env: &'static Env = Box::leak(Box::new(deserialize_api_env([])));
     let events = sentry::test::with_captured_events_options(
         || {
-            let subscriber = tracing_subscriber::registry().with(observability::sentry_layer());
-            tracing::subscriber::with_default(subscriber, || {
+            with_sentry_tracing(|| {
                 tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
@@ -1541,15 +1561,12 @@ fn each_failed_request_is_reported_once_by_the_service_that_failed_it() {
 
 #[test]
 fn only_error_events_carry_the_signed_in_account_id() {
-    use tracing_subscriber::prelude::*;
-
     let account = "6f9619ff-8b86-4d01-b42d-00cf4fc964ff";
     let not_an_account = "synthetic@example.invalid";
     let env: &'static Env = Box::leak(Box::new(deserialize_api_env([])));
     let envelopes = sentry::test::with_captured_envelopes_options(
         || {
-            let subscriber = tracing_subscriber::registry().with(observability::sentry_layer());
-            tracing::subscriber::with_default(subscriber, || {
+            with_sentry_tracing(|| {
                 tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()

@@ -5670,6 +5670,68 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    #[cfg(target_os = "windows")]
+    #[test]
+    #[ignore = "opens a real dialog, so it needs a Windows desktop session (FAS-478)"]
+    fn windows_quit_confirm_buttons_say_stop_and_quit_and_keep_recording() {
+        use windows::{
+            Win32::{
+                Foundation::{HWND, LPARAM, WPARAM},
+                UI::WindowsAndMessaging::{
+                    BM_CLICK, EnumChildWindows, FindWindowW, GetClassNameW, GetWindowTextW,
+                    PostMessageW,
+                },
+            },
+            core::{BOOL, HSTRING, w},
+        };
+
+        unsafe extern "system" fn collect_button(hwnd: HWND, buttons: LPARAM) -> BOOL {
+            let mut class = [0u16; 32];
+            let len = unsafe { GetClassNameW(hwnd, &mut class) }.max(0) as usize;
+            if String::from_utf16_lossy(&class[..len]) == "Button" {
+                let mut text = [0u16; 128];
+                let len = unsafe { GetWindowTextW(hwnd, &mut text) }.max(0) as usize;
+                let buttons = unsafe { &mut *(buttons.0 as *mut Vec<(HWND, String)>) };
+                buttons.push((hwnd, String::from_utf16_lossy(&text[..len])));
+            }
+            true.into()
+        }
+
+        let title = "A recording is in progress";
+        for (pick, confirmed) in [("Stop and Quit", true), ("Keep Recording", false)] {
+            let answer = std::thread::spawn(move || {
+                futures::executor::block_on(alert(
+                    title,
+                    "Stop recording and quit? What was recorded is saved.",
+                    Some(("Stop and Quit", "Keep Recording")),
+                ))
+            });
+            let mut buttons = Vec::<(HWND, String)>::new();
+            for _ in 0..200 {
+                buttons.clear();
+                if let Ok(dialog) = unsafe { FindWindowW(w!("#32770"), &HSTRING::from(title)) } {
+                    let _ = unsafe {
+                        EnumChildWindows(
+                            Some(dialog),
+                            Some(collect_button),
+                            LPARAM(&mut buttons as *mut Vec<(HWND, String)> as isize),
+                        )
+                    };
+                    if !buttons.is_empty() {
+                        break;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let mut labels: Vec<&str> = buttons.iter().map(|(_, label)| label.as_str()).collect();
+            labels.sort_unstable();
+            assert_eq!(labels, ["Keep Recording", "Stop and Quit"]);
+            let (button, _) = buttons.iter().find(|(_, label)| label == pick).unwrap();
+            unsafe { PostMessageW(Some(*button), BM_CLICK, WPARAM(0), LPARAM(0)) }.unwrap();
+            assert_eq!(answer.join().unwrap(), confirmed, "clicked {pick}");
+        }
+    }
+
     #[gpui::test]
     fn quit_during_a_recording_keeps_it_unless_stopping_it_is_confirmed(
         cx: &mut gpui::TestAppContext,
@@ -5721,6 +5783,97 @@ mod tests {
         }
         wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
         assert!(!cx.read(|cx| fixture.app_entity.read(cx).meeting_live()));
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn stop_and_quit_quits_once_the_recording_saves_without_waiting_for_a_tick(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let provider_services = crate::meeting::config::ProviderServices {
+            runtime: fixture.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| {
+                Box::pin(async {
+                    Err(ServiceError::Failed(
+                        crate::meeting::config::SIGN_IN_FOR_AI.into(),
+                    ))
+                })
+            }),
+            local: Arc::new(|_| {
+                Box::pin(async { Err(ServiceError::Unsupported("No on-device engine.".into())) })
+            }),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+        };
+        let storage = Arc::new(super::super::ProfileStorage {
+            root: fixture._profile.path().to_path_buf(),
+            vault: fixture._profile.path().to_path_buf(),
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            storage,
+            provider_services.start_resolver(),
+        )
+        .unwrap();
+        let mut ready_rx = capture.devices().unwrap();
+        wait_until(cx, |_| ready_rx.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+
+        // The native loop's tick marks the note as recording.
+        let mut start_rx = capture.start(session.clone()).unwrap();
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            matches!(start_rx.try_recv(), Ok(Ok(())))
+        });
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            cx.read(|cx| {
+                crate::meeting::live::LiveState::global(cx)
+                    .unwrap()
+                    .read(cx)
+                    .session(&session)
+                    .is_some_and(|live| live.live())
+            })
+        });
+
+        // "Stop and Quit", with no tick between the capture stopping and the quit's checks.
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit_inner(false, cx));
+        });
+        // Short steps keep the fake clock under the quit's 30 s capture cap.
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(10));
+            cx.read(|cx| {
+                let app = fixture.app_entity.read(cx);
+                app.drained || !app.closing
+            })
+        });
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(
+                app.drained,
+                "a confirmed Stop and Quit must quit once the recording is saved"
+            );
+            assert!(!app.meeting_live());
+        });
         let _ = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
         });

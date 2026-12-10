@@ -123,6 +123,7 @@ fn main() -> anyhow::Result<()> {
         None => Startup::default(),
     };
     let (runtime, ready) = RuntimeHandle::start_with(Profile { database }, startup)?;
+    let note_list = desktop_gpui::workspace::StartupNoteList::request(&runtime);
     let shipping_zoom = storage
         .shipping_webview()
         .and_then(|mirror| mirror.read().ok().flatten())
@@ -164,6 +165,7 @@ fn main() -> anyhow::Result<()> {
         for error in errors {
             tracing::warn!("{error}");
         }
+        cx.set_global(note_list);
         let result = cx.open_window(
             WindowIdentity::Main
                 .options(None, cx)

@@ -334,9 +334,12 @@ pub fn cancel_turn_on(cx: &mut App) {
 }
 
 /// A `lock_app` write failed. Only a failed turn-on falls back to the setting as last read: a
-/// failed turn-off leaves the stored setting on, and a newer turn-on stays pending.
+/// failed turn-off leaves the stored setting on, and a newer turn-on stays pending. The
+/// fallback holds even when the owner turned the lock off while the turn-on was saving, since
+/// that turn-off waited behind the failed write and was dropped with it.
 pub fn save_failed(value: &Value, cx: &mut App) {
-    if *value == Value::Bool(true) && update(cx, |lock| std::mem::take(&mut lock.turning_on)) {
+    if *value == Value::Bool(true) {
+        update(cx, |lock| lock.turning_on = false);
         let stored = read(cx, |lock| lock.stored);
         set_enabled(stored, cx);
     }
