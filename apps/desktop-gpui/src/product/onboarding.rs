@@ -416,23 +416,34 @@ pub async fn on_device_offered(runtime: &desktop_runtime::RuntimeHandle) -> bool
     }
     let checked = async {
         let speech = runtime
-            .service(|_| async {
-                tokio::task::spawn_blocking(|| {
+            .service(|services| async move {
+                let available = tokio::task::spawn_blocking(|| {
                     anlg_transcribe_speechanalyzer::AppleSpeechModel::Default
                         .is_available_on_current_platform()
-                })
-                .await
-                .map_err(failure)
+                });
+                tokio::select! {
+                    biased;
+                    _ = services.shutdown_requested.cancelled() => {
+                        Err(desktop_runtime::ServiceError::Cancelled)
+                    }
+                    available = available => available.map_err(failure),
+                }
             })?
             .receive()
             .await?
             && apple_speech_locale(runtime).await?.is_some();
         let intelligence = runtime
-            .service(|_| async {
-                Ok(matches!(
-                    crate::meeting::foundation::availability().await,
-                    crate::meeting::foundation::Availability::Available
-                ))
+            .service(|services| async move {
+                tokio::select! {
+                    biased;
+                    _ = services.shutdown_requested.cancelled() => {
+                        Err(desktop_runtime::ServiceError::Cancelled)
+                    }
+                    availability = crate::meeting::foundation::availability() => Ok(matches!(
+                        availability,
+                        crate::meeting::foundation::Availability::Available
+                    )),
+                }
             })?
             .receive()
             .await?;
@@ -477,14 +488,19 @@ async fn apple_speech_locale(
         .await?
         .languages()?;
     runtime
-        .service(move |_| async move {
-            tokio::task::spawn_blocking(move || {
+        .service(move |services| async move {
+            let locale = tokio::task::spawn_blocking(move || {
                 use anlg_transcribe_speechanalyzer as speech;
                 let meeting = speech::resolve_session_locale(&languages)?;
                 (speech::resolve_session_locale(&[]).as_ref() == Some(&meeting)).then_some(meeting)
-            })
-            .await
-            .map_err(failure)
+            });
+            tokio::select! {
+                biased;
+                _ = services.shutdown_requested.cancelled() => {
+                    Err(desktop_runtime::ServiceError::Cancelled)
+                }
+                locale = locale => locale.map_err(failure),
+            }
         })?
         .receive()
         .await
