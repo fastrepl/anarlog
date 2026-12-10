@@ -13,26 +13,6 @@ pub struct ProviderInfo {
     pub built_in: bool,
 }
 
-// Korean is available through Multilingual; no standalone model is verified.
-pub const ZOOM_SCRIBE_LANGUAGES: &[(&str, &str)] = &[
-    ("zoom-scribe-en", "English"),
-    ("zoom-scribe-ar", "Arabic"),
-    ("zoom-scribe-zh", "Chinese"),
-    ("zoom-scribe-fr", "French"),
-    ("zoom-scribe-de", "German"),
-    ("zoom-scribe-it", "Italian"),
-    ("zoom-scribe-ja", "Japanese"),
-    ("zoom-scribe-pt", "Portuguese"),
-    ("zoom-scribe-es", "Spanish"),
-];
-
-pub fn zoom_scribe_language(model: &str) -> Option<&'static str> {
-    ZOOM_SCRIBE_LANGUAGES
-        .iter()
-        .find(|(id, _)| *id == model)
-        .map(|(_, label)| *label)
-}
-
 impl ProviderInfo {
     /// Providers whose settings card shows an API key input, including Custom
     /// where the key is optional.
@@ -827,6 +807,14 @@ pub fn stt_models(provider: &str) -> &'static [&'static str] {
             "zoom-scribe-multilingual",
             "zoom-scribe-en",
             "zoom-scribe-en-pro",
+            "zoom-scribe-ar",
+            "zoom-scribe-zh",
+            "zoom-scribe-fr",
+            "zoom-scribe-de",
+            "zoom-scribe-it",
+            "zoom-scribe-ja",
+            "zoom-scribe-pt",
+            "zoom-scribe-es",
         ],
         "anarlog" => &["cloud"],
         "soniqo" => &["soniqo-parakeet-streaming", "soniqo-parakeet-batch"],
@@ -948,12 +936,18 @@ pub fn stt_models(provider: &str) -> &'static [&'static str] {
 
 /// `displayModelId` (`settings/ai/stt/shared.tsx`): how the model menu names a model.
 pub fn stt_model_label(model: &str) -> &str {
-    if zoom_scribe_language(model).is_some() {
-        return "Zoom Scribe";
-    }
     match model {
         "zoom-scribe-multilingual" => "Zoom Scribe Multilingual",
+        "zoom-scribe-en" => "Zoom Scribe English",
         "zoom-scribe-en-pro" => "Zoom Scribe English Pro",
+        "zoom-scribe-ar" => "Zoom Scribe Arabic",
+        "zoom-scribe-zh" => "Zoom Scribe Chinese",
+        "zoom-scribe-fr" => "Zoom Scribe French",
+        "zoom-scribe-de" => "Zoom Scribe German",
+        "zoom-scribe-it" => "Zoom Scribe Italian",
+        "zoom-scribe-ja" => "Zoom Scribe Japanese",
+        "zoom-scribe-pt" => "Zoom Scribe Portuguese",
+        "zoom-scribe-es" => "Zoom Scribe Spanish",
         "qwen3-asr-fast" => "Qwen3 ASR Fast",
         "qwen3-asr" => "Qwen3 ASR",
         "cloud" => "Pro (Cloud)",

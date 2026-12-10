@@ -721,7 +721,6 @@ pub struct ProviderView {
     search: Entity<TextInput>,
     menu: bool,
     model_menu: bool,
-    zoom_language_menu: bool,
     manual_model: bool,
     effort_menu: bool,
     expanded: Option<&'static str>,
@@ -795,7 +794,6 @@ impl ProviderView {
         }
         self.menu = false;
         self.model_menu = false;
-        self.zoom_language_menu = false;
         self.manual_model = false;
         self.effort_menu = false;
         self.refresh_on_device(cx);
@@ -899,7 +897,6 @@ impl ProviderView {
             search,
             menu: false,
             model_menu: false,
-            zoom_language_menu: false,
             manual_model: false,
             effort_menu: false,
             expanded: None,
@@ -1353,7 +1350,6 @@ impl ProviderView {
     /// without one; a language model provider waits until one is entered.
     fn pick_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
         self.menu = false;
-        self.zoom_language_menu = false;
         let current = self.current("provider");
         // While a save is in flight the stored choice is about to change, so picking it again
         // is a new choice to queue, not a no-op.
@@ -1583,8 +1579,6 @@ impl ProviderView {
             .get(&(self.kind, provider.to_owned()))
             .filter(|(model, from_catalog)| {
                 (!*from_catalog && !is_local_stt_provider(self.kind, provider))
-                    || (provider == "zoom_scribe"
-                        && provider_catalog::zoom_scribe_language(model).is_some())
                     || allow_unlisted
                     || models
                         .iter()
@@ -1778,16 +1772,6 @@ impl ProviderView {
             ProviderKind::Stt => {
                 let mut entries =
                     super::provider_models::fallback_models(ProviderKind::Stt, provider);
-                if provider == "zoom_scribe" {
-                    let current = self.model.read(cx).buffer.text.clone();
-                    if provider_catalog::zoom_scribe_language(&current).is_some()
-                        && let Some(entry) = entries
-                            .iter_mut()
-                            .find(|entry| entry.id == "zoom-scribe-en")
-                    {
-                        entry.id = current;
-                    }
-                }
                 if let Some(fetched) = self
                     .fetched_models
                     .get(&(ProviderKind::Stt, provider.to_owned()))
@@ -4147,80 +4131,6 @@ fn field(label: &'static str, input: Entity<TextInput>) -> Div {
 }
 
 impl ProviderView {
-    fn pick_zoom_language(&mut self, model: &'static str, cx: &mut Context<Self>) {
-        self.zoom_language_menu = false;
-        if self.kind != ProviderKind::Stt
-            || self.provider() != "zoom_scribe"
-            || provider_catalog::zoom_scribe_language(&self.model.read(cx).buffer.text).is_none()
-            || provider_catalog::zoom_scribe_language(model).is_none()
-        {
-            return;
-        }
-        self.model
-            .update(cx, |input, cx| input.set_text(model.into(), cx));
-        self.saved_from_catalog
-            .insert((self.kind, "zoom_scribe".into()), true);
-        self.save_choice(cx);
-        cx.notify();
-    }
-
-    fn zoom_language_select(
-        &self,
-        colors: &Theme,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let current = self.model.read(cx).buffer.text.clone();
-        let label = provider_catalog::zoom_scribe_language(&current).unwrap_or("English");
-        let enabled = self.snapshot.is_some() && !self.busy(cx);
-        div()
-            .relative()
-            .flex_1()
-            .min_w(px(100.))
-            .child(
-                controls::select_trigger(
-                    "zoom-scribe-language",
-                    Some(crate::i18n::t(label, cx).into()),
-                    "",
-                    enabled,
-                    colors,
-                )
-                .aria_label(crate::i18n::t("Language", cx))
-                .aria_expanded(self.zoom_language_menu)
-                .when(enabled, |view| {
-                    view.on_click(cx.listener(|this, _, _, cx| {
-                        this.zoom_language_menu = !this.zoom_language_menu;
-                        cx.notify();
-                    }))
-                }),
-            )
-            .child(controls::dropdown(
-                "zoom-scribe-language-menu",
-                self.zoom_language_menu.then(|| {
-                    controls::menu_panel(colors).children(
-                        provider_catalog::ZOOM_SCRIBE_LANGUAGES
-                            .iter()
-                            .map(|&(model, label)| {
-                                controls::menu_item(
-                                    SharedString::from(format!("zoom-language-{model}")),
-                                    crate::i18n::t(label, cx),
-                                    None,
-                                    model == current,
-                                    colors,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| this.pick_zoom_language(model, cx),
-                                ))
-                            }),
-                    )
-                }),
-                true,
-                |this: &mut Self| this.zoom_language_menu = false,
-                window,
-                cx,
-            ))
-    }
-
     /// The model half of "Model being used": a menu of the provider's models when it has a
     /// fixed list, else the typed identifier.
     fn model_select(
@@ -4349,7 +4259,6 @@ impl ProviderView {
                             view.on_click(cx.listener(move |this, _, _, cx| {
                                 let provider = this.provider();
                                 this.model_menu = false;
-                                this.zoom_language_menu = false;
                                 if this.kind == ProviderKind::Stt
                                     && provider == "local_file"
                                     && click_model == "local-file"
@@ -4671,10 +4580,7 @@ impl Render for ProviderView {
                                     )),
                             )
                             .child(div().text_color(colors.muted_foreground).child("/"))
-                            .child(self.model_select(&provider, &colors, window, cx))
-                            .when(self.kind == ProviderKind::Stt && provider == "zoom_scribe"
-                                && provider_catalog::zoom_scribe_language(&self.model.read(cx).buffer.text).is_some(),
-                                |view| view.child(self.zoom_language_select(&colors, window, cx))),
+                            .child(self.model_select(&provider, &colors, window, cx)),
                     )
                     .when_some(reauth_banner, |view, (provider_id, reason)| {
                         view.child(self.render_reauth_banner(provider_id, &reason, &colors, cx))
@@ -4952,7 +4858,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn zoom_language_survives_reload_and_overrides_the_app_language(cx: &mut TestAppContext) {
+    fn zoom_model_survives_reload_and_uses_its_own_language(cx: &mut TestAppContext) {
         use crate::meeting::config::{preferences, transcription_languages};
         use owhisper_client::{RealtimeSttAdapter, ZoomScribeAdapter};
 
@@ -4963,14 +4869,15 @@ mod tests {
             "zoom-scribe-multilingual"
         );
         fixture.view.update(cx, |view, cx| {
+            let models = view.models("zoom_scribe", cx);
+            assert!(models.iter().any(|(id, _, _)| id == "zoom-scribe-en"));
+            assert!(models.iter().any(|(id, _, _)| id == "zoom-scribe-zh"));
+            view.saved_from_catalog
+                .insert((ProviderKind::Stt, "zoom_scribe".into()), true);
             view.model
-                .update(cx, |input, cx| input.set_text("zoom-scribe-en".into(), cx));
+                .update(cx, |input, cx| input.set_text("zoom-scribe-zh".into(), cx));
             view.save_choice(cx);
         });
-        fixture.settle(cx);
-        fixture
-            .view
-            .update(cx, |view, cx| view.pick_zoom_language("zoom-scribe-zh", cx));
         fixture.settle(cx);
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
@@ -4980,9 +4887,6 @@ mod tests {
         fixture.settle(cx);
         fixture.view.read_with(cx, |view, cx| {
             assert_eq!(view.model.read(cx).buffer.text, "zoom-scribe-zh");
-            let models = view.models("zoom_scribe", cx);
-            assert_eq!(models.len(), 3);
-            assert!(models.iter().any(|(id, _, _)| id == "zoom-scribe-zh"));
         });
         let preferences = futures::executor::block_on(preferences(&fixture.runtime)).unwrap();
         let params = owhisper_interface::ListenParams {
@@ -5001,11 +4905,6 @@ mod tests {
         assert_eq!(request["config"]["model"], "zoom-scribe-zh");
         assert_eq!(request["config"]["language"], "zh-CN");
         fixture.pick("deepgram", cx);
-        fixture
-            .view
-            .update(cx, |view, cx| view.pick_zoom_language("zoom-scribe-en", cx));
-        fixture.settle(cx);
-        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
         fixture.pick("zoom_scribe", cx);
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
