@@ -18,7 +18,8 @@ Do not trigger a stable release from an unmerged branch. Complete the coordinato
   artifacts from `desktop_cd.yaml` with `channel=staging` for candidate testing.
   Staging has a separate profile; do not reset or copy a user's live database
   merely to prepare a release.
-- Target weekly ordinary stable releases. Verify the exact candidate through
+- Ordinary stable releases ship on the [release train](#release-train). For a
+  manual release, verify the exact candidate through
   required CI, staging checks, and final stable package checks. Disable automatic
   updates while testing and record results for affected behavior. Proceed with
   publication when the required technical release gates pass.
@@ -41,6 +42,67 @@ through verification, build, and publish dispatches. Check every run's `headSha`
 if main advances, do not combine old build evidence with the new workflow SHA.
 Select and verify a fresh candidate before continuing. Historical immutable
 Nightly refs remain supported for their existing candidates only.
+
+## Release Train
+
+`desktop_release_train.yaml` releases stable on the cron in that file (00:00 and
+12:00 UTC) under the release-train runbook John approved on 2026-12-09. The
+manual procedure below remains for hotfixes and for anything the train skips.
+
+- Until the quiet updater has rolled out, every run skips and releases stay
+  manual. Once the first release with the quiet updater publishes, a pull request
+  sets `QUIET_UPDATER` in `scripts/desktop-release-train.mjs` to its version.
+  From then on a run goes ahead only when, of the desktop users Sentry release
+  health counted in the last 24 hours (at least 50), 80% ran that version or a
+  newer one. Releases before 2.0.11 report no release health and aren't counted.
+- A scheduled run skips when no `feat`, `fix`, `perf` or `revert` commit touched
+  the desktop paths in `scripts/desktop-release-train.mjs` since the newest
+  published desktop release, or when main CI isn't green: the newest push run of
+  `desktop_ci.yaml`, `cli_ci.yaml` and `api_ci.yaml` covering the commit. A
+  failed first attempt gets one rerun of its failed jobs; a second failure skips.
+- Otherwise it pushes `chore(release): prepare desktop <version>` to main with
+  the next patch after the newest `desktop_v` tag (a tag whose publication
+  failed is never reused) and notes generated from those commits' subjects (the
+  squash-merged PR titles). A
+  version main already prepares past the newest tag is kept, and so are its
+  notes when a person wrote them. It then dispatches the release run on that
+  commit.
+- The release run calls `desktop_ci.yaml` with `rebuild_cloudsync=true` on the
+  candidate and requires each of its jobs by name, builds staging and stable
+  through `desktop_cd.yaml`, installs the stable installers on Windows, macOS
+  and Linux with `desktop_install_smoke.yaml`, and only then publishes through
+  `desktop_publish.yaml` with its own run as the dry run. A failed native job
+  is not rerun; the next train tries again. It dispatches `web_cd.yaml` for the
+  notes and opens and merges the APT and AUR pull request. Homebrew's autobump
+  picks up the GitHub Release.
+- `gh workflow run desktop_release_train.yaml --ref main -f dry_run=true` plans
+  without pushing. It checks main CI only when the plan would release, so not
+  while the rollout gate holds. Adding `-f version=<version main prepares>`
+  skips the plan and runs the release run through every gate and
+  `desktop_publish.yaml`'s checks with `verify_only`, then stops before the
+  CrabNebula draft, the tag, the GitHub Release, the notes deploy and APT/AUR.
+  Its stable build still records the Sentry release and uploads debug symbols,
+  as any stable dry run does. Only the plan starts a release run that publishes;
+  one a person dispatches must be a dry run.
+- Hold it with `gh workflow disable desktop_release_train.yaml` and lift the hold
+  with `gh workflow enable desktop_release_train.yaml`. A running train checks
+  the hold again before it pushes to main and before it publishes. Never rerun a
+  train run: publication accepts only first attempts, and the next train starts
+  fresh.
+- `desktop_release_watch.yaml` compares every release with the one before it in
+  Sentry from six hours to a day after publication. On a regression it holds
+  the train, tags the release `desktop_regressed_v<version>` so it isn't
+  flagged again, and fails; the run summary lists the choices. When it can't
+  read a release's health from Sentry, it holds the train and fails too. A
+  person then fixes forward, lifts the hold, or pulls the release with
+  `cn release purge fastrepl/anarlog <version> --channel stable`, which is
+  irreversible and serves the previous release to updaters and CrabNebula
+  downloads; the GitHub Release, APT, AUR and Homebrew keep the pulled version.
+  The watch never changes the feed itself. The watch starts with the train:
+  until `QUIET_UPDATER` names a release it skips, because it reads Sentry with a
+  read-only token CI doesn't have yet. Granting CI that token is a prerequisite
+  for setting `QUIET_UPDATER`.
+- The Microsoft Store and mobile are not on the train.
 
 ## Release Workflow Requirements
 
