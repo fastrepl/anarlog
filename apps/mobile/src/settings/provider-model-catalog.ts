@@ -93,6 +93,7 @@ const TRANSCRIPTION_MODELS: Record<string, readonly string[]> = {
   ],
   wisprflow: ["flow"],
   aquavoice: ["avalon-v1.5"],
+  fishaudio: ["transcribe-2-pro", "transcribe-1-pro"],
   meta: ["muse-voice-transcribe-1.0"],
   inworld: ["inworld/inworld-stt-1"],
   gradium: ["default"],

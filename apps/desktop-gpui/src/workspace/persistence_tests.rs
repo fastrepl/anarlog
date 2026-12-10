@@ -315,6 +315,30 @@ fn malformed_workflow_storage_is_an_error_and_remains_unchanged() {
     });
 }
 
+/// Without planner statistics, SQLite read every note to find one session's note body, which
+/// held the note list behind a seconds-long note picker load at startup.
+#[test]
+fn note_picker_finds_each_note_body_through_its_session() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let plan = execute(
+            &runtime,
+            &format!("EXPLAIN QUERY PLAN {NOTES_QUERY}"),
+            vec![json!("viewer")],
+        )
+        .await;
+        assert!(!plan.is_empty());
+        assert!(
+            !plan.iter().any(|row| row["detail"]
+                .as_str()
+                .unwrap()
+                .contains("idx_session_documents_kind")),
+            "{plan:#?}"
+        );
+        runtime.shutdown().await.unwrap();
+    });
+}
+
 async fn execute(runtime: &RuntimeHandle, sql: &str, params: Vec<Value>) -> Vec<Value> {
     let sql = sql.to_owned();
     runtime

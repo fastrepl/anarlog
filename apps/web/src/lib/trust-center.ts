@@ -1,4 +1,4 @@
-export const TRUST_CENTER_UPDATED_ON = "2026-11-25";
+export const TRUST_CENTER_UPDATED_ON = "2026-12-09";
 
 export const securityReviewAnswers = [
   {
@@ -71,6 +71,13 @@ export const subprocessors = [
       "Hosting, authentication, encrypted sync storage, downloads, and bot checks on sign-in forms",
     receives:
       "Account data, operational metadata, end-to-end encrypted Cloud Sync records, and any server-side records created by an enabled cloud feature",
+  },
+  {
+    name: "GitHub Pages",
+    purpose:
+      "Hosting the model list the desktop app checks at most once a day while model settings are open (fastrepl.github.io)",
+    receives:
+      "That request, including IP address; no account, device, or usage identifiers, and no notes, recordings, or API keys",
   },
   {
     name: "Mintlify",

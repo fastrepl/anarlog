@@ -160,13 +160,21 @@ fn the_lock_setting_loads_when_the_library_opens_after_the_window(cx: &mut TestA
         });
         watch(&runtime, cx);
     });
-    for _ in 0..400 {
-        cx.run_until_parked();
-        if cx.read(|cx| app_locked(cx) && note_lock_known(cx)) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    let (loaded, settled) = oneshot::channel();
+    let _observation = cx.update(|cx| {
+        let mut loaded = Some(loaded);
+        let mut check = move |cx: &mut App| {
+            if app_locked(cx)
+                && note_lock_known(cx)
+                && let Some(loaded) = loaded.take()
+            {
+                let _ = loaded.send(());
+            }
+        };
+        check(cx);
+        cx.observe_global::<AppLock>(check)
+    });
+    cx.foreground_executor().block_test(settled).unwrap();
     cx.read(|cx| {
         assert!(app_locked(cx), "the library must stay locked");
         assert!(note_lock_known(cx), "note locks must load");
@@ -965,6 +973,12 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         .is_empty()
     };
 
+    // Recovery and Discard delete the marker before they drop the note's activity lease, which
+    // Record needs.
+    let settled = |session: &SessionId| {
+        !has_marker(session) && capture.activities.acquire(session.clone()).is_ok()
+    };
+
     let stop_capture = || {
         let _ = block_on(capture.stop().unwrap());
         for _ in 0..200 {
@@ -982,7 +996,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     let reveal_ok = window.app.update(|cx| reveal_note(ok_session.clone(), cx));
     answer_auth(true);
     assert!(block_on(reveal_ok));
-    wait_until(&|| !has_marker(&ok_session));
+    wait_until(&|| settled(&ok_session));
     assert!(!ok_chunk.exists());
     let loaded = block_on(
         TranscriptStore(runtime.clone())
@@ -1028,7 +1042,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         "unreadable partial must remain until user chooses Discard"
     );
     window.press(discard.id);
-    wait_until(&|| !has_marker(&fail_session));
+    wait_until(&|| settled(&fail_session));
     assert!(!fail_partial.exists());
     block_on(capture.start(fail_session.clone()).unwrap())
         .unwrap()
@@ -1450,6 +1464,32 @@ fn turning_the_lock_on_holds_until_the_setting_is_read_back(cx: &mut TestAppCont
         assert!(
             !app_locked(cx),
             "after a later turn-off the next read applies"
+        );
+    });
+}
+
+/// Turning the lock off while its turn-on was still saving queued the turn-off behind that write.
+/// When the turn-on then failed, both were dropped and the setting stayed off, but the app
+/// stayed locked until some other setting changed.
+#[gpui::test]
+fn a_failed_turn_on_cancelled_while_saving_restores_the_stored_setting(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(device_auth::Installed(Arc::new(FakeAuth::default())));
+        cx.set_global(AppLock {
+            available: true,
+            ..Default::default()
+        });
+        set_enabled(Some(false), cx);
+        turn_on(cx);
+        cancel_turn_on(cx);
+        assert!(
+            app_locked(cx),
+            "turning it off applies once it is read back"
+        );
+        save_failed(&Value::Bool(true), cx);
+        assert!(
+            !app_locked(cx),
+            "the failed turn-on restores the stored off"
         );
     });
 }

@@ -50,8 +50,19 @@ pub struct NoteWindow {
     status: String,
     /// Width added so the note keeps its minimum beside the chat's right panel.
     widened: Option<Pixels>,
+    title: std::sync::Arc<str>,
     editor_subscriptions: Vec<Subscription>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// The native title shows outside the window (window menus, switchers), so the app lock replaces
+/// it along with the content.
+fn window_title<'a>(title: &'a str, cx: &gpui::App) -> &'a str {
+    if crate::application::lock::is_gated(cx) {
+        "Anarlog"
+    } else {
+        title
+    }
 }
 
 /// Shipping's `STANDALONE_NOTE_SURFACE_MIN_WIDTH_PX` and the right panel's minimum.
@@ -84,7 +95,8 @@ impl NoteWindow {
             chat.set_route(Route::Session(id.clone()), cx);
             chat
         });
-        window.set_window_title(&session.summary.title);
+        let title = session.summary.title.clone();
+        window.set_window_title(window_title(&title, cx));
         let root = cx.weak_entity();
         window.on_window_should_close(cx, move |window, cx| {
             let _ = root.update(cx, |this, cx| this.close(window, cx));
@@ -115,7 +127,8 @@ impl NoteWindow {
                 window,
                 |this, _, event: &NoteEvent, window, cx| match event {
                     NoteEvent::TitleUpdated(session) => {
-                        window.set_window_title(&session.summary.title);
+                        this.title = session.summary.title.clone();
+                        window.set_window_title(window_title(&this.title, cx));
                         if this.close_state == CloseState::WaitingForTitle {
                             this.close_state = CloseState::Open;
                             this.close(window, cx);
@@ -131,6 +144,10 @@ impl NoteWindow {
                     }
                     _ => {}
                 },
+            ),
+            cx.observe_global_in::<crate::application::lock::AppLock>(
+                window,
+                |this, window, cx| window.set_window_title(window_title(&this.title, cx)),
             ),
             // Summary editors' links and chips go where the memo's do.
             cx.subscribe(&note, |_, _, event: &EditorEvent, cx| {
@@ -156,6 +173,7 @@ impl NoteWindow {
             paused: false,
             status: String::new(),
             widened: None,
+            title,
             editor_subscriptions: Vec::new(),
             _subscriptions: subscriptions,
         }

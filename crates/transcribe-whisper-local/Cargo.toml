@@ -15,6 +15,7 @@ vulkan = ["anlg-whisper-local/vulkan"]
 openmp = ["anlg-whisper-local/openmp"]
 [dev-dependencies]
 anlg-data = { workspace = true }
+anlg-transcribe-core = { workspace = true, features = ["conformance"] }
 bytes = { workspace = true }
 dirs = { workspace = true }
 futures-util = { workspace = true }

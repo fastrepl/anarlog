@@ -78,7 +78,13 @@ impl ProductServices for LocalServices {
         Box::pin(async move {
             this.runtime
                 .clone()
-                .service(move |_| async move { this.load_local(surface, request).await })?
+                .service(move |services| async move {
+                    tokio::select! {
+                        biased;
+                        _ = services.shutdown_requested.cancelled() => Err(ServiceError::Cancelled),
+                        panel = this.load_local(surface, request) => panel,
+                    }
+                })?
                 .receive()
                 .await
         })

@@ -41,6 +41,13 @@ const SAFE_TAGS: &[&str] = &[
     "service.namespace",
 ];
 
+/// Tracing fields an error event may keep: counts only, never text.
+const SAFE_COUNT_FIELDS: &[&str] = &[
+    "transcript.empty_on_speech_window_count",
+    "transcript.failed_window_count",
+    "transcript.window_count",
+];
+
 /// The distinct id analytics sends as, as analytics last reported it.
 static DISTINCT_ID: RwLock<Option<String>> = RwLock::new(None);
 static RELEASE_HEALTH: Mutex<Option<ReleaseHealth>> = Mutex::new(None);
@@ -266,13 +273,30 @@ fn safe_identifier(value: &str) -> Option<&str> {
     .then_some(value)
 }
 
+/// Keeps demangled Rust names such as `<T as Trait>::poll` and `run::{{closure}}`, which carry no
+/// runtime data, but nothing that could hold a path.
 fn safe_frame_symbol(value: String) -> Option<String> {
     (!value.is_empty()
-        && value.len() <= 160
+        && value.len() <= 512
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]".contains(&byte)))
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_:.$<>-[]{}(),&*'#! ".contains(&byte)))
     .then_some(value)
+}
+
+/// The SDK names other exceptions after the first word of the error's `Debug` output, which can be
+/// its message, so only the names the SDK assigns itself are kept.
+const SDK_EXCEPTION_TYPES: &[&str] = &["panic", "tracing::error!"];
+
+/// The cause of a `tracing` error whose `error` field holds the error's text.
+fn tracing_error_code(event: &Event<'_>) -> Option<&'static str> {
+    let Context::Other(fields) = event.contexts.get("Rust Tracing Fields")? else {
+        return None;
+    };
+    fields
+        .get("error")?
+        .as_str()
+        .map(super::reason::error_code_text)
 }
 
 fn safe_tag_value(value: &Value) -> Option<String> {
@@ -321,8 +345,12 @@ fn redact_sensitive_text(value: &str, home_dir: Option<&str>) -> String {
 fn sanitize_stacktrace(stacktrace: &mut Stacktrace) {
     for frame in &mut stacktrace.frames {
         frame.function = frame.function.take().and_then(safe_frame_symbol);
-        frame.filename = Some("source".to_string());
-        frame.abs_path = None;
+        frame.filename = frame
+            .abs_path
+            .take()
+            .or(frame.filename.take())
+            .and_then(|path| anlg_user_error::build_source_file(&path))
+            .or_else(|| Some("source".to_string()));
         frame.module = None;
         frame.package = None;
         frame.symbol = None;
@@ -366,6 +394,12 @@ fn sanitize_context(key: &str, context: &mut Context, home_dir: Option<&str>) ->
             });
             return !values.is_empty();
         }
+        Context::Other(values) if key == "Rust Tracing Fields" => {
+            values.retain(|field, value| {
+                SAFE_COUNT_FIELDS.contains(&field.as_str()) && matches!(value, Value::Number(_))
+            });
+            return !values.is_empty();
+        }
         Context::Other(values) if key == "anarlog.session" => {
             values.retain(|field, value| match field.as_str() {
                 "anarlog.session.onboarding" => matches!(value, Value::Bool(_)),
@@ -386,12 +420,34 @@ fn sanitize_sentry_event_with_home(
     home_dir: Option<&str>,
 ) -> Event<'static> {
     let default_fingerprint = Event::default().fingerprint;
-    let operation = event
-        .message
-        .as_deref()
-        .and_then(safe_identifier)
-        .map(str::to_owned);
     let location = tracing_location_key(&event);
+    // Only `capture_operational_error` and `report_failure` name an operation; a tracing event
+    // is keyed by where it was emitted, never by its text.
+    let operation = location
+        .is_none()
+        .then(|| event.tags.get("anarlog.operation"))
+        .flatten()
+        .and_then(|operation| safe_identifier(operation))
+        .map(str::to_owned);
+    // A tracing event without a message gets its `error` field as the message instead.
+    let field_code = tracing_error_code(&event)
+        .or_else(|| {
+            location
+                .as_ref()
+                .filter(|_| event.exception.is_empty())
+                .and(event.message.as_deref())
+                .map(super::reason::error_code_text)
+        })
+        .or_else(|| {
+            // The outermost error is last; a generic wrapper takes its source's cause.
+            event
+                .exception
+                .iter()
+                .rev()
+                .filter_map(|exception| exception.value.as_deref())
+                .map(super::reason::error_code_text)
+                .reduce(|outer, source| if outer == "other" { source } else { outer })
+        });
     if event.fingerprint != default_fingerprint
         && !event
             .fingerprint
@@ -427,6 +483,9 @@ fn sanitize_sentry_event_with_home(
         });
     }
     for exception in &mut event.exception {
+        if !SDK_EXCEPTION_TYPES.contains(&exception.ty.as_str()) {
+            exception.ty = "Error".to_owned();
+        }
         exception.value = Some(format!("{} captured", exception.ty));
         if let Some(mechanism) = &mut exception.mechanism {
             mechanism.description = None;
@@ -488,7 +547,16 @@ fn sanitize_sentry_event_with_home(
         }
     }
 
-    if event.exception.is_empty() && event.stacktrace.is_none() {
+    let has_stacktrace = event.stacktrace.is_some()
+        || event
+            .exception
+            .iter()
+            .any(|exception| exception.stacktrace.is_some() || exception.raw_stacktrace.is_some())
+        || event
+            .threads
+            .iter()
+            .any(|thread| thread.stacktrace.is_some() || thread.raw_stacktrace.is_some());
+    if !has_stacktrace {
         let logger = event
             .logger
             .as_deref()
@@ -499,12 +567,31 @@ fn sanitize_sentry_event_with_home(
             .or(location)
             .or(logger)
             .unwrap_or_else(|| "native_error".to_string());
-        event.message = Some(operation.unwrap_or_else(|| format!("native_error:{grouping_key}")));
+        if event.exception.is_empty() {
+            event.message =
+                Some(operation.unwrap_or_else(|| format!("native_error:{grouping_key}")));
+        }
         event
             .tags
             .insert("anarlog.operation".to_string(), grouping_key.clone());
+        if let Some(code) = field_code {
+            event
+                .tags
+                .entry("error.code".to_string())
+                .or_insert_with(|| code.to_string());
+        }
+        let stage = event
+            .tags
+            .get("anarlog.error.stage")
+            .cloned()
+            .unwrap_or_else(|| "none".to_string());
+        let cause = event
+            .tags
+            .get("error.code")
+            .cloned()
+            .unwrap_or_else(|| "other".to_string());
         if event.fingerprint == default_fingerprint {
-            event.fingerprint = vec!["native_error".into(), grouping_key.into()].into();
+            event.fingerprint = vec![grouping_key.into(), stage.into(), cause.into()].into();
         }
     }
 
@@ -532,6 +619,7 @@ pub(super) fn capture_operational_error(
     error: &str,
     provider: Option<&str>,
     status_code: Option<u16>,
+    error_code: Option<&'static str>,
 ) {
     if !super::crash_reporting_enabled() {
         return;
@@ -551,6 +639,10 @@ pub(super) fn capture_operational_error(
             if let Some(code) = status_code {
                 scope.set_tag("http.response.status_code", code.to_string());
             }
+            scope.set_tag(
+                "error.code",
+                error_code.unwrap_or_else(|| super::reason::error_code_text(error)),
+            );
         },
         || {
             ::sentry::capture_message(operation, ::sentry::Level::Error);
@@ -815,6 +907,90 @@ mod tests {
     }
 
     #[test]
+    fn stack_frames_keep_function_names_and_only_build_root_source_files() {
+        let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(2)
+            .unwrap()
+            .display()
+            .to_string();
+        let frame = |function: &str, abs_path: &str| Frame {
+            function: Some(function.into()),
+            filename: abs_path.rsplit(['/', '\\']).next().map(str::to_owned),
+            abs_path: Some(abs_path.into()),
+            ..Default::default()
+        };
+        let event = Event {
+            exception: vec![Exception {
+                ty: "panic".into(),
+                stacktrace: Some(Stacktrace {
+                    frames: vec![
+                        frame(
+                            "desktop_gpui::meeting::capture::run::{{closure}}",
+                            &format!("{repo}/apps/desktop-gpui/src/meeting/capture.rs"),
+                        ),
+                        frame("main", "/Users/alice/src/main.rs"),
+                        frame("plugin", "/Users/alice/local-plugin/ClientAcme.rs"),
+                        frame(
+                            "{closure@/Users/alice/notes.rs:1:1}",
+                            "C:\\Users\\alice\\build\\bindings.rs",
+                        ),
+                    ],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }]
+            .into(),
+            ..Default::default()
+        };
+
+        let sanitized = sanitize_sentry_event_with_home(event, Some("/Users/bob"));
+        let frames = &sanitized.exception[0].stacktrace.as_ref().unwrap().frames;
+        assert_eq!(
+            frames
+                .iter()
+                .map(|frame| (
+                    frame.function.as_deref(),
+                    frame.filename.as_deref(),
+                    frame.abs_path.as_deref()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    Some("desktop_gpui::meeting::capture::run::{{closure}}"),
+                    Some("apps/desktop-gpui/src/meeting/capture.rs"),
+                    None
+                ),
+                (Some("main"), Some("source"), None),
+                (Some("plugin"), Some("source"), None),
+                (None, Some("source"), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn events_with_only_raw_stacks_keep_sentry_stack_grouping() {
+        let event = Event {
+            exception: vec![Exception {
+                ty: "panic".into(),
+                raw_stacktrace: Some(Stacktrace {
+                    frames: vec![Frame {
+                        function: Some("main".into()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }]
+            .into(),
+            ..Default::default()
+        };
+
+        let sanitized = sanitize_sentry_event_with_home(event, None);
+        assert_eq!(sanitized.fingerprint, Event::default().fingerprint);
+    }
+
+    #[test]
     fn sanitize_keeps_only_safe_anarlog_session_fields() {
         let mut session = ::sentry::protocol::Map::new();
         session.insert("anarlog.session.onboarding".into(), Value::Bool(true));
@@ -840,6 +1016,32 @@ mod tests {
         );
         assert!(!kept.contains_key("anarlog.session.id"));
         assert!(!kept.contains_key("anarlog.session.secret"));
+    }
+
+    #[test]
+    fn sanitize_keeps_only_window_counts_from_tracing_fields() {
+        let mut fields = ::sentry::protocol::Map::new();
+        fields.insert("transcript.window_count".into(), json!(4));
+        fields.insert("transcript.empty_on_speech_window_count".into(), json!(1));
+        fields.insert("transcript.failed_window_count".into(), json!("1"));
+        fields.insert("transcript.text".into(), json!("private words"));
+        fields.insert("file.path".into(), json!("/Users/alice/private.wav"));
+        let mut event = Event::default();
+        event
+            .contexts
+            .insert("Rust Tracing Fields".into(), Context::Other(fields));
+
+        let sanitized = sanitize_sentry_event_with_home(event, None);
+        let Context::Other(kept) = sanitized.contexts.get("Rust Tracing Fields").unwrap() else {
+            panic!("expected Rust Tracing Fields context");
+        };
+        assert_eq!(
+            kept.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "transcript.empty_on_speech_window_count",
+                "transcript.window_count"
+            ]
+        );
     }
 
     #[test]
@@ -927,13 +1129,21 @@ mod tests {
         ));
 
         super::super::set_crash_reporting_enabled(false);
-        capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
+        capture_operational_error(
+            "cloud_sync_manual",
+            Some("push"),
+            "timeout",
+            None,
+            None,
+            None,
+        );
 
         super::super::set_crash_reporting_enabled(true);
         capture_operational_error(
             "cloud_sync_manual",
             Some("push"),
             "insufficient_quota: upgrade plan",
+            None,
             None,
             None,
         );
@@ -943,6 +1153,7 @@ mod tests {
             "connection reset by alice@example.com",
             Some("anarlog"),
             Some(502),
+            None,
         );
         super::super::set_crash_reporting_enabled(false);
 
@@ -969,6 +1180,193 @@ mod tests {
                 .get("http.response.status_code")
                 .map(String::as_str),
             Some("502")
+        );
+    }
+
+    /// Runs `report` on a hub no other test thread can inherit, and returns what it sent after
+    /// sanitizing, so other tests' events can't reach these assertions.
+    fn capture_sanitized(report: impl FnOnce()) -> Vec<Event<'static>> {
+        let outbox = Arc::new(Outbox::default());
+        let client = ::sentry::Client::from(ClientOptions {
+            dsn: parse_dsn(Some("https://public@example.ingest.sentry.io/123456")),
+            transport: Some(Arc::new(outbox.clone())),
+            before_send: Some(Arc::new(sanitize_sentry_event)),
+            ..Default::default()
+        });
+        ::sentry::Hub::run(
+            Arc::new(::sentry::Hub::new(
+                Some(Arc::new(client)),
+                Default::default(),
+            )),
+            report,
+        );
+        outbox.events()
+    }
+
+    fn fingerprints(events: &[Event<'static>]) -> Vec<Vec<String>> {
+        events
+            .iter()
+            .map(|event| {
+                event
+                    .fingerprint
+                    .iter()
+                    .map(|part| part.to_string())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn assert_no_raw_text(events: &[Event<'static>], texts: &[&str]) {
+        let sent = serde_json::to_string(events).unwrap();
+        for text in texts {
+            assert!(!sent.contains(text), "{text:?} left the device: {sent}");
+        }
+    }
+
+    #[test]
+    fn operational_errors_group_by_cause_without_their_text() {
+        let _consent = super::super::consent_test_guard();
+
+        super::super::set_crash_reporting_enabled(true);
+        let captured = capture_sanitized(|| {
+            for error in [
+                "Provider returned HTTP 503 while transcribing alice@example.com",
+                "Provider connection timed out uploading /Users/alice/Meeting with Bob.m4a",
+            ] {
+                capture_operational_error(
+                    "transcription",
+                    Some("provider"),
+                    error,
+                    None,
+                    None,
+                    None,
+                );
+            }
+        });
+        super::super::set_crash_reporting_enabled(false);
+
+        assert_eq!(
+            fingerprints(&captured),
+            [
+                ["transcription", "provider", "provider_unavailable"],
+                ["transcription", "provider", "timeout"],
+            ]
+        );
+        assert_no_raw_text(
+            &captured,
+            &["alice", "Bob", "Meeting", "Provider", "transcribing"],
+        );
+    }
+
+    #[test]
+    fn tracing_errors_group_by_emit_site_and_cause_without_their_text() {
+        use std::fmt;
+        use tracing_subscriber::layer::SubscriberExt;
+
+        #[derive(Debug)]
+        struct PoolTimedOut;
+        impl fmt::Display for PoolTimedOut {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("pool timed out opening /Users/alice/app.db")
+            }
+        }
+        impl std::error::Error for PoolTimedOut {}
+
+        struct NamedError;
+        impl fmt::Debug for NamedError {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("Alice(Budget) missing from /Users/alice/Meeting with Bob.m4a")
+            }
+        }
+        impl fmt::Display for NamedError {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                fmt::Debug::fmt(self, f)
+            }
+        }
+        impl std::error::Error for NamedError {}
+
+        #[derive(Debug)]
+        struct CaptureFailed(PoolTimedOut);
+        impl fmt::Display for CaptureFailed {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("could not start capture")
+            }
+        }
+        impl std::error::Error for CaptureFailed {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        let _consent = super::super::consent_test_guard();
+
+        super::super::set_crash_reporting_enabled(true);
+        let report = |error: &(dyn std::error::Error + 'static)| {
+            tracing::error!(target: "db_core::app_db", error, "pool error");
+        };
+        let captured = capture_sanitized(|| {
+            tracing::subscriber::with_default(
+                tracing_subscriber::registry().with(tracing_layer()),
+                || {
+                    report(&PoolTimedOut);
+                    report(&NamedError);
+                    tracing::error!(
+                        target: "db_core::app_db",
+                        error = %"error returned from database: database is locked at /Users/alice/app.db",
+                        "error returned from after_connect"
+                    );
+                    tracing::error!(target: "db_core::app_db", error = %"notes/Alice.md");
+                    report(&CaptureFailed(PoolTimedOut));
+                },
+            );
+        });
+        super::super::set_crash_reporting_enabled(false);
+
+        let fingerprints = fingerprints(&captured);
+        assert_eq!(fingerprints.len(), 5);
+        let emit_site = &fingerprints[0][0];
+        assert!(emit_site.starts_with("desktop_gpui::telemetry::sentry::tests:"));
+        assert_eq!(fingerprints[0], [emit_site.as_str(), "none", "timeout"]);
+        assert_eq!(fingerprints[1], [emit_site.as_str(), "none", "other"]);
+        assert_eq!(
+            captured
+                .iter()
+                .flat_map(|event| event.exception.iter())
+                .map(|exception| exception.ty.as_str())
+                .collect::<Vec<_>>(),
+            ["Error"; 4]
+        );
+        assert_eq!(fingerprints[2][1..], ["none", "storage"]);
+        assert_ne!(&fingerprints[2][0], emit_site);
+        assert!(fingerprints[3][0].starts_with("desktop_gpui::telemetry::sentry::tests:"));
+        assert_ne!(fingerprints[3][0], fingerprints[2][0]);
+        assert_eq!(fingerprints[3][1..], ["none", "other"]);
+        assert_eq!(fingerprints[4], [emit_site.as_str(), "none", "timeout"]);
+        assert_eq!(
+            captured
+                .iter()
+                .map(|event| event.tags.get("anarlog.operation"))
+                .collect::<Vec<_>>(),
+            fingerprints
+                .iter()
+                .map(|fingerprint| Some(&fingerprint[0]))
+                .collect::<Vec<_>>()
+        );
+        assert_no_raw_text(
+            &captured,
+            &[
+                "alice",
+                "Alice",
+                "Budget",
+                "PoolTimedOut",
+                "Bob",
+                "Meeting",
+                "app.db",
+                "timed out",
+                "locked",
+                "returned from",
+                "pool error",
+            ],
         );
     }
 
@@ -1021,14 +1419,28 @@ mod tests {
                 json!(false),
             )
             .unwrap();
-            capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
+            capture_operational_error(
+                "cloud_sync_manual",
+                Some("push"),
+                "timeout",
+                None,
+                None,
+                None,
+            );
             ::sentry::capture_message("right_after_opt_out", ::sentry::Level::Error);
             saved.receive().await.unwrap();
 
             let stored = read().await;
             assert_eq!(stored["crash_reporting_consent"].source, "Default");
             super::super::apply_consent(&stored);
-            capture_operational_error("cloud_sync_manual", Some("push"), "timeout", None, None);
+            capture_operational_error(
+                "cloud_sync_manual",
+                Some("push"),
+                "timeout",
+                None,
+                None,
+                None,
+            );
             settings.shutdown().await.unwrap();
         });
         assert_eq!(

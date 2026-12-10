@@ -45,6 +45,7 @@ aspasia = "0.2.1"
 
 [dev-dependencies]
 anlg-data = { workspace = true }
+anlg-transcribe-core = { workspace = true, features = ["conformance"] }
 axum = { workspace = true }
 reqwest-middleware = { workspace = true }
 rodio = { workspace = true }

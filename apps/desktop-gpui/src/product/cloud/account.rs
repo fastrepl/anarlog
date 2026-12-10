@@ -6,7 +6,7 @@ use std::{
     },
 };
 
-use desktop_runtime::Result;
+use desktop_runtime::{Result, ServiceError};
 use futures::future::BoxFuture;
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -58,7 +58,13 @@ impl CloudServices {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
-                .service(move |_| async move { this.core.account().await })?
+                .service(move |services| async move {
+                    tokio::select! {
+                        biased;
+                        _ = services.shutdown_requested.cancelled() => Err(ServiceError::Cancelled),
+                        account = this.core.account() => account,
+                    }
+                })?
                 .receive()
                 .await
         })
