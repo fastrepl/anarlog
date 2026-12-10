@@ -42,4 +42,4 @@ pub use open_note::meeting_records::MeetingRecords;
 pub(crate) use open_note::{
     NoteEvent, NoteView, SummaryEvent, SummaryJobs, summary_has_content, summary_unwritten,
 };
-pub use shell::{WorkspaceAction, WorkspaceView};
+pub use shell::{StartupNoteList, WorkspaceAction, WorkspaceView};

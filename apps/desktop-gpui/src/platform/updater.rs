@@ -3,17 +3,19 @@
 
 mod deb;
 mod feed;
+pub mod pending;
 
 use std::{
     fs,
     io::{Cursor, Write},
     path::{Component, Path, PathBuf},
     sync::Mutex,
+    time::Duration,
 };
 
 use desktop_runtime::{
     Result, ServiceError,
-    updater::{UpdateConfig, VerifiedUpdate},
+    updater::{NativeUpdater, UpdateConfig, VerifiedUpdate},
 };
 use sha2::Digest as _;
 
@@ -25,6 +27,10 @@ use crate::platform::{
 /// The flags shipping's updater runs the NSIS installer with (`installMode` "passive"): a
 /// progress-only install that relaunches the app, followed by the app's own arguments.
 pub const NSIS_UPDATE_ARGS: [&str; 4] = ["/P", "/R", "/UPDATE", "/ARGS"];
+/// The same passive install for an update installed as the app quits, which doesn't relaunch it.
+pub const NSIS_INSTALL_ARGS: [&str; 2] = ["/P", "/UPDATE"];
+/// How long a launch waits for the feed before it opens without installing a pending update.
+const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const WINDOWS_INSTALLER_PREFIX: &str = "anarlog-updater-";
 const STAGE_LOCK_FILE: &str = "stage.lock";
 const STAGING_ROOT_LOCK_FILE: &str = "anarlog-updater-staging.lock";
@@ -307,6 +313,83 @@ pub fn config(channel_run: bool) -> Result<UpdateConfig> {
         feed.target,
         feed.pubkey,
     ))
+}
+
+/// Whether a downloaded update installs on its own, as the app quits or at the next launch. A deb
+/// update asks for an administrator password, so it installs only through Restart.
+pub fn installs_automatically() -> bool {
+    matches!(
+        PackageKind::current(),
+        Ok(PackageKind::MacBundle | PackageKind::AppImage | PackageKind::WindowsNsis)
+    )
+}
+
+/// Installs the update an earlier run downloaded but didn't install as it quit, before this
+/// launch opens a window. It installs only while the feed still offers that version and policy
+/// allows automatic updates; an offline launch keeps it for later. Returns the relaunch into the
+/// new version; on `None` the app opens as usual.
+pub fn install_pending(dir: &Path, channel_run: bool, managed_settings: &Path) -> Option<Restart> {
+    let (version, path) = pending::find(dir)?;
+    let installs = version != package::VERSION
+        && installs_automatically()
+        && managed_automatic_updates(managed_settings)?;
+    let installed = if installs {
+        match install_pending_file(&version, &path, channel_run) {
+            Ok(Some(restart)) => Some(restart),
+            Ok(None) => return None,
+            Err(error) => {
+                tracing::warn!(%error, %version, "the pending update was not installed");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    pending::clear(dir);
+    installed
+}
+
+/// `managed_settings.json` allows automatic updates; `None` when the policy can't be read,
+/// which the app's startup refuses anyway.
+fn managed_automatic_updates(path: &Path) -> Option<bool> {
+    let settings = anlg_db_app::read_managed_settings(path).ok()?;
+    Some(settings.get("automatic_updates") != Some(&serde_json::Value::Bool(false)))
+}
+
+/// `Ok(None)` when the feed couldn't be asked, which keeps the update for a later launch.
+fn install_pending_file(version: &str, path: &Path, channel_run: bool) -> Result<Option<Restart>> {
+    let updater = NativeUpdater::new(config(channel_run)?)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(failure)?;
+    let offered = match block_on_within(&runtime, LAUNCH_CHECK_TIMEOUT, updater.check_now()) {
+        Some(Ok(offered)) => offered,
+        Some(Err(error)) => {
+            tracing::info!(%error, "the pending update waits for the feed");
+            return Ok(None);
+        }
+        None => return Ok(None),
+    };
+    // Only the exact version downloaded installs: one the feed withdrew or replaced (a rollback
+    // or a newer release) is dropped.
+    let Some(release) = offered.filter(|release| release.version.to_string() == version) else {
+        return Err(failure("The feed no longer offers this update"));
+    };
+    let update = updater.verify(release, fs::read(path).map_err(failure)?)?;
+    runtime
+        .block_on(NativeInstaller::current()?.install(update))
+        .map(Some)
+}
+
+/// `future` on `runtime` for at most `limit`; `None` once it runs out. The timer starts inside
+/// the runtime, which Tokio requires.
+fn block_on_within<T>(
+    runtime: &tokio::runtime::Runtime,
+    limit: Duration,
+    future: impl Future<Output = T>,
+) -> Option<T> {
+    runtime.block_on(async { tokio::time::timeout(limit, future).await.ok() })
 }
 
 /// The installed package an update replaces.
@@ -657,6 +740,65 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
 mod tests {
     use super::*;
 
+    /// Whether to run `test` here: false once a new process of this test binary ran it alone
+    /// and it passed. A process another test spawns holds copies of this process's descriptors
+    /// until it execs, and a copied lock file keeps its lock after this test closes it.
+    fn alone(test: &str) -> bool {
+        const ALONE: &str = "ANLG_UPDATER_TEST_ALONE";
+        if std::env::var_os(ALONE).is_some() {
+            return true;
+        }
+        let output = crate::platform::process::command(std::env::current_exe().unwrap())
+            .args(["--exact", &format!("platform::updater::tests::{test}")])
+            .env(ALONE, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        false
+    }
+
+    #[test]
+    fn a_pending_update_of_the_running_version_is_dropped_and_managed_policy_can_refuse_one() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("pending-update");
+        let policy = root.path().join("managed_settings.json");
+        pending::save(&dir, package::VERSION, b"installed").unwrap();
+        assert_eq!(install_pending(&dir, true, &policy), None);
+        assert_eq!(pending::find(&dir), None, "no feed check for this version");
+
+        assert_eq!(managed_automatic_updates(&policy), Some(true));
+        fs::write(
+            &policy,
+            r#"{"schema_version":1,"settings":{"automatic_updates":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(managed_automatic_updates(&policy), Some(false));
+        fs::write(&policy, "{").unwrap();
+        assert_eq!(managed_automatic_updates(&policy), None);
+    }
+
+    #[test]
+    fn the_launch_feed_check_gives_up_after_its_time_limit() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let silent_feed = std::future::pending::<()>();
+        assert_eq!(
+            block_on_within(&runtime, Duration::from_millis(10), silent_feed),
+            None
+        );
+        assert_eq!(
+            block_on_within(&runtime, LAUNCH_CHECK_TIMEOUT, async { 1 }),
+            Some(1)
+        );
+    }
+
     #[test]
     fn a_bundle_update_replaces_the_app_the_executable_runs_from() {
         assert_eq!(
@@ -744,6 +886,9 @@ mod tests {
 
     #[test]
     fn executable_lock_blocks_exclusive_upgrade_while_another_profile_holds_shared() {
+        if !alone("executable_lock_blocks_exclusive_upgrade_while_another_profile_holds_shared") {
+            return;
+        }
         let dir = tempfile::tempdir().unwrap();
         let lock_path = dir.path().join("exec.lock");
 
@@ -765,6 +910,9 @@ mod tests {
 
     #[test]
     fn windows_installer_staging_writes_executable_and_prunes_stale_directories() {
+        if !alone("windows_installer_staging_writes_executable_and_prunes_stale_directories") {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let keep_unrelated = root.path().join("unrelated-dir");
         fs::create_dir(&keep_unrelated).unwrap();

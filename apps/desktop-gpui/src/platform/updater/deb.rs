@@ -391,17 +391,13 @@ fn log_output(event: &str, output: &Output) {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::{
-        os::unix::{fs::PermissionsExt, process::ExitStatusExt},
-        process::ExitStatus,
-    };
+    use std::{os::unix::process::ExitStatusExt, process::ExitStatus};
 
     use super::*;
 
     fn fake_script(dir: &Path, name: &str, body: &str) -> String {
         let path = dir.join(name);
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::process::write_test_script(&path, &format!("#!/bin/sh\n{body}\n"));
         path.into_os_string().into_string().unwrap()
     }
 

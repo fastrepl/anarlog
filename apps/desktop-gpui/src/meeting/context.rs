@@ -307,6 +307,10 @@ async fn load_context_opt(
         parts: vec![Part::Text { text: prompt }],
     }];
     history.extend(content.history);
+    let mut dictionary_terms = settings
+        .strings("personalization_dictionary_terms")
+        .unwrap_or_default();
+    super::config::normalize_keywords(&mut dictionary_terms);
     let summary = SummaryContext {
         system: EnhanceSystem {
             language,
@@ -315,6 +319,7 @@ async fn load_context_opt(
             } else {
                 String::new()
             },
+            dictionary_terms,
         },
         user: EnhanceUser {
             session: content.session,
@@ -496,12 +501,15 @@ async fn snapshot(
             }
             (None, false) => None,
         };
-        let participants = services.executor.execute("SELECT COALESCE(NULLIF(h.name, ''), p.display_name) AS name, h.job_title FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL WHERE p.session_id = ? AND p.source <> 'excluded' AND p.deleted_at IS NULL ORDER BY p.id LIMIT 500".into(), vec![json!(session)]).await.map_err(failure)?
-            .into_iter().map(|row| Participant { name: row["name"].as_str().unwrap_or_default().into(), job_title: row["job_title"].as_str().map(str::to_owned) }).collect();
+        let participants = services.executor.execute("SELECT COALESCE(NULLIF(h.name, ''), p.display_name) AS name, h.job_title, o.name AS organization FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL LEFT JOIN organizations o ON o.id = h.organization_id AND o.deleted_at IS NULL WHERE p.session_id = ? AND p.source <> 'excluded' AND p.deleted_at IS NULL ORDER BY p.id LIMIT 500".into(), vec![json!(session)]).await.map_err(failure)?
+            .into_iter().map(|row| {
+                let text = |key: &str| row[key].as_str().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+                Participant { name: row["name"].as_str().unwrap_or_default().into(), job_title: text("job_title"), organization: text("organization") }
+            }).collect();
         let chat = services.executor.execute(super::schedule::records::CHAT_SQL.into(), vec![json!(session)]).await.map_err(failure)?;
         let meeting_chat = Some(super::schedule::records::chat_markdown(&super::schedule::records::parse_chat(&chat))).filter(|chat| !chat.is_empty());
         let rows = services.executor.execute("SELECT memo FROM transcripts WHERE session_id = ? AND deleted_at IS NULL ORDER BY started_at_ms, id LIMIT 1".into(), vec![json!(session)]).await.map_err(failure)?;
-        let pre_memo = rows.first().and_then(|row| row["memo"].as_str()).unwrap_or_default().to_owned();
+        let pre_memo = transcript_memo(rows.first().and_then(|row| row["memo"].as_str()).unwrap_or_default());
         let rows = services.executor.execute("SELECT id, role, content, parts_json FROM chat_messages WHERE chat_group_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 20".into(), vec![json!(session)]).await.map_err(failure)?;
         let mut history = Vec::new();
         for row in rows.into_iter().rev() {
@@ -530,6 +538,21 @@ pub fn markdown(body: &str, format: &str) -> Result<String> {
         }
         _ => Err(failure("Document format cannot be used as AI context.")),
     }
+}
+
+/// `transcripts.memo` has no format column. Capture now stores the note as
+/// Markdown, but transcripts recorded by earlier releases hold the editor's
+/// ProseMirror JSON, which would otherwise reach the model verbatim.
+fn transcript_memo(memo: &str) -> String {
+    let trimmed = memo.trim_start();
+    if trimmed.starts_with('{')
+        && let Ok(doc) = serde_json::from_str::<Value>(trimmed)
+        && doc["type"] == "doc"
+        && let Ok(md) = anlg_tiptap::tiptap_json_to_md(&doc)
+    {
+        return md;
+    }
+    memo.to_owned()
 }
 
 fn history_parts(encoded: &str) -> Result<Vec<Part>> {
@@ -929,6 +952,25 @@ mod tests {
         );
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn transcript_memo_converts_legacy_prosemirror_json() {
+        let legacy = r#"{"type":"doc","content":[{"type":"heading","attrs":{"level":1},"content":[{"type":"text","text":"Prep"}]},{"type":"paragraph","content":[{"type":"text","text":"Ask about scope"}]}]}"#;
+        let md = transcript_memo(legacy);
+        assert!(md.contains("# Prep"));
+        assert!(md.contains("Ask about scope"));
+        assert!(!md.contains("\"type\""));
+        assert_eq!(
+            transcript_memo("# Prep\n\n- Ask about scope"),
+            "# Prep\n\n- Ask about scope"
+        );
+        assert_eq!(transcript_memo("{not json"), "{not json");
+        assert_eq!(
+            transcript_memo(r#"{"type":"other"}"#),
+            r#"{"type":"other"}"#
+        );
+        assert_eq!(transcript_memo(""), "");
     }
 
     #[test]

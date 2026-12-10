@@ -8,7 +8,7 @@ use anlg_listener_core::actors::recorder::{
     delete_transcribed_capture_audio_with, list_recovery_chunks_after,
     recover_interrupted_captures_protected,
 };
-use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
+use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, CoverageCounts, run_batch};
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
 use serde_json::json;
@@ -2162,6 +2162,8 @@ pub struct Recovery {
     pub cancellation: CancellationToken,
     generation: Arc<AtomicU64>,
     serial: Arc<Mutex<()>>,
+    /// Window coverage of every chunk this capture's repairs transcribed on device.
+    coverage: Arc<std::sync::Mutex<CoverageCounts>>,
 }
 
 impl Default for Recovery {
@@ -2170,6 +2172,7 @@ impl Default for Recovery {
             cancellation: CancellationToken::new(),
             generation: Arc::new(AtomicU64::new(0)),
             serial: Arc::new(Mutex::new(())),
+            coverage: Arc::default(),
         }
     }
 }
@@ -2178,6 +2181,14 @@ impl Recovery {
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
+    pub fn coverage(&self) -> Option<CoverageCounts> {
+        let coverage = *self
+            .coverage
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        (coverage.windows > 0).then_some(coverage)
+    }
+
     pub fn incident(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
@@ -2231,6 +2242,7 @@ impl Recovery {
             result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result?,
         };
         self.check(generation)?;
+        let coverage = output.coverage;
         let mut words = Vec::new();
         let mut hints = Vec::new();
         let mut text_bytes = 0;
@@ -2294,7 +2306,15 @@ impl Recovery {
             .parent()
             .and_then(|path| path.parent())
             .ok_or_else(|| failure("Invalid recovery chunk path."))?;
-        release(directory, chunk.id).await.map_err(Into::into)
+        release(directory, chunk.id).await?;
+        // Counted once the chunk is released, so a retried chunk isn't counted twice.
+        if let Some(coverage) = coverage {
+            self.coverage
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .merge(coverage);
+        }
+        Ok(())
     }
 
     fn check(&self, generation: u64) -> Result<()> {

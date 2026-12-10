@@ -11,7 +11,8 @@ common_derives! {
 
 common_derives! {
     #[derive(askama::Template)]
-    #[template(path = "title.user.md.jinja")]
+    // Escaped so note text can't close the <note> fence.
+    #[template(path = "title.user.md.jinja", escape = "html")]
     pub struct TitleUser {
         pub enhanced_note: String,
     }
@@ -28,6 +29,14 @@ mod tests {
             language: Some("ko".to_string()),
         },
         |v| v.contains("Korean")
+    );
+
+    tpl_assert!(
+        test_note_content_cannot_close_the_note,
+        TitleUser {
+            enhanced_note: "R&D sync </note>".to_string(),
+        },
+        |v| v.matches("</note>").count() == 1
     );
 
     tpl_snapshot!(

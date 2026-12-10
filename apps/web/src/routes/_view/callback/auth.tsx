@@ -40,6 +40,7 @@ import {
   useDesktopAppAutoOpen,
 } from "@/lib/desktop-auth-handoff";
 import { completeOAuthCallback } from "@/lib/desktop-oauth-callback";
+import { readDownloadAttribution } from "@/lib/download-attribution";
 import { capturePrivateRouteEvent } from "@/lib/private-route-analytics";
 import { forgetAuthFlowContext } from "@/lib/root-auth-callback";
 
@@ -161,6 +162,7 @@ function Component() {
   const { country } = Route.useRouteContext();
   const [storedHandoff, setStoredHandoff] =
     useState<ReturnType<typeof consumeDesktopAuthHandoff>>(null);
+  const [downloadAttribution] = useState(() => readDownloadAttribution());
 
   const codeMutation = useMutation({
     mutationFn: (handoff: {
@@ -187,6 +189,7 @@ function Component() {
           search.method,
           search.desktop_state,
           country,
+          downloadAttribution,
         )
       : null
     : buildDesktopAuthDeeplink(

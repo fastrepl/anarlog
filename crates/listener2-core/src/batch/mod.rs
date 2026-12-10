@@ -19,6 +19,7 @@ use consolidate::consolidate_hosted_speakers;
 pub use diarize::KnownSpeaker;
 use diarize::apply_local_diarization;
 use progressive::run_progressive_batch_session;
+pub use simple::{AppleSpeechEngine, SoniqoEngine};
 use simple::{run_apple_speech_batch, run_direct_batch_for_adapter_kind, run_soniqo_batch};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, strum::Display, strum::EnumString)]
@@ -52,6 +53,7 @@ pub enum BatchProvider {
     AquaVoice,
     Cartesia,
     Cohere,
+    FishAudio,
     #[serde(rename = "aws_transcribe")]
     #[strum(serialize = "aws_transcribe")]
     AwsTranscribe,
@@ -94,6 +96,7 @@ impl BatchProvider {
             Self::AquaVoice => Some(AdapterKind::AquaVoice),
             Self::Cartesia => Some(AdapterKind::Cartesia),
             Self::Cohere => Some(AdapterKind::Cohere),
+            Self::FishAudio => Some(AdapterKind::FishAudio),
             Self::AwsTranscribe => Some(AdapterKind::AwsTranscribe),
             Self::AzureSpeech => Some(AdapterKind::AzureSpeech),
             Self::GoogleCloud => Some(AdapterKind::GoogleCloud),
@@ -153,6 +156,10 @@ pub struct BatchRunOutput {
     pub session_id: String,
     pub mode: BatchRunMode,
     pub response: owhisper_interface::batch::Response,
+    /// Window coverage, for engines whose windows the pipeline runs itself. In-process only.
+    #[serde(skip)]
+    #[cfg_attr(feature = "specta", specta(skip))]
+    pub coverage: Option<anlg_transcribe_core::CoverageCounts>,
 }
 
 pub async fn run_batch(

@@ -1,4 +1,4 @@
-export const TRUST_CENTER_UPDATED_ON = "2026-11-25";
+export const TRUST_CENTER_UPDATED_ON = "2026-12-09";
 
 export const securityReviewAnswers = [
   {
@@ -13,7 +13,7 @@ export const securityReviewAnswers = [
     summary:
       "Canonical meeting data stays on employee devices. Fastrepl-operated cloud services run in the United States, while Local-Only, EU BYOK, and customer-hosted deployments keep data out of US cloud servers.",
     detail:
-      "Local notes, transcripts, and recordings live on the employee's computer in local SQLite (for example, ~/Library/Application Support/anarlog/app.db on macOS or %APPDATA%\\anarlog\\app.db on Windows). Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States, and we do not offer a certified-cloud EU SKU today. For EU, EEA, Swiss, and UK organizations that cannot send meeting data to US servers, lock cloud_sync_enabled and telemetry_consent to false via managed_settings.json and use on-device transcription (25 European languages via Soniqo on Apple Silicon) plus local models (Ollama/LM Studio), EU-hosted BYOK endpoints (Mistral, Gladia, Speechmatics EU, Azure EU), an internal gateway (such as Bifrost or LiteLLM), or the customer-hosted enterprise capture data plane.",
+      "Local notes, transcripts, and recordings live on the employee's computer in local SQLite (for example, ~/Library/Application Support/anarlog/app.db on macOS or %APPDATA%\\anarlog\\app.db on Windows). Fastrepl-operated cloud — accounts, optional Cloud Sync ciphertext, shared notes, and hosted AI/transcription gateways — currently runs in the United States, and we do not offer a certified-cloud EU SKU today. For EU, EEA, Swiss, and UK organizations that cannot send meeting data to US servers, lock cloud_sync_enabled, telemetry_consent, and antigravity_enabled (Google Antigravity sends meeting content to Google) to false via managed_settings.json and use on-device transcription (25 European languages via Soniqo on Apple Silicon) plus local models (Ollama/LM Studio), EU-hosted BYOK endpoints (Mistral, Gladia, Speechmatics EU, Azure EU), an internal gateway (such as Bifrost or LiteLLM), or the customer-hosted enterprise capture data plane.",
   },
   {
     question: "How long do you keep data?",
@@ -27,7 +27,7 @@ export const securityReviewAnswers = [
     summary:
       "Fastrepl does not train models on notes, transcripts, audio, or connected calendar data. Review the selected AI provider if you use hosted or bring-your-own-key models.",
     detail:
-      "Fastrepl does not use notes, transcripts, audio, or connected calendar data to train AI models, and we do not sell that data. If a team uses on-device transcription and a local language model, meeting content never leaves the device for AI. If they use Anarlog Cloud or a bring-your-own-key provider, the audio or text needed for that request goes to the selected provider under that provider's terms — review that provider's retention and training policy before sending sensitive meetings.",
+      "Fastrepl does not use notes, transcripts, audio, or connected calendar data to train AI models, and we do not sell that data. If a team uses on-device transcription and a local language model, meeting content never leaves the device for AI. If they use Anarlog Cloud or a bring-your-own-key provider, the audio or text needed for that request goes to the selected provider under that provider's terms — review that provider's retention and training policy before sending sensitive meetings. Google Antigravity, an optional desktop sign-in to a Google AI plan, sends transcripts, notes, and chat messages to Google under Google's Antigravity terms, which let Google use them to improve its products and machine learning, with human review; lock it off with antigravity_enabled set to false in managed_settings.json.",
   },
   {
     question: "Who are your subprocessors?",
@@ -71,6 +71,13 @@ export const subprocessors = [
       "Hosting, authentication, encrypted sync storage, downloads, and bot checks on sign-in forms",
     receives:
       "Account data, operational metadata, end-to-end encrypted Cloud Sync records, and any server-side records created by an enabled cloud feature",
+  },
+  {
+    name: "GitHub Pages",
+    purpose:
+      "Hosting the model list the desktop app checks at most once a day while model settings are open (fastrepl.github.io)",
+    receives:
+      "That request, including IP address; no account, device, or usage identifiers, and no notes, recordings, or API keys",
   },
   {
     name: "Mintlify",
@@ -241,7 +248,7 @@ export const euDeploymentModes = [
 export const euGovernancePoints = [
   {
     title: "Data minimization by architecture (GDPR Art. 25)",
-    body: 'Lock cloud_sync_enabled: false, telemetry_consent: false, crash_reporting_consent: false, and audio_retention: "none" alongside an on-device STT provider (soniqo or apple_speech) and either a local LLM (ollama, lmstudio, unsloth, or apple_foundation) or intelligence_disabled: true via managed_settings.json so audio is deleted right after transcription; staying signed out of optional Anarlog Cloud features (sharing and Cloud API) keeps all data on the device.',
+    body: 'Lock cloud_sync_enabled: false, telemetry_consent: false, crash_reporting_consent: false, antigravity_enabled: false, and audio_retention: "none" alongside an on-device STT provider (soniqo or apple_speech) and either a local LLM (ollama, lmstudio, unsloth, or apple_foundation) or intelligence_disabled: true via managed_settings.json so audio is deleted right after transcription; staying signed out of optional Anarlog Cloud features (sharing and Cloud API) keeps all data on the device.',
   },
   {
     title: "Works council (Betriebsrat) friendly governance",

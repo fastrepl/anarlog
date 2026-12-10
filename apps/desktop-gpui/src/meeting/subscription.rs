@@ -2214,6 +2214,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         // 1. Transient 503 and 429 (even with OAuth error codes) stay retryable.
@@ -2541,6 +2542,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let expired = serialize(&Credential {
@@ -2854,6 +2856,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let legacy_cred = serialize(&Credential {
@@ -3084,6 +3087,7 @@ mod tests {
             secret: super::super::config::store_secrets(make_store()),
             secret_write: store_writer(make_store()),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         // Write a chunked credential (> 1280 UTF-16 units) and drop one chunk to simulate corruption.
@@ -3217,6 +3221,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let account_a_v1 = serialize(&Credential {
@@ -3437,6 +3442,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let live_cred = serialize(&Credential {
@@ -3696,6 +3702,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let expired_copilot = serialize(&Credential {
@@ -3826,6 +3833,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let legacy_cred = serialize(&Credential {
@@ -4113,6 +4121,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
         let expired = serialize(&Credential {
             kind: "oauth".into(),

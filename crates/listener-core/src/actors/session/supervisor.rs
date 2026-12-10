@@ -579,15 +579,10 @@ async fn handle_listener_failure(
     degraded: DegradedError,
     retry_after: Option<Duration>,
 ) {
-    if should_stop_on_listener_failure(state) {
-        tracing::warn!("listener_failed_stopping_session");
-        stop_after_listener_failure(myself, state, degraded).await;
-    } else {
-        let should_retry = should_retry_listener_failure(&degraded);
-        enter_batch_fallback(state, degraded).await;
-        if should_retry && state.mode.should_retry_listener() && !state.is_stopping() {
-            schedule_listener_retry(myself, state, retry_after);
-        }
+    let should_retry = should_retry_listener_failure(&degraded);
+    enter_batch_fallback(state, degraded).await;
+    if should_retry && state.mode.should_retry_listener() && !state.is_stopping() {
+        schedule_listener_retry(myself, state, retry_after);
     }
 }
 
@@ -609,7 +604,7 @@ fn classify_listener_spawn_failure(
         return degraded.clone();
     }
 
-    if should_stop_on_listener_failure(state) {
+    if uses_local_live_model(state) {
         DegradedError::StreamError {
             message: error.to_string(),
         }
@@ -703,21 +698,9 @@ async fn retry_listener(myself: ActorRef<SessionMsg>, state: &mut SessionState) 
     }
 }
 
-fn should_stop_on_listener_failure(state: &SessionState) -> bool {
+fn uses_local_live_model(state: &SessionState) -> bool {
     state.ctx.params.uses_local_soniqo_live_model()
         || state.ctx.params.uses_local_apple_speech_live_model()
-}
-
-async fn stop_after_listener_failure(
-    myself: &ActorRef<SessionMsg>,
-    state: &mut SessionState,
-    degraded: DegradedError,
-) {
-    emit_active_lifecycle_event(state, Some(degraded.clone())).await;
-    state.begin_shutdown();
-    children::shutdown_children(state, "listener_failure").await;
-    let reason = serde_json::to_string(&degraded).ok();
-    myself.stop(reason);
 }
 
 async fn meltdown(myself: ActorRef<SessionMsg>, state: &mut SessionState) {
@@ -1031,47 +1014,6 @@ mod tests {
     }
 
     #[test]
-    fn only_local_soniqo_live_listener_failure_stops_session() {
-        for (base_url, model, expected_stop, label) in [
-            (
-                anlg_transcribe_soniqo::LOCAL_BASE_URL,
-                "soniqo-parakeet-streaming",
-                true,
-                "local soniqo live",
-            ),
-            (
-                "https://api.soniox.com",
-                "stt-v4",
-                false,
-                "direct soniox preserves recording",
-            ),
-            (
-                "https://api.anarlog.so/stt?provider=soniox",
-                "cloud",
-                false,
-                "anarlog proxy soniox enters batch fallback",
-            ),
-            (
-                "http://localhost:1234",
-                "test-model",
-                false,
-                "non-soniqo enters batch fallback",
-            ),
-        ] {
-            let mut ctx = test_ctx();
-            ctx.params.base_url = base_url.to_string();
-            ctx.params.model = model.to_string();
-            let state = test_state(ctx);
-
-            assert_eq!(
-                should_stop_on_listener_failure(&state),
-                expected_stop,
-                "case: {label}"
-            );
-        }
-    }
-
-    #[test]
     fn transient_listener_failures_retry_with_capped_backoff() {
         assert!(should_retry_listener_failure(
             &DegradedError::ConnectionTimeout
@@ -1117,41 +1059,278 @@ mod tests {
         ));
     }
 
-    #[tokio::test]
-    async fn stop_after_listener_failure_emits_degraded_active_event() {
-        let runtime = Arc::new(RecordingRuntime {
-            lifecycle_events: std::sync::Mutex::new(vec![]),
-        });
-        let mut ctx = test_ctx();
-        ctx.runtime = runtime.clone();
-        let mut state = test_state(ctx);
-        let (actor_ref, handle) = Actor::spawn(None, SessionStopProbe, ()).await.unwrap();
+    /// Audio that keeps arriving in real time until the session stops.
+    #[derive(Clone, Default)]
+    struct SteadyAudio {
+        samples: Arc<std::sync::atomic::AtomicUsize>,
+        sample_rate: Arc<std::sync::atomic::AtomicUsize>,
+    }
 
-        stop_after_listener_failure(
-            &actor_ref,
-            &mut state,
-            DegradedError::StreamError {
-                message: "listener failed".to_string(),
-            },
-        )
-        .await;
-
-        {
-            let events = runtime.lifecycle_events.lock().unwrap();
-            let Some(crate::SessionLifecycleEvent::Active {
-                requested_transcription_mode,
-                current_transcription_mode,
-                error: Some(DegradedError::StreamError { message }),
-                ..
-            }) = events.first()
-            else {
-                panic!("expected degraded active event");
-            };
-            assert_eq!(*requested_transcription_mode, TranscriptionMode::Live);
-            assert_eq!(*current_transcription_mode, TranscriptionMode::Live);
-            assert_eq!(message, "listener failed");
+    impl SteadyAudio {
+        fn captured(&self) -> Duration {
+            let rate = self.sample_rate.load(std::sync::atomic::Ordering::SeqCst);
+            let samples = self.samples.load(std::sync::atomic::Ordering::SeqCst);
+            Duration::from_secs_f64(samples as f64 / rate.max(1) as f64)
         }
-        let _ = handle.await;
+    }
+
+    impl AudioProvider for SteadyAudio {
+        fn open_capture(&self, config: CaptureConfig) -> Result<CaptureStream, anlg_audio::Error> {
+            let audio = self.clone();
+            audio.sample_rate.store(
+                config.sample_rate as usize,
+                std::sync::atomic::Ordering::SeqCst,
+            );
+            let chunk = config.chunk_size;
+            let period = Duration::from_secs_f64(chunk as f64 / config.sample_rate as f64);
+            let ticks = tokio::time::interval(period);
+            Ok(CaptureStream::new(futures_util::stream::unfold(
+                (audio, ticks),
+                move |(audio, mut ticks)| async move {
+                    ticks.tick().await;
+                    audio
+                        .samples
+                        .fetch_add(chunk, std::sync::atomic::Ordering::SeqCst);
+                    let samples = Arc::<[f32]>::from(vec![0.1; chunk]);
+                    let frame = anlg_audio::CaptureFrame {
+                        raw_mic: samples.clone(),
+                        raw_speaker: samples,
+                        aec_mic: None,
+                    };
+                    Some((Ok(frame), (audio, ticks)))
+                },
+            )))
+        }
+        fn open_speaker_capture(
+            &self,
+            sample_rate: u32,
+            chunk_size: usize,
+        ) -> Result<CaptureStream, anlg_audio::Error> {
+            TestRuntime.open_speaker_capture(sample_rate, chunk_size)
+        }
+        fn open_mic_capture(
+            &self,
+            device: Option<String>,
+            sample_rate: u32,
+            chunk_size: usize,
+        ) -> Result<CaptureStream, anlg_audio::Error> {
+            TestRuntime.open_mic_capture(device, sample_rate, chunk_size)
+        }
+        fn default_device_name(&self) -> String {
+            TestRuntime.default_device_name()
+        }
+        fn list_mic_devices(&self) -> Vec<String> {
+            TestRuntime.list_mic_devices()
+        }
+        fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+            TestRuntime.play_silence()
+        }
+        fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+            TestRuntime.play_bytes(bytes)
+        }
+        fn probe_mic(&self, device: Option<String>) -> Result<(), anlg_audio::Error> {
+            TestRuntime.probe_mic(device)
+        }
+        fn probe_speaker(&self) -> Result<(), anlg_audio::Error> {
+            TestRuntime.probe_speaker()
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum LocalModelFailure {
+        Backpressure,
+        Crash,
+    }
+
+    /// An on-device live model that stops keeping up with audio, or crashes on it.
+    struct FailingLocalModel(LocalModelFailure);
+
+    #[ractor::async_trait]
+    impl Actor for FailingLocalModel {
+        type Msg = crate::actors::ListenerMsg;
+        type State = ();
+        type Arguments = ();
+
+        async fn pre_start(
+            &self,
+            _myself: ActorRef<Self::Msg>,
+            _args: Self::Arguments,
+        ) -> Result<Self::State, ActorProcessingErr> {
+            Ok(())
+        }
+
+        async fn handle(
+            &self,
+            _myself: ActorRef<Self::Msg>,
+            message: Self::Msg,
+            _state: &mut Self::State,
+        ) -> Result<(), ActorProcessingErr> {
+            let (crate::actors::ListenerMsg::AudioSingle(_, reply)
+            | crate::actors::ListenerMsg::AudioDual(_, _, reply)) = message
+            else {
+                return Ok(());
+            };
+            match self.0 {
+                LocalModelFailure::Backpressure => {
+                    let _ = reply.send(crate::actors::ListenerAudioResult::Backpressured);
+                    Ok(())
+                }
+                LocalModelFailure::Crash => Err("local model crashed".into()),
+            }
+        }
+    }
+
+    /// The session supervisor with its real recorder and source, but a live listener that
+    /// fails the way an on-device model does. Native models can't run here, so this stands in
+    /// for the listener and reports retries instead of spawning the native model again.
+    struct LocalLiveSession {
+        failure: LocalModelFailure,
+        retries: tokio::sync::mpsc::UnboundedSender<u64>,
+    }
+
+    #[ractor::async_trait]
+    impl Actor for LocalLiveSession {
+        type Msg = SessionMsg;
+        type State = SessionState;
+        type Arguments = SessionContext;
+
+        async fn pre_start(
+            &self,
+            myself: ActorRef<Self::Msg>,
+            ctx: Self::Arguments,
+        ) -> Result<Self::State, ActorProcessingErr> {
+            let mut state = SessionActor.pre_start(myself.clone(), ctx).await?;
+            let (listener, _) =
+                Actor::spawn_linked(None, FailingLocalModel(self.failure), (), myself.get_cell())
+                    .await
+                    .map_err(|e| -> ActorProcessingErr { Box::new(e) })?;
+            state.listener_cell = Some(listener.get_cell());
+            state.mode.on_listener_attached();
+            children::attach_listener_to_source(&state).await;
+            Ok(state)
+        }
+
+        async fn handle(
+            &self,
+            myself: ActorRef<Self::Msg>,
+            message: Self::Msg,
+            state: &mut Self::State,
+        ) -> Result<(), ActorProcessingErr> {
+            if let SessionMsg::RetryListener(generation) = message {
+                let _ = self.retries.send(generation);
+                return Ok(());
+            }
+            SessionActor.handle(myself, message, state).await
+        }
+
+        async fn handle_supervisor_evt(
+            &self,
+            myself: ActorRef<Self::Msg>,
+            message: SupervisionEvent,
+            state: &mut Self::State,
+        ) -> Result<(), ActorProcessingErr> {
+            SessionActor
+                .handle_supervisor_evt(myself, message, state)
+                .await
+        }
+
+        async fn post_stop(
+            &self,
+            myself: ActorRef<Self::Msg>,
+            state: &mut Self::State,
+        ) -> Result<(), ActorProcessingErr> {
+            SessionActor.post_stop(myself, state).await
+        }
+    }
+
+    async fn assert_local_listener_failure_keeps_recording(failure: LocalModelFailure) {
+        for (base_url, model) in [
+            (
+                anlg_transcribe_soniqo::LOCAL_BASE_URL,
+                "soniqo-parakeet-streaming",
+            ),
+            (
+                anlg_transcribe_speechanalyzer::LOCAL_BASE_URL,
+                anlg_transcribe_speechanalyzer::MODEL_ID,
+            ),
+        ] {
+            let _writer_slot = crate::actors::recorder::reserve_test_writer_slots(1).await;
+            let dir = tempfile::tempdir().unwrap();
+            let runtime = Arc::new(RecordingRuntime {
+                lifecycle_events: std::sync::Mutex::new(vec![]),
+            });
+            let audio = SteadyAudio::default();
+            let mut ctx = test_ctx();
+            ctx.runtime = runtime.clone();
+            ctx.audio = Arc::new(audio.clone());
+            ctx.app_dir = dir.path().into();
+            ctx.params.session_id = format!("local-live-{failure:?}-{model}");
+            ctx.params.base_url = base_url.to_string();
+            ctx.params.model = model.to_string();
+            ctx.params.retain_audio = Some(true);
+            let session_id = ctx.params.session_id.clone();
+            let (retry_tx, mut retry_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (session, session_handle) = Actor::spawn(
+                None,
+                LocalLiveSession {
+                    failure,
+                    retries: retry_tx,
+                },
+                ctx,
+            )
+            .await
+            .unwrap();
+
+            tokio::time::timeout(Duration::from_secs(10), retry_rx.recv())
+                .await
+                .unwrap_or_else(|_| panic!("{model}: a failed local listener should be retried"))
+                .unwrap();
+            let failed_at = audio.captured();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            assert_eq!(session.get_status(), ActorStatus::Running, "{model}");
+            assert!(matches!(
+                runtime.lifecycle_events.lock().unwrap().last(),
+                Some(crate::SessionLifecycleEvent::Active {
+                    requested_transcription_mode: TranscriptionMode::Live,
+                    current_transcription_mode: TranscriptionMode::Batch,
+                    error: Some(DegradedError::StreamError { .. }),
+                    ..
+                })
+            ));
+
+            session.cast(SessionMsg::Shutdown).unwrap();
+            tokio::time::timeout(Duration::from_secs(10), session_handle)
+                .await
+                .unwrap()
+                .unwrap();
+            let captured = audio.captured();
+            assert!(
+                captured >= failed_at + Duration::from_millis(500),
+                "{model}: capture stopped with the listener"
+            );
+            let mp3 = crate::actors::recorder::resolve_final_audio_path(dir.path(), &session_id)
+                .unwrap_or_else(|| panic!("{model}: the recording should be saved"));
+            let wav = dir.path().join("decoded.wav");
+            anlg_mp3::decode_to_wav(&mp3, &wav).unwrap();
+            let reader = hound::WavReader::open(wav).unwrap();
+            let stored = Duration::from_secs_f64(
+                reader.duration() as f64 / reader.spec().sample_rate as f64,
+            );
+            assert!(
+                stored + Duration::from_millis(300) >= captured,
+                "{model}: stored {stored:?} of {captured:?} captured"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn sustained_local_model_backpressure_keeps_recording_until_stop() {
+        assert_local_listener_failure_keeps_recording(LocalModelFailure::Backpressure).await;
+    }
+
+    #[tokio::test]
+    async fn local_model_crash_keeps_recording_until_stop() {
+        assert_local_listener_failure_keeps_recording(LocalModelFailure::Crash).await;
     }
 
     #[tokio::test]

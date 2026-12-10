@@ -409,7 +409,7 @@ fn settings_locked_by_managed_settings_report_a_managed_source() {
         let directory = tempfile::tempdir().unwrap();
         std::fs::write(
             directory.path().join("managed_settings.json"),
-            br#"{"schema_version":1,"settings":{"telemetry_consent":false}}"#,
+            br#"{"schema_version":1,"settings":{"telemetry_consent":false,"model_catalog_updates":false}}"#,
         )
         .unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -421,6 +421,8 @@ fn settings_locked_by_managed_settings_report_a_managed_source() {
         let snapshot = fixture.snapshot().await;
         assert_eq!(snapshot["telemetry_consent"].value, false);
         assert_eq!(snapshot["telemetry_consent"].source, "Managed");
+        assert_eq!(snapshot["model_catalog_updates"].value, false);
+        assert_eq!(snapshot["model_catalog_updates"].source, "Managed");
         assert_eq!(snapshot["crash_reporting_consent"].source, "Default");
     });
 }

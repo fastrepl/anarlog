@@ -1,6 +1,7 @@
 pub mod access;
 pub mod ai;
 pub mod ai_view;
+pub mod antigravity;
 pub mod automation;
 pub mod browser;
 pub mod camera;
