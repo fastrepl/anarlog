@@ -10,7 +10,7 @@ mod upload;
 
 use std::sync::Arc;
 
-use owhisper_client::{AdapterKind, OpenAIAdapter};
+use owhisper_client::{AdapterKind, BatchSttAdapter, OpenAIAdapter, ZoomScribeAdapter};
 
 use crate::{BatchEvent, BatchRuntime};
 
@@ -44,6 +44,9 @@ pub enum BatchProvider {
     Pyannote,
     DashScope,
     Mistral,
+    #[serde(rename = "zoom_scribe")]
+    #[strum(serialize = "zoom_scribe")]
+    ZoomScribe,
     Meta,
     #[serde(alias = "hyprnote")]
     Anarlog,
@@ -91,6 +94,7 @@ impl BatchProvider {
             Self::ElevenLabs => Some(AdapterKind::ElevenLabs),
             Self::Pyannote => Some(AdapterKind::Pyannote),
             Self::Mistral => Some(AdapterKind::Mistral),
+            Self::ZoomScribe => Some(AdapterKind::ZoomScribe),
             Self::Meta => Some(AdapterKind::Meta),
             Self::Anarlog => Some(AdapterKind::Anarlog),
             Self::AquaVoice => Some(AdapterKind::AquaVoice),
@@ -280,10 +284,18 @@ async fn run_batch_inner(
     }?;
 
     let (runtime, params, listen_params) = post_process;
-    suppress_cross_channel_bleed(&mut output.response);
+    suppress_bleed(&params.provider, &mut output.response);
     apply_local_diarization(runtime.clone(), &params, &listen_params, &mut output).await;
     consolidate_hosted_speakers(runtime, &params, &listen_params, &mut output).await;
     Ok(output)
+}
+
+// Bleed suppression rebuilds transcripts with spaces, which Zoom's Chinese model must not keep.
+fn suppress_bleed(provider: &BatchProvider, response: &mut owhisper_interface::batch::Response) {
+    suppress_cross_channel_bleed(response);
+    if matches!(provider, BatchProvider::ZoomScribe) {
+        ZoomScribeAdapter::default().normalize_batch_response(response);
+    }
 }
 
 fn resolve_batch_adapter_kind(
@@ -425,6 +437,52 @@ mod tests {
             max_speakers: None,
             known_speakers: vec![],
         }
+    }
+
+    #[test]
+    fn zoom_chinese_text_stays_unspaced_after_bleed_suppression() {
+        use owhisper_interface::batch::{Alternatives, Channel, Response, Results, Word};
+
+        let word = |text: &str, start: f64, channel: i32| Word {
+            word: text.to_string(),
+            start,
+            end: start + 0.4,
+            confidence: 1.0,
+            channel,
+            speaker: None,
+            punctuated_word: Some(text.to_string()),
+        };
+        let channel = |transcript: &str, words: Vec<Word>| Channel {
+            alternatives: vec![Alternatives {
+                transcript: transcript.to_string(),
+                confidence: 1.0,
+                words,
+            }],
+        };
+        let mut response = Response {
+            metadata: serde_json::json!({"provider": "zoom_scribe", "model": "zoom-scribe-zh"}),
+            results: Results {
+                channels: vec![
+                    channel(
+                        "你好世界中国人",
+                        vec![
+                            word("你好", 0.0, 0),
+                            word("世界", 0.4, 0),
+                            word("中国", 3.0, 0),
+                            word("人", 3.4, 0),
+                        ],
+                    ),
+                    channel("你好世界", vec![word("你好", 0.0, 1), word("世界", 0.4, 1)]),
+                ],
+            },
+        };
+
+        suppress_bleed(&BatchProvider::ZoomScribe, &mut response);
+
+        let mic = &response.results.channels[0].alternatives[0];
+        let words: Vec<&str> = mic.words.iter().map(|word| word.word.as_str()).collect();
+        assert_eq!(words, ["中国", "人"]);
+        assert_eq!(mic.transcript, "中国人");
     }
 
     #[test]

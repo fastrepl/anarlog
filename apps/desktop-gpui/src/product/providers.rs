@@ -4858,6 +4858,62 @@ mod tests {
     }
 
     #[gpui::test]
+    fn zoom_model_survives_reload_and_uses_its_own_language(cx: &mut TestAppContext) {
+        use crate::meeting::config::{preferences, transcription_languages};
+        use owhisper_client::{RealtimeSttAdapter, ZoomScribeAdapter};
+
+        let fixture = fixture(cx);
+        fixture.pick("zoom_scribe", cx);
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "zoom-scribe-multilingual"
+        );
+        fixture.view.update(cx, |view, cx| {
+            let models = view.models("zoom_scribe", cx);
+            assert!(models.iter().any(|(id, _, _)| id == "zoom-scribe-en"));
+            assert!(models.iter().any(|(id, _, _)| id == "zoom-scribe-zh"));
+            view.saved_from_catalog
+                .insert((ProviderKind::Stt, "zoom_scribe".into()), true);
+            view.model
+                .update(cx, |input, cx| input.set_text("zoom-scribe-zh".into(), cx));
+            view.save_choice(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "zoom-scribe-zh"
+        );
+        fixture.view.update(cx, |view, cx| view.refresh(cx));
+        fixture.settle(cx);
+        fixture.view.read_with(cx, |view, cx| {
+            assert_eq!(view.model.read(cx).buffer.text, "zoom-scribe-zh");
+        });
+        let preferences = futures::executor::block_on(preferences(&fixture.runtime)).unwrap();
+        let params = owhisper_interface::ListenParams {
+            model: Some(preferences.text("current_stt_model")),
+            languages: transcription_languages(
+                &preferences.text("current_stt_provider"),
+                &preferences.text("current_stt_model"),
+                &["en".parse().unwrap(), "ru".parse().unwrap()],
+            ),
+            ..Default::default()
+        };
+        let message = ZoomScribeAdapter::default()
+            .initial_message(None, &params, 1)
+            .unwrap();
+        let request: Value = serde_json::from_str(&message.into_text().unwrap()).unwrap();
+        assert_eq!(request["config"]["model"], "zoom-scribe-zh");
+        assert_eq!(request["config"]["language"], "zh-CN");
+        fixture.pick("deepgram", cx);
+        fixture.pick("zoom_scribe", cx);
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "zoom-scribe-zh"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
     fn whisper_saves_a_downloaded_model_or_a_file_whisper_cpp_loaded(cx: &mut TestAppContext) {
         let mut fixture = fixture(cx);
         let started = Arc::new(std::sync::Mutex::new(Vec::new()));

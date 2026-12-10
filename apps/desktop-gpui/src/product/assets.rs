@@ -182,6 +182,7 @@ macro_rules! brand_images {
 }
 
 brand_images!(
+    ("zoom_scribe", "zoom-scribe.png"),
     ("deepgram", "deepgram-mark.svg"),
     ("gradium", "gradium-icon.svg"),
     ("revai", "revai-mark.svg"),

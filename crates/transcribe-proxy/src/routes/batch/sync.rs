@@ -379,6 +379,9 @@ fn map_provider_error(error: owhisper_client::Error) -> BatchAttemptError {
             BatchAttemptError::Client(format!("invalid endpoint configuration for {provider}"))
         }
         owhisper_client::Error::AudioProcessing(msg) => classify_audio_processing_message(msg),
+        owhisper_client::Error::RequestTooLarge { .. } => {
+            BatchAttemptError::Client("audio too large for provider".to_string())
+        }
         owhisper_client::Error::WebSocket(_) => {
             BatchAttemptError::Retryable("provider websocket unavailable".to_string())
         }

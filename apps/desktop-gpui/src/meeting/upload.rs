@@ -167,6 +167,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                     normalize_keywords(&mut keywords);
                     let speakers = participants.iter().collect::<HashSet<_>>().len() as u32;
                     let model = target.model.clone();
+                    let languages = target.languages(&request);
                     let params = BatchParams {
                         session_id: session.0.to_string(),
                         provider: target.provider,
@@ -177,7 +178,7 @@ pub fn provider_transcriber(services: ProviderServices) -> Transcriber {
                         model: Some(target.model),
                         base_url: target.base_url,
                         api_key: target.api_key,
-                        languages: request.languages(),
+                        languages,
                         keywords,
                         num_speakers: (speakers > 1).then_some(speakers),
                         min_speakers: None,

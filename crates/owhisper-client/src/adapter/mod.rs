@@ -46,6 +46,7 @@ mod whispercpp;
 mod wisprflow;
 mod xai;
 mod zai;
+mod zoom_scribe;
 
 pub use alebex::*;
 pub use amazon_bedrock::*;
@@ -87,6 +88,7 @@ pub use whispercpp::*;
 pub use wisprflow::*;
 pub use xai::*;
 pub use zai::*;
+pub use zoom_scribe::*;
 
 use std::collections::{BTreeSet, HashSet};
 use std::future::Future;
@@ -182,6 +184,15 @@ pub fn documented_language_codes_batch() -> Vec<String> {
 }
 
 pub trait RealtimeSttAdapter: Clone + Default + Send + Sync + 'static {
+    fn validate_configuration(
+        &self,
+        _api_base: &str,
+        _params: &ListenParams,
+        _channels: u8,
+    ) -> Result<(), Error> {
+        Ok(())
+    }
+
     fn fork_session(&self) -> Self {
         self.clone()
     }
@@ -194,6 +205,14 @@ pub trait RealtimeSttAdapter: Clone + Default + Send + Sync + 'static {
 
     fn initial_response_field(&self) -> &'static str {
         "type"
+    }
+
+    fn initial_response_ignored_types(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    fn websocket_subprotocol(&self) -> Option<&'static str> {
+        None
     }
 
     fn required_sample_rate(&self) -> Option<u32> {
@@ -223,6 +242,10 @@ pub trait RealtimeSttAdapter: Clone + Default + Send + Sync + 'static {
 
     fn build_auth_header(&self, api_key: Option<&str>) -> Option<(&'static str, String)>;
 
+    fn extra_headers(&self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
+
     fn keep_alive_message(&self) -> Option<Message>;
 
     fn finalize_message(&self) -> Message;
@@ -248,6 +271,19 @@ pub trait RealtimeSttAdapter: Clone + Default + Send + Sync + 'static {
 }
 
 pub trait BatchSttAdapter: Clone + Default + Send + Sync + 'static {
+    /// None accepts existing containers unchanged. Extensions exclude the dot.
+    fn accepted_audio_extensions(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+    /// A bounded compression fallback for local size errors or HTTP 413/415.
+    fn compression_retry_duration(&self) -> Option<std::time::Duration> {
+        None
+    }
+    fn preserve_upload_channels(&self) -> bool {
+        false
+    }
+    fn normalize_batch_response(&self, _response: &mut owhisper_interface::batch::Response) {}
+
     fn provider_name(&self) -> &'static str {
         "unknown"
     }
@@ -544,6 +580,8 @@ pub enum AdapterKind {
     DashScope,
     #[strum(serialize = "mistral")]
     Mistral,
+    #[strum(serialize = "zoom_scribe")]
+    ZoomScribe,
     #[strum(serialize = "meta")]
     Meta,
     #[strum(serialize = "pyannote")]
@@ -599,10 +637,18 @@ impl AdapterKind {
                             | Self::Alebex
                             | Self::Nvidia
                             | Self::AmazonBedrock
+                            | Self::ZoomScribe
                     )
                 })
         {
             return kind;
+        }
+        if url::Url::parse(base_url).ok().is_some_and(|url| {
+            url.host_str() == Some("api.zoom.us")
+                && (url.path() == "/v2/aiservices/scribe"
+                    || url.path().starts_with("/v2/aiservices/scribe/"))
+        }) {
+            return Self::ZoomScribe;
         }
         if host_matches(base_url, |host| {
             host == "inworld.ai" || host.ends_with(".inworld.ai")
@@ -688,6 +734,9 @@ impl AdapterKind {
             Self::GoogleGenerativeAi => (20 * 1024 * 1024, Duration::from_secs(15 * 60)),
             Self::Zai => (OPENAI_COMPATIBLE_MAX_UPLOAD_BYTES, Duration::from_secs(25)),
             Self::SiliconFlow => (50 * 1024 * 1024, Duration::from_secs(50 * 60)),
+            // Base64 and JSON must fit in 50 MiB. Hour-long mono MP3 segments
+            // at 64 kbps stay below that bound even after encoding.
+            Self::ZoomScribe => (36 * 1024 * 1024, Duration::from_secs(60 * 60)),
             // Pro models cap requests at 60 minutes. The body cap is undocumented
             // beyond an hour of 128 kbps MP3 (~55 MiB) fitting; a 55-minute mono
             // 64 kbps MP3 segment is ~26 MB.
@@ -742,6 +791,7 @@ impl AdapterKind {
             | Self::ElevenLabs
             | Self::DashScope
             | Self::Mistral
+            | Self::ZoomScribe
             | Self::Meta
             | Self::Xai
             | Self::Nari
@@ -782,6 +832,7 @@ impl AdapterKind {
             Self::DashScope => DashScopeAdapter::language_support_live(languages),
             Self::Argmax => ArgmaxAdapter::language_support_live(languages, model),
             Self::Mistral => MistralAdapter::language_support_live(languages),
+            Self::ZoomScribe => ZoomScribeAdapter::language_support_live(languages, model),
             Self::Meta => MetaAdapter::language_support_live(languages),
             Self::Pyannote => LanguageSupport::NotSupported,
             Self::Cohere => LanguageSupport::NotSupported,
@@ -830,6 +881,7 @@ impl AdapterKind {
             Self::DashScope => DashScopeAdapter::language_support_batch(languages),
             Self::Argmax => ArgmaxAdapter::language_support_batch(languages, model),
             Self::Mistral => MistralAdapter::language_support_batch(languages, model),
+            Self::ZoomScribe => ZoomScribeAdapter::language_support_batch(languages, model),
             Self::Meta => MetaAdapter::language_support_batch(languages),
             Self::Pyannote => PyannoteAdapter::language_support_batch(languages, model),
             Self::Cohere => CohereAdapter::language_support_batch(languages, model),

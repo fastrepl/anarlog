@@ -179,6 +179,7 @@ impl From<&owhisper_client::Error> for BatchFailureKind {
                 .status()
                 .map_or(Self::Network, |status| Self::from_status(status.as_u16())),
             Error::WebSocket(_) => Self::StreamInterrupted,
+            Error::RequestTooLarge { .. } => Self::InputTooLarge,
             Error::AudioProcessing(_) => Self::AudioUnreadable,
             Error::Task(_) => Self::Internal,
         }

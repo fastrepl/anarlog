@@ -11,7 +11,7 @@ use owhisper_interface::batch::Response;
 use super::preview::PreviewConfig;
 use crate::meeting::config::{
     Preferences, ProviderKind, ProviderServices, Setup, batch_provider, is_local,
-    normalize_keywords,
+    normalize_keywords, transcription_languages,
 };
 
 fn failed(message: impl Into<String>) -> ServiceError {
@@ -30,6 +30,15 @@ pub struct Target {
 }
 
 impl Target {
+    /// The spoken languages to send to this target, which may be a fallback for the selection.
+    pub fn languages(&self, request: &Request) -> Vec<anlg_language::Language> {
+        transcription_languages(
+            &self.provider.to_string(),
+            &self.model,
+            &request.preferences.languages().unwrap_or_default(),
+        )
+    }
+
     fn same(&self, other: &Self) -> bool {
         std::mem::discriminant(&self.provider) == std::mem::discriminant(&other.provider)
             && self.model == other.model
@@ -111,7 +120,11 @@ impl Request {
     }
 
     pub fn languages(&self) -> Vec<anlg_language::Language> {
-        self.preferences.languages().unwrap_or_default()
+        transcription_languages(
+            &self.preferences.text("current_stt_provider"),
+            &self.preferences.text("current_stt_model"),
+            &self.preferences.languages().unwrap_or_default(),
+        )
     }
 }
 
@@ -262,6 +275,7 @@ pub async fn transcribe(
 ) -> Result<String> {
     let target = target(services, request).await?;
     let provider = target.provider.to_string();
+    let languages = target.languages(request);
     let params = BatchParams {
         session_id: owner.into(),
         provider: target.provider,
@@ -272,7 +286,7 @@ pub async fn transcribe(
         model: Some(target.model),
         base_url: target.base_url,
         api_key: target.api_key,
-        languages: request.languages(),
+        languages,
         keywords: request.keywords(),
         num_speakers: Some(1),
         min_speakers: None,
@@ -311,14 +325,22 @@ pub fn text(response: &Response) -> String {
         .flat_map(|alternative| alternative.words.iter())
         .collect();
     words.sort_by(|a, b| a.start.total_cmp(&b.start));
-    words
+    let text = words
         .iter()
         .map(|word| word.punctuated_word.as_deref().unwrap_or(&word.word))
         .collect::<Vec<_>>()
         .join(" ")
         .split_whitespace()
         .collect::<Vec<_>>()
-        .join(" ")
+        .join(" ");
+    if response.metadata["provider"] == "zoom_scribe" {
+        owhisper_client::ZoomScribeAdapter::normalize_transcript(
+            &text,
+            response.metadata["model"].as_str().unwrap_or_default(),
+        )
+    } else {
+        text
+    }
 }
 
 #[cfg(test)]
@@ -382,7 +404,7 @@ mod tests {
 
     #[test]
     fn words_are_joined_in_spoken_order() {
-        let response: Response = serde_json::from_value(serde_json::json!({
+        let mut response: Response = serde_json::from_value(serde_json::json!({
             "metadata": {},
             "results": {"channels": [{"alternatives": [{
                 "transcript": "",
@@ -396,5 +418,11 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(text(&response), "Hello world.");
+        response.metadata =
+            serde_json::json!({"provider": "zoom_scribe", "model": "zoom-scribe-zh"});
+        let words = &mut response.results.channels[0].alternatives[0].words;
+        words[0].punctuated_word = Some("知 道。".into());
+        words[1].punctuated_word = Some("我 不".into());
+        assert_eq!(text(&response), "我不知道。");
     }
 }

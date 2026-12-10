@@ -454,16 +454,22 @@ impl ProviderServices {
             .or(connection.self_human_id);
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);
-        let languages = preferences.languages()?;
+        let languages = transcription_languages(
+            &connection.provider,
+            &connection.model,
+            &preferences.languages()?,
+        );
         if connection.provider == "nvidia" && languages.len() > 1 {
             return Err(ServiceError::Unsupported(NVIDIA_ONE_LANGUAGE.into()));
         }
         let mut base_url = connection.base_url;
-        if connection.provider == "nvidia"
+        if matches!(connection.provider.as_str(), "nvidia" | "zoom_scribe")
             && let Ok(mut parsed) = reqwest::Url::parse(&base_url)
             && !parsed.query_pairs().any(|(key, _)| key == "provider")
         {
-            parsed.query_pairs_mut().append_pair("provider", "nvidia");
+            parsed
+                .query_pairs_mut()
+                .append_pair("provider", &connection.provider);
             base_url = parsed.into();
         }
         let mut params = SessionParams {
@@ -623,7 +629,11 @@ impl ProviderServices {
         keywords.extend(preferences.strings("personalization_dictionary_terms")?);
         normalize_keywords(&mut keywords);
         let provider = batch_provider(&connection.provider, &connection.model)?;
-        let languages = preferences.languages()?;
+        let languages = transcription_languages(
+            &connection.provider,
+            &connection.model,
+            &preferences.languages()?,
+        );
         if let Some(adapter) = provider.to_adapter_kind()
             && !adapter.is_supported_languages_batch(&languages, Some(&connection.model))
         {
@@ -672,6 +682,18 @@ impl ProviderServices {
             }
             Ok((memo, ids, keywords))
         })?.receive().await
+    }
+}
+
+pub(crate) fn transcription_languages(
+    provider: &str,
+    model: &str,
+    languages: &[anlg_language::Language],
+) -> Vec<anlg_language::Language> {
+    if provider == "zoom_scribe" {
+        owhisper_client::ZoomScribeAdapter::transcription_languages(Some(model), languages)
+    } else {
+        languages.to_vec()
     }
 }
 
@@ -747,6 +769,7 @@ pub(crate) fn batch_provider(provider: &str, model: &str) -> Result<BatchProvide
 
 fn stt_base(provider: &str) -> Option<String> {
     let base = match provider {
+        "zoom_scribe" => "https://api.zoom.us/v2/aiservices/scribe",
         "assemblyai" => "https://api.assemblyai.com",
         "gladia" => "https://api.gladia.io",
         "openrouter" => "https://openrouter.ai/api/v1",
