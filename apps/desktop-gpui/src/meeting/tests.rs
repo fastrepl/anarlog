@@ -7385,6 +7385,25 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         )
         .await;
     assert!(services.capture(fixture.session.clone()).await.is_err());
+
+    // 8d. Zoom Scribe behind a custom base URL still opens live meetings with the Zoom adapter.
+    fixture
+        .setting("current_stt_provider", json!("zoom_scribe"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("zoom-scribe-multilingual"))
+        .await;
+    fixture
+        .setting(
+            "ai_provider:stt:zoom_scribe",
+            json!({"type": "stt", "base_url": "https://scribe.example.com/scribe", "api_key": ""}),
+        )
+        .await;
+    let zoom = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(
+        owhisper_client::AdapterKind::from_url_and_languages(&zoom.params.base_url, &[], None),
+        owhisper_client::AdapterKind::ZoomScribe
+    );
     has_secret.store(false, Ordering::SeqCst);
 
     // 9. Real ModelService local resolver validates availability/install without opening a sidecar slot

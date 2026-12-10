@@ -322,11 +322,13 @@ impl ProviderServices {
             ));
         }
         let mut base_url = connection.base_url;
-        if connection.provider == "nvidia"
+        if matches!(connection.provider.as_str(), "nvidia" | "zoom_scribe")
             && let Ok(mut parsed) = reqwest::Url::parse(&base_url)
             && !parsed.query_pairs().any(|(key, _)| key == "provider")
         {
-            parsed.query_pairs_mut().append_pair("provider", "nvidia");
+            parsed
+                .query_pairs_mut()
+                .append_pair("provider", &connection.provider);
             base_url = parsed.into();
         }
         let mut params = SessionParams {
