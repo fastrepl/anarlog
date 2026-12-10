@@ -3,7 +3,10 @@
 # --channel stable) while leaving fastrepl/hyprnote2 untouched as the legacy
 # 1.4.36 bridge release. After a fastrepl/anarlog publication, it attaches the
 # verified installers and SHA-256 sidecars to the desktop_v<version> GitHub
-# Release through desktop_github_release.yaml.
+# Release through desktop_github_release.yaml. desktop_release_train.yaml
+# calls it with its own run as the dry run, after that run built and
+# smoke-tested the candidate; with verify_only, the call runs every check
+# up to the CrabNebula draft and stops there, publishing nothing.
 #
 # Cutover safety while the Vercel bridge version gate is active:
 # - Do NOT run linux-package-bump: APT (apps/web/public/apt) and AUR
@@ -40,6 +43,36 @@ on:
         description: "Publish Windows artifacts from the candidate"
         type: boolean
         default: true
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      candidate_sha:
+        required: true
+        type: string
+      dry_run_id:
+        required: true
+        type: string
+      cn_application:
+        type: string
+        default: "fastrepl/anarlog"
+      include_linux:
+        type: boolean
+        default: true
+      include_windows:
+        type: boolean
+        default: true
+      verify_only:
+        type: boolean
+        default: false
+    secrets:
+      CN_API_KEY:
+        required: true
+      INFISICAL_PROJECT_ID:
+        required: true
+      INFISICAL_SENTRY_TOKEN:
+        required: true
 
 concurrency:
   group: desktop-gpui-stable-release
@@ -185,20 +218,28 @@ jobs:
           if ! echo "$RUN" | jq -e \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$EXPECTED_SHA" \
-            --arg workflow ".github/workflows/desktop_cd.yaml" \
             --argjson run_id "$RUN_ID" \
+            --argjson current_run_id "$GITHUB_RUN_ID" \
             '
               .id == $run_id
-              and .status == "completed"
-              and .conclusion == "success"
               and .run_attempt == 1
               and .event == "workflow_dispatch"
               and (.head_sha | ascii_downcase) == $sha
               and .repository.full_name == $repo
               and .head_repository.full_name == $repo
-              and (.path | split("@")[0]) == $workflow
+              and (
+                (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_cd.yaml"
+                  and .status == "completed"
+                  and .conclusion == "success"
+                )
+                or (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_release_train.yaml"
+                  and .id == $current_run_id
+                )
+              )
             ' > /dev/null; then
-            echo "::error::Run $RUN_ID is not an unrerun, successful desktop CD run for candidate $EXPECTED_SHA"
+            echo "::error::Run $RUN_ID is neither an unrerun, successful desktop CD run nor this release train run for candidate $EXPECTED_SHA"
             exit 1
           fi
 
@@ -286,20 +327,28 @@ jobs:
           if ! echo "$RUN" | jq -e \
             --arg repo "$GITHUB_REPOSITORY" \
             --arg sha "$EXPECTED_SHA" \
-            --arg workflow ".github/workflows/desktop_cd.yaml" \
             --argjson run_id "$RUN_ID" \
+            --argjson current_run_id "$GITHUB_RUN_ID" \
             '
               .id == $run_id
-              and .status == "completed"
-              and .conclusion == "success"
               and .run_attempt == 1
               and .event == "workflow_dispatch"
               and (.head_sha | ascii_downcase) == $sha
               and .repository.full_name == $repo
               and .head_repository.full_name == $repo
-              and (.path | split("@")[0]) == $workflow
+              and (
+                (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_cd.yaml"
+                  and .status == "completed"
+                  and .conclusion == "success"
+                )
+                or (
+                  (.path | split("@")[0]) == ".github/workflows/desktop_release_train.yaml"
+                  and .id == $current_run_id
+                )
+              )
             ' > /dev/null; then
-            echo "::error::Run $RUN_ID is not an unrerun, successful desktop CD run for candidate $EXPECTED_SHA"
+            echo "::error::Run $RUN_ID is neither an unrerun, successful desktop CD run nor this release train run for candidate $EXPECTED_SHA"
             exit 1
           fi
 
@@ -328,6 +377,7 @@ jobs:
             --plan-output "$RUNNER_TEMP/gpui-upload-plan.json"
       - id: upload
         name: Draft and upload verified GPUI assets to CrabNebula
+        if: ${{ !inputs.verify_only }}
         env:
           CHANNEL: ${{ needs.parse.outputs.channel }}
           CN_API_KEY: ${{ secrets.CN_API_KEY }}
@@ -432,6 +482,7 @@ jobs:
 
           echo "publish_needed=$PUBLISH_NEEDED" >> "$GITHUB_OUTPUT"
       - name: Verify CrabNebula release assets and platforms
+        if: ${{ !inputs.verify_only }}
         env:
           INCLUDE_LINUX: ${{ needs.parse.outputs.include_linux }}
           INCLUDE_WINDOWS: ${{ needs.parse.outputs.include_windows }}
@@ -458,6 +509,7 @@ jobs:
             --include-linux "$INCLUDE_LINUX" \
             --include-windows "$INCLUDE_WINDOWS"
       - name: Create immutable release tag
+        if: ${{ !inputs.verify_only }}
         env:
           EXPECTED_SHA: ${{ needs.parse.outputs.candidate_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -497,12 +549,23 @@ jobs:
             fi
           fi
       - name: Verify candidate before publication
-        if: ${{ steps.upload.outputs.publish_needed == 'true' }}
+        if: ${{ !inputs.verify_only && steps.upload.outputs.publish_needed == 'true' }}
         env:
           EXPECTED_SHA: ${{ needs.parse.outputs.candidate_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ needs.parse.outputs.dry_run_id }}
           VERSION: ${{ needs.parse.outputs.version }}
         run: |
+          # The release train calls this workflow with its own run as the dry run; a hold placed
+          # since its last check still stops publication. A manual publication ignores the hold.
+          if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop_release_train.yaml" --jq .state)
+            if [[ "$state" != "active" ]]; then
+              echo "::error::The release train was held before publication ($state)"
+              exit 1
+            fi
+          fi
+
           gh auth setup-git
           git fetch origin main --no-tags
           git fetch --tags --force
@@ -516,7 +579,7 @@ jobs:
             exit 1
           fi
       - name: Publish CrabNebula release
-        if: ${{ steps.upload.outputs.publish_needed == 'true' }}
+        if: ${{ !inputs.verify_only && steps.upload.outputs.publish_needed == 'true' }}
         env:
           CHANNEL: ${{ needs.parse.outputs.channel }}
           CN_API_KEY: ${{ secrets.CN_API_KEY }}
@@ -530,7 +593,8 @@ jobs:
             echo "::error::Expected published status after release publish, got '$PUBLISHED_STATUS'"
             exit 1
           fi
-      - env:
+      - if: ${{ !inputs.verify_only }}
+        env:
           CANDIDATE_SHA: ${{ needs.parse.outputs.candidate_sha }}
           CHANNEL: ${{ needs.parse.outputs.channel }}
           CN_APPLICATION: ${{ needs.parse.outputs.cn_application }}
@@ -550,7 +614,7 @@ jobs:
 
   sentry-deploy:
     needs: [parse, cn-publish]
-    if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.cn-publish.outputs.publish_needed == 'true' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
+    if: ${{ !cancelled() && !inputs.verify_only && needs.cn-publish.result == 'success' && needs.cn-publish.outputs.publish_needed == 'true' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
     runs-on: ubuntu-latest
     steps:
       - uses: $/.github/actions/sentry_cli
@@ -588,7 +652,7 @@ jobs:
 
   github-release:
     needs: [parse, cn-publish]
-    if: ${{ !cancelled() && needs.cn-publish.result == 'success' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
+    if: ${{ !cancelled() && !inputs.verify_only && needs.cn-publish.result == 'success' && needs.parse.outputs.cn_application == 'fastrepl/anarlog' }}
     permissions:
       actions: read
       contents: write

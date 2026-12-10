@@ -223,6 +223,7 @@ mod replica_encrypt;
 mod replica_storage;
 mod snapshot;
 
+pub(crate) use conflicts::local_conflict_value;
 pub use conflicts::{
     E2eeFieldConflict, list_e2ee_field_conflicts, resolve_e2ee_field_conflict,
     restore_e2ee_field_conflict, unresolved_e2ee_field_conflict_count,

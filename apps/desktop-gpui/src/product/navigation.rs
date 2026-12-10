@@ -43,8 +43,18 @@ pub const PAGES: &[Page] = &[
             "Language & Region",
             "Main language",
             "Additional spoken languages",
+            "Appearance",
+            "Theme",
+            "Light",
+            "Dark",
+            "System",
+            "Use 24-hour time",
             "Timezone",
             "Week starts on",
+            "Notes list",
+            "Folder",
+            "Tags",
+            "App icon",
             "Storage",
             "Data location",
             "Export location",
@@ -108,24 +118,6 @@ pub const PAGES: &[Page] = &[
             "Use recovery key instead",
         ],
         true,
-    ),
-    page_entry(
-        "appearance",
-        "App",
-        "Appearance",
-        "product/Sun01Icon.svg",
-        &[
-            "Theme",
-            "Light",
-            "Dark",
-            "System",
-            "Use 24-hour time",
-            "App icon",
-            "Notes list",
-            "Folder",
-            "Tags",
-        ],
-        false,
     ),
     page_entry(
         "notifications",
@@ -322,6 +314,10 @@ const ADVANCED: &[(&str, &[&str])] = &[(
     &[
         "Timezone",
         "Week starts on",
+        "Notes list",
+        "Folder",
+        "Tags",
+        "App icon",
         "Storage",
         "Data location",
         "Export location",
@@ -335,6 +331,15 @@ pub fn in_sidebar(page: Page) -> bool {
         page.id,
         "referrals" | "insights" | "imports" | "crm" | "automations"
     )
+}
+
+/// Labels of pages since merged into `page`, so Cmd-K still finds their new home.
+pub fn former_labels(page: Page) -> &'static [&'static str] {
+    match page.id {
+        "app" => &["Appearance"],
+        "account" => &["Billing"],
+        _ => &[],
+    }
 }
 
 /// Pages that open a workspace view instead of a settings page.
@@ -353,6 +358,7 @@ pub fn page(id: &str) -> Page {
         "data" => "imports",
         "personalization" => "dictionary",
         "audio" => "meetings",
+        "appearance" => "app",
         "stats" => "insights",
         "billing" => "account",
         id => id,
@@ -432,6 +438,7 @@ mod tests {
             ("data", "imports"),
             ("personalization", "dictionary"),
             ("audio", "meetings"),
+            ("appearance", "app"),
             ("stats", "insights"),
             ("billing", "account"),
         ] {
@@ -443,7 +450,7 @@ mod tests {
     #[test]
     fn search_finds_pages_by_the_controls_they_contain() {
         assert_eq!(found("dock"), ["app"]);
-        assert_eq!(found(" 24-HOUR "), ["appearance"]);
+        assert_eq!(found(" 24-HOUR "), ["app"]);
         assert_eq!(
             found("api key"),
             ["transcription", "intelligence", "developers"]

@@ -47,6 +47,9 @@ fn main() {
     })
     .unwrap();
     finish_onboarding(&runtime);
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("updates") {
+        last_seen_version(&runtime, "2.0.11");
+    }
 
     let text_system = gpui_platform::current_platform(true).text_system();
     let mut cx = HeadlessAppContext::with_platform(
@@ -160,6 +163,10 @@ fn main() {
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
         toasts(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("updates") {
+        updates(&mut cx, window, &out);
         return;
     }
 
@@ -2752,6 +2759,42 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
         })
         .unwrap();
     futures::executor::block_on(reply.receive()).unwrap();
+}
+
+/// The version the previous launch ran, so this launch is the first after an update.
+fn last_seen_version(runtime: &RuntimeHandle, version: &'static str) {
+    let reply = runtime
+        .submit(move |services| async move {
+            sqlx::query(
+                "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('gpui_last_seen_version', ?)",
+            )
+            .bind(serde_json::json!(version).to_string())
+            .execute(services.db.pool())
+            .await
+            .map(|_| ())
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
+}
+
+/// Quiet updates: the first launch after an update offers What's new in a notice, and Settings
+/// offers Restart for a downloaded update that otherwise installs at quit.
+fn updates(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "update-notice");
+    cx.update(|cx| {
+        window
+            .update(cx, |root, _, cx| root.show_ready_update("2.0.13", cx))
+            .unwrap()
+    });
+    open(cx, window, Route::Settings("app".into()));
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "settings-update-ready");
 }
 
 /// Each onboarding step from seeded state, so no permission, account or audio is touched.

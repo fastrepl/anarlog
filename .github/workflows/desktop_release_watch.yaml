@@ -1,0 +1,121 @@
+# Watches every stable desktop release from six hours to a day after it was published. It compares
+# the release's crash-free sessions and its capture-start and summary failures per session in
+# Sentry against the previous release's week before (scripts/desktop-release-watch.mjs). When they
+# got worse, it holds the release train, tags the release desktop_regressed_v<version> and fails
+# so the failure notifies, and a person decides what happens to the release; the run summary lists
+# the choices. It never touches the updater feed: CrabNebula's only rollback, `cn release purge`,
+# deletes the release for good. A tagged release isn't watched again. When it can't read a
+# release's health from Sentry, it holds the train and fails as well. The watch starts with the
+# train: until QUIET_UPDATER in scripts/desktop-release-train.mjs names a release, every run skips,
+# because CI has no Sentry read token yet.
+name: Desktop release watch
+
+on:
+  schedule:
+    - cron: "30 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-watch
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          quiet=$(node --input-type=module -e 'import { QUIET_UPDATER } from "./scripts/desktop-release-train.mjs"; console.log(QUIET_UPDATER ?? "")')
+          if [[ -z "$quiet" ]]; then
+            echo "The watch starts with the release train, once QUIET_UPDATER names a release" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "watch=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Every stable release published six to 24 hours ago, with the release before it.
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --exclude-drafts --exclude-pre-releases \
+            --json tagName,publishedAt --jq '
+              [.[] | select(.tagName | test("^desktop_v[0-9]+\\.[0-9]+\\.[0-9]+$"))
+                | .version = (.tagName | ltrimstr("desktop_v"))
+                | .key = (.version | split(".") | map(tonumber))]
+              | sort_by(.key) | reverse
+              | to_entries[]
+              | select(.value.publishedAt | fromdateiso8601 | now - . >= 6 * 3600 and now - . < 24 * 3600)
+              | "\(.value.version) \(.value.publishedAt)"' > "$RUNNER_TEMP/watch.txt"
+          gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --exclude-drafts --exclude-pre-releases \
+            --json tagName --jq '[.[].tagName | select(test("^desktop_v[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("desktop_v")]
+              | sort_by(split(".") | map(tonumber)) | .[]' > "$RUNNER_TEMP/versions.txt"
+          while read -r version published; do
+            previous=$(grep -x -B1 -F "$version" "$RUNNER_TEMP/versions.txt" | head -n 1)
+            if [[ "$previous" != "$version" ]]; then
+              echo "$version $published $previous"
+            fi
+          done < "$RUNNER_TEMP/watch.txt" > "$RUNNER_TEMP/pairs.txt"
+          cat "$RUNNER_TEMP/pairs.txt"
+          if [[ -s "$RUNNER_TEMP/pairs.txt" ]]; then
+            echo "watch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No stable desktop release was published six to 24 hours ago"
+            echo "watch=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ steps.releases.outputs.watch == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INFISICAL_PROJECT_ID: ${{ secrets.INFISICAL_PROJECT_ID }}
+          INFISICAL_TOKEN: ${{ secrets.INFISICAL_SENTRY_TOKEN }}
+        run: |
+          regressed=()
+          unmeasured=()
+          while read -r version published previous; do
+            marker="desktop_regressed_v$version"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$marker" --silent 2>/dev/null; then
+              echo "Desktop $version was already found worse ($marker); a person decides it"
+              continue
+            fi
+            if ! result=$(node scripts/desktop-release-watch.mjs "$version" "$previous" "$published"); then
+              gh workflow disable desktop_release_train.yaml --repo "$GITHUB_REPOSITORY"
+              {
+                echo "## Desktop $version couldn't be measured"
+                echo
+                echo "The watch couldn't read $version's health from Sentry (see the log), so the release train is held. Lift the hold with \`gh workflow enable desktop_release_train.yaml\` once the watch measures it again."
+              } >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::The watch couldn't measure desktop $version; the release train is held"
+              unmeasured+=("$version")
+              continue
+            fi
+            echo "$result"
+            if [[ "$(jq -r .verdict <<<"$result")" != "regressed" ]]; then
+              continue
+            fi
+
+            reasons=$(jq -r '.reasons | join("; ")' <<<"$result")
+            gh workflow disable desktop_release_train.yaml --repo "$GITHUB_REPOSITORY"
+            gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" --silent -f "ref=refs/tags/$marker" \
+              -f "sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/desktop_v$version" --jq .sha)"
+            {
+              echo "## Desktop $version regressed"
+              echo
+              echo "Desktop $version is worse than $previous: $reasons."
+              echo
+              echo "The release train is held, and $version is still on the updater feed and /download. Decide one of:"
+              echo
+              echo "- Fix forward: merge the fix, then \`gh workflow enable desktop_release_train.yaml\` so the next train ships it."
+              echo "- Pull $version: \`cn release purge fastrepl/anarlog $version --channel stable\` serves $previous to updaters and downloads again. It deletes $version from CrabNebula for good; the GitHub Release, APT, AUR and Homebrew keep it."
+              echo "- False alarm: \`gh workflow enable desktop_release_train.yaml\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::Desktop $version regressed ($reasons); the release train is held"
+            regressed+=("$version")
+          done < "$RUNNER_TEMP/pairs.txt"
+          [[ ${#regressed[@]} -eq 0 && ${#unmeasured[@]} -eq 0 ]]

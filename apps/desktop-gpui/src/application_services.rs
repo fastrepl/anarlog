@@ -295,6 +295,10 @@ impl NativeServices {
         let on_device_runtime = runtime.clone();
         let on_device_models = models.clone();
         let provider_cloud = cloud.clone();
+        let antigravity = desktop_antigravity::Antigravity::new(
+            profile.join("antigravity"),
+            crate::platform::package::VERSION,
+        );
         let providers = ProviderServices {
             runtime: runtime.clone(),
             api_url: api.clone(),
@@ -349,12 +353,36 @@ impl NativeServices {
             secret: crate::meeting::config::keyring_secrets(identifier.into()),
             secret_write: crate::meeting::subscription::keyring_writer(identifier.into()),
             subscription_coordinator: Default::default(),
+            antigravity: Some(antigravity.clone()),
         };
         let stop_models = models.clone();
         runtime
             .register_shutdown(
                 desktop_runtime::ShutdownPhase::StopServices,
                 Box::new(move || Box::pin(async move { stop_models.stop().await })),
+            )?
+            .receive()
+            .await?;
+        // A reply that quit cuts short deletes the agent's copy of the conversation first.
+        runtime
+            .register_shutdown(
+                desktop_runtime::ShutdownPhase::StopServices,
+                Box::new(move || {
+                    Box::pin(async move {
+                        let closed = tokio::time::timeout(
+                            std::time::Duration::from_secs(8),
+                            antigravity.close(),
+                        )
+                        .await;
+                        // Quit goes on regardless: holding it would keep the agent running too.
+                        if closed.is_err() {
+                            tracing::warn!(
+                                "Google Antigravity didn't stop within 8 seconds of quit; its session files may remain until sign-out"
+                            );
+                        }
+                        Ok(())
+                    })
+                }),
             )?
             .receive()
             .await?;

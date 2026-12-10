@@ -640,6 +640,11 @@ pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
         scope: anlg_db_migrate::MigrationScope::Plain,
         sql: include_str!("../migrations/20261208090000_note_home_rules.sql"),
     },
+    anlg_db_migrate::MigrationStep {
+        id: "20261208100000_note_home_moves",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261208100000_note_home_moves.sql"),
+    },
 ];
 
 pub fn schema() -> anlg_db_migrate::DbSchema {

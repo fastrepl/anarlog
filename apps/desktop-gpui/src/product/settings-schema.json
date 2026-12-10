@@ -103,6 +103,14 @@
     ],
     "default": true
   },
+  "antigravity_enabled": {
+    "type": "boolean",
+    "path": [
+      "ai",
+      "antigravity_enabled"
+    ],
+    "default": true
+  },
   "auto_stop_meetings": {
     "type": "boolean",
     "path": [

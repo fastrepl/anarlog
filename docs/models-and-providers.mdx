@@ -124,6 +124,18 @@ To use the lists built into your installed version instead, turn off **Settings 
 
 You can also connect a subscription for Intelligence instead of an API key: **Claude**, **ChatGPT**, **Grok**, **GitHub Copilot**, or **Kimi Code**. Open **Settings → Intelligence → Configure Providers** and use **Connect**.
 
+### Google Antigravity
+
+On desktop, **Google Antigravity** uses the Gemini models in your Google AI plan through Google's own `antigravity-acp` agent, which Anarlog runs on your computer over the Agent Client Protocol:
+
+1. Open **Settings → Intelligence → Configure Providers → Google Antigravity**. When it offers **Download Google Antigravity**, choose it: Anarlog downloads Google's agent from `dl.google.com` and checks its size and SHA-256 before using it: about 100 MB on macOS and Windows (up to about 320 MB unpacked) and about 270 MB on Linux (about 850 MB unpacked). When an `antigravity-acp` is on your `PATH`, Settings skips the download and uses that agent. Anarlog checks it the first time it starts it, at sign-in or on first use, and only that it reports itself as `antigravity-acp` 1.5.1 or later, not a pinned SHA-256. If it doesn't, sign-in or the summary fails with the reason, and Settings offers the download from then on.
+2. Choose **Sign in with Google** and finish Google's sign-in in your browser. The agent keeps the sign-in in Anarlog's own app data folder, apart from any other Antigravity or Gemini setup; Anarlog never reads it.
+3. Pick Google Antigravity and one of the models your plan lists under **Model being used**.
+
+Summaries and chat then send the note's transcript and your messages to Google through the agent. Anarlog's chat tools aren't offered to it, and a reply stops if the agent tries to use a tool. If the agent isn't set up or signed in, Anarlog shows an error instead of switching to another provider.
+
+Google's [Antigravity terms](https://antigravity.google/terms), not an API agreement, cover what you send: Google records it, may use it to improve its products and machine learning with human reviewers, and asks you not to send confidential information. Check those terms for what your plan allows. **Sign out** removes the Google sign-in, and **Remove download** deletes the agent. Administrators can turn Google Antigravity off with `antigravity_enabled` in [managed settings](/enterprise/managed-deployment).
+
 Recent bring-your-own Intelligence providers include **Venice**, configured with a Venice API key, and **Meta Muse** (`muse-spark-1.3` and the other `muse-spark` models), configured with a Meta Model API key.
 
 Recent bring-your-own Transcription models in Settings include:

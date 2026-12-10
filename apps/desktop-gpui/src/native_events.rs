@@ -353,6 +353,16 @@ impl NativeEvents {
         }
     }
 
+    /// A deep link is waiting to open: from the launch arguments or, on macOS, from the OS as
+    /// the app starts.
+    pub fn has_links(&self) -> bool {
+        [false, true].into_iter().any(|shares| {
+            self.links
+                .pending(shares)
+                .is_ok_and(|links| !links.is_empty())
+        })
+    }
+
     pub fn install(&self, application: &Application) {
         let links = self.clone();
         application.on_open_urls(move |urls| {
@@ -895,6 +905,21 @@ mod tests {
             assert!(matches!(events.next(), Some(NativeEvent::Quit)));
             assert!(events.next().is_none());
         }
+    }
+
+    /// A launch link holds back a pending update's install, so the link isn't lost to the relaunch.
+    #[test]
+    fn a_launch_link_is_reported_until_it_opens() {
+        let events = NativeEvents::default();
+        assert!(!events.has_links());
+        assert!(events.open_urls(vec!["anarlog://auth/callback?code=1".into()]));
+        assert!(events.has_links());
+        let Some(NativeEvent::DeepLink { id, .. }) = events.next() else {
+            panic!("the link is queued");
+        };
+        assert!(events.has_links(), "a queued link hasn't opened yet");
+        events.links.acknowledge(id).unwrap();
+        assert!(!events.has_links());
     }
 
     /// A launch the running app can't take fails, so it isn't reported as opened.
