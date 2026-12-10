@@ -6073,6 +6073,7 @@ mod tests {
             secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
         let storage = Arc::new(super::super::ProfileStorage {
             root: fixture._profile.path().to_path_buf(),
