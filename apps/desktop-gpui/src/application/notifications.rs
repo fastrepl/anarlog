@@ -520,19 +520,12 @@ impl ApplicationView {
                     .update(cx, |this, cx| {
                         match snapshot {
                             Ok(snapshot) => {
-                                let use_24_hour_time = snapshot
-                                    .get("use_24_hour_time")
-                                    .and_then(|setting| setting.value.as_bool())
-                                    .unwrap_or(false);
-                                let timezone = choice(&snapshot, "timezone").parse().ok();
-                                let show_folder = snapshot
-                                    .get("sidebar_show_folder")
-                                    .and_then(|setting| setting.value.as_bool())
-                                    .unwrap_or(true);
-                                let show_tags = snapshot
-                                    .get("sidebar_show_tags")
-                                    .and_then(|setting| setting.value.as_bool())
-                                    .unwrap_or(false);
+                                let settings::Timeline {
+                                    use_24_hour_time,
+                                    timezone,
+                                    show_folder,
+                                    show_tags,
+                                } = settings::Timeline::new(&snapshot);
                                 let week_start = crate::workspace::calendar::week_start(
                                     choice(&snapshot, "week_start"),
                                     crate::product::locale::system_time_locale().as_deref(),
