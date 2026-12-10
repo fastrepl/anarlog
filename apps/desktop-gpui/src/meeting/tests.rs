@@ -4263,6 +4263,42 @@ async fn transcribe_now_without_a_provider_choice_uses_an_installed_engine_for_i
 }
 
 #[tokio::test]
+async fn transcription_falling_back_from_zoom_sends_the_app_languages() {
+    let fixture = Fixture::new().await;
+    fixture.setting("ai_language", json!("ko")).await;
+    fixture
+        .setting("spoken_languages", json!("[\"en\",\"ko-KR\"]"))
+        .await;
+    fixture
+        .setting("current_stt_provider", json!("zoom_scribe"))
+        .await;
+    fixture
+        .setting("current_stt_model", json!("zoom-scribe-multilingual"))
+        .await;
+    let mut services = fixture.providers("http://cloud.invalid");
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    let request = crate::dictation::transcribe::Request {
+        preferences: super::config::preferences(&fixture.runtime).await.unwrap(),
+    };
+    let target = crate::dictation::transcribe::target(&services, &request)
+        .await
+        .unwrap();
+    assert!(matches!(
+        target.provider,
+        anlg_listener2_core::BatchProvider::Anarlog
+    ));
+    assert_eq!(
+        target
+            .languages(&request)
+            .iter()
+            .map(|l| l.iso639_code())
+            .collect::<Vec<_>>(),
+        ["ko", "en"]
+    );
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn dictation_keeps_an_undownloaded_on_device_model_off_pro_cloud() {
     use super::config::Setup;
 

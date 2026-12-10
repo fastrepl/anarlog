@@ -30,6 +30,15 @@ pub struct Target {
 }
 
 impl Target {
+    /// The spoken languages to send to this target, which may be a fallback for the selection.
+    pub fn languages(&self, request: &Request) -> Vec<anlg_language::Language> {
+        transcription_languages(
+            &self.provider.to_string(),
+            &self.model,
+            &request.preferences.languages().unwrap_or_default(),
+        )
+    }
+
     fn same(&self, other: &Self) -> bool {
         std::mem::discriminant(&self.provider) == std::mem::discriminant(&other.provider)
             && self.model == other.model
@@ -266,6 +275,7 @@ pub async fn transcribe(
 ) -> Result<String> {
     let target = target(services, request).await?;
     let provider = target.provider.to_string();
+    let languages = target.languages(request);
     let params = BatchParams {
         session_id: owner.into(),
         provider: target.provider,
@@ -276,7 +286,7 @@ pub async fn transcribe(
         model: Some(target.model),
         base_url: target.base_url,
         api_key: target.api_key,
-        languages: request.languages(),
+        languages,
         keywords: request.keywords(),
         num_speakers: Some(1),
         min_speakers: None,
