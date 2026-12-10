@@ -131,6 +131,7 @@ provider_logos!(
     "alibaba_cloud",
     "amazon_bedrock",
     "anthropic",
+    "antigravity",
     "apple_foundation",
     "apple_speech",
     "assemblyai",

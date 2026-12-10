@@ -3394,6 +3394,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "desktop-antigravity"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "model-downloader",
+ "reqwest 0.13.2",
+ "serde",
+ "serde_json",
+ "sha2 0.11.0",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "wiremock",
+ "zip",
+]
+
+[[package]]
 name = "desktop-gpui"
 version = "0.1.0"
 dependencies = [
@@ -3426,6 +3445,7 @@ dependencies = [
  "db-app",
  "db-execute",
  "db-sync",
+ "desktop-antigravity",
  "desktop-identity",
  "desktop-runtime",
  "detect",
