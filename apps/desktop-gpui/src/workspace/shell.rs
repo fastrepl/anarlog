@@ -4,7 +4,8 @@ use std::{
 };
 
 use desktop_runtime::{
-    CancellationToken, Generation, LibraryPage, LibraryQuery, Reply, RuntimeHandle, SessionId,
+    CancellationToken, Generation, LibraryPage, LibraryQuery, Reply, RuntimeHandle, RuntimeState,
+    ServiceError, SessionId,
 };
 use futures::{
     FutureExt,
@@ -112,6 +113,51 @@ impl EventEmitter<WorkspaceAction> for WorkspaceView {}
 impl Focusable for WorkspaceView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
+    }
+}
+
+/// The note list, read as soon as the library opens. `main` starts the read before GPUI so it
+/// overlaps app and window startup instead of following them; the main window's workspace takes
+/// it, and reads the list again itself if this read failed.
+pub struct StartupNoteList(
+    pub(super) futures::channel::oneshot::Receiver<desktop_runtime::Result<LibraryPage>>,
+    pub(super) CancellationToken,
+);
+
+impl gpui::Global for StartupNoteList {}
+
+impl StartupNoteList {
+    pub fn request(runtime: &RuntimeHandle) -> Self {
+        let runtime = runtime.clone();
+        let cancel = CancellationToken::new();
+        let read = cancel.clone();
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        // The runtime refuses reads until the library opens, so the wait runs off the main thread.
+        let _ = std::thread::Builder::new()
+            .name("startup-note-list".into())
+            .spawn(move || {
+                let _ = sender.send(futures::executor::block_on(read_when_open(&runtime, read)));
+            });
+        Self(receiver, cancel)
+    }
+}
+
+async fn read_when_open(
+    runtime: &RuntimeHandle,
+    cancel: CancellationToken,
+) -> desktop_runtime::Result<LibraryPage> {
+    let mut state = runtime.state();
+    while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
+        state.changed().await.map_err(|_| ServiceError::Closed)?;
+    }
+    runtime.library(startup_query(), cancel)?.receive().await
+}
+
+/// Shipping's timeline lists the whole library; the runtime orders it.
+fn startup_query() -> LibraryQuery {
+    LibraryQuery {
+        limit: u32::MAX,
+        ..LibraryQuery::default()
     }
 }
 
@@ -437,13 +483,25 @@ impl WorkspaceView {
                 }
             },
         );
+        let startup_list = cx
+            .has_global::<StartupNoteList>()
+            .then(|| cx.remove_global::<StartupNoteList>());
         cx.spawn(async move |this, cx| {
             let result = ready.receive().await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
                     this.ready = true;
                     // The runtime reads one query at a time: the visible note list goes first.
-                    this.reload(cx);
+                    match startup_list {
+                        Some(list) if !this.query.oldest => this.show_startup_list(list, cx),
+                        // A sort picked before the library opened needs its own read, which
+                        // would otherwise queue behind the startup read.
+                        Some(list) => {
+                            list.1.cancel();
+                            this.reload(cx);
+                        }
+                        None => this.reload(cx),
+                    }
                     this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.watch(cx);
                     this.watch_events(cx);
@@ -475,11 +533,7 @@ impl WorkspaceView {
             automations,
             navigation,
             sidebar: SidebarState::default(),
-            // Shipping's timeline lists the whole library; the runtime orders it.
-            query: LibraryQuery {
-                limit: u32::MAX,
-                ..LibraryQuery::default()
-            },
+            query: startup_query(),
             page: None,
             generation: Generation::default(),
             cancellation: CancellationToken::new(),
@@ -1193,16 +1247,19 @@ impl WorkspaceView {
         let reply = self.runtime.watch_library();
         let cancel = self.watch_cancel.clone();
         cx.spawn(async move |this, cx| {
-            let mut watch = match reply {
-                Ok(reply) => match reply.receive().await {
-                    Ok(watch) => watch,
-                    Err(error) => {
-                        let _ = this.update(cx, |this, cx| this.set_status(error.to_string(), cx));
-                        return;
-                    }
-                },
+            let watch = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let mut watch = match watch {
+                Ok(watch) => watch,
+                // The startup read stood in for the first reload; without the watch's own first
+                // reload, read the current list once.
                 Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.set_status(error.to_string(), cx));
+                    let _ = this.update(cx, |this, cx| {
+                        this.set_status(error.to_string(), cx);
+                        this.reload(cx);
+                    });
                     return;
                 }
             };
@@ -1376,28 +1433,53 @@ impl WorkspaceView {
                     return;
                 }
                 match result {
-                    Ok(page) => {
-                        if this
-                            .page
-                            .as_ref()
-                            .is_some_and(|previous| same_page(previous, &page))
-                        {
-                            return;
-                        }
-                        let page = Arc::new(page);
-                        this.page = Some(page.clone());
-                        this.library
-                            .update(cx, |library, cx| library.set_page(page, cx));
+                    Ok(page) => this.show_page(page, cx),
+                    Err(error) => {
+                        this.set_status(
+                            format!("Library refresh failed: {error}. Previous notes retained."),
+                            cx,
+                        );
+                        cx.notify();
                     }
-                    Err(error) => this.set_status(
-                        format!("Library refresh failed: {error}. Previous notes retained."),
-                        cx,
-                    ),
                 }
-                cx.notify();
             });
         })
         .detach();
+    }
+
+    fn show_startup_list(&mut self, list: StartupNoteList, cx: &mut Context<Self>) {
+        // The startup read stands in for a reload, so the next reload cancels it the same way.
+        self.cancellation.cancel();
+        self.cancellation = list.1;
+        let generation = self.generation.advance();
+        cx.spawn(async move |this, cx| {
+            let result = list.0.await;
+            let _ = this.update(cx, |this, cx| {
+                if generation != this.generation {
+                    return;
+                }
+                match result {
+                    Ok(Ok(page)) => this.show_page(page, cx),
+                    _ => this.reload(cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn show_page(&mut self, page: LibraryPage, cx: &mut Context<Self>) {
+        if self
+            .page
+            .as_ref()
+            .is_some_and(|previous| same_page(previous, &page))
+        {
+            return;
+        }
+        let page = Arc::new(page);
+        self.page = Some(page.clone());
+        self.library
+            .update(cx, |library, cx| library.set_page(page, cx));
+        cx.notify();
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {

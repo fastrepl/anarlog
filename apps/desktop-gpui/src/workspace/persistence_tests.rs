@@ -17,7 +17,9 @@ use super::{
     navigation::Route,
     notes::{self, NoteCommand},
     picker::{NOTES_QUERY, load_recent, save_recent},
-    pins, templates, undo_delete,
+    pins,
+    shell::StartupNoteList,
+    templates, undo_delete,
 };
 
 /// A channel run reads and writes the shipping app's own pinned tabs and recently opened
@@ -169,6 +171,59 @@ fn picker_scopes_shared_cache_to_viewer_and_deduplicates_managed_local_notes() {
             ids(execute(&runtime, NOTES_QUERY, vec![json!("viewer")]).await),
             ["duplicate", "shared", "older"]
         );
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// A runtime that stays opening until the returned lock file is closed, as while another app
+/// still holds the profile.
+fn opening_runtime(directory: &tempfile::TempDir) -> (RuntimeHandle, std::fs::File) {
+    let held =
+        std::fs::File::create(directory.path().join("com.hyprnote.staging.running.lock")).unwrap();
+    held.try_lock().unwrap();
+    let (runtime, _ready) = RuntimeHandle::start_with(
+        Profile {
+            database: directory.path().join("workspace.sqlite"),
+        },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(30),
+            ..desktop_runtime::Startup::shipping(
+                directory.path().to_path_buf(),
+                "com.hyprnote.staging",
+            )
+        },
+    )
+    .unwrap();
+    (runtime, held)
+}
+
+/// The note list read at launch starts while the library is still opening. It must wait for the
+/// library instead of failing, which would leave the window to read the list after its first frame.
+#[test]
+fn launch_note_list_waits_for_the_library_to_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, held) = opening_runtime(&directory);
+    let list = StartupNoteList::request(&runtime);
+    drop(held);
+    block_on(async {
+        list.0.await.unwrap().unwrap();
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// A launch read that a reload supersedes is cancelled, so the reload doesn't queue behind it.
+#[test]
+fn a_superseded_launch_note_list_is_cancelled() {
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, held) = opening_runtime(&directory);
+    let list = StartupNoteList::request(&runtime);
+    list.1.cancel();
+    drop(held);
+    block_on(async {
+        assert!(matches!(
+            list.0.await.unwrap(),
+            Err(ServiceError::Cancelled)
+        ));
         runtime.shutdown().await.unwrap();
     });
 }
