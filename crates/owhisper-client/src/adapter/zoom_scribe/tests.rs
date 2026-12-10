@@ -580,3 +580,29 @@ fn zoom_scribe_unexpected_session_close_requests_recovery_and_fork_resets_closin
         StreamResponse::ErrorResponse { .. }
     ));
 }
+
+#[tokio::test]
+async fn zoom_scribe_fast_does_not_label_a_silent_chunk_as_synthetic_text() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "result": {"text_display": "", "segments": []}
+        })))
+        .mount(&server)
+        .await;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), b"RIFF\0\0\0\0WAVE").unwrap();
+    let response = BatchClient::<ZoomScribeAdapter>::builder()
+        .api_base(server.uri())
+        .api_key("test-key")
+        .params(ListenParams {
+            channels: 2,
+            ..Default::default()
+        })
+        .build()
+        .transcribe_file(file.path())
+        .await
+        .unwrap();
+    assert_ne!(response.metadata["timing_source"], "synthetic_text");
+}

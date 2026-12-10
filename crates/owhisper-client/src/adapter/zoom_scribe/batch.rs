@@ -234,14 +234,10 @@ fn convert(response: FastResponse, params: &ListenParams) -> Result<Response, Er
     if channels == 1 && !response.result.text_display.is_empty() {
         alternatives[0].transcript = response.result.text_display;
     }
-    let has_timing = alternatives
-        .iter()
-        .any(|alternative| !alternative.words.is_empty());
     let mut result = Response {
         metadata: json!({
             "provider": "zoom_scribe", "request_id": response.request_id,
             "duration": response.duration_sec, "model": selected_model, "provider_model": response.model,
-            "timing_source": if has_timing { "provider" } else { "synthetic_text" },
         }),
         results: Results {
             channels: alternatives
