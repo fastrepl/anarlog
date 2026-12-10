@@ -181,6 +181,34 @@ pub struct Setting {
 
 pub type Snapshot = BTreeMap<String, Setting>;
 
+/// How the note list draws its rows: the clock, and whether rows show their folder and tags.
+pub struct Timeline {
+    pub use_24_hour_time: bool,
+    pub timezone: Option<chrono_tz::Tz>,
+    pub show_folder: bool,
+    pub show_tags: bool,
+}
+
+impl Timeline {
+    pub fn new(snapshot: &Snapshot) -> Self {
+        let flag = |key: &str, default: bool| {
+            snapshot
+                .get(key)
+                .and_then(|setting| setting.value.as_bool())
+                .unwrap_or(default)
+        };
+        Self {
+            use_24_hour_time: flag("use_24_hour_time", false),
+            timezone: snapshot
+                .get("timezone")
+                .and_then(|setting| setting.value.as_str())
+                .and_then(|timezone| timezone.parse().ok()),
+            show_folder: flag("sidebar_show_folder", true),
+            show_tags: flag("sidebar_show_tags", false),
+        }
+    }
+}
+
 fn raw<'a>(rows: &'a [Value], key: &str, rank: u64) -> Option<&'a str> {
     rows.iter()
         .find(|row| row["id"] == key && row["source_rank"] == rank)?
@@ -328,9 +356,20 @@ pub fn decode(rows: &[Value]) -> Result<Snapshot> {
 }
 
 pub fn watch(runtime: &RuntimeHandle) -> Result<Reply<QueryWatch>> {
+    let (sql, params) = query();
+    runtime.watch_query(sql, params)
+}
+
+/// One read of the rows [`watch`] follows, for [`decode`].
+pub fn read(runtime: &RuntimeHandle) -> Result<Reply<Vec<Value>>> {
+    let (sql, params) = query();
+    runtime.read_rows(sql, params)
+}
+
+fn query() -> (String, Vec<Value>) {
     let mut keys: Vec<&str> = definitions().iter().map(|def| def.key.as_str()).collect();
     keys.extend([LEGACY_SETTINGS, LEGACY_MAIN, BINDING]);
-    runtime.watch_query(
+    (
         format!(
             "SELECT id, CASE WHEN length(CAST(value_json AS BLOB)) <= {MAX_VALUE_BYTES} THEN value_json END AS value_json,
              length(CAST(value_json AS BLOB)) > {MAX_VALUE_BYTES} AS oversized, 0 AS source_rank

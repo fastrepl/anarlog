@@ -270,6 +270,12 @@ pub fn shows_expand(live: &LiveMeeting) -> bool {
     live.capture == CaptureMode::Live || live.paused.is_some()
 }
 
+/// Whether the transcript drawer can show now. A locked app keeps the bar's controls but not the
+/// transcript, and unlocking restores the drawer as it was.
+pub fn transcript_allowed(live: &LiveMeeting, cx: &gpui::App) -> bool {
+    shows_expand(live) && !crate::application::lock::is_gated(cx)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bubble {
     pub id: String,
@@ -788,7 +794,7 @@ impl Render for FloatingBar {
         };
         let dark = theme(window).background.l < 0.5;
         let palette = palette(dark);
-        let shows_expand = shows_expand(&live);
+        let shows_expand = transcript_allowed(&live, cx);
         let expanded = self.expanded && shows_expand;
         let container = container_size(expanded, shows_expand);
         // The bar owns its window's size: compact, or tall enough for the live transcript.
@@ -1102,6 +1108,48 @@ mod tests {
         assert_eq!(container_size(false, true), size(px(108.), px(67.)));
         assert_eq!(container_size(false, false), size(px(84.), px(67.)));
         assert_eq!(container_size(true, true), size(px(368.), px(459.)));
+    }
+
+    #[gpui::test]
+    fn a_locked_app_keeps_the_live_transcript_out_of_the_floating_bar(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::Ordering;
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let (_, cx) = cx.add_window_view(|_, cx| {
+            let live = LiveState::install(cx);
+            let mut meeting = LiveMeeting::new(
+                SessionId("live-locked".into()),
+                super::super::live::SessionMode::Active,
+            );
+            meeting.segments = Arc::from([segment(
+                "a",
+                ChannelProfile::DirectMic,
+                None,
+                (0, 1000),
+                &["Quarterly", "numbers"],
+            )]);
+            live.update(cx, |state, cx| state.set(Some(meeting), cx));
+            let mut bar = FloatingBar::new(live, cx);
+            bar.set_expanded(true, cx);
+            bar
+        });
+        cx.simulate_resize(container_size(true, true));
+        let transcript_drawn = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            cx.debug_bounds("floating-transcript").is_some()
+        };
+        assert!(transcript_drawn(cx));
+
+        let approve = cx.update(|_, cx| crate::application::lock::lock_for_test(cx));
+        assert!(!transcript_drawn(cx));
+
+        approve.store(true, Ordering::SeqCst);
+        cx.update(|_, cx| crate::application::lock::unlock_app(cx).detach());
+        assert!(transcript_drawn(cx));
     }
 
     #[test]

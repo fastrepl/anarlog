@@ -969,6 +969,7 @@ mod tests {
                     ],
                 },
             },
+            coverage: None,
         };
 
         apply_local_diarization(
@@ -1139,6 +1140,7 @@ mod tests {
                     channels: vec![channel(words)],
                 },
             },
+            coverage: None,
         }
     }
 

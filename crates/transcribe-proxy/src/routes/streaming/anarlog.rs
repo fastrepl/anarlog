@@ -106,7 +106,8 @@ fn build_upstream_url_with_adapter(
         | Provider::Nari
         | Provider::SmallestAI
         | Provider::Meta
-        | Provider::GoogleGenerativeAi => {
+        | Provider::GoogleGenerativeAi
+        | Provider::FishAudio => {
             unreachable!("direct BYOK provider is not configured in the proxy")
         }
     }
@@ -157,7 +158,8 @@ fn build_initial_message_with_adapter(
         | Provider::Nari
         | Provider::SmallestAI
         | Provider::Meta
-        | Provider::GoogleGenerativeAi => {
+        | Provider::GoogleGenerativeAi
+        | Provider::FishAudio => {
             unreachable!("direct BYOK provider is not configured in the proxy")
         }
     };
@@ -211,7 +213,8 @@ fn build_response_transformer(
             | Provider::Nari
             | Provider::SmallestAI
             | Provider::Meta
-            | Provider::GoogleGenerativeAi => {
+            | Provider::GoogleGenerativeAi
+            | Provider::FishAudio => {
                 unreachable!("direct BYOK provider is not configured in the proxy")
             }
         };

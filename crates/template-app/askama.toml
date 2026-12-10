@@ -1,2 +1,9 @@
 [general]
 dirs = ["assets"]
+
+# Every template here renders a Markdown prompt for a model, not HTML. Askama
+# picks the escaper from the last extension, and `.jinja` maps to its HTML
+# escaper, so without this transcripts and notes reach the model as `I&#39;m`.
+[[escaper]]
+path = "askama::filters::Text"
+extensions = ["jinja"]

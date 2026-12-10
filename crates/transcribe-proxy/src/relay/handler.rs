@@ -31,6 +31,7 @@ use super::types::{
 };
 
 pub(crate) const UPSTREAM_READY_TIMEOUT: Duration = Duration::from_secs(10);
+const CLIENT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct WebSocketProxy {
@@ -280,7 +281,7 @@ impl WebSocketProxy {
             startup_failover.clone(),
         );
 
-        let ((client_receiver, startup_replay), client_sender) =
+        let ((mut client_receiver, startup_replay), (client_sender, sent_client_close)) =
             tokio::join!(client_to_upstream, upstream_to_client);
 
         if let Some(failed_over) = startup_failover.take_failed_over() {
@@ -308,7 +309,24 @@ impl WebSocketProxy {
             anarlog.duration_ms = duration.as_millis() as u64,
             "websocket_proxy_connection_closed"
         );
+        if sent_client_close {
+            Self::await_client_close(&mut client_receiver).await;
+        }
         StreamingRunOutcome::Finished
+    }
+
+    // Dropping the socket while client audio is still unread makes the kernel
+    // reset the connection, which can discard the frames just sent to the
+    // client, so wait for its Close reply first.
+    async fn await_client_close(client_receiver: &mut ClientReceiver) {
+        let _ = tokio::time::timeout(CLIENT_CLOSE_TIMEOUT, async {
+            while let Some(Ok(message)) = client_receiver.next().await {
+                if matches!(message, Message::Close(_)) {
+                    break;
+                }
+            }
+        })
+        .await;
     }
 
     async fn forward_shutdown_close_to_upstream(
@@ -739,7 +757,8 @@ impl WebSocketProxy {
         response_transformer: Option<ResponseTransformer>,
         mut readiness: Option<(UpstreamEvent, ReadyNotifier)>,
         startup_failover: Arc<StartupFailoverState>,
-    ) -> ClientSender {
+    ) -> (ClientSender, bool) {
+        let mut sent_client_close = false;
         loop {
             tokio::select! {
                 biased;
@@ -747,6 +766,7 @@ impl WebSocketProxy {
                 signal = recv_shutdown(&mut shutdown_rx) => {
                     if let Some(ShutdownSignal::Close { code, reason }) = signal {
                         send_client_close_best_effort(&mut client_sender, code, reason).await;
+                        sent_client_close = true;
                     }
                     break;
                 }
@@ -835,10 +855,12 @@ impl WebSocketProxy {
 
                                 let close_code = upstream_err.to_ws_close_code();
                                 let close_reason = "provider error".to_string();
-                                let (output_text, send_close_to_client) = match &response_transformer
+                                // A transformed error is the client's terminal event, so the
+                                // stream then closes normally instead of erroring twice.
+                                let (output_text, client_close_code) = match &response_transformer
                                 {
                                     Some(transformer) => match transformer(text_str) {
-                                        Some(transformed) => (transformed, false),
+                                        Some(transformed) => (transformed, 1000),
                                         None => {
                                             let provider =
                                                 provider_name.as_deref().unwrap_or("anarlog");
@@ -848,21 +870,20 @@ impl WebSocketProxy {
                                                     None,
                                                 )
                                                 .serialized_payload(provider);
-                                            (synthesized, true)
+                                            (synthesized, close_code)
                                         }
                                     },
-                                    None => (text_str.to_string(), true),
+                                    None => (text_str.to_string(), close_code),
                                 };
 
                                 let _ = client_sender.send(Message::Text(output_text.into())).await;
-                                if send_close_to_client {
-                                    let _ = client_sender
-                                        .send(convert::to_axum_close(
-                                            close_code,
-                                            close_reason.clone(),
-                                        ))
-                                        .await;
-                                }
+                                let _ = client_sender
+                                    .send(convert::to_axum_close(
+                                        client_close_code,
+                                        close_reason.clone(),
+                                    ))
+                                    .await;
+                                sent_client_close = true;
                                 let _ = shutdown_tx.send(ShutdownSignal::Close {
                                     code: close_code,
                                     reason: close_reason,
@@ -953,6 +974,7 @@ impl WebSocketProxy {
                                 });
                                 send_client_close_best_effort(&mut client_sender, code, reason)
                                     .await;
+                                sent_client_close = true;
                             } else {
                                 tracing::warn!(
                                     anarlog.ws.close.code = code,
@@ -969,7 +991,7 @@ impl WebSocketProxy {
             }
         }
 
-        client_sender
+        (client_sender, sent_client_close)
     }
 }
 

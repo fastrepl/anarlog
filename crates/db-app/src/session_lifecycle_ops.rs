@@ -18,9 +18,12 @@ pub struct EventSessionRow {
     pub participants_json: Option<String>,
 }
 
+/// `home` comes from `resolve_note_home`.
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_session(
     conn: &mut SqliteConnection,
     session_id: &str,
+    home: &str,
     title: &str,
     user_id: &str,
     event_json: &str,
@@ -32,11 +35,7 @@ pub async fn insert_session(
           id, workspace_id, owner_user_id, title, event_json, folder_path,
           created_at, updated_at, deleted_at
         ) VALUES (
-          ?, NULLIF((
-            SELECT json_extract(value_json, '$.workspace_id')
-            FROM app_settings
-            WHERE id = 'cloudsync_workspace_binding'
-          ), ''), COALESCE(
+          ?, ?, COALESCE(
             (SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
             NULLIF(NULLIF(?, ''), '00000000-0000-0000-0000-000000000000'),
             NULLIF((
@@ -48,6 +47,7 @@ pub async fn insert_session(
         )",
     )
     .bind(session_id)
+    .bind(home)
     .bind(user_id)
     .bind(title)
     .bind(event_json)
@@ -87,6 +87,8 @@ pub async fn insert_empty_session_note(
     Ok(result.rows_affected())
 }
 
+/// The owner's own human stays in Personal whatever the note's home, so notes
+/// in every home share it and moves leave it in place.
 pub async fn upsert_session_owner_human(
     conn: &mut SqliteConnection,
     session_id: &str,
@@ -96,7 +98,11 @@ pub async fn upsert_session_owner_human(
         "INSERT INTO humans (
           id, workspace_id, owner_user_id, updated_at, deleted_at
         )
-        SELECT session.owner_user_id, session.workspace_id,
+        SELECT session.owner_user_id, NULLIF((
+            SELECT json_extract(value_json, '$.workspace_id')
+            FROM app_settings
+            WHERE id = 'cloudsync_workspace_binding'
+          ), ''),
           session.owner_user_id, ?, NULL
         FROM sessions AS session
         WHERE session.id = ? AND session.deleted_at IS NULL
@@ -241,9 +247,12 @@ pub async fn relink_session_to_event(
     Ok(result.rows_affected())
 }
 
+/// `home` comes from `resolve_note_home`.
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_event_session(
     conn: &mut SqliteConnection,
     session_id: &str,
+    home: &str,
     user_id: &str,
     title: &str,
     now: &str,
@@ -256,11 +265,7 @@ pub async fn insert_event_session(
           started_at, ended_at, event_id, external_event_id, external_provider,
           series_id, event_json, deleted_at
         )
-        SELECT ?, NULLIF((
-          SELECT json_extract(value_json, '$.workspace_id')
-          FROM app_settings
-          WHERE id = 'cloudsync_workspace_binding'
-        ), ''), COALESCE(
+        SELECT ?, ?, COALESCE(
           (SELECT library_workspace_id FROM local_library_connections WHERE active = 1),
           NULLIF(NULLIF(?, ''), '00000000-0000-0000-0000-000000000000'),
           NULLIF((
@@ -298,6 +303,7 @@ pub async fn insert_event_session(
         )",
     )
     .bind(session_id)
+    .bind(home)
     .bind(user_id)
     .bind(title)
     .bind(now)

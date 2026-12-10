@@ -1,9 +1,16 @@
+use std::collections::{BTreeMap, HashSet};
+
 use serde::Serialize;
 use serde_json::Value;
-use sqlx::{Sqlite, SqlitePool, Transaction};
+use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
-use super::replica_storage::{table_columns, update_field};
-use super::{E2EE_DOMAIN_TABLES, E2eeReplicaError, E2eeReplicaResult};
+use super::chunks::{ChunkPart, join_chunks, parse_chunk_field};
+use super::library::LibraryIdentity;
+use super::replica_apply::field_keeps_conflict_copies;
+use super::replica_storage::{load_row_local_states, read_field, table_columns, update_field};
+use super::{
+    DecryptedRecord, E2EE_DOMAIN_TABLES, E2eeReplicaError, E2eeReplicaResult, ROW_MANIFEST_FIELD,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ConflictLoser {
@@ -63,6 +70,224 @@ pub(super) async fn record_conflict(
     .await?
     .rows_affected();
     Ok(inserted > 0)
+}
+
+/// A note moved to another home leaves tombstones in the old one, but another
+/// device can still edit it there before they arrive. Records for a row this
+/// device moved out of `workspace_id` never write into either home; versions
+/// this device hadn't seen are kept as conflicts on the moved note instead.
+/// `None` when the row was not moved away.
+pub(super) async fn keep_edits_to_moved_row(
+    transaction: &mut Transaction<'_, Sqlite>,
+    workspace_id: &str,
+    table: &str,
+    row_id: &str,
+    records: &[DecryptedRecord],
+    pending: &[(String, i64)],
+) -> E2eeReplicaResult<Option<MovedRowEdits>> {
+    let session_column = match table {
+        "sessions" => "id",
+        "action_items"
+        | "session_attachments"
+        | "session_documents"
+        | "session_participants"
+        | "session_tags"
+        | "transcripts" => "session_id",
+        _ => return Ok(None),
+    };
+    let identity = LibraryIdentity::load(&mut **transaction, workspace_id).await?;
+    let local_row_id = identity.local_row_id(table, row_id);
+    let Some((home, owner)): Option<(String, String)> =
+        sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT row.workspace_id,
+               COALESCE((SELECT owner_user_id FROM sessions WHERE id = row.{session_column}), '')
+             FROM {table} AS row
+             WHERE row.id = ?1 AND row.workspace_id != ?2
+               AND EXISTS(SELECT 1 FROM note_home_moves
+                          WHERE session_id = row.{session_column} AND from_workspace_id = ?2)"
+        )))
+        .bind(local_row_id)
+        .bind(&identity.local_workspace_id)
+        .fetch_optional(&mut **transaction)
+        .await?
+    else {
+        return Ok(None);
+    };
+    // A version is new when it arrived in this round and isn't the one this
+    // device already holds. Writer clocks can't say whether it was seen.
+    let states = load_row_local_states(transaction, workspace_id, table, row_id).await?;
+    let arrived = pending
+        .iter()
+        .map(|(record_id, _)| record_id.as_str())
+        .collect::<HashSet<_>>();
+    let is_new = |record: &DecryptedRecord| {
+        arrived.contains(record.record_id.as_str())
+            && states
+                .get(&record.record_id)
+                .is_none_or(|state| state.payload_hash != record.payload_hash)
+    };
+    let mut edits = MovedRowEdits::default();
+    let mut chunked = BTreeMap::<&str, Vec<&DecryptedRecord>>::new();
+    for record in records {
+        let field = &record.field;
+        if field.field == ROW_MANIFEST_FIELD || field.deleted {
+            continue;
+        }
+        if let Some((column, _)) = parse_chunk_field(table, &field.field) {
+            chunked.entry(column).or_default().push(record);
+            continue;
+        }
+        if !is_new(record) || !field_keeps_conflict_copies(&field.field) {
+            continue;
+        }
+        let value = identity.to_local(table, &field.field, field.value.clone());
+        let value = crate::note_homes::relink_into_home(
+            transaction,
+            table,
+            &field.field,
+            value,
+            &home,
+            &owner,
+        )
+        .await?;
+        edits.recorded += keep_moved_edit(
+            transaction,
+            &home,
+            table,
+            local_row_id,
+            &field.field,
+            &[record],
+            value,
+        )
+        .await?;
+    }
+    for (column, column_records) in chunked {
+        let new_records = column_records
+            .iter()
+            .copied()
+            .filter(|record| is_new(record))
+            .collect::<Vec<_>>();
+        if new_records.is_empty() {
+            continue;
+        }
+        let Some(value) = old_home_chunked_value(table, &column_records) else {
+            edits.deferred.extend(
+                column_records
+                    .iter()
+                    .filter(|record| arrived.contains(record.record_id.as_str()))
+                    .map(|record| record.record_id.clone()),
+            );
+            continue;
+        };
+        edits.recorded += keep_moved_edit(
+            transaction,
+            &home,
+            table,
+            local_row_id,
+            column,
+            &new_records,
+            value,
+        )
+        .await?;
+    }
+    Ok(Some(edits))
+}
+
+/// A conflict value in this device's own ids, as restoring it in
+/// `workspace_id` would write it.
+pub(crate) async fn local_conflict_value(
+    conn: &mut SqliteConnection,
+    workspace_id: &str,
+    table: &str,
+    field: &str,
+    value: Value,
+) -> sqlx::Result<Value> {
+    Ok(LibraryIdentity::load(&mut *conn, workspace_id)
+        .await?
+        .to_local(table, field, value))
+}
+
+#[derive(Debug, Default)]
+pub(super) struct MovedRowEdits {
+    pub recorded: u64,
+    /// Chunk records held back until the rest of their column arrives.
+    pub deferred: Vec<String>,
+}
+
+/// The old home's whole column as the other device left it, or `None` while
+/// a chunk its count names hasn't arrived.
+fn old_home_chunked_value(table: &str, records: &[&DecryptedRecord]) -> Option<Value> {
+    let count =
+        records.iter().find_map(
+            |record| match parse_chunk_field(table, &record.field.field) {
+                Some((_, ChunkPart::Count)) => record.field.value.as_u64(),
+                _ => None,
+            },
+        )?;
+    let count = usize::try_from(count).ok()?;
+    // Chunks at or past the count were retired by a shorter transcript.
+    let mut chunks = BTreeMap::new();
+    for record in records {
+        if let Some((_, ChunkPart::Index(index))) = parse_chunk_field(table, &record.field.field)
+            && index < count
+        {
+            chunks.insert(index, record.field.value.as_array()?.clone());
+        }
+    }
+    let chunks = (0..count)
+        .map(|index| chunks.remove(&index))
+        .collect::<Option<Vec<_>>>()?;
+    Some(join_chunks(&chunks))
+}
+
+async fn keep_moved_edit(
+    transaction: &mut Transaction<'_, Sqlite>,
+    home: &str,
+    table: &str,
+    row_id: &str,
+    field_name: &str,
+    records: &[&DecryptedRecord],
+    value: Value,
+) -> E2eeReplicaResult<u64> {
+    let Some(latest) = records
+        .iter()
+        .max_by_key(|record| (record.field.edited_at_ms, record.field.revision))
+    else {
+        return Ok(0);
+    };
+    if read_field(transaction, table, home, row_id, field_name).await? == Some(value.clone()) {
+        return Ok(0);
+    }
+    let mut versions = records
+        .iter()
+        .map(|record| format!("{}:{}", record.record_id, record.payload_hash))
+        .collect::<Vec<_>>();
+    versions.sort_unstable();
+    let id = match versions.as_slice() {
+        [version] => version.clone(),
+        versions => anlg_e2ee::payload_hash(&versions.join("\n")),
+    };
+    let kept = record_conflict(
+        transaction,
+        &ConflictCopy {
+            id,
+            workspace_id: home,
+            table_name: table,
+            row_id,
+            field_name,
+            lost_side: ConflictLoser::Remote,
+            writer_id: &latest.field.writer_id,
+            revision: i64::try_from(latest.field.revision)
+                .map_err(|_| E2eeReplicaError::InvalidRow)?,
+            edited_at_ms: latest
+                .field
+                .edited_at_ms
+                .map(|ms| i64::try_from(ms).unwrap_or(i64::MAX)),
+            value: &value,
+        },
+    )
+    .await?;
+    Ok(u64::from(kept))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, sqlx::FromRow)]

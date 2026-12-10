@@ -7,7 +7,7 @@ publish = false
 # Upstream GPUI needs a newer toolchain than the repository workspace, so the native app
 # keeps its own workspace and lockfile. Shared crates are path dependencies.
 [workspace]
-members = [".", "runtime"]
+members = [".", "antigravity", "runtime"]
 
 [workspace.dependencies]
 anlg-agent-access = { path = "../../crates/agent-access", package = "agent-access" }
@@ -155,6 +155,7 @@ base64 = { workspace = true }
 chrono = { workspace = true }
 chrono-tz = { workspace = true }
 csv = "=1.4.0"
+desktop-antigravity = { path = "antigravity" }
 desktop-runtime = { path = "runtime" }
 dirs = { workspace = true }
 flate2 = "=1.1.9"
@@ -181,7 +182,8 @@ ractor = { workspace = true }
 raw-window-handle = "0.6"
 regex = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream", "form"] }
-rfd = { version = "=0.16.0", default-features = false, features = ["xdg-portal", "wayland", "async-std"] }
+# Windows dialogs with custom button labels need the task dialog from Common Controls v6.
+rfd = { version = "=0.16.0", default-features = false, features = ["common-controls-v6", "xdg-portal", "wayland", "async-std"] }
 rodio = { workspace = true }
 sentry = { workspace = true, features = ["tracing"] }
 serde = { workspace = true, features = ["derive", "rc"] }

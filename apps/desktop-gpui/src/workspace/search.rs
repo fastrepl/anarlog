@@ -333,6 +333,7 @@ mod tests {
             ("appearance", "app"),
             ("Billing", "account"),
             ("permissions", "privacy"),
+            ("developers", "developers"),
         ] {
             let found = rows(&library(), &[], query);
             assert!(
