@@ -128,9 +128,9 @@ fn zoom_scribe_reports_fatal_errors_without_treating_warnings_as_final_results()
             .is_empty()
     );
     assert!(matches!(
-        &adapter.parse_response(r#"{"type":"error","error":{"code":"UNSUPPORTED_MODEL","fatal":true,"message":"Model unavailable"}}"#)[0],
+        &adapter.parse_response(r#"{"type":"error","error":{"code":"UNSUPPORTED_MODEL","fatal":true,"message":"Model unavailable for Jane Chen"}}"#)[0],
         StreamResponse::ErrorResponse { provider, error_message, .. }
-            if provider == "zoom_scribe" && error_message == "UNSUPPORTED_MODEL: Model unavailable"
+            if provider == "zoom_scribe" && error_message == "Zoom Scribe error: UNSUPPORTED_MODEL"
     ));
 }
 

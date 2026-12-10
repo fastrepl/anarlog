@@ -166,27 +166,28 @@ impl RealtimeSttAdapter for ZoomScribeAdapter {
                     "message": "Zoom Scribe session ended unexpectedly; reconnect transcription"
                 }),
             )],
-            "error" if value["error"]["fatal"] != false => {
-                let mut error = value["error"].clone();
-                if let Some(code) = error["code"].as_str() {
-                    error["message"] = json!(format!(
-                        "{}: {}",
-                        code,
-                        error["message"].as_str().unwrap_or("Zoom Scribe error")
-                    ));
-                }
-                vec![segment::error("zoom_scribe", &error)]
-            }
             "error" => {
                 // Codes only: server messages can include request content.
-                let code = value["error"]["code"].as_str().unwrap_or("");
-                let safe_code: String = code
+                let code: String = value["error"]["code"]
+                    .as_str()
+                    .unwrap_or("")
                     .chars()
                     .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
                     .take(80)
                     .collect();
-                tracing::debug!(code = safe_code, "zoom_scribe_nonfatal_error");
-                vec![]
+                if value["error"]["fatal"] == false {
+                    tracing::debug!(code = code, "zoom_scribe_nonfatal_error");
+                    return vec![];
+                }
+                let message = if code.is_empty() {
+                    "Zoom Scribe error".to_string()
+                } else {
+                    format!("Zoom Scribe error: {code}")
+                };
+                vec![segment::error(
+                    "zoom_scribe",
+                    &json!({ "message": message }),
+                )]
             }
             _ => vec![],
         }
