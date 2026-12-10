@@ -3,7 +3,7 @@ use std::time::Duration;
 use anlg_audio_chunking::{Chunker, SpeechChunker, SpeechChunkingConfig};
 
 use crate::{
-    Coverage, Engine, TARGET_SAMPLE_RATE, Timing, Window, WindowCoverage, coverage::classify,
+    Coverage, Engine, TARGET_SAMPLE_RATE, Timing, Window, WindowCoverage, classify_window,
 };
 
 const SPEECH_REDEMPTION_TIME: Duration = Duration::from_millis(150);
@@ -70,7 +70,7 @@ pub fn run(
             .map(|text| text.timings.as_slice())
             .unwrap_or_default();
         let last_timing_end = timings.iter().map(|timing| timing.end).reduce(f64::max);
-        let status = classify(
+        let status = classify_window(
             result.is_ok(),
             text,
             speech_seconds,

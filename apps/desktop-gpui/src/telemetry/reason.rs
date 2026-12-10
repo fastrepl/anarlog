@@ -73,6 +73,22 @@ pub fn failure_code_properties(
     ]
 }
 
+/// How much of a recording's speech its on-device transcript kept, as counts and a ratio only.
+/// Empty when the engine reports no windows.
+pub fn coverage_properties(
+    coverage: Option<anlg_listener2_core::CoverageCounts>,
+) -> Vec<(&'static str, Value)> {
+    let Some(coverage) = coverage.filter(|coverage| coverage.windows > 0) else {
+        return Vec::new();
+    };
+    vec![
+        ("coverage_ratio", json!(coverage.ratio())),
+        ("empty_on_speech_windows", json!(coverage.empty_on_speech)),
+        ("truncated_windows", json!(coverage.truncated)),
+        ("failed_windows", json!(coverage.failed)),
+    ]
+}
+
 /// The setup step a recording made without transcription is waiting for.
 pub fn setup_reason(setup: Setup) -> &'static str {
     setup_code_text(setup.message()).unwrap_or("unknown")

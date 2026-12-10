@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 use crate::product::settings::{self, Snapshot};
 
 pub use reason::{
-    failure_code_properties, failure_properties, failure_properties_text, setup_reason,
+    coverage_properties, failure_code_properties, failure_properties, failure_properties_text,
+    setup_reason,
 };
 
 static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);

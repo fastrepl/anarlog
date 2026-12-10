@@ -780,6 +780,7 @@ fn ai_features(
                     response,
                     provider: "deepgram".into(),
                     model: "nova-3".into(),
+                    coverage: None,
                 })
             })
         },

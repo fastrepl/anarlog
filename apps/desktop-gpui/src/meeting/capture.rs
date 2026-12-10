@@ -7214,6 +7214,7 @@ fn emit_capture_finish_events(
     let transcription_requested = snapshot.live_active || snapshot.requested_live || snapshot.batch;
     let provider = snapshot.provider.as_ref();
     let latency_ms = json!(snapshot.stopped_at.elapsed().as_millis() as u64);
+    let coverage = crate::telemetry::coverage_properties(snapshot.repair.recovery.coverage());
     crate::telemetry::track(
         "session_completed",
         &[
@@ -7228,26 +7229,34 @@ fn emit_capture_finish_events(
                 crate::telemetry::track(
                     "transcription_completed",
                     &[
-                        ("mode", json!("batch")),
-                        ("provider", json!(provider)),
-                        ("transcription_latency_ms", latency_ms),
-                    ],
+                        &[
+                            ("mode", json!("batch")),
+                            ("provider", json!(provider)),
+                            ("transcription_latency_ms", latency_ms),
+                        ][..],
+                        &coverage,
+                    ]
+                    .concat(),
                 );
             } else if snapshot.live_active || transcription_requested {
                 crate::telemetry::track(
                     "transcription_completed",
                     &[
-                        ("mode", json!("live")),
-                        ("transcription_latency_ms", latency_ms),
-                        (
-                            "first_transcript_latency_ms",
-                            json!(
-                                snapshot
-                                    .first_transcript_latency
-                                    .map(|latency| latency.as_millis() as u64)
+                        &[
+                            ("mode", json!("live")),
+                            ("transcription_latency_ms", latency_ms),
+                            (
+                                "first_transcript_latency_ms",
+                                json!(
+                                    snapshot
+                                        .first_transcript_latency
+                                        .map(|latency| latency.as_millis() as u64)
+                                ),
                             ),
-                        ),
-                    ],
+                        ][..],
+                        &coverage,
+                    ]
+                    .concat(),
                 );
             }
         }
@@ -7266,14 +7275,18 @@ fn emit_capture_finish_events(
             crate::telemetry::track(
                 "transcription_failed",
                 &[
-                    ("mode", json!(mode)),
-                    ("provider", json!(provider)),
-                    ("transcription_latency_ms", latency_ms),
-                    failure_stage,
-                    error_code,
-                    retryable,
-                    attempt,
-                ],
+                    &[
+                        ("mode", json!(mode)),
+                        ("provider", json!(provider)),
+                        ("transcription_latency_ms", latency_ms),
+                        failure_stage,
+                        error_code,
+                        retryable,
+                        attempt,
+                    ][..],
+                    &coverage,
+                ]
+                .concat(),
             );
             crate::telemetry::capture_operational_error_with_code(
                 "transcription",
