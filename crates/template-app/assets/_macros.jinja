@@ -101,7 +101,7 @@ Participants:
 {% for p in participants -%}
 
 - {{ p.name }}{%- if let Some(job_title) = p.job_title %} ({{ job_title }}{% if let Some(organization) = p.organization %} at {{ organization }}{% endif %}){%- else if let Some(organization) = p.organization %} ({{ organization }}){%- endif %}
-{% endfor -%}
+  {%~ endfor -%}
   {%- endif -%}
   {%- endmacro -%}
 
