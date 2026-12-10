@@ -132,6 +132,12 @@ impl ProviderServices {
                         Arc::new(super::foundation::FoundationModel) as Arc<dyn ProviderAdapter>
                     );
                 }
+                if settings.text("current_llm_provider") == super::antigravity::PROVIDER {
+                    let model =
+                        super::antigravity::resolve(services.antigravity.as_ref(), &settings)
+                            .await?;
+                    return Ok(Arc::new(model) as Arc<dyn ProviderAdapter>);
+                }
                 let mut connection = services
                     .connection(&settings, ProviderKind::Llm, false)
                     .await?;

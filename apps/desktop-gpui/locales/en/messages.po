@@ -25,6 +25,22 @@ msgstr "(default)"
 msgid "(Unavailable — using current default)"
 msgstr "(Unavailable — using current default)"
 
+#: src/product/account_view.rs
+msgid "Calendars"
+msgstr "Calendars"
+
+#: src/product/account_view.rs
+msgid "Connected apps"
+msgstr "Connected apps"
+
+#: src/product/account_view.rs
+msgid "Import notes"
+msgstr "Import notes"
+
+#: src/product/account_view.rs
+msgid "Integrations"
+msgstr "Integrations"
+
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"

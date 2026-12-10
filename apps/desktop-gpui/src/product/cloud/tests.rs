@@ -1792,6 +1792,44 @@ async fn account_counts_a_paid_workspace_seat_as_pro_without_offering_a_trial() 
 }
 
 #[tokio::test]
+async fn an_account_load_still_waiting_on_the_network_does_not_hold_up_shutdown() {
+    struct Stalled(std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>);
+    impl wiremock::Respond for Stalled {
+        fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
+            if let Some(entered) = self.0.lock().unwrap().take() {
+                let _ = entered.send(());
+            }
+            ResponseTemplate::new(200)
+                .set_body_json(json!([]))
+                .set_delay(std::time::Duration::from_secs(60))
+        }
+    }
+
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("account.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    let (entered, requested) = tokio::sync::oneshot::channel();
+    Mock::given(method("GET"))
+        .and(path("/rest/v1/workspace_memberships"))
+        .respond_with(Stalled(std::sync::Mutex::new(Some(entered))))
+        .mount(&server)
+        .await;
+
+    let account = tokio::spawn(cloud.account());
+    requested.await.unwrap();
+    runtime.shutdown().await.unwrap();
+    assert!(matches!(
+        account.await.unwrap(),
+        Err(ServiceError::Cancelled)
+    ));
+}
+
+#[tokio::test]
 async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
     use crate::product::onboarding::{TrialEligibility, TrialOffer, TrialStartOutcome};
 
