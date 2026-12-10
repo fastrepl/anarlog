@@ -281,10 +281,12 @@ End with next steps."#
                 Participant {
                     name: "John Doe".to_string(),
                     job_title: Some("CEO".to_string()),
+                    organization: None,
                 },
                 Participant {
                     name: "Jane Smith".to_string(),
                     job_title: Some("CTO".to_string()),
+                    organization: None,
                 },
             ],
             template: Some(EnhanceTemplate {
@@ -320,8 +322,8 @@ End with next steps."#
     Session: Meeting
     Participants:
     - John Doe (CEO)
-      - Jane Smith (CTO)
-      
+    - Jane Smith (CTO)
+
 
 
 
