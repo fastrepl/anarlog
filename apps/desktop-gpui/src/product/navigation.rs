@@ -335,11 +335,12 @@ pub fn in_sidebar(page: Page) -> bool {
     )
 }
 
-/// Labels of pages since merged into `page`, so Cmd-K still finds their new home.
+/// Earlier labels of `page` and of pages merged into it, so Cmd-K still finds their new home.
 pub fn former_labels(page: Page) -> &'static [&'static str] {
     match page.id {
         "app" => &["Appearance"],
         "account" => &["Billing"],
+        "developers" => &["Developers"],
         _ => &[],
     }
 }

@@ -1,5 +1,6 @@
 use desktop_runtime::ServiceError;
 
+pub mod app_nap;
 pub mod deeplinks;
 pub mod device_auth;
 pub mod dialogs;

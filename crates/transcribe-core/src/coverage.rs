@@ -76,10 +76,69 @@ impl Coverage {
             .filter(|window| window.status.is_lost())
             .map(|window| (window.start, window.end))
     }
+
+    pub fn counts(&self) -> CoverageCounts {
+        let mut counts = CoverageCounts::default();
+        for window in &self.windows {
+            counts.add(window.status);
+        }
+        counts
+    }
 }
 
+/// Window counts by status: what coverage reports carry, without text, times or audio.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CoverageCounts {
+    pub windows: usize,
+    pub silent: usize,
+    pub empty_on_speech: usize,
+    pub truncated: usize,
+    pub failed: usize,
+}
+
+impl CoverageCounts {
+    pub fn add(&mut self, status: WindowStatus) {
+        self.windows += 1;
+        match status {
+            WindowStatus::Ok => {}
+            WindowStatus::Silent => self.silent += 1,
+            WindowStatus::EmptyOnSpeech => self.empty_on_speech += 1,
+            WindowStatus::Truncated => self.truncated += 1,
+            WindowStatus::Failed => self.failed += 1,
+        }
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.windows += other.windows;
+        self.silent += other.silent;
+        self.empty_on_speech += other.empty_on_speech;
+        self.truncated += other.truncated;
+        self.failed += other.failed;
+    }
+
+    pub fn lost(&self) -> usize {
+        self.empty_on_speech + self.truncated + self.failed
+    }
+
+    /// The share of windows with speech whose speech the transcript kept, or `None` when no
+    /// window had speech.
+    pub fn ratio(&self) -> Option<f64> {
+        let speech = self.windows - self.silent;
+        (speech > 0).then(|| (speech - self.lost()) as f64 / speech as f64)
+    }
+}
+
+/// Whether a window's detected speech can change how a window without timings classifies:
+/// text with at least one letter or digit per second of the whole window can't fall below the
+/// rate, so it's `Ok` whatever the speech.
+pub fn needs_speech(text: &str, window_seconds: f64) -> bool {
+    let chars = text.chars().filter(|c| c.is_alphanumeric()).count() as f64;
+    chars < window_seconds * TRUNCATED_MIN_CHARS_PER_SPEECH_SECOND
+}
+
+/// Classifies one transcribed window. `transcribed` is false when the engine failed;
 /// `speech_end` and `last_timing_end` are seconds from the start of the window.
-pub(crate) fn classify(
+pub fn classify_window(
     transcribed: bool,
     text: &str,
     speech_seconds: f64,
@@ -148,7 +207,7 @@ mod tests {
 
         for (transcribed, text, speech, speech_end, last_end, status) in cases {
             assert_eq!(
-                classify(transcribed, text, speech, speech_end, last_end),
+                classify_window(transcribed, text, speech, speech_end, last_end),
                 status,
                 "{text:?} with {speech} s of speech"
             );

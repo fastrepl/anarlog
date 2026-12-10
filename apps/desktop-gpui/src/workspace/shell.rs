@@ -32,6 +32,7 @@ use crate::{
     chat::{ChatView, state::ChatEvent},
     contracts::{EditorEvent, LaneContext, MeetingIntent, ProductRoute, WorkspaceEvent},
     editor::menu::EditorRequest,
+    product::settings,
 };
 
 #[derive(Clone)]
@@ -122,6 +123,8 @@ impl Focusable for WorkspaceView {
 pub struct StartupNoteList(
     pub(super) futures::channel::oneshot::Receiver<desktop_runtime::Result<LibraryPage>>,
     pub(super) CancellationToken,
+    /// How the rows are drawn, read just before the list so a first-frame list already has it.
+    pub(super) futures::channel::oneshot::Receiver<settings::Timeline>,
 );
 
 impl gpui::Global for StartupNoteList {}
@@ -132,23 +135,37 @@ impl StartupNoteList {
         let cancel = CancellationToken::new();
         let read = cancel.clone();
         let (sender, receiver) = futures::channel::oneshot::channel();
+        let (timeline_sender, timeline) = futures::channel::oneshot::channel();
         // The runtime refuses reads until the library opens, so the wait runs off the main thread.
         let _ = std::thread::Builder::new()
             .name("startup-note-list".into())
             .spawn(move || {
-                let _ = sender.send(futures::executor::block_on(read_when_open(&runtime, read)));
+                let _ = sender.send(futures::executor::block_on(read_when_open(
+                    &runtime,
+                    read,
+                    timeline_sender,
+                )));
             });
-        Self(receiver, cancel)
+        Self(receiver, cancel, timeline)
     }
 }
 
 async fn read_when_open(
     runtime: &RuntimeHandle,
     cancel: CancellationToken,
+    timeline: futures::channel::oneshot::Sender<settings::Timeline>,
 ) -> desktop_runtime::Result<LibraryPage> {
     let mut state = runtime.state();
     while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
         state.changed().await.map_err(|_| ServiceError::Closed)?;
+    }
+    // A cancelled list needs no settings, and its replacement reload shouldn't wait on them.
+    if !cancel.is_cancelled()
+        && let Ok(reply) = settings::read(runtime)
+        && let Ok(rows) = reply.receive().await
+        && let Ok(snapshot) = settings::decode(&rows)
+    {
+        let _ = timeline.send(settings::Timeline::new(&snapshot));
     }
     runtime.library(startup_query(), cancel)?.receive().await
 }
@@ -483,9 +500,34 @@ impl WorkspaceView {
                 }
             },
         );
-        let startup_list = cx
+        let mut startup_list = cx
             .has_global::<StartupNoteList>()
             .then(|| cx.remove_global::<StartupNoteList>());
+        // Usually read before the window opens, so the first frame already lists the notes. The
+        // library watch reads the list again once it starts, as after a startup read below.
+        let first_page = match startup_list.as_mut().map(|list| list.0.try_recv()) {
+            None | Some(Ok(None)) => None,
+            Some(Ok(Some(Ok(page)))) => {
+                let timeline = startup_list
+                    .take()
+                    .and_then(|mut list| list.2.try_recv().ok().flatten());
+                let page = Arc::new(page);
+                library.update(cx, |library, cx| {
+                    if let Some(timeline) = timeline {
+                        library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
+                        library.set_metadata(timeline.show_folder, timeline.show_tags, cx);
+                    }
+                    library.set_page(page.clone(), cx)
+                });
+                Some(page)
+            }
+            // The read failed, so the ready handler reads the list itself.
+            Some(_) => {
+                startup_list = None;
+                None
+            }
+        };
+        let first_frame = first_page.is_some();
         cx.spawn(async move |this, cx| {
             let result = ready.receive().await;
             let _ = this.update(cx, |this, cx| match result {
@@ -500,6 +542,7 @@ impl WorkspaceView {
                             list.1.cancel();
                             this.reload(cx);
                         }
+                        None if first_frame && !this.query.oldest => {}
                         None => this.reload(cx),
                     }
                     this.picker.update(cx, |picker, cx| picker.load(cx));
@@ -534,7 +577,7 @@ impl WorkspaceView {
             navigation,
             sidebar: SidebarState::default(),
             query: startup_query(),
-            page: None,
+            page: first_page,
             generation: Generation::default(),
             cancellation: CancellationToken::new(),
             watch_cancel: CancellationToken::new(),

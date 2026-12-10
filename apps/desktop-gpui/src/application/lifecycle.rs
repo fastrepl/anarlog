@@ -4641,6 +4641,7 @@ mod tests {
                     },
                     provider: "deepgram".into(),
                     model: "nova-3".into(),
+                    coverage: None,
                 })
             })
         });
