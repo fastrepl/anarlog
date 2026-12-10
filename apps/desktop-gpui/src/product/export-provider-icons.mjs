@@ -15,6 +15,7 @@ const PROVIDERS = {
   alibaba_cloud: "AlibabaCloud",
   amazon_bedrock: "Bedrock",
   anthropic: "Anthropic",
+  antigravity: "Antigravity",
   apple_foundation: "Apple",
   apple_speech: "Apple",
   assemblyai: "AssemblyAI",

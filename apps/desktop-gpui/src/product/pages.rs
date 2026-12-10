@@ -118,6 +118,7 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
+                    .children(self.ready_update(&colors, cx))
                     .child(self.switch_row(
                         "model_catalog_updates",
                         i18n::t_resolved("Update model lists", cx),
@@ -685,6 +686,48 @@ impl PreferencesView {
             ));
         }
         rows
+    }
+
+    /// A downloaded update and the Restart that installs it now. With automatic updates on it
+    /// otherwise installs when Anarlog quits.
+    fn ready_update(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let version = cx
+            .try_global::<crate::contracts::ReadyUpdate>()?
+            .0
+            .clone()?;
+        let (title, title_locale) = i18n::tf_resolved(
+            "Anarlog {0} is ready to install",
+            &[("0", version.as_ref())],
+            cx,
+        );
+        let detail = (self.flag("automatic_updates")
+            && crate::platform::updater::installs_automatically())
+        .then(|| i18n::t_shared("It installs when you quit Anarlog.", cx));
+        let restart = i18n::t_resolved("Restart to Apply Update", cx);
+        Some(
+            controls::nested(colors).child(
+                controls::setting_row(
+                    title,
+                    detail,
+                    false,
+                    i18n::locale_scope(
+                        "locale:restart-to-update",
+                        restart.locale,
+                        controls::outline_button(
+                            "restart-to-update",
+                            restart.text,
+                            true,
+                            colors,
+                            Some(Box::new(
+                                cx.listener(|_, _, _, cx| cx.emit(super::RestartToUpdate)),
+                            )),
+                        ),
+                    ),
+                    colors,
+                )
+                .a11y_language(title_locale),
+            ),
+        )
     }
 
     /// `settings/general/storage/export-location.tsx`.
