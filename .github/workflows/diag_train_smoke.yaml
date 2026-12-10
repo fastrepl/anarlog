@@ -10,6 +10,6 @@ jobs:
       contents: read
     uses: ./.github/workflows/desktop_install_smoke.yaml
     with:
-      run_id: "48344807806"
+      run_id: "48472290098"
       channel: staging
-      version: 2.0.13-rc.1
+      version: 2.0.13-rc.2
