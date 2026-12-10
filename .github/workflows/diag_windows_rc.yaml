@@ -24,7 +24,7 @@ jobs:
         shell: pwsh
     env:
       GH_TOKEN: ${{ github.token }}
-      RC_RUN: "48344807806"
+      RC_RUN: "48472290098"
       TARGET: ${{ matrix.target }}
       PRODUCT: ${{ matrix.product }}
       EXE: ${{ matrix.exe }}
