@@ -265,6 +265,10 @@ msgstr "A to Z"
 msgid "a week ago"
 msgstr "a week ago"
 
+#: src/product/pages.rs
+msgid "About"
+msgstr "About"
+
 #: src/settings/team/index.tsx
 msgid "Accept"
 msgstr "Accept"
@@ -6812,6 +6816,10 @@ msgstr "What these notes are usually about"
 #: src/chat/components/body/empty.tsx
 msgid "What were the key decisions that have been made?"
 msgstr "What were the key decisions that have been made?"
+
+#: src/product/pages.rs
+msgid "What's new"
+msgstr "What's new"
 
 #: src/changelog/index.tsx
 msgid "What's new in {version}?"

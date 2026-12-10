@@ -469,7 +469,7 @@ fn settings_navigation_and_controls_are_named() {
     );
     tree.find(Role::TextInput, "Search settings");
     tree.find(Role::Heading, "General");
-    tree.find(Role::Button, "Release notes");
+    tree.find(Role::Button, "What's new");
     assert!(
         tree.root()
             .items(Role::Button)

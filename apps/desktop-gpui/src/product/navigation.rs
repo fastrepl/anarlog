@@ -58,6 +58,8 @@ pub const PAGES: &[Page] = &[
             "Storage",
             "Data location",
             "Export location",
+            "About",
+            "What's new",
         ],
         false,
     ),
@@ -324,12 +326,12 @@ const ADVANCED: &[(&str, &[&str])] = &[(
     ],
 )];
 
-/// These open from Account and billing or Integrations rather than the settings sidebar; Cmd-K
-/// still lists them.
+/// These open from General's About section, Account and billing, or Integrations rather than the
+/// settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
     !matches!(
         page.id,
-        "referrals" | "insights" | "imports" | "crm" | "automations"
+        "changelog" | "referrals" | "insights" | "imports" | "crm" | "automations"
     )
 }
 
