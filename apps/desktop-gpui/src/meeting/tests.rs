@@ -8380,6 +8380,10 @@ async fn on_device_and_cloud_stt_and_llm_providers_resolve_across_modes() {
         .await;
     let zoom = services.capture(fixture.session.clone()).await.unwrap();
     assert_eq!(
+        zoom.params.base_url,
+        "https://scribe.example.com/scribe?provider=zoom_scribe"
+    );
+    assert_eq!(
         owhisper_client::AdapterKind::from_url_and_languages(&zoom.params.base_url, &[], None),
         owhisper_client::AdapterKind::ZoomScribe
     );
