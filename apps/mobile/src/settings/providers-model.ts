@@ -182,6 +182,12 @@ export const TRANSCRIPTION_PROVIDERS = [
     model: "avalon-v1.5",
   },
   {
+    id: "fishaudio",
+    name: "Fish Audio",
+    baseUrl: "https://api.fish.audio/v1",
+    model: "transcribe-2-pro",
+  },
+  {
     id: "meta",
     name: "Meta Muse",
     baseUrl: "https://api.meta.ai/v1",

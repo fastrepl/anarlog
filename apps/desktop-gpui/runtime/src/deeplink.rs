@@ -26,6 +26,92 @@ pub struct AuthCallback {
     pub refresh_token: String,
     pub code: Option<String>,
     pub state: Option<String>,
+    /// First-touch labels of the website download that led to this sign-in, sent once on
+    /// `user_signed_in` and never stored. A label outside its expected shape is dropped.
+    #[serde(default, deserialize_with = "campaign_label")]
+    pub utm_source: Option<String>,
+    #[serde(default, deserialize_with = "campaign_label")]
+    pub utm_medium: Option<String>,
+    #[serde(default, deserialize_with = "campaign_label")]
+    pub utm_campaign: Option<String>,
+    #[serde(default, deserialize_with = "landing_path")]
+    pub landing_path: Option<String>,
+    #[serde(default, deserialize_with = "referrer_domain")]
+    pub referrer_domain: Option<String>,
+}
+
+impl AuthCallback {
+    /// The download labels as `user_signed_in` properties.
+    pub fn download_labels(&self) -> Vec<(&'static str, String)> {
+        [
+            ("download_utm_source", &self.utm_source),
+            ("download_utm_medium", &self.utm_medium),
+            ("download_utm_campaign", &self.utm_campaign),
+            ("download_landing_path", &self.landing_path),
+            ("download_referrer_domain", &self.referrer_domain),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value.clone()?)))
+        .collect()
+    }
+}
+
+fn shaped<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+    valid: fn(&str) -> bool,
+) -> std::result::Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?
+        .filter(|value| valid(value) && !hides_identifier(value)))
+}
+
+/// Matches the website: a UUID or a long hex id, even split by separators, could single
+/// out a visitor.
+fn hides_identifier(value: &str) -> bool {
+    let mut run = 0;
+    value
+        .bytes()
+        .filter(|byte| !b"._:/-".contains(byte))
+        .any(|byte| {
+            run = if byte.is_ascii_hexdigit() { run + 1 } else { 0 };
+            run >= 24
+        })
+}
+
+fn campaign_label<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    shaped(deserializer, |label| {
+        (1..=64).contains(&label.len())
+            && label.as_bytes()[0].is_ascii_alphanumeric()
+            && label.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"._-".contains(&byte)
+            })
+    })
+}
+
+fn landing_path<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    shaped(deserializer, |path| {
+        path.starts_with('/')
+            && path.len() <= 128
+            && path
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"/._:-".contains(&byte))
+    })
+}
+
+fn referrer_domain<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    shaped(deserializer, |domain| {
+        (1..=100).contains(&domain.len())
+            && domain.as_bytes()[0].is_ascii_alphanumeric()
+            && domain.as_bytes()[domain.len() - 1].is_ascii_alphanumeric()
+            && domain.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b".-".contains(&byte)
+            })
+    })
 }
 
 #[derive(Clone, Deserialize)]
@@ -223,6 +309,53 @@ mod tests {
         }
         assert!(DeepLink::parse(&format!("anarlog://share/open?{}", "x=1&".repeat(200))).is_err());
         assert!(DeepLink::parse("anarlog://integration/callback?status=success").is_err());
+    }
+
+    #[test]
+    fn auth_callback_keeps_only_well_formed_download_labels() {
+        let labels = |query: &str| match DeepLink::parse(&format!(
+            "anarlog://auth/callback?code=c&state=s{query}"
+        ))
+        .unwrap()
+        {
+            DeepLink::Auth(callback) => callback.download_labels(),
+            _ => unreachable!(),
+        };
+        assert_eq!(labels(""), []);
+        assert_eq!(
+            labels(
+                "&utm_source=newsletter&utm_medium=email&utm_campaign=launch-week\
+                 &landing_path=%2Fblog%2F%3Aid&referrer_domain=news.ycombinator.com\
+                 &download_token=Qx7-vR2_kL9mN4pZ8sT1wA"
+            ),
+            [
+                ("download_utm_source", "newsletter".to_string()),
+                ("download_utm_medium", "email".to_string()),
+                ("download_utm_campaign", "launch-week".to_string()),
+                ("download_landing_path", "/blog/:id".to_string()),
+                (
+                    "download_referrer_domain",
+                    "news.ycombinator.com".to_string()
+                ),
+            ]
+        );
+        assert_eq!(
+            labels(
+                "&utm_source=Alice%20Smith&utm_medium=alice%40example.com&utm_campaign=-x\
+                 &landing_path=blog&referrer_domain=Example.com"
+            ),
+            []
+        );
+        assert_eq!(labels(&format!("&utm_campaign={}", "a".repeat(65))), []);
+        assert_eq!(labels(&format!("&landing_path=/{}", "a".repeat(128))), []);
+        assert_eq!(labels("&landing_path=%2Fdocs%3Fq%3Dalice"), []);
+        assert_eq!(
+            labels(
+                "&utm_source=8d58e770-3a95-41ba-bfa1-ec03633a3a55\
+                 &utm_campaign=0123456789abcdef0123456789abcdef"
+            ),
+            []
+        );
     }
 
     #[test]

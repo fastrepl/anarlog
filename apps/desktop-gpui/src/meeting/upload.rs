@@ -2749,10 +2749,11 @@ mod tests {
             .await;
         synced.send(()).unwrap();
         assert_eq!(import.await.unwrap().unwrap(), 1);
-        // One more open releases the writer waiting for a reader, and it stops.
+        // A reader held until the writer stops lets its next open return, and it stops.
         done.store(true, std::sync::atomic::Ordering::SeqCst);
-        drop(std::fs::File::open(&path).unwrap());
+        let reader = std::fs::File::open(&path).unwrap();
         writer.join().unwrap();
+        drop(reader);
 
         let rows = fixture
             .rows("SELECT json_extract(metadata_json, '$.transcript_status') AS status, json_extract(metadata_json, '$.untranscribed_audio') AS untranscribed FROM session_attachments WHERE session_id = ? AND source_type = 'session_audio'")

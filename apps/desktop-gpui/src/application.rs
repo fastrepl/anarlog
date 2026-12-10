@@ -240,6 +240,7 @@ impl ApplicationView {
                     } else if let Some(product) = &this.product {
                         product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
+                    this.sync_product_window_hidden(cx);
                     this.sync_floating_bar(cx);
                 }
             }),
@@ -338,6 +339,7 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
@@ -387,13 +389,14 @@ impl ApplicationView {
                 Err(error) => this.status(&error.to_string(), cx),
             });
             let _ = this.update(cx, |_, cx| {
-                release_notes::open_after_update(pins_runtime.clone(), cx)
+                release_notes::offer_after_update(pins_runtime.clone(), cx)
             });
         })
         .detach();
         let startup_runtime = runtime.clone();
         let telemetry_store = shipping_store.clone();
         let editor_vault = storage.vault();
+        let pending_update = storage.pending_update();
         let tray_settings = match shipping_store.clone() {
             Some(store) => lifecycle::TraySettings::Shipping(store),
             None => lifecycle::TraySettings::File(profile.join("tray.json")),
@@ -763,7 +766,7 @@ impl ApplicationView {
             #[cfg(test)]
             host_effects,
             background_cancel: desktop_runtime::CancellationToken::new(),
-            lifecycle: lifecycle::Lifecycle::new(tray_settings),
+            lifecycle: lifecycle::Lifecycle::new(tray_settings, pending_update),
             toasts,
             capture_session: None,
             capture_setup: None,
@@ -889,6 +892,12 @@ impl ApplicationView {
                                 matches!(link, desktop_runtime::deeplink::DeepLink::Auth { .. });
                             let billing =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
+                            let download_labels = match &link {
+                                desktop_runtime::deeplink::DeepLink::Auth(callback) => {
+                                    callback.download_labels()
+                                }
+                                _ => Vec::new(),
+                            };
                             let result = match url::Url::parse(&raw) {
                                 Ok(url) if is_auth => {
                                     use crate::product::processing;
@@ -907,7 +916,13 @@ impl ApplicationView {
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(_) => {
                                     if is_auth {
-                                        crate::telemetry::track("user_signed_in", &[]);
+                                        let properties = download_labels
+                                            .into_iter()
+                                            .map(|(key, value)| {
+                                                (key, serde_json::Value::String(value))
+                                            })
+                                            .collect::<Vec<_>>();
+                                        crate::telemetry::track("user_signed_in", &properties);
                                     } else if !billing {
                                         cloud.notify_manual_refresh(false);
                                     }
@@ -2116,6 +2131,10 @@ impl ApplicationView {
                 ProductEvent::OpenSession(id) => this.leave_product(Route::Session(id.clone()), cx),
                 ProductEvent::Failed(error) => this.status(&error.to_string(), cx),
             }),
+            cx.subscribe(
+                &product,
+                |this, _, _: &crate::product::RestartToUpdate, cx| this.apply_update(false, cx),
+            ),
             cx.subscribe(&product, |this, _, event: &OpenWorkspaceSection, cx| {
                 let route = match event.0 {
                     "contacts" => Route::Contacts,
@@ -2131,6 +2150,7 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        self.sync_product_window_hidden(cx);
         cx.notify();
     }
 
@@ -2186,8 +2206,16 @@ impl ApplicationView {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        self.request_quit_with(true, cx);
+    }
+
+    /// `install_update`: a downloaded automatic update installs first (`install_at_quit`).
+    fn request_quit_with(&mut self, install_update: bool, cx: &mut Context<Self>) {
         if !self.closing && !self.drained && self.recording_in_progress() {
             self.confirm_quit_while_recording(cx);
+            return;
+        }
+        if install_update && self.install_at_quit(cx) {
             return;
         }
         self.request_quit_inner(false, cx);
@@ -2342,6 +2370,13 @@ impl ApplicationView {
                         }
                     }
                 }
+                // The workspace marks a stopped recording only on the native loop's next tick.
+                this.update(cx, |this, cx| {
+                    if let Some(services) = &this.services {
+                        this.meeting_host.tick(services, cx);
+                    }
+                })
+                .map_err(|_| ServiceError::Closed)?;
                 let runtime = this.update(cx, |this, cx| {
                     // The mounted editor's flush finished above; its dirty flag can lag that save.
                     let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());

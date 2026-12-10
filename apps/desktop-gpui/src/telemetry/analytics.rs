@@ -1802,10 +1802,14 @@ mod tests {
 
         assert!(core.identify("user-1", false, "pro", None, None));
         assert!(core.flush(Duration::from_secs(5)));
-        let saturated = core
-            .permits
-            .clone()
-            .try_acquire_many_owned(MAX_CONCURRENT_EVENTS as u32)
+        // A send drops its in-flight guard before its permit, so flush can return while the
+        // identify still holds a permit.
+        let saturated = rt
+            .block_on(
+                core.permits
+                    .clone()
+                    .acquire_many_owned(MAX_CONCURRENT_EVENTS as u32),
+            )
             .unwrap();
         assert!(!core.identify("user-2", false, "pro", None, None));
         drop(saturated);

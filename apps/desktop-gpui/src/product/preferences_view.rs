@@ -122,6 +122,7 @@ pub struct PreferencesView {
 impl EventEmitter<ServiceError> for PreferencesView {}
 impl EventEmitter<super::PlanRequired> for PreferencesView {}
 impl EventEmitter<super::OpenSettingsPage> for PreferencesView {}
+impl EventEmitter<super::RestartToUpdate> for PreferencesView {}
 
 impl PreferencesView {
     pub fn new(
@@ -183,6 +184,7 @@ impl PreferencesView {
             spoken_subscription,
             ticket_subscription,
             locale_subscription,
+            cx.observe_global::<crate::contracts::ReadyUpdate>(|_, cx| cx.notify()),
         ];
         if let Some(status) = crate::dictation::DictationStatus::global(cx) {
             subscriptions.push(cx.observe(&status, |_, _, cx| cx.notify()));

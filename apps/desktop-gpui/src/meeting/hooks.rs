@@ -186,19 +186,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let marker = dir.path().join("hook-args.txt");
         let script = dir.path().join("record-hook.sh");
-        std::fs::write(
+        crate::platform::process::write_test_script(
             &script,
-            format!(
+            &format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"{}\"\n",
                 marker.display()
             ),
-        )
-        .unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
+        );
         let settings = anlg_storage::vault::compute_settings_path(dir.path());
         std::fs::write(
             &settings,
