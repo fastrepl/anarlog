@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, Div, Focusable, Hsla, KeyDownEvent, SharedString, Window, deferred, div,
-    hsla, prelude::*, px,
+    prelude::*, px,
 };
 use serde_json::json;
 
@@ -91,6 +91,11 @@ impl PreferencesView {
         let week_start = Some(self.text("week_start"))
             .filter(|day| !day.is_empty())
             .unwrap_or_else(|| locale::system_week_start().into());
+        let theme_choice = match self.text("theme").as_str() {
+            "light" => "light",
+            "dark" => "dark",
+            _ => "system",
+        };
         page(i18n::t_resolved("General", cx), 32.)
             .child(
                 div()
@@ -181,6 +186,52 @@ impl PreferencesView {
             )
             .child(
                 div()
+                    .child(section_title(i18n::t_resolved("Appearance", cx)).mb_4())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(setting_row(
+                                i18n::t_resolved("Theme", cx),
+                                None,
+                                true,
+                                self.dropdown_select(
+                                    "theme",
+                                    [
+                                        ("light", i18n::t_resolved("Light", cx)),
+                                        ("dark", i18n::t_resolved("Dark", cx)),
+                                        ("system", i18n::t_resolved("System", cx)),
+                                    ]
+                                    .into_iter()
+                                    .map(|(value, label)| SelectOption::localized(value, label))
+                                    .collect(),
+                                    theme_choice,
+                                    i18n::t_resolved("Theme", cx),
+                                    self.writable("theme"),
+                                    false,
+                                    controls::CONTROL_WIDTH,
+                                    |this, value, cx| {
+                                        super::settings::apply_theme(&value, cx);
+                                        this.set("theme", json!(value), cx)
+                                    },
+                                    window,
+                                    cx,
+                                ),
+                                &colors,
+                            ))
+                            .child(self.switch_row(
+                                "use_24_hour_time",
+                                i18n::t_resolved("Use 24-hour time", cx),
+                                None,
+                                true,
+                                &colors,
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                div()
                     .flex()
                     .flex_col()
                     .gap_4()
@@ -245,6 +296,32 @@ impl PreferencesView {
                             ),
                             &colors,
                         ))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_4()
+                                .child(section_title(i18n::t_resolved("Notes list", cx)))
+                                .child(self.switch_row(
+                                    "sidebar_show_folder",
+                                    i18n::t_resolved("Folder", cx),
+                                    None,
+                                    true,
+                                    &colors,
+                                    cx,
+                                ))
+                                .child(self.switch_row(
+                                    "sidebar_show_tags",
+                                    i18n::t_resolved("Tags", cx),
+                                    None,
+                                    true,
+                                    &colors,
+                                    cx,
+                                )),
+                        )
+                        .when(macos, |view| {
+                            view.child(self.app_icons(&colors, window, cx))
+                        })
                         .children(self.data_location(&colors, cx))
                         .child(self.export_location(&colors, cx))
                     }),
@@ -711,155 +788,6 @@ impl PreferencesView {
             }
         })
         .detach();
-    }
-
-    /// `settings/appearance/*`.
-    pub(super) fn appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let colors = theme(window);
-        let current = match self.text("theme").as_str() {
-            "light" => "light",
-            "dark" => "dark",
-            _ => "system",
-        };
-        let writable = self.writable("theme");
-        page(i18n::t_resolved("Appearance", cx), 40.)
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(section_title(i18n::t_resolved("Theme", cx)))
-                    .child(
-                        div().flex().gap_3().children(
-                            [
-                                ("light", "Light", "Bright canvas"),
-                                ("dark", "Dark", "Low-light canvas"),
-                                ("system", "System", "Match your device"),
-                            ]
-                            .into_iter()
-                            .map(|(value, label, detail)| {
-                                let label = i18n::t_resolved(label, cx);
-                                let detail = i18n::t_resolved(detail, cx);
-                                let selected = value == current;
-                                i18n::locale_scope(
-                                    SharedString::from(format!("locale:theme-{value}")),
-                                    label.locale,
-                                    div()
-                                        .id(value)
-                                        .a11y_radio(label.text, selected)
-                                        .aria_description(detail.text)
-                                        .a11y_disabled(!writable)
-                                        .flex_1()
-                                        .min_w_0()
-                                        .rounded(radius::LG)
-                                        .overflow_hidden()
-                                        .border_1()
-                                        .border_color(if selected {
-                                            colors.foreground.opacity(0.5)
-                                        } else {
-                                            colors.border
-                                        })
-                                        .bg(if selected {
-                                            colors.accent.opacity(0.4)
-                                        } else {
-                                            colors.background
-                                        })
-                                        .when(selected, |view| view.shadow_xs())
-                                        .when(writable, |view| {
-                                            view.cursor_pointer().on_click(cx.listener(
-                                                move |this, _, _, cx| {
-                                                    super::settings::apply_theme(value, cx);
-                                                    this.set("theme", json!(value), cx);
-                                                },
-                                            ))
-                                        })
-                                        .child(theme_preview(value))
-                                        .child(
-                                            div()
-                                                .p_3()
-                                                .flex()
-                                                .items_center()
-                                                .gap_2()
-                                                .border_t_1()
-                                                .border_color(colors.border)
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .min_w_0()
-                                                        .child(
-                                                            div()
-                                                                .text_sm()
-                                                                .line_height(px(20.))
-                                                                .font_weight(
-                                                                    crate::ui::theme::MEDIUM,
-                                                                )
-                                                                .child(label.text),
-                                                        )
-                                                        .child(
-                                                            controls::description(
-                                                                detail.text,
-                                                                &colors,
-                                                            )
-                                                            .a11y_language(detail.locale),
-                                                        ),
-                                                )
-                                                .when(selected, |view| {
-                                                    view.child(
-                                                        div()
-                                                            .size(px(20.))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .rounded(radius::FULL)
-                                                            .bg(colors.foreground)
-                                                            .child(controls::icon(
-                                                                "product/CheckIcon.svg",
-                                                                12.,
-                                                                colors.background,
-                                                            )),
-                                                    )
-                                                }),
-                                        ),
-                                )
-                            }),
-                        ),
-                    ),
-            )
-            .child(self.switch_row(
-                "use_24_hour_time",
-                i18n::t_resolved("Use 24-hour time", cx),
-                None,
-                true,
-                &colors,
-                cx,
-            ))
-            .when(cfg!(target_os = "macos"), |view| {
-                view.child(self.app_icons(&colors, window, cx))
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(section_title(i18n::t_resolved("Notes list", cx)))
-                    .child(self.switch_row(
-                        "sidebar_show_folder",
-                        i18n::t_resolved("Folder", cx),
-                        None,
-                        true,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "sidebar_show_tags",
-                        i18n::t_resolved("Tags", cx),
-                        None,
-                        true,
-                        &colors,
-                        cx,
-                    )),
-            )
-            .into_any_element()
     }
 
     /// `settings/appearance/app-icon.tsx`: the Dock icon choices; other plans can only keep
@@ -2766,175 +2694,6 @@ fn normalize_terms(terms: impl IntoIterator<Item = String>) -> Vec<String> {
         .map(|term| term.split_whitespace().collect::<Vec<_>>().join(" "))
         .filter(|term| term.chars().count() >= 2 && seen.insert(term.to_lowercase()))
         .collect()
-}
-
-/// `ThemePreview` in `settings/appearance/theme.tsx`: a miniature light or dark window, and
-/// for System the dark one over the lower-right half.
-fn theme_preview(theme: &'static str) -> impl IntoElement {
-    let canvas = |dark: bool| {
-        let (bg, sidebar, heading, line) = if dark {
-            (DARK_BG, DARK_SIDEBAR, DARK_HEADING, DARK_LINE)
-        } else {
-            (
-                hsla(0., 0., 1., 1.),
-                hsla(0., 0., 0.96, 1.),
-                hsla(0., 0., 0.25, 1.),
-                hsla(0., 0., 0.9, 1.),
-            )
-        };
-        preview_canvas(bg, sidebar, heading, line)
-    };
-    div()
-        .relative()
-        .h(px(112.))
-        .overflow_hidden()
-        .child(canvas(theme == "dark"))
-        .when(theme == "system", |view| {
-            view.child(
-                gpui::canvas(
-                    |_, _, _| (),
-                    |bounds, (), window, _| paint_dark_half(bounds, window),
-                )
-                .absolute()
-                .size_full(),
-            )
-        })
-}
-
-const DARK_BG: Hsla = hsla(0., 0., 0.04, 1.);
-const DARK_SIDEBAR: Hsla = hsla(0., 0., 0.15, 1.);
-const DARK_HEADING: Hsla = hsla(0., 0., 0.83, 1.);
-const DARK_LINE: Hsla = hsla(0., 0., 0.25, 1.);
-
-/// The dark preview clipped to the triangle below the bottom-left to top-right diagonal,
-/// which shipping draws with a CSS `clip-path`. Shapes follow `preview_canvas`'s layout.
-fn paint_dark_half(bounds: gpui::Bounds<gpui::Pixels>, window: &mut Window) {
-    let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-    let content = width - 24.;
-    let sidebar = content * 0.25;
-    let text_left = 12. + sidebar + 12.;
-    let text_width = width - 12. - text_left;
-    let mut shapes = vec![
-        (rect(0., 0., width, height), DARK_BG),
-        (rect(12., 30., sidebar, height - 42.), DARK_SIDEBAR),
-        (rect(text_left, 34., 40., 6.), DARK_HEADING),
-    ];
-    for (top, fraction) in [(48., 0.8), (60., 0.6), (72., 0.667)] {
-        shapes.push((rect(text_left, top, text_width * fraction, 4.), DARK_LINE));
-    }
-    for (index, color) in [0xf87171, 0xfbbf24, 0x4ade80].into_iter().enumerate() {
-        shapes.push((
-            rect(12. + index as f32 * 10., 12., 6., 6.),
-            gpui::rgb(color).into(),
-        ));
-    }
-    for (polygon, color) in shapes {
-        let clipped = clip_below_diagonal(&polygon, width, height);
-        let Some((first, rest)) = clipped.split_first() else {
-            continue;
-        };
-        let at = |(x, y): (f32, f32)| gpui::point(bounds.left() + px(x), bounds.top() + px(y));
-        let mut path = gpui::PathBuilder::fill();
-        path.move_to(at(*first));
-        for point in rest {
-            path.line_to(at(*point));
-        }
-        path.close();
-        if let Ok(path) = path.build() {
-            window.paint_path(path, color);
-        }
-    }
-}
-
-fn rect(x: f32, y: f32, width: f32, height: f32) -> Vec<(f32, f32)> {
-    vec![
-        (x, y),
-        (x + width, y),
-        (x + width, y + height),
-        (x, y + height),
-    ]
-}
-
-/// Sutherland–Hodgman against the half-plane `x / width + y / height >= 1`.
-fn clip_below_diagonal(polygon: &[(f32, f32)], width: f32, height: f32) -> Vec<(f32, f32)> {
-    let side = |(x, y): (f32, f32)| x / width + y / height - 1.;
-    let mut clipped = Vec::new();
-    for (index, &current) in polygon.iter().enumerate() {
-        let previous = polygon[(index + polygon.len() - 1) % polygon.len()];
-        let (a, b) = (side(previous), side(current));
-        if (a >= 0.) != (b >= 0.) {
-            let t = a / (a - b);
-            clipped.push((
-                previous.0 + (current.0 - previous.0) * t,
-                previous.1 + (current.1 - previous.1) * t,
-            ));
-        }
-        if b >= 0. {
-            clipped.push(current);
-        }
-    }
-    clipped
-}
-
-fn preview_canvas(bg: Hsla, sidebar: Hsla, heading: Hsla, line: Hsla) -> Div {
-    let bar = |width: gpui::DefiniteLength, height: f32, color: Hsla| {
-        div().w(width).h(px(height)).rounded(radius::XS).bg(color)
-    };
-    div()
-        .absolute()
-        .inset_0()
-        .p_3()
-        .flex()
-        .flex_col()
-        .bg(bg)
-        .child(
-            div()
-                .mb_3()
-                .flex()
-                .gap_1()
-                .child(
-                    div()
-                        .size(px(6.))
-                        .rounded(radius::FULL)
-                        .bg(gpui::rgb(0xf87171)),
-                )
-                .child(
-                    div()
-                        .size(px(6.))
-                        .rounded(radius::FULL)
-                        .bg(gpui::rgb(0xfbbf24)),
-                )
-                .child(
-                    div()
-                        .size(px(6.))
-                        .rounded(radius::FULL)
-                        .bg(gpui::rgb(0x4ade80)),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .gap_3()
-                .child(
-                    div()
-                        .w(gpui::relative(0.25))
-                        .rounded(radius::SM)
-                        .bg(sidebar),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .py_1()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(bar(px(40.).into(), 6., heading))
-                        .child(bar(gpui::relative(0.8), 4., line))
-                        .child(bar(gpui::relative(0.6), 4., line))
-                        .child(bar(gpui::relative(0.667), 4., line)),
-                ),
-        )
 }
 
 #[cfg(test)]

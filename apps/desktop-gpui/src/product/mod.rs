@@ -841,7 +841,6 @@ impl ProductPane {
             && matches!(
                 self.active.id,
                 "app"
-                    | "appearance"
                     | "notifications"
                     | "meetings"
                     | "privacy"
