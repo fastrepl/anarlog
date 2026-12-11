@@ -11,6 +11,8 @@ import {
 import { Toaster } from "@anlg/ui/components/ui/toast";
 
 import { WebProviders } from "@/components/web-providers";
+import geistFont from "@/fonts/geist/geist-latin-wght-normal.woff2?url";
+import geistMonoFont from "@/fonts/geist/geist-mono-latin-wght-normal.woff2?url";
 import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
 import { redirectRootAuthReturn } from "@/lib/root-auth-callback";
 import {
@@ -122,6 +124,16 @@ function RootDocument({ children }: { children: React.ReactNode }) {
           }}
         />
         <link rel="stylesheet" href={appCss} />
+        {[geistMonoFont, geistFont].map((href) => (
+          <link
+            key={href}
+            rel="preload"
+            href={href}
+            as="font"
+            type="font/woff2"
+            crossOrigin="anonymous"
+          />
+        ))}
         <HeadContent />
       </head>
       <body>
