@@ -1090,6 +1090,25 @@ impl PreferencesView {
         .into_any_element()
     }
 
+    /// Closes menu `id` once its control is disabled, so the menu doesn't reopen on its own when
+    /// the control is enabled again.
+    pub(super) fn close_disabled_menu(
+        &self,
+        id: &'static str,
+        enabled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !enabled && self.menu == Some(id) {
+            cx.defer_in(window, move |this, _, cx| {
+                if this.menu == Some(id) {
+                    this.menu = None;
+                    cx.notify();
+                }
+            });
+        }
+    }
+
     /// A select, or with `searchable` a `SearchableSelect`. Searchable menus are `width` wide
     /// (shipping's trigger width, or `w-72`); others fit their items and are at least as wide
     /// as the trigger.
@@ -1120,6 +1139,7 @@ impl PreferencesView {
             Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
             _ => option.label.clone(),
         });
+        self.close_disabled_menu(id, enabled, window, cx);
         let open = enabled && self.menu == Some(id);
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
             .aria_label(if placeholder.text.is_empty() {
@@ -1407,6 +1427,14 @@ mod tests {
 
         view.update(cx, |view, cx| {
             view.set("notification_detect", Value::Bool(false), cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_none());
+        assert_eq!(view.read_with(cx, |view, _| view.menu), None);
+
+        view.update(cx, |view, cx| {
+            view.set("notification_detect", Value::Bool(true), cx)
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();

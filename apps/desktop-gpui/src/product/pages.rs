@@ -1306,6 +1306,7 @@ impl PreferencesView {
         let included = detect::parse_ids(&self.text("included_platforms"));
         let writable =
             enabled && self.writable("ignored_platforms") && self.writable("included_platforms");
+        self.close_disabled_menu(MENU, writable, window, cx);
         let open = writable && self.menu == Some(MENU);
         let name = |id: &str| {
             installed
@@ -1378,7 +1379,7 @@ impl PreferencesView {
             .role(gpui::Role::ComboBox)
             .aria_label(search_apps.text)
             .aria_expanded(open)
-            .a11y_language(search_apps.locale)
+            .a11y_disabled_language(!writable, search_apps.locale)
             .min_h(px(38.))
             .w_full()
             .p_2()
