@@ -41,12 +41,14 @@ These oklch values power most semantic tokens through `var()` references.
 | Active border          | `--color-border-active`  | `oklch(0.9213 0.0027 106.45)` | —                                      |
 | Brand dark             | `--color-brand-dark`     | `#57534e`                     | `bg-brand-dark`                        |
 | Brand yellow           | `--brand-yellow`         | `oklch(0.9484 0.0672 90.6)`   | `.brand-yellow`                        |
+| Ink                    | `--color-ink`            | `#0059ff`                     | `text-ink`                             |
 
 ### Usage rules
 
 - Never introduce a color outside this palette without updating the token set first.
 - `brand-dark` is used for checked states and emphasis. CTAs use `from-stone-600 to-stone-500` (Tailwind's stone scale), not a custom token gradient.
 - `brand-yellow` is the warm wash at the top of marketing pages and the footer gradient. It is **not** used for buttons or text.
+- `ink` is only for the handwritten margin note in the homepage hero.
 - Tailwind's `neutral-*` and `stone-*` scales appear in components as fallback, but semantic tokens above take precedence for brand-facing UI.
 - `--color-fg-subtle` deliberately aliases `--color-border` so that placeholder text and borders share the same value.
 
@@ -54,36 +56,27 @@ These oklch values power most semantic tokens through `var()` references.
 
 ## Typography
 
-Six typefaces are loaded; the first three carry distinct roles. The rest are special-purpose.
+Three typefaces are self-hosted from `src/fonts/`, each next to its OFL license; no font is fetched from a third-party CDN.
 
-### Primary stack
+| Face | Font          | Variable      | Role                                                       |
+| ---- | ------------- | ------------- | ---------------------------------------------------------- |
+| Sans | Geist         | `--font-sans` | Body copy, labels, navigation                              |
+| Mono | Geist Mono    | `--font-mono` | Headings (h1/h2), button labels, small uppercase labels    |
+| Note | Reenie Beanie | `--font-note` | The handwritten margin note in the homepage hero, one line |
 
-| Face  | Font        | Variable       | Role                                              |
-| ----- | ----------- | -------------- | ------------------------------------------------- |
-| Sans  | System Sans | `--font-sans`  | Headings (h1/h2), body copy, buttons, labels, nav |
-| Mono  | System Mono | `--font-mono`  | Code blocks, technical specs, tabular metadata    |
-| Serif | Fraunces    | `--font-serif` | Wordmark weight, editorial pull-quotes            |
-
-### Secondary / special-purpose
-
-| Face        | Font             | Variable              | Role                               |
-| ----------- | ---------------- | --------------------- | ---------------------------------- |
-| Serif 2     | Instrument Serif | `--font-serif2`       | Italic editorial accents           |
-| Display     | Redaction        | (local, `@font-face`) | Decorative / redacted text effects |
-| System      | SF Pro           | (local, `@font-face`) | System-matching UI contexts        |
-| Serif (alt) | Lora             | (Google Fonts import) | Loaded but sparingly used          |
+`--font-hand` aliases `--font-mono` for headings that use the `font-hand` class. Redaction and the Noto catalog in `public/fonts/` are only used to render OG images on the server.
 
 ### Base layer rules (from `styles.css`)
 
-- `html, body` → `font-sans`
-- `h1, h2` → `font-sans`, weight 500, tracking -0.02em, line-height 1.3
+- `html, body` → `font-sans` on `--color-page`; marketing pages add the `--brand-yellow` wash from `SiteShell`
+- `h1, h2` → `font-mono`, weight 500, tracking -0.02em, line-height 1.3; spans inside them inherit
 - `h3–h6, p, span, li` → `font-sans`
 - `p` → `font-size: 1.3rem`, `line-height: 1.5`
-- `button, [role="button"]` → `font-sans`
+- `button, [role="button"]` → `font-mono`
 
 ### Type scale principles
 
-- **Heading hierarchy**: h1/h2 use `font-sans` by default (per base styles); `--font-hand` and `--font-signature` alias system sans. Serif is used selectively for editorial or brand moments, not for all headings.
+- **Heading hierarchy**: h1/h2 use `font-mono` by default (per base styles); section headings use `tracking-wide`.
 - **Weight contrast**: Pair heavy display weight (`font-semibold` / `font-bold`) with light body weight (`font-normal`). Never use two heavy weights adjacently.
 - **Letter spacing**: Tight (`tracking-tight`) on large display type. Open (`tracking-wider`) on all-caps labels and category tags.
 - **Minimum readable size**: 14px for body, 12px only for all-caps labels or metadata.
