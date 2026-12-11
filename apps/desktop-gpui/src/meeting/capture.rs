@@ -857,6 +857,8 @@ struct State {
     /// Earlier recordings that keep saving after a newer one started.
     finishing: Vec<ActiveCapture>,
     saved_in_background: Vec<SavedInBackground>,
+    /// Recent background save failures, kept for a quit that waited on them.
+    failed_in_background: VecDeque<(SessionId, ServiceError)>,
     changes: SegmentChanges,
     history: VecDeque<(u64, Arc<SegmentChanges>)>,
     dropped_through: u64,
@@ -929,6 +931,13 @@ impl State {
             .iter()
             .position(|active| active.capture.capture_id == capture_id)?;
         let active = self.finishing.remove(index);
+        if let Some(error) = &error {
+            if self.failed_in_background.len() == 16 {
+                self.failed_in_background.pop_front();
+            }
+            self.failed_in_background
+                .push_back((active.session.clone(), error.clone()));
+        }
         self.saved_in_background.push(SavedInBackground {
             session: active.session.clone(),
             setup: active.setup,
@@ -1018,10 +1027,10 @@ impl ListenerRuntime for Adapter {
             .try_send((event, capture_id.map(str::to_owned)))
             .is_err()
         {
-            self.fail(failure(
-                "Capture lifecycle queue failed; recording is stopping for recovery.",
-            ));
-            self.overload.notify_one();
+            self.fail_capture(
+                capture_id,
+                failure("Capture lifecycle queue failed; recording is stopping for recovery."),
+            );
         }
     }
 
@@ -1103,10 +1112,6 @@ impl ListenerRuntime for Adapter {
                 }
             }
             SessionDataEvent::TranscriptDelta { session_id, delta } => {
-                let finishing = state
-                    .finishing
-                    .iter()
-                    .any(|active| active.matches_session(&session_id));
                 let Some(active) = state.session_capture_mut(&session_id) else {
                     return;
                 };
@@ -1120,27 +1125,16 @@ impl ListenerRuntime for Adapter {
                     active.last_final = now;
                     active.first_final_at.get_or_insert(now);
                 }
+                let capture_id = active.capture.capture_id.clone();
                 let persistence = active.persistence.handle();
                 drop(state);
                 if let Err(error) = persistence.try_push(*delta) {
-                    let error = failure(format!(
-                        "Transcript admission failed ({error}); recording is stopping. Recovery remains pending."
-                    ));
-                    // An earlier recording still saving has already stopped, and the current one
-                    // must keep recording.
-                    if finishing {
-                        let mut state = self
-                            .state
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner());
-                        if let Some(active) = state.session_capture_mut(&session_id) {
-                            active.error = Some(error);
-                            active.record_incident(IncidentKind::Transcription);
-                        }
-                        return;
-                    }
-                    self.fail(error);
-                    self.overload.notify_one();
+                    self.fail_capture(
+                        Some(&capture_id),
+                        failure(format!(
+                            "Transcript admission failed ({error}); recording is stopping. Recovery remains pending."
+                        )),
+                    );
                 }
             }
             SessionDataEvent::TranscriptSegmentDelta { session_id, delta } => {
@@ -1209,6 +1203,31 @@ fn update_health(health: &mut Health, error: &str) -> Option<bool> {
 }
 
 impl Adapter {
+    /// Fails one capture and stops it if it is still recording. A capture that already stopped,
+    /// including one still saving after a newer recording started, only keeps the error, so it
+    /// can never stop the newer recording.
+    fn fail_capture(&self, capture_id: Option<&str>, error: ServiceError) {
+        if let Some(capture_id) = capture_id {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let recording = matches!(
+                &state.lifecycle,
+                Lifecycle::Starting(active) | Lifecycle::Listening(active)
+                    if active.capture.capture_id == capture_id
+            );
+            if !recording && let Some(active) = state.capture_mut(capture_id) {
+                active.error = Some(error);
+                active.record_incident(IncidentKind::Transcription);
+                state.revision += 1;
+                return;
+            }
+        }
+        self.fail(error);
+        self.overload.notify_one();
+    }
+
     fn fail(&self, error: ServiceError) {
         let mut state = self
             .state
@@ -6190,6 +6209,20 @@ impl CaptureService {
             .iter()
             .map(|active| active.session.clone())
             .collect()
+    }
+
+    /// Why one of `sessions` failed to save in the background, if one did.
+    pub fn failed_in_background(&self, sessions: &[SessionId]) -> Option<ServiceError> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .failed_in_background
+            .iter()
+            .rev()
+            .find(|(session, _)| sessions.contains(session))
+            .map(|(_, error)| error.clone())
     }
 
     /// How earlier recordings that saved in the background ended, since the last call.
