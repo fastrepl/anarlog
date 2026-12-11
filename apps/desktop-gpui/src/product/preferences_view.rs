@@ -355,6 +355,40 @@ impl PreferencesView {
             })
     }
 
+    /// Whether `managed_settings.json` on this device pins `key`.
+    pub fn managed(&self, key: &str) -> bool {
+        self.snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.get(key))
+            .is_some_and(|setting| setting.source == "Managed")
+    }
+
+    /// The note a row shows when `key` is managed.
+    pub(super) fn lock_note(
+        &self,
+        key: &str,
+        cx: &gpui::App,
+    ) -> Option<crate::i18n::LocalizedText> {
+        self.managed(key)
+            .then(|| crate::i18n::t_resolved("Set by your IT administrator", cx))
+    }
+
+    /// The page notice shown when any of `keys` is managed.
+    pub(super) fn lock_banner(
+        &self,
+        keys: &[&str],
+        colors: &Theme,
+        cx: &gpui::App,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        keys.iter().any(|key| self.managed(key)).then(|| {
+            let text = crate::i18n::t_resolved(
+                "Some settings on this page are set by your IT administrator.",
+                cx,
+            );
+            controls::lock_banner(text.text, colors).a11y_language(text.locale)
+        })
+    }
+
     pub fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
         if let Some(reason) = settings::write_gate(key) {
             self.fail(ServiceError::Unsupported(reason.into()), cx);
@@ -1033,9 +1067,10 @@ impl PreferencesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let checked = self.flag(key);
-        controls::setting_row(
+        controls::locked_setting_row(
             title.text,
             detail.map(Into::into),
+            self.lock_note(key, cx),
             false,
             controls::switch(
                 SharedString::from(format!("switch-{key}")),
@@ -1343,6 +1378,44 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn managed_setting_is_locked_and_labelled(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let reply = runtime
+            .submit(|services| async move {
+                for table in ["app_settings", "managed_app_settings"] {
+                    services
+                        .executor
+                        .execute(
+                            format!("INSERT OR REPLACE INTO {table} (id, value_json) VALUES ('automatic_updates', 'false')"),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+
+        view.read_with(cx, |view, cx| {
+            assert!(!view.writable("automatic_updates"));
+            assert!(view.lock_note("automatic_updates", cx).is_some());
+            assert!(view.writable("autostart"));
+            assert!(view.lock_note("autostart", cx).is_none());
+        });
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
