@@ -174,8 +174,10 @@ impl MeetingSchedule {
             .unwrap_or(default)
     }
 
-    /// Folds in the calls apps reported starting and ending. A trigger back on a call
-    /// invalidates a stop, or a countdown, scheduled after its last call ended.
+    /// Folds in the calls apps reported starting and ending. An app starting a call becomes a
+    /// trigger, like one starting the microphone: one already on the microphone, as in a lobby,
+    /// starts nothing else. A trigger back on a call invalidates a stop, or a countdown,
+    /// scheduled after its last call ended.
     fn calls_changed(
         &mut self,
         session: &SessionId,
@@ -193,6 +195,11 @@ impl MeetingSchedule {
             self.pending = None;
             self.pending_task = None;
             self.prompts.cancel(session);
+        }
+        for id in started {
+            if !self.triggers.contains(id) {
+                self.triggers.push(id.clone());
+            }
         }
     }
 
@@ -1843,6 +1850,18 @@ mod tests {
             schedule.prompts.consume(&countdown),
             None,
             "the old countdown's timeout must not stop the new call"
+        );
+    }
+
+    #[test]
+    fn a_teams_call_joined_from_the_lobby_stops_the_recording_when_it_ends() {
+        let session = SessionId("s-1".into());
+        let teams = vec!["com.microsoft.teams2".to_owned()];
+        let mut schedule = MeetingSchedule::default();
+        schedule.calls_changed(&session, &[], &teams, &[]);
+        assert!(
+            Pending::call_ended(session, &schedule.triggers, &teams).is_some(),
+            "Teams kept the microphone from its lobby, so its reported call is the only trigger"
         );
     }
 
