@@ -7000,6 +7000,10 @@ msgstr "Your info"
 msgid "Your insights"
 msgstr "Your insights"
 
+#: src/product/providers.rs
+msgid "Your IT administrator turned off AI summaries and chat on this device."
+msgstr "Your IT administrator turned off AI summaries and chat on this device."
+
 #: src/auth/context.tsx
 msgid "Your local notes are available. Connect this library to sync with your current account."
 msgstr "Your local notes are available. Connect this library to sync with your current account."
