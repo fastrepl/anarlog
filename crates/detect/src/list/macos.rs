@@ -150,9 +150,7 @@ fn label_apple_call_daemon(apps: &mut [InstalledApp], running_app_name: Option<&
     }
 }
 
-pub(super) fn apps_holding_power_assertion(
-    name: &str,
-) -> Result<Vec<InstalledApp>, crate::Error> {
+pub(super) fn apps_holding_power_assertion(name: &str) -> Result<Vec<InstalledApp>, crate::Error> {
     let output = std::process::Command::new("/usr/bin/pmset")
         .args(["-g", "assertions"])
         .output()
