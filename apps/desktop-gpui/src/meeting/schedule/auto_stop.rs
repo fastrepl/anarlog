@@ -177,6 +177,8 @@ pub enum MicCheck {
     Unconfirmed,
     /// Ask the meeting window.
     Inspect,
+    /// The call reports could not be read: confirm again after the delay.
+    Recheck,
 }
 
 impl Pending {
@@ -238,8 +240,12 @@ impl Pending {
         &self,
         triggers: &[String],
         mic: Result<&[MicApp], ()>,
-        calls: &[String],
+        calls: Result<&[String], ()>,
     ) -> MicCheck {
+        // Without the reports a reported call can't veto, so stopping now could cut it short.
+        let Ok(calls) = calls else {
+            return MicCheck::Recheck;
+        };
         // A mid-call microphone drop, such as a headset handoff, is not the end of the call.
         if self.candidates.iter().any(|id| calls.contains(id)) {
             return MicCheck::StillActive;
@@ -426,7 +432,7 @@ mod tests {
         let pending = Pending::after_stop(session(), &triggers, &[zoom()], None).unwrap();
         assert!(!pending.require_mic_snapshot);
         assert_eq!(
-            pending.check_mic(&triggers, Ok(&[]), &[]),
+            pending.check_mic(&triggers, Ok(&[]), Ok(&[])),
             MicCheck::Inspect
         );
         assert_eq!(
@@ -468,8 +474,13 @@ mod tests {
         // A headset handoff drops the mic mid-call.
         let dropped = Pending::after_stop(session(), &triggers, held, None).unwrap();
         assert_eq!(
-            dropped.check_mic(&triggers, Ok(&[]), on_call),
+            dropped.check_mic(&triggers, Ok(&[]), Ok(on_call)),
             MicCheck::StillActive
+        );
+        assert_eq!(
+            dropped.check_mic(&triggers, Ok(&[]), Err(())),
+            MicCheck::Recheck,
+            "an unreadable call report must not let the drop stop the call"
         );
 
         // The call ends, and Teams keeps the mic open.
@@ -482,7 +493,7 @@ mod tests {
         assert_eq!(ended, on_call);
         let pending = Pending::call_ended(session(), &triggers, &ended).unwrap();
         assert_eq!(
-            pending.check_mic(&triggers, Ok(held), &[]),
+            pending.check_mic(&triggers, Ok(held), Ok(&[])),
             MicCheck::Inspect
         );
         assert_eq!(pending.decide(&triggers, Some(window)), Verdict::Stop);
@@ -490,7 +501,7 @@ mod tests {
         // Another trigger still on the mic carries the call.
         let with_zoom = [triggers.clone(), vec![zoom().id]].concat();
         assert_eq!(
-            pending.check_mic(&with_zoom, Ok(&[teams.clone(), zoom()]), &[]),
+            pending.check_mic(&with_zoom, Ok(&[teams.clone(), zoom()]), Ok(&[])),
             MicCheck::OnCall(vec![zoom()])
         );
 
@@ -504,11 +515,11 @@ mod tests {
         let triggers = vec![chrome().id, zoom().id];
         let pending = Pending::after_stop(session(), &triggers, &[chrome()], None).unwrap();
         assert_eq!(
-            pending.check_mic(&triggers, Ok(&[zoom()]), &[]),
+            pending.check_mic(&triggers, Ok(&[zoom()]), Ok(&[])),
             MicCheck::OnCall(vec![zoom()])
         );
         assert_eq!(
-            pending.check_mic(&triggers, Ok(&[chrome()]), &[]),
+            pending.check_mic(&triggers, Ok(&[chrome()]), Ok(&[])),
             MicCheck::StillActive
         );
         assert_eq!(pending.decide(&triggers, Some(&[])), Verdict::Prompt);

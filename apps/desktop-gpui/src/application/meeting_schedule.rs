@@ -985,16 +985,28 @@ impl ApplicationView {
                 return;
             }
             let mic = apps.mic_apps().await;
-            let calls = calls(&apps, cx).await.unwrap_or_default();
+            let calls = calls(&apps, cx).await;
+            if let Err(error) = &calls {
+                tracing::warn!(%error, "failed to read meeting calls");
+            }
             let Ok(check) = this.update(cx, |this, cx| {
                 current(this, cx).then(|| {
-                    pending.check_mic(&this.triggers(cx), mic.as_deref().map_err(|_| ()), &calls)
+                    pending.check_mic(
+                        &this.triggers(cx),
+                        mic.as_deref().map_err(|_| ()),
+                        calls.as_deref().map_err(|_| ()),
+                    )
                 })
             }) else {
                 return;
             };
             match check {
                 None | Some(MicCheck::StillActive | MicCheck::Unconfirmed) => {}
+                Some(MicCheck::Recheck) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.confirm_auto_stop(auto_stop::CONFIRM_DELAY, pending.clone(), cx)
+                    });
+                }
                 Some(MicCheck::OnCall(on_call)) => {
                     let _ = this.update(cx, |this, cx| {
                         this.schedule.prompts.cancel(&pending.session);
