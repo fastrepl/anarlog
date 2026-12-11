@@ -134,7 +134,7 @@ function SideNav() {
     >
       <div
         aria-hidden="true"
-        className="site-nav-zone pointer-events-auto absolute inset-y-0 left-0 w-7"
+        className="site-nav-zone pointer-events-auto absolute inset-y-0 w-7"
       />
       <div className="site-nav-panel pointer-events-auto sticky top-0 flex flex-col px-4">
         <div className="pt-12 pb-4">

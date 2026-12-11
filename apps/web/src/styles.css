@@ -1246,8 +1246,15 @@
   pointer-events: none;
 }
 
+/* 900px is half of SiteShell's max-w-[1800px]: on wider screens the zone
+   still starts at the viewport edge and, while hovered, bridges the gap to
+   the nav column. */
+.site-nav-zone {
+  left: min(0px, calc(900px - 50vw));
+}
+
 [data-site-nav]:hover .site-nav-zone {
-  width: 100%;
+  width: calc(100% + max(0px, 50vw - 900px));
 }
 
 @media (prefers-reduced-motion: reduce) {
