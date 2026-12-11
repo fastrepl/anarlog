@@ -1121,6 +1121,10 @@ impl ApplicationView {
             });
             loop {
                 cx.background_executor().timer(auto_stop::CALL_POLL).await;
+                let listening = this.update(cx, |this, _| this.listening(&session));
+                if !listening.unwrap_or(false) {
+                    return;
+                }
                 let reported = match calls(&apps, cx).await {
                     Ok(reported) => reported,
                     Err(error) => {

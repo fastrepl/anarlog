@@ -56,8 +56,8 @@ pub const TEAMS_CALL_ASSERTION: &str = "Microsoft Teams Call in progress";
 
 pub trait MeetingApps: Send + Sync {
     fn mic_apps(&self) -> Reply<Vec<MicApp>>;
-    /// Apps that report a call in progress themselves. Blocks on a subprocess, so callers run
-    /// it off the UI thread.
+    /// Apps that report a call in progress themselves. Blocks on a power-management query, so
+    /// callers run it off the UI thread.
     fn calls(&self) -> Reply<Vec<String>>;
     fn inspect(&self) -> Reply<Vec<Inspection>>;
     /// Posts into the meeting chat of an app that still holds the microphone.
