@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.fastrepl/anarlog",
+  "title": "Anarlog",
+  "description": "Local-first meeting notes for agents: search notes, summaries and transcripts. Cloud via OAuth.",
+  "websiteUrl": "https://anarlog.so",
+  "repository": {
+    "url": "https://github.com/fastrepl/anarlog",
+    "source": "github",
+    "subfolder": "agent-plugins/anarlog"
+  },
+  "version": "1.3.6",
+  "icons": [
+    {
+      "src": "https://raw.githubusercontent.com/fastrepl/anarlog/main/agent-plugins/anarlog/assets/icon.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.anarlog.so/mcp"
+    }
+  ]
+}

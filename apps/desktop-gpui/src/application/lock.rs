@@ -72,14 +72,57 @@ pub enum NoteAccess {
     Unknown,
 }
 
+/// The `lock_app` setting, read as soon as the library opens. `main` starts the read before
+/// GPUI, so the main window usually knows before its first frame whether to show the notes
+/// or the lock screen.
+pub struct StartupLock(futures::channel::oneshot::Receiver<desktop_runtime::Result<bool>>);
+
+impl Global for StartupLock {}
+
+impl StartupLock {
+    pub fn request(runtime: &RuntimeHandle) -> Self {
+        let runtime = runtime.clone();
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        // The runtime refuses reads until the library opens, so the wait runs off the main thread.
+        let _ = std::thread::Builder::new()
+            .name("startup-lock".into())
+            .spawn(move || {
+                let _ = sender.send(futures::executor::block_on(async {
+                    if !crate::runtime_bridge::ready(&runtime).await {
+                        return Err(ServiceError::Closed);
+                    }
+                    let rows = settings::read(&runtime)?.receive().await?;
+                    Ok(lock_setting(&rows))
+                }));
+            });
+        Self(receiver)
+    }
+
+    /// A read that finished before the main window opened.
+    #[cfg(debug_assertions)]
+    pub fn finished(result: desktop_runtime::Result<bool>) -> Self {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let _ = sender.send(result);
+        Self(receiver)
+    }
+}
+
 /// Installs the lock, reads the setting and the locked notes, and follows the main window.
 pub fn install(runtime: &RuntimeHandle, window: &mut Window, cx: &mut App) -> Subscription {
+    let startup = cx
+        .has_global::<StartupLock>()
+        .then(|| cx.remove_global::<StartupLock>());
     cx.set_global(AppLock {
         runtime: Some(runtime.clone()),
         available: device_auth::available(cx),
         hidden: presence::ordered_out(window),
         ..Default::default()
     });
+    // Only a finished read decides the first frame. A read still running or failed leaves the
+    // setting unknown, which keeps the window blank until the watch below reads it.
+    if let Some(Ok(Some(Ok(enabled)))) = startup.map(|mut lock| lock.0.try_recv()) {
+        set_enabled(Some(enabled), cx);
+    }
     watch(runtime, cx);
     window.observe_window_visibility(|visibility, window, cx| match visibility {
         WindowVisibility::Hidden if presence::ordered_out(window) => main_hidden(cx),

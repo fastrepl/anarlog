@@ -65,6 +65,32 @@ impl Harness {
         (app, release)
     }
 
+    /// The tree of the main window's first frame, which GPUI draws while opening the window,
+    /// before any startup reply can land. `launch` installs what `main` sets up before the
+    /// window opens.
+    #[cfg(debug_assertions)]
+    pub fn first_frame(launch: impl FnOnce(&RuntimeHandle, &mut gpui::App)) -> (Self, Tree) {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        prepare(&runtime);
+        let harness = Self::open_window(profile, runtime, ready, launch);
+        let tree = {
+            let state = harness.platform.window(harness.window.into());
+            let state = state.borrow();
+            Tree::new(
+                state
+                    .tree
+                    .as_ref()
+                    .expect("the first frame's accessibility tree"),
+            )
+        };
+        (harness, tree)
+    }
+
     /// The main window over shipping data whose startup refused to open: shipping has yet to
     /// move notes from an older storage folder.
     pub fn refused() -> Self {
@@ -111,6 +137,17 @@ impl Harness {
         ready: Reply<()>,
         setup: impl FnOnce(&mut gpui::App),
     ) -> Self {
+        let harness = Self::open_window(profile, runtime, ready, |_, cx| setup(cx));
+        harness.settle();
+        harness
+    }
+
+    fn open_window(
+        profile: tempfile::TempDir,
+        runtime: RuntimeHandle,
+        ready: Reply<()>,
+        launch: impl FnOnce(&RuntimeHandle, &mut gpui::App),
+    ) -> Self {
         let platform = A11yPlatform::new();
         platform.dispatcher.allow_parking();
         let app = Application::with_platform(platform.clone())
@@ -133,7 +170,7 @@ impl Harness {
             cx.set_global(desktop_gpui::meeting::capture::TestCapture {
                 audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
             });
-            setup(cx);
+            launch(&runtime, cx);
         });
         let window = app.update(|cx| {
             let runtime = runtime.clone();
@@ -167,15 +204,13 @@ impl Harness {
             )
             .unwrap()
         });
-        let harness = Self {
+        Self {
             platform,
             app,
             runtime,
             window,
             _profile: profile,
-        };
-        harness.settle();
-        harness
+        }
     }
 
     /// Lets runtime replies and timers land, ticks the app as the shipping main loop does (live
