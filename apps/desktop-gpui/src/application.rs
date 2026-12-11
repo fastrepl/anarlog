@@ -1019,6 +1019,16 @@ impl ApplicationView {
         };
         self.meeting_host.tick(services, cx);
         let update = services.capture.take_update(u64::MAX);
+        let saved_in_background = services.capture.take_saved_in_background();
+        // A new recording can start while the last one still saves in the background; that one
+        // reports its own end.
+        if update.session.is_some()
+            && self.capture_session.is_some()
+            && self.capture_session != update.session
+        {
+            self.capture_session = None;
+            self.capture_setup = None;
+        }
         match update.phase {
             Phase::Loading | Phase::Listening | Phase::Finalizing => {
                 if self.capture_session.is_none() && update.session.is_some() {
@@ -1037,41 +1047,63 @@ impl ApplicationView {
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
-                    crate::telemetry::track("recording_completed", &[]);
-                    if let Some(setup) = self.capture_setup.take() {
-                        self.recorded_without_transcript(setup, cx);
-                    }
-                    if let Some(stopped_at_ms) = update.audio_stopped_at_ms {
-                        crate::telemetry::track(
-                            "recording_failed",
-                            &[
-                                ("failure_stage", serde_json::json!("capture")),
-                                ("error_code", serde_json::json!("capture_interrupted")),
-                                ("retryable", serde_json::json!(false)),
-                                ("attempt", serde_json::json!(1)),
-                            ],
-                        );
-                        self.audio_stopped(stopped_at_ms, cx);
-                    }
-                    lock::capture_ended(&session, cx);
-                    crate::meeting::automation::capture_completed(cx);
-                    if !self.closing && !self.shutdown_begun() {
-                        crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
-                            uploads.capture_transcribed(session.clone(), cx)
-                        });
-                    }
-                    self.workspace.update(cx, |workspace, cx| {
-                        workspace.run_automations(
-                            crate::workspace::automation_runner::Trigger::MeetingCompleted,
-                            session,
-                            cx,
-                        )
-                    });
+                    let setup = self.capture_setup.take();
+                    self.capture_completed(session, setup, update.audio_stopped_at_ms, cx);
                 }
             }
             Phase::Failed => self.capture_phase_failed(update.error.as_ref(), cx),
         }
+        for saved in saved_in_background {
+            match saved.error {
+                None => self.capture_completed(
+                    saved.session,
+                    saved.setup,
+                    saved.audio_stopped_at_ms,
+                    cx,
+                ),
+                Some(error) => recording_failed(&saved.session, "finalize", Some(&error), cx),
+            }
+        }
         self.schedule_capture_phase(cx);
+    }
+
+    fn capture_completed(
+        &mut self,
+        session: SessionId,
+        setup: Option<crate::meeting::config::Setup>,
+        audio_stopped_at_ms: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        crate::telemetry::track("recording_completed", &[]);
+        if let Some(setup) = setup {
+            self.recorded_without_transcript(setup, cx);
+        }
+        if let Some(stopped_at_ms) = audio_stopped_at_ms {
+            crate::telemetry::track(
+                "recording_failed",
+                &[
+                    ("failure_stage", serde_json::json!("capture")),
+                    ("error_code", serde_json::json!("capture_interrupted")),
+                    ("retryable", serde_json::json!(false)),
+                    ("attempt", serde_json::json!(1)),
+                ],
+            );
+            self.audio_stopped(stopped_at_ms, cx);
+        }
+        lock::capture_ended(&session, cx);
+        crate::meeting::automation::capture_completed(cx);
+        if !self.closing && !self.shutdown_begun() {
+            crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.capture_transcribed(session.clone(), cx)
+            });
+        }
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.run_automations(
+                crate::workspace::automation_runner::Trigger::MeetingCompleted,
+                session,
+                cx,
+            )
+        });
     }
 
     fn capture_phase_failed(&mut self, error: Option<&ServiceError>, cx: &mut Context<Self>) {
@@ -1084,12 +1116,7 @@ impl ApplicationView {
                 Phase::Listening => "recording",
                 _ => "finalize",
             };
-            let properties = error.map_or(
-                crate::telemetry::failure_code_properties(stage, "unknown"),
-                |error| crate::telemetry::failure_properties(error, stage),
-            );
-            crate::telemetry::track("recording_failed", &properties);
-            lock::capture_ended(&session, cx);
+            recording_failed(&session, stage, error, cx);
         }
     }
 
@@ -1410,7 +1437,7 @@ impl ApplicationView {
                 matches!(
                     s.capture.take_update(u64::MAX).phase,
                     Phase::Loading | Phase::Listening | Phase::Finalizing
-                )
+                ) || !s.capture.saving_in_background().is_empty()
             })
             || !self.can_flush_drafts(cx)
         {
@@ -2350,7 +2377,9 @@ impl ApplicationView {
                 if let Some(services) = services {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
-                    if matches!(update.phase, Phase::Loading | Phase::Listening | Phase::Finalizing) {
+                    if matches!(update.phase, Phase::Loading | Phase::Listening | Phase::Finalizing)
+                        || !services.capture.saving_in_background().is_empty()
+                    {
                         let deadline = std::time::Instant::now() + Duration::from_secs(30);
                         let stop = services.capture.stop()?;
                         let cap = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(30)));
@@ -2360,10 +2389,11 @@ impl ApplicationView {
                         }
                         while finalized {
                             let update = services.capture.take_update(u64::MAX);
+                            let saving = !services.capture.saving_in_background().is_empty();
                             match update.phase {
-                                Phase::Idle => break,
-                                Phase::Failed if matches!(update.error, Some(ServiceError::Cancelled)) => break,
-                                Phase::Failed => return Err(update.error.unwrap_or(ServiceError::Closed)),
+                                Phase::Idle if !saving => break,
+                                Phase::Failed if !saving && matches!(update.error, Some(ServiceError::Cancelled)) => break,
+                                Phase::Failed if !saving => return Err(update.error.unwrap_or(ServiceError::Closed)),
                                 _ if std::time::Instant::now() >= deadline => finalized = false,
                                 _ => { cx.background_executor().timer(Duration::from_millis(50)).await; }
                             }
@@ -2928,6 +2958,20 @@ fn interrupted_recovery_toast(
     .sticky()
     .dismissible(false)
     .localized_action(discard_label, on_discard)
+}
+
+fn recording_failed(
+    session: &SessionId,
+    stage: &'static str,
+    error: Option<&ServiceError>,
+    cx: &gpui::App,
+) {
+    let properties = error.map_or(
+        crate::telemetry::failure_code_properties(stage, "unknown"),
+        |error| crate::telemetry::failure_properties(error, stage),
+    );
+    crate::telemetry::track("recording_failed", &properties);
+    lock::capture_ended(session, cx);
 }
 
 /// Quits after the drain, starting a requested restart first on macOS, where quitting ends
