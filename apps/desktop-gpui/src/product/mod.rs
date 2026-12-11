@@ -865,6 +865,18 @@ impl ProductPane {
             )
     }
 
+    fn notice(&self, colors: &Theme) -> Option<gpui::Stateful<Div>> {
+        (!self.notice.is_empty()).then(|| {
+            div()
+                .id("settings-notice")
+                .debug_selector(|| "settings-notice".into())
+                .a11y_status(self.notice.clone(), true)
+                .text_sm()
+                .text_color(colors.destructive)
+                .child(self.notice.clone())
+        })
+    }
+
     fn page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let preferences = self.service.is_none()
             && matches!(
@@ -879,11 +891,12 @@ impl ProductPane {
             );
         if preferences && let Some(view) = self.preferences.clone() {
             let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
+            let notice = self.notice(colors);
             let page = div().flex().flex_col().gap_8();
             if let Some(localized) = self.preferences_root.clone() {
-                return page.child(localized).children(permissions);
+                return page.child(localized).children(notice).children(permissions);
             }
-            return page.child(view).children(permissions);
+            return page.child(view).children(notice).children(permissions);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
         if matches!(
@@ -944,16 +957,7 @@ impl ProductPane {
                     view.child(controls::page_title(title.text).a11y_language(title.locale))
                 }
             })
-            .when(!self.notice.is_empty(), |view| {
-                view.child(
-                    div()
-                        .id("settings-notice")
-                        .a11y_status(self.notice.clone(), true)
-                        .text_sm()
-                        .text_color(colors.destructive)
-                        .child(self.notice.clone()),
-                )
-            })
+            .children(self.notice(colors))
             .when_some(self.service.clone(), |view, service| view.child(service))
             .when(
                 matches!(self.active.id, "transcription" | "intelligence")
@@ -1080,6 +1084,45 @@ mod tests {
         cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
+
+        drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn privacy_and_data_shows_why_leaving_was_blocked(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Permissions,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "privacy");
+
+        pane.update(cx, |pane, cx| {
+            pane.notice =
+                "Finish the current operation or restore form edits before changing pages.".into();
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-notice").is_some());
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
