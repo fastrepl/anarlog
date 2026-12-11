@@ -745,8 +745,12 @@ impl PreferencesView {
     }
 
     /// Shipping's `CameraWatermarkSettings` (`apps/desktop/src/settings/general/camera-watermark.tsx`),
-    /// shown beneath Audio in Meetings settings when Anarlog Camera is bundled on macOS.
-    fn camera_section(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// shown in Meetings' Advanced group when Anarlog Camera is bundled on macOS.
+    pub(super) fn camera_section(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.camera_section_visible() {
             return None;
         }
@@ -1086,6 +1090,25 @@ impl PreferencesView {
         .into_any_element()
     }
 
+    /// Closes menu `id` once its control is disabled, so the menu doesn't reopen on its own when
+    /// the control is enabled again.
+    pub(super) fn close_disabled_menu(
+        &self,
+        id: &'static str,
+        enabled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !enabled && self.menu == Some(id) {
+            cx.defer_in(window, move |this, _, cx| {
+                if this.menu == Some(id) {
+                    this.menu = None;
+                    cx.notify();
+                }
+            });
+        }
+    }
+
     /// A select, or with `searchable` a `SearchableSelect`. Searchable menus are `width` wide
     /// (shipping's trigger width, or `w-72`); others fit their items and are at least as wide
     /// as the trigger.
@@ -1116,7 +1139,8 @@ impl PreferencesView {
             Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
             _ => option.label.clone(),
         });
-        let open = self.menu == Some(id);
+        self.close_disabled_menu(id, enabled, window, cx);
+        let open = enabled && self.menu == Some(id);
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
             .aria_label(if placeholder.text.is_empty() {
                 "Select"
@@ -1161,6 +1185,7 @@ impl PreferencesView {
                 .collect::<Vec<_>>();
             let empty = visible.is_empty();
             controls::menu_panel(&colors)
+                .debug_selector(move || format!("{id}-menu"))
                 .when(searchable, |view| view.w(px(width)))
                 .when(searchable, |view| {
                     view.child(
@@ -1296,13 +1321,7 @@ impl Render for PreferencesView {
         let page = match self.section {
             "app" => self.general(window, cx),
             "notifications" => self.notifications(window, cx),
-            "meetings" => div()
-                .flex()
-                .flex_col()
-                .gap(px(32.))
-                .child(self.meetings(window, cx))
-                .children(self.camera_section(window, cx))
-                .into_any_element(),
+            "meetings" => self.meetings(window, cx),
             "privacy" => self.privacy(window, cx),
             "dictation" => self.dictation(window, cx),
             "dictionary" => self.dictionary(window, cx),
@@ -1378,6 +1397,49 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[gpui::test]
+    fn turning_microphone_detection_off_closes_its_open_delay_menu(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| {
+            view.select("meetings", cx);
+            view.open_advanced("meetings", cx);
+            view.menu = Some("mic_active_threshold");
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_some());
+
+        view.update(cx, |view, cx| {
+            view.set("notification_detect", Value::Bool(false), cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_none());
+        assert_eq!(view.read_with(cx, |view, _| view.menu), None);
+
+        view.update(cx, |view, cx| {
+            view.set("notification_detect", Value::Bool(true), cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_none());
+
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

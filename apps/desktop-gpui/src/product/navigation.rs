@@ -134,9 +134,6 @@ pub const PAGES: &[Page] = &[
             "Recording status prompts",
             "Completion sound",
             "Bounce app icon",
-            "Microphone detection",
-            "Detection delay",
-            "Exclude apps from detection",
             "Respect Do-Not-Disturb mode",
         ],
         false,
@@ -211,6 +208,7 @@ pub const PAGES: &[Page] = &[
             "Start when meeting begins",
             "Join scheduled meetings",
             "Stop when meeting ends",
+            "Microphone detection",
             "Post recording disclosure in meeting chat",
             "Capture meeting chat in Memos",
             "Capture shared screens in Memos",
@@ -219,6 +217,9 @@ pub const PAGES: &[Page] = &[
             "Microphone",
             "Audio file retention",
             "Choose how long recordings stay on this device.",
+            "Detection delay",
+            "Exclude apps from detection",
+            "Anarlog Camera",
         ],
         false,
     ),
@@ -312,20 +313,38 @@ pub const PAGES: &[Page] = &[
 ];
 
 /// Search terms of the rows each page keeps under its collapsed Advanced group.
-const ADVANCED: &[(&str, &[&str])] = &[(
-    "app",
-    &[
-        "Timezone",
-        "Week starts on",
-        "Notes list",
-        "Folder",
-        "Tags",
-        "App icon",
-        "Storage",
-        "Data location",
-        "Export location",
-    ],
-)];
+const ADVANCED: &[(&str, &[&str])] = &[
+    (
+        "app",
+        &[
+            "Timezone",
+            "Week starts on",
+            "Notes list",
+            "Folder",
+            "Tags",
+            "App icon",
+            "Storage",
+            "Data location",
+            "Export location",
+        ],
+    ),
+    (
+        "notifications",
+        &[
+            "Cloud sync complete",
+            "Bounce app icon",
+            "Respect Do-Not-Disturb mode",
+        ],
+    ),
+    (
+        "meetings",
+        &[
+            "Detection delay",
+            "Exclude apps from detection",
+            "Anarlog Camera",
+        ],
+    ),
+];
 
 /// These open from General's About section, Account and billing, or Integrations rather than the
 /// settings sidebar; Cmd-K still lists them.
@@ -463,10 +482,7 @@ mod tests {
             ["transcription", "intelligence", "developers"]
         );
         assert_eq!(found("app lock"), ["privacy"]);
-        assert_eq!(
-            found("microphone"),
-            ["notifications", "privacy", "dictation", "meetings"]
-        );
+        assert_eq!(found("microphone"), ["privacy", "dictation", "meetings"]);
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
     }
@@ -492,6 +508,12 @@ mod tests {
             crate::i18n::SOURCE_LOCALE
         ));
         assert!(!opens_advanced(general, " ", crate::i18n::SOURCE_LOCALE));
+        assert_eq!(found("detection"), ["meetings"]);
+        assert!(opens_advanced(
+            page("meetings"),
+            "detection",
+            crate::i18n::SOURCE_LOCALE
+        ));
     }
 
     #[test]
