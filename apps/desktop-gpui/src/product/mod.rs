@@ -507,7 +507,9 @@ impl ProductPane {
         if !navigation::opens_advanced(page, &query, crate::i18n::current_locale(cx)) {
             return;
         }
-        if let Some(view) = &self.preferences {
+        if let Some(view) = &self.service {
+            view.update(cx, |view, cx| view.open_advanced(cx));
+        } else if let Some(view) = &self.preferences {
             view.update(cx, |view, cx| view.open_advanced(page.id, cx));
         }
     }
@@ -1222,6 +1224,45 @@ mod tests {
             drop(pane);
         }
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn searching_for_webhooks_opens_integrations_advanced_group(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Integrations,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("integrations-advanced").is_none());
+
+        pane.update(cx, |pane, cx| {
+            pane.search
+                .update(cx, |search, cx| search.set_text("webhooks".into(), cx));
+            pane.open_matching_advanced(cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("integrations-advanced").is_some());
+
+        drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

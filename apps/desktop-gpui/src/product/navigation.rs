@@ -344,6 +344,16 @@ const ADVANCED: &[(&str, &[&str])] = &[
             "Anarlog Camera",
         ],
     ),
+    (
+        "developers",
+        &[
+            "CLI & MCP",
+            "Anarlog CLI",
+            "MCP server",
+            "Agent skills",
+            "Webhooks",
+        ],
+    ),
 ];
 
 /// These open from General's About section, Account and billing, or Integrations rather than the
