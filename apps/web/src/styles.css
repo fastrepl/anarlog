@@ -187,6 +187,7 @@
   /* ── Colors: brand ───────────────────────────── */
   --color-brand-dark: #57534e;
   --brand-yellow: oklch(0.9484 0.0672 90.6);
+  --color-ink: #0059ff;
 
   /* ── Shadows ─────────────────────────────────── */
   --shadow-ring: 0 0 0 1px var(--color-border);

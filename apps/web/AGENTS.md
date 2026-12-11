@@ -29,6 +29,7 @@ The palette is built on an oklch grey scale. Key semantic tokens:
 | `--color-border-bright`  | `oklch(0.5959 0.0333 78.6)` | Accent borders (`.border-color-bright`)              |
 | `--color-brand-dark`     | `#57534e`                   | Checked states, emphasis (`bg-brand-dark`)           |
 | `--brand-yellow`         | `oklch(0.9484 0.0672 90.6)` | Hero/footer warm wash (`.brand-yellow`)              |
+| `--color-ink`            | `#0059ff`                   | Handwritten margin note ink (`text-ink`)             |
 
 Note: there is no `--color-brand` token. CTAs use `from-stone-600 to-stone-500`.
 

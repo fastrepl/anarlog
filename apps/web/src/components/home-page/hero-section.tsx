@@ -78,7 +78,7 @@ export function HeroSection({
 
 function MarginNote() {
   return (
-    <p className="font-note relative w-fit -rotate-2 text-[2rem] leading-none text-blue-600 md:text-[2.5rem]">
+    <p className="font-note text-ink relative w-fit -rotate-2 text-[2rem] leading-none md:text-[2.5rem]">
       no bot joined this call
       <svg
         viewBox="0 0 300 12"

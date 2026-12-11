@@ -41,12 +41,14 @@ These oklch values power most semantic tokens through `var()` references.
 | Active border          | `--color-border-active`  | `oklch(0.9213 0.0027 106.45)` | —                                      |
 | Brand dark             | `--color-brand-dark`     | `#57534e`                     | `bg-brand-dark`                        |
 | Brand yellow           | `--brand-yellow`         | `oklch(0.9484 0.0672 90.6)`   | `.brand-yellow`                        |
+| Ink                    | `--color-ink`            | `#0059ff`                     | `text-ink`                             |
 
 ### Usage rules
 
 - Never introduce a color outside this palette without updating the token set first.
 - `brand-dark` is used for checked states and emphasis. CTAs use `from-stone-600 to-stone-500` (Tailwind's stone scale), not a custom token gradient.
 - `brand-yellow` is the warm wash at the top of marketing pages and the footer gradient. It is **not** used for buttons or text.
+- `ink` is only for the handwritten margin note in the homepage hero.
 - Tailwind's `neutral-*` and `stone-*` scales appear in components as fallback, but semantic tokens above take precedence for brand-facing UI.
 - `--color-fg-subtle` deliberately aliases `--color-border` so that placeholder text and borders share the same value.
 
