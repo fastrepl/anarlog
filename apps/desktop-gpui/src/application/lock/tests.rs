@@ -100,7 +100,7 @@ fn hiding_the_main_window_relocks_and_a_stale_prompt_cannot_unlock(cx: &mut Test
 fn locked_notes_stay_hidden_until_the_owner_authenticates(cx: &mut TestAppContext) {
     let auth = install_fake(false, &["s-locked"], cx);
     let note = SessionId("s-locked".into());
-    // Without "Lock app" nothing prompts at launch, but the locked note is still gated.
+    // Without the app lock nothing prompts at launch, but the locked note is still gated.
     assert_eq!(auth.prompts(), 0);
     cx.read(|cx| {
         assert!(!app_locked(cx));

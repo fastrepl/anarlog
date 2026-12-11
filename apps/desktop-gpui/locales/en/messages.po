@@ -4606,6 +4606,10 @@ msgstr "Plan limits"
 msgid "Plans"
 msgstr "Plans"
 
+#: src/product/pages.rs
+msgid "Play a sound when a summary or sync finishes"
+msgstr "Play a sound when a summary or sync finishes"
+
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 msgid "Play from here"
 msgstr "Play from here"
@@ -5063,6 +5067,10 @@ msgstr "Requested {0}"
 #: src/settings/team/index.tsx
 msgid "Require SSO"
 msgstr "Require SSO"
+
+#: src/product/pages.rs
+msgid "Require unlocking to open Anarlog"
+msgstr "Require unlocking to open Anarlog"
 
 #: src/shared/open-note-dialog.tsx
 #: src/sidebar/settings.tsx

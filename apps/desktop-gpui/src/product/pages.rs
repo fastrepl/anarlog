@@ -1101,7 +1101,10 @@ impl PreferencesView {
                             .gap_4()
                             .child(self.switch_row(
                                 "notification_completion_sound",
-                                i18n::t_resolved("Completion sound", cx),
+                                i18n::t_resolved(
+                                    "Play a sound when a summary or sync finishes",
+                                    cx,
+                                ),
                                 None,
                                 enabled,
                                 &colors,
@@ -1935,7 +1938,7 @@ impl PreferencesView {
     /// `settings/privacy/index.tsx`.
     pub(super) fn privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
-        let lock_label = i18n::t_resolved("Lock app", cx);
+        let lock_label = i18n::t_resolved("Require unlocking to open Anarlog", cx);
         let retention = self.text("audio_retention");
         let retention_keys = ["audio_retention", "save_recordings"];
         page(i18n::t_resolved("Privacy and data", cx), 32.)
