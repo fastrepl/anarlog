@@ -1081,6 +1081,7 @@ impl ApplicationView {
         let tasks = vec![
             self.capture_chat(session.clone(), apps.clone(), cx),
             self.capture_screens(session.clone(), apps.clone(), cx),
+            self.seed_triggers(session.clone(), apps.clone(), cx),
         ];
         self.schedule.capture = Some((session.clone(), tasks));
         if self.schedule.flag("consent_auto_send_chat", false)
@@ -1092,6 +1093,41 @@ impl ApplicationView {
 
     fn listening(&self, session: &SessionId) -> bool {
         self.live_phase() == (Phase::Listening, Some(session.clone()))
+    }
+
+    /// A meeting app already on a call when recording starts becomes a trigger, so auto-stop
+    /// sees it hang up.
+    fn seed_triggers(
+        &mut self,
+        session: SessionId,
+        apps: Arc<dyn MeetingApps>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mic = match apps.mic_apps().await {
+                Ok(mic) => mic,
+                Err(error) => {
+                    tracing::warn!(%error, "failed to read microphone usage");
+                    return;
+                }
+            };
+            if !mic.iter().any(apps::is_meeting_capable) {
+                return;
+            }
+            let timeout = cx
+                .background_executor()
+                .timer(auto_stop::ACCESSIBILITY_TIMEOUT);
+            let timeout = std::pin::pin!(timeout);
+            let Either::Left((Ok(inspections), _)) = select(apps.inspect(), timeout).await else {
+                return;
+            };
+            let on_call = auto_stop::on_call_at_start(&mic, &inspections);
+            let _ = this.update(cx, |this, cx| {
+                if !on_call.is_empty() && this.listening(&session) {
+                    this.meeting_mic_started(&on_call, cx);
+                }
+            });
+        })
     }
 
     fn capture_chat(

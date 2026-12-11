@@ -84,6 +84,20 @@ pub fn shows_active_meeting(inspections: &[Inspection], app_ids: &[String]) -> b
     })
 }
 
+/// Meeting apps on the microphone when a recording starts whose window shows the call. A call
+/// joined before Record never starts the microphone again, so detection never makes its app a
+/// trigger. An app that only holds the microphone stays out: its later release would stop an
+/// unrelated recording.
+pub fn on_call_at_start(mic: &[MicApp], inspections: &[Inspection]) -> Vec<MicApp> {
+    mic.iter()
+        .filter(|app| {
+            is_meeting_capable(app)
+                && shows_active_meeting(inspections, std::slice::from_ref(&app.id))
+        })
+        .cloned()
+        .collect()
+}
+
 /// A scheduled confirmation of an auto-stop.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pending {
@@ -329,6 +343,31 @@ mod tests {
             Verdict::Recheck
         );
         assert_eq!(pending.decide(&triggers, None), Verdict::Prompt);
+    }
+
+    #[test]
+    fn a_teams_call_joined_before_record_stops_when_teams_releases_the_mic() {
+        let teams = MicApp::new("com.microsoft.teams2", "Microsoft Teams");
+        let call = |active| Inspection {
+            platform: MeetingPlatform::MicrosoftTeams,
+            window_title: Some("Weekly sync | Microsoft Teams".into()),
+            ..inspection(&teams, active)
+        };
+        let held = std::slice::from_ref(&teams);
+        assert!(
+            on_call_at_start(held, &[call(false)]).is_empty(),
+            "Teams holding the mic without a call must not stop a later recording"
+        );
+        let triggers: Vec<String> = on_call_at_start(held, &[call(true)])
+            .into_iter()
+            .map(|app| app.id)
+            .collect();
+        let pending = Pending::after_stop(session(), &triggers, held, None).unwrap();
+        assert_eq!(pending.check_mic(&triggers, Ok(&[])), MicCheck::Inspect);
+        assert_eq!(
+            pending.decide(&triggers, Some(&[call(false)])),
+            Verdict::Stop
+        );
     }
 
     #[test]
