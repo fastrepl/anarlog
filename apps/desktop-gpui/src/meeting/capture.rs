@@ -6555,6 +6555,13 @@ async fn start(
     let requested = Instant::now();
     {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+        if state
+            .finishing
+            .iter()
+            .any(|active| active.session == session)
+        {
+            return Err(ServiceError::Busy);
+        }
         // Saving the last recording can outlast the gap to the next meeting, so it carries on in
         // the background instead of holding up the new recording.
         if matches!(&state.lifecycle, Lifecycle::Finalizing(active) if active.session != session) {
@@ -6563,12 +6570,7 @@ async fn start(
             };
             state.finishing.push(active);
         }
-        if state.lifecycle.is_busy()
-            || state
-                .finishing
-                .iter()
-                .any(|active| active.session == session)
-        {
+        if state.lifecycle.is_busy() {
             return Err(ServiceError::Busy);
         }
         state.lifecycle = Lifecycle::Preparing {
