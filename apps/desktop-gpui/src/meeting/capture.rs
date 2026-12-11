@@ -1207,7 +1207,12 @@ impl Adapter {
     /// including one still saving after a newer recording started, only keeps the error, so it
     /// can never stop the newer recording.
     fn fail_capture(&self, capture_id: Option<&str>, error: ServiceError) {
-        if let Some(capture_id) = capture_id {
+        let Some(capture_id) = capture_id else {
+            self.fail(error);
+            self.overload.notify_one();
+            return;
+        };
+        let recording = {
             let mut state = self
                 .state
                 .lock()
@@ -1217,15 +1222,17 @@ impl Adapter {
                 Lifecycle::Starting(active) | Lifecycle::Listening(active)
                     if active.capture.capture_id == capture_id
             );
-            if !recording && let Some(active) = state.capture_mut(capture_id) {
-                active.error = Some(error);
-                active.record_incident(IncidentKind::Transcription);
-                state.revision += 1;
+            let Some(active) = state.capture_mut(capture_id) else {
                 return;
-            }
+            };
+            active.error = Some(error);
+            active.record_incident(IncidentKind::Transcription);
+            state.revision += 1;
+            recording
+        };
+        if recording {
+            self.overload.notify_one();
         }
-        self.fail(error);
-        self.overload.notify_one();
     }
 
     fn fail(&self, error: ServiceError) {

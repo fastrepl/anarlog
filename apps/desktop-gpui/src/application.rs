@@ -2406,11 +2406,14 @@ impl ApplicationView {
                         while finalized {
                             let update = services.capture.take_update(u64::MAX);
                             let saving = !services.capture.saving_in_background().is_empty();
+                            if !saving
+                                && matches!(update.phase, Phase::Idle | Phase::Failed)
+                                && let Some(error) = services.capture.failed_in_background(&saving_at_quit)
+                            {
+                                return Err(error);
+                            }
                             match update.phase {
-                                Phase::Idle if !saving => match services.capture.failed_in_background(&saving_at_quit) {
-                                    Some(error) => return Err(error),
-                                    None => break,
-                                },
+                                Phase::Idle if !saving => break,
                                 Phase::Failed if !saving && matches!(update.error, Some(ServiceError::Cancelled)) => break,
                                 Phase::Failed if !saving => return Err(update.error.unwrap_or(ServiceError::Closed)),
                                 _ if std::time::Instant::now() >= deadline => finalized = false,
