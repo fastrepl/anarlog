@@ -129,10 +129,14 @@ pub struct CallWatch {
 }
 
 impl CallWatch {
-    /// Folds in the apps on a call now and returns those whose call ended.
-    pub fn observe(&mut self, calls: &[String], now: Instant) -> Vec<String> {
+    /// Folds in the apps on a call now and returns those whose call started and those whose
+    /// call ended.
+    pub fn observe(&mut self, calls: &[String], now: Instant) -> (Vec<String>, Vec<String>) {
+        let mut started = Vec::new();
         for id in calls {
-            self.seen.insert(id.clone(), None);
+            if self.seen.insert(id.clone(), None).is_none() {
+                started.push(id.clone());
+            }
         }
         let mut ended = Vec::new();
         self.seen.retain(|id, missing| {
@@ -146,7 +150,7 @@ impl CallWatch {
             ended.push(id.clone());
             false
         });
-        ended
+        (started, ended)
     }
 }
 
@@ -240,13 +244,11 @@ impl Pending {
         if self.candidates.iter().any(|id| calls.contains(id)) {
             return MicCheck::StillActive;
         }
-        if self.call_ended {
-            return MicCheck::Inspect;
-        }
         let active_check = self.active_check(triggers);
         match mic {
             Ok(mic) => {
-                if mic.iter().any(|app| active_check.contains(&app.id)) {
+                // An app whose reported call ended may keep the microphone open.
+                if !self.call_ended && mic.iter().any(|app| active_check.contains(&app.id)) {
                     return MicCheck::StillActive;
                 }
                 // Every app in the stop event went quiet, including meeting apps that never
@@ -473,9 +475,9 @@ mod tests {
         // The call ends, and Teams keeps the mic open.
         let start = Instant::now();
         let mut watch = CallWatch::default();
-        assert!(watch.observe(on_call, start).is_empty());
-        assert!(watch.observe(&[], start + CALL_POLL).is_empty());
-        let ended = watch.observe(&[], start + CALL_POLL + CALL_END_GRACE);
+        assert_eq!(watch.observe(on_call, start), (on_call.to_vec(), vec![]));
+        assert_eq!(watch.observe(&[], start + CALL_POLL), (vec![], vec![]));
+        let (_, ended) = watch.observe(&[], start + CALL_POLL + CALL_END_GRACE);
         assert_eq!(ended, on_call);
         let pending = Pending::call_ended(session(), &triggers, &ended).unwrap();
         assert_eq!(
@@ -483,6 +485,17 @@ mod tests {
             MicCheck::Inspect
         );
         assert_eq!(pending.decide(&triggers, Some(window)), Verdict::Stop);
+
+        // Another trigger still on the mic carries the call.
+        let with_zoom = [triggers.clone(), vec![zoom().id]].concat();
+        assert_eq!(
+            pending.check_mic(&with_zoom, Ok(&[teams.clone(), zoom()]), &[]),
+            MicCheck::OnCall(vec![zoom()])
+        );
+
+        // A new call reports itself as started, which cancels a stop still pending.
+        let (started, _) = watch.observe(on_call, start + CALL_POLL * 6);
+        assert_eq!(started, on_call);
     }
 
     #[test]

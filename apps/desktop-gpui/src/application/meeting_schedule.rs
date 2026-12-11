@@ -1101,6 +1101,16 @@ impl ApplicationView {
         self.live_phase() == (Phase::Listening, Some(session.clone()))
     }
 
+    /// Unlike a microphone start, adding a trigger here leaves a pending stop alone: a start
+    /// snapshot can be older than the event that scheduled it.
+    fn add_triggers(&mut self, ids: &[String]) {
+        for id in ids {
+            if !self.schedule.triggers.contains(id) {
+                self.schedule.triggers.push(id.clone());
+            }
+        }
+    }
+
     /// Meeting apps already on a call when recording starts become triggers, so auto-stop sees
     /// them hang up. Afterwards, a call an app reported itself stops the recording once it ends.
     fn watch_calls(
@@ -1111,14 +1121,20 @@ impl ApplicationView {
     ) -> Task<()> {
         cx.spawn(async move |this, cx| {
             let mut watch = CallWatch::default();
-            let reported = calls(&apps, cx).await.unwrap_or_default();
-            watch.observe(&reported, Instant::now());
-            let on_call = on_call_when_recording_starts(&apps, &reported, cx).await;
-            let _ = this.update(cx, |this, cx| {
-                if !on_call.is_empty() && this.listening(&session) {
-                    this.meeting_mic_started(&on_call, cx);
+            let first = calls(&apps, cx).await;
+            if let Ok(reported) = &first {
+                watch.observe(reported, Instant::now());
+            }
+            let reported = first.as_deref().unwrap_or_default();
+            let on_call = on_call_when_recording_starts(&apps, reported, cx).await;
+            let ids: Vec<String> = on_call.into_iter().map(|app| app.id).collect();
+            let _ = this.update(cx, |this, _| {
+                if this.listening(&session) {
+                    this.add_triggers(&ids);
                 }
             });
+            // Calls the failed first read missed are seeded at the first read that works.
+            let mut seeded = first.is_ok();
             loop {
                 cx.background_executor().timer(auto_stop::CALL_POLL).await;
                 let listening = this.update(cx, |this, _| this.listening(&session));
@@ -1132,18 +1148,31 @@ impl ApplicationView {
                         continue;
                     }
                 };
-                let ended = watch.observe(&reported, Instant::now());
-                if ended.is_empty() {
+                let (started, ended) = watch.observe(&reported, Instant::now());
+                let seed = if seeded { Vec::new() } else { started.clone() };
+                seeded = true;
+                if started.is_empty() && ended.is_empty() {
                     continue;
                 }
                 let Ok(()) = this.update(cx, |this, cx| {
-                    if !this.schedule.flag("auto_stop_meetings", true) || !this.listening(&session)
-                    {
+                    if !this.listening(&session) {
                         return;
                     }
-                    if let Some(pending) =
-                        Pending::call_ended(session.clone(), &this.triggers(cx), &ended)
+                    this.add_triggers(&seed);
+                    let triggers = this.triggers(cx);
+                    // A trigger back on a call invalidates a stop scheduled after its last call.
+                    if started
+                        .iter()
+                        .any(|id| triggers.contains(id) && !seed.contains(id))
                     {
+                        this.schedule.pending = None;
+                        this.schedule.pending_task = None;
+                        this.schedule.prompts.cancel(&session);
+                    }
+                    if !this.schedule.flag("auto_stop_meetings", true) {
+                        return;
+                    }
+                    if let Some(pending) = Pending::call_ended(session.clone(), &triggers, &ended) {
                         this.confirm_auto_stop(auto_stop::CONFIRM_DELAY, pending, cx);
                     }
                 }) else {
