@@ -25,8 +25,6 @@ import { getResizedImageUrl } from "@/lib/image-cdn";
 import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
 
-import { CredibilityLogoMarquee } from "./social-proof-sections";
-
 export function HeroSection() {
   return (
     <section className="isolate pt-10 pb-2 md:pt-12 md:pb-4">
@@ -45,7 +43,6 @@ export function HeroSection() {
         <DownloadButton />
       </div>
       <HeroWorkflowDemo />
-      <CredibilityLogoMarquee />
     </section>
   );
 }
