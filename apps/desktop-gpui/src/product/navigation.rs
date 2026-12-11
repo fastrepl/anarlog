@@ -133,6 +133,7 @@ pub const PAGES: &[Page] = &[
         "Notifications",
         "product/BellIcon.svg",
         &[
+            "Allow notifications",
             "Disable all notifications",
             "Summary ready",
             "Summary complete",

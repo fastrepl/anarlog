@@ -1064,11 +1064,9 @@ impl PreferencesView {
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .child(self.switch_row(
+                    .child(self.inverted_switch_row(
                         "notification_disabled",
-                        i18n::t_resolved("Disable all notifications", cx),
-                        None,
-                        true,
+                        i18n::t_resolved("Allow notifications", cx),
                         &colors,
                         cx,
                     ))

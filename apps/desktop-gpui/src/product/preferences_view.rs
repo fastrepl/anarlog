@@ -1090,6 +1090,34 @@ impl PreferencesView {
         .into_any_element()
     }
 
+    /// A switch row shown on while `key` is off, for a stored "disable" flag worded positively.
+    pub(super) fn inverted_switch_row(
+        &self,
+        key: &'static str,
+        title: crate::i18n::LocalizedText,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = !self.flag(key);
+        controls::locked_setting_row(
+            title.text,
+            None,
+            self.lock_note(key, cx),
+            false,
+            controls::switch(
+                SharedString::from(format!("switch-{key}")),
+                on,
+                self.writable(key),
+                colors,
+                cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(on), cx)),
+            )
+            .aria_label(title.text),
+            colors,
+        )
+        .a11y_language(title.locale)
+        .into_any_element()
+    }
+
     /// Closes menu `id` once its control is disabled, so the menu doesn't reopen on its own when
     /// the control is enabled again.
     pub(super) fn close_disabled_menu(

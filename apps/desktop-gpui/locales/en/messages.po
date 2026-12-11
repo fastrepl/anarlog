@@ -602,6 +602,10 @@ msgstr "Allow anyone-with-the-link sharing"
 msgid "Allow camera"
 msgstr "Allow camera"
 
+#: src/product/pages.rs
+msgid "Allow notifications"
+msgstr "Allow notifications"
+
 #: src/settings/team/index.tsx
 msgid "Allow public indexing"
 msgstr "Allow public indexing"
