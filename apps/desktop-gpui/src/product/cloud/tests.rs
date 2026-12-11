@@ -8347,7 +8347,7 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
 }
 
 #[tokio::test]
-async fn a_refresh_token_supabase_rejected_is_not_sent_again_until_a_new_one_is_stored() {
+async fn a_rejected_refresh_token_is_sent_again_only_after_the_retry_window_or_when_replaced() {
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -8371,33 +8371,61 @@ async fn a_refresh_token_supabase_rejected_is_not_sent_again_until_a_new_one_is_
     )
     .await
     .unwrap();
+    let auth = &cloud.core.auth;
+    let refresh = |token: &str, response: ResponseTemplate| {
+        Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .and(query_param("grant_type", "refresh_token"))
+            .and(body_json(json!({"refresh_token": token})))
+            .respond_with(response)
+            .expect(1)
+    };
+    let renewed = |refresh_token: &str, expiry: u64| {
+        let mut renewed = session(expiry, "renewed-token");
+        renewed["refresh_token"] = json!(refresh_token);
+        ResponseTemplate::new(200).set_body_json(renewed)
+    };
 
-    let rejected = Mock::given(method("POST"))
-        .and(path("/auth/v1/token"))
-        .and(query_param("grant_type", "refresh_token"))
-        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
-        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
-            "code": 400,
-            "error_code": "refresh_token_already_used",
-            "msg": "Invalid Refresh Token: Already Used"
-        })))
-        .expect(1)
-        .mount_as_scoped(&server)
-        .await;
+    let gateway = refresh(
+        "fixture-refresh",
+        ResponseTemplate::new(401).set_body_json(json!({"message": "Invalid API key"})),
+    )
+    .mount_as_scoped(&server)
+    .await;
     for _ in 0..5 {
         assert_eq!(
-            cloud
-                .core
-                .auth
-                .lease(ACCOUNT, false)
-                .await
-                .unwrap_err()
-                .to_string(),
+            auth.lease(ACCOUNT, false).await.unwrap_err().to_string(),
             SESSION_EXPIRED
         );
     }
+    drop(gateway);
+
+    // Once the retry window passes, the same token is tried again. The renewed session expires
+    // within lease's refresh margin, so the next lease refreshes again.
+    auth.expire_refresh_rejection().await;
+    let recovered = refresh("fixture-refresh", renewed("rotated-refresh", now() + 60))
+        .mount_as_scoped(&server)
+        .await;
+    assert!(auth.lease(ACCOUNT, false).await.is_ok());
+    drop(recovered);
+
+    let rejected = refresh(
+        "rotated-refresh",
+        ResponseTemplate::new(400).set_body_json(json!({
+            "code": 400,
+            "error_code": "refresh_token_already_used",
+            "msg": "Invalid Refresh Token: Already Used"
+        })),
+    )
+    .mount_as_scoped(&server)
+    .await;
+    assert_eq!(
+        auth.lease(ACCOUNT, false).await.unwrap_err().to_string(),
+        SESSION_EXPIRED
+    );
     drop(rejected);
 
+    // A different token, as a new sign-in or the CLI stores it, is sent at once.
     let mut signed_in = session(now().saturating_sub(300), "expired-token");
     signed_in["refresh_token"] = json!("signed-in-refresh");
     store
@@ -8407,21 +8435,11 @@ async fn a_refresh_token_supabase_rejected_is_not_sent_again_until_a_new_one_is_
         )
         .await
         .unwrap();
-    Mock::given(method("POST"))
-        .and(path("/auth/v1/token"))
-        .and(query_param("grant_type", "refresh_token"))
-        .and(body_json(json!({"refresh_token": "signed-in-refresh"})))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
-        )
-        .expect(1)
-        .mount(&server)
+    let _signed_in = refresh("signed-in-refresh", renewed("next-refresh", now() + 3600))
+        .mount_as_scoped(&server)
         .await;
     assert_eq!(
-        cloud
-            .core
-            .auth
-            .lease(ACCOUNT, false)
+        auth.lease(ACCOUNT, false)
             .await
             .unwrap()
             .access_token()

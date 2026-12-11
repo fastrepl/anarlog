@@ -613,6 +613,15 @@ impl Auth {
         pending_removed
     }
 
+    #[cfg(test)]
+    pub(crate) async fn expire_refresh_rejection(&self) {
+        if let Some((_, at)) = self.state.lock().await.rejected_refresh.as_mut()
+            && let Some(earlier) = at.checked_sub(REJECTED_REFRESH_RETRY)
+        {
+            *at = earlier;
+        }
+    }
+
     pub async fn claims(&self, account: &str) -> Result<Claims> {
         let lease = self.lease(account, false).await?;
         Claims::decode_insecure(lease.access_token()?)
