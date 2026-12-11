@@ -99,7 +99,8 @@ impl LiveState {
             .filter(|live| &live.session == session)
     }
 
-    /// The session's mode, `Inactive` when nothing is live or the state is not installed.
+    /// The session's mode: `Finalizing` while it still saves after a newer recording started,
+    /// `Inactive` when nothing is live for it or the state is not installed.
     pub fn mode(cx: &App, session: &SessionId) -> SessionMode {
         Self::global(cx)
             .map(|state| state.read(cx).session_mode(session))
