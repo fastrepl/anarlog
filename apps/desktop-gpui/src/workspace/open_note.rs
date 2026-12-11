@@ -2305,11 +2305,10 @@ impl NoteView {
         }
     }
 
-    /// Takes the stored session after a write that moved its revision, so the next rename's
-    /// conditional update does not report a conflict. While the stored title is still
-    /// `named_title`, the title a summary job generated, a title being typed stays in the input on
-    /// that base, so saving it replaces the generated title; any other stored title keeps the
-    /// conflict.
+    /// Takes the stored session after a write that changed it, such as a new date or a generated
+    /// title. While the stored title is still `named_title`, the title a summary job generated, a
+    /// title being typed stays in the input on that base, so saving it replaces the generated
+    /// title; any other stored title keeps the conflict.
     fn refresh_session(&mut self, named_title: Option<Arc<str>>, cx: &mut Context<Self>) {
         let Some(id) = self.session_id().cloned() else {
             return;
@@ -6257,6 +6256,100 @@ mod tests {
         save_draft(cx);
         note.read_with(cx, |note, _| assert!(note.rename_state.is_failed()));
         assert_eq!(stored(&id), json!("Other window"));
+
+        drop(note);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Filing the open note in a folder, or a recording noting the meeting app it captures, moves
+    /// the note's `updated_at` without touching its title. A title typed afterwards failed to save
+    /// with "The record changed or was removed".
+    #[gpui::test]
+    fn title_saves_after_the_note_is_filed_or_its_recording_notes_the_meeting_app(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let session = futures::executor::block_on(
+            runtime
+                .create_note("Untitled note".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let id = session.summary.id.clone();
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.show(session, cx));
+        // `updated_at` has millisecond precision, so each write waits for it to move.
+        let file = |folder: &str| {
+            std::thread::sleep(Duration::from_millis(2));
+            futures::executor::block_on(super::super::folder_picker::move_notes(
+                &runtime,
+                vec![id.clone()].into(),
+                folder.into(),
+                true,
+            ))
+            .unwrap();
+        };
+        let save = |cx: &mut gpui::VisualTestContext, title: &str| {
+            note.update(cx, |note, cx| {
+                note.edit_title_draft(title.into(), cx);
+                note.rename(cx);
+            });
+            settle(cx, |cx| note.read_with(cx, |note, _| !note.is_renaming()));
+            note.read_with(cx, |note, _| {
+                assert!(!note.rename_state.is_failed(), "{}", note.message)
+            });
+        };
+        let stored = || {
+            let row = &execute(
+                &runtime,
+                "SELECT title, folder_path FROM sessions WHERE id = ?",
+                vec![json!(id.0.as_ref())],
+            )[0];
+            (row["title"].clone(), row["folder_path"].clone())
+        };
+
+        file("Clients");
+        save(cx, "Acme kickoff");
+        assert_eq!(stored(), (json!("Acme kickoff"), json!("Clients")));
+
+        // Renamed, then filed: the move keeps the title, and the next title still saves.
+        file("Clients/Acme");
+        assert_eq!(stored(), (json!("Acme kickoff"), json!("Clients/Acme")));
+        save(cx, "Acme kickoff review");
+        assert_eq!(
+            stored(),
+            (json!("Acme kickoff review"), json!("Clients/Acme"))
+        );
+
+        // Renamed while recording: capture notes the meeting app the call runs in.
+        std::thread::sleep(Duration::from_millis(2));
+        futures::executor::block_on(
+            crate::meeting::automation::apps::record_source_apps(
+                &runtime,
+                id.clone(),
+                vec![crate::meeting::automation::apps::MicApp::new(
+                    "us.zoom.xos",
+                    "zoom.us",
+                )],
+            )
+            .unwrap()
+            .receive(),
+        )
+        .unwrap();
+        save(cx, "Acme kickoff call");
+        assert_eq!(
+            stored(),
+            (json!("Acme kickoff call"), json!("Clients/Acme"))
+        );
 
         drop(note);
         futures::executor::block_on(runtime.shutdown()).unwrap();

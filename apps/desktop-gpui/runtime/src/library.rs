@@ -540,9 +540,11 @@ impl RuntimeHandle {
 
     pub fn rename_session(&self, input: RenameSession) -> Result<Reply<OpenSession>> {
         self.submit(move |services| async move {
+            // Only the title is compared: filing the note, a recording, or sync move `updated_at`
+            // without touching the title, and must not turn a title save into a conflict.
             services.executor.execute_transaction(vec![TransactionStatement {
-                sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND updated_at = ? AND deleted_at IS NULL".into(),
-                params: vec![json!(input.title), json!(input.base.id), json!(input.base.title), json!(input.base.updated_at)],
+                sql: "UPDATE sessions SET title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND title = ? AND deleted_at IS NULL".into(),
+                params: vec![json!(input.title), json!(input.base.id), json!(input.base.title)],
                 expected_rows_affected: Some(1),
             }]).await.map_err(map_write_error)?;
             load_session(&services, input.base.id).await
