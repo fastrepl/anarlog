@@ -9,17 +9,137 @@
 @source "../../../packages/pricing/src";
 @source "../../../packages/ui/src";
 
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/geist/geist-latin-ext-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0100-02BA,
+    U+02BD-02C5,
+    U+02C7-02CC,
+    U+02CE-02D7,
+    U+02DD-02FF,
+    U+0304,
+    U+0308,
+    U+0329,
+    U+1D00-1DBF,
+    U+1E00-1E9F,
+    U+1EF2-1EFF,
+    U+2020,
+    U+20A0-20AB,
+    U+20AD-20C0,
+    U+2113,
+    U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/geist/geist-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF,
+    U+0131,
+    U+0152-0153,
+    U+02BB-02BC,
+    U+02C6,
+    U+02DA,
+    U+02DC,
+    U+0304,
+    U+0308,
+    U+0329,
+    U+2000-206F,
+    U+20AC,
+    U+2122,
+    U+2191,
+    U+2193,
+    U+2212,
+    U+2215,
+    U+FEFF,
+    U+FFFD;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/geist/geist-mono-latin-ext-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0100-02BA,
+    U+02BD-02C5,
+    U+02C7-02CC,
+    U+02CE-02D7,
+    U+02DD-02FF,
+    U+0304,
+    U+0308,
+    U+0329,
+    U+1D00-1DBF,
+    U+1E00-1E9F,
+    U+1EF2-1EFF,
+    U+2020,
+    U+20A0-20AB,
+    U+20AD-20C0,
+    U+2113,
+    U+2C60-2C7F,
+    U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("./fonts/geist/geist-mono-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range:
+    U+0000-00FF,
+    U+0131,
+    U+0152-0153,
+    U+02BB-02BC,
+    U+02C6,
+    U+02DA,
+    U+02DC,
+    U+0304,
+    U+0308,
+    U+0329,
+    U+2000-206F,
+    U+20AC,
+    U+2122,
+    U+2191,
+    U+2193,
+    U+2212,
+    U+2215,
+    U+FEFF,
+    U+FFFD;
+}
+
+@font-face {
+  font-family: "Reenie Beanie";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("./fonts/reenie-beanie/reenie-beanie-latin-400-normal.woff2")
+    format("woff2");
+}
+
 @theme {
   /* ── Typography ──────────────────────────────── */
   --font-sans:
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    "Geist", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
   --font-mono:
-    ui-monospace, "SFMono-Regular", "SF Mono", Consolas, "Liberation Mono",
-    Menlo, monospace;
-  --font-hand:
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-signature:
-    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    "Geist Mono", ui-monospace, "SFMono-Regular", "SF Mono", Consolas,
+    "Liberation Mono", Menlo, monospace;
+  --font-hand: var(--font-mono);
+  --font-note: "Reenie Beanie", cursive;
 
   /* ── Layout ──────────────────────────────────── */
   --breakpoint-laptop: 72rem;
@@ -67,6 +187,7 @@
   /* ── Colors: brand ───────────────────────────── */
   --color-brand-dark: #57534e;
   --brand-yellow: oklch(0.9484 0.0672 90.6);
+  --color-ink: #0059ff;
 
   /* ── Shadows ─────────────────────────────────── */
   --shadow-ring: 0 0 0 1px var(--color-border);
@@ -148,7 +269,7 @@
 
   h1,
   h2 {
-    font-family: var(--font-sans);
+    font-family: var(--font-mono);
     font-weight: 500;
     letter-spacing: -0.02em;
     line-height: 1.3;
@@ -165,6 +286,11 @@
     font-family: var(--font-sans);
   }
 
+  h1 span,
+  h2 span {
+    font-family: inherit;
+  }
+
   p {
     line-height: 1.5;
     font-size: 1.3rem;
@@ -175,7 +301,7 @@
   [type="button"],
   [type="submit"],
   [type="reset"] {
-    font-family: var(--font-sans);
+    font-family: var(--font-mono);
     cursor: pointer;
   }
 
@@ -815,7 +941,7 @@
   :where(h2):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
   margin-top: 4rem;
   margin-bottom: 1.25rem;
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 1.625rem;
   font-weight: 600;
   line-height: 1.2 !important;
@@ -827,7 +953,7 @@
   :where(h3):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
   margin-top: 3.5rem;
   margin-bottom: 1rem;
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.25;
@@ -839,7 +965,7 @@
   :where(h4):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
   margin-top: 2.5rem;
   margin-bottom: 0.75rem;
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 1.0625rem;
   font-weight: 600;
   line-height: 1.3;
@@ -891,7 +1017,7 @@
   margin-bottom: 1rem;
   min-height: 0;
   color: #756b5d;
-  font-family: var(--font-sans);
+  font-family: var(--font-mono);
   font-size: 1.5rem;
   font-weight: 600;
   letter-spacing: -0.02em;
@@ -1104,4 +1230,41 @@
   --cc-btn-secondary-hover-border-color: var(--color-border);
   --cc-toggle-on-bg: var(--color-brand-dark);
   --cc-modal-transition-duration: 70ms;
+}
+
+.site-nav-panel {
+  transition:
+    translate var(--default-transition-duration),
+    opacity var(--default-transition-duration);
+}
+
+[data-hero-visible="false"]
+  [data-site-nav]:not(:hover, :has(:focus-visible))
+  .site-nav-panel {
+  translate: -100% 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 900px is half of SiteShell's max-w-[1800px]: on wider screens the zone
+   still starts at the viewport edge and, while hovered, bridges the gap to
+   the nav column. */
+.site-nav-zone {
+  left: min(0px, calc(900px - 50vw));
+}
+
+[data-site-nav]:hover .site-nav-zone {
+  width: calc(100% + max(0px, 50vw - 900px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-nav-panel {
+    transition: none;
+  }
+
+  [data-hero-visible="false"]
+    [data-site-nav]:not(:hover, :has(:focus-visible))
+    .site-nav-panel {
+    translate: none;
+  }
 }

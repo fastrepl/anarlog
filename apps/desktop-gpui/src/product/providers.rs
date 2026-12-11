@@ -586,6 +586,33 @@ fn folded(kind: ProviderKind, id: &str) -> bool {
     kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
 }
 
+/// Where the chosen provider's requests go, shown beside "Model being used". A provider whose
+/// endpoint is this computer, such as Ollama on its default port, runs on this device.
+fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
+    let loopback = || {
+        reqwest::Url::parse(base_url).is_ok_and(|url| match url.host() {
+            Some(url::Host::Domain(host)) => {
+                let host = host.trim_end_matches('.').to_ascii_lowercase();
+                host == "localhost" || host.ends_with(".localhost")
+            }
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => {
+                ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+            }
+            None => false,
+        })
+    };
+    match provider {
+        "" => None,
+        "anarlog" => Some("Anarlog Cloud"),
+        "soniqo" | "apple_speech" | "local_file" | "local" | "apple_foundation" => {
+            Some("On this device")
+        }
+        _ if loopback() => Some("On this device"),
+        _ => Some("Your provider"),
+    }
+}
+
 fn is_local_stt_provider(kind: ProviderKind, provider: &str) -> bool {
     kind == ProviderKind::Stt && matches!(provider, "soniqo" | "apple_speech" | "local_file")
 }
@@ -728,6 +755,8 @@ pub struct ProviderView {
     manual_model: bool,
     effort_menu: bool,
     expanded: Option<&'static str>,
+    /// "Add a provider" was pressed, so the list shows providers not yet in use.
+    all_providers: bool,
     base: Entity<TextInput>,
     secret: Entity<TextInput>,
     subscription_input: Entity<TextInput>,
@@ -792,6 +821,7 @@ impl ProviderView {
         if self.kind != kind {
             self.kind = kind;
             self.expanded = None;
+            self.all_providers = false;
             if kind != ProviderKind::Llm {
                 self.cancel_subscription_connect(cx);
             }
@@ -904,6 +934,7 @@ impl ProviderView {
             manual_model: false,
             effort_menu: false,
             expanded: None,
+            all_providers: false,
             base,
             secret,
             subscription_input,
@@ -2974,6 +3005,44 @@ impl ProviderView {
         cx.notify();
     }
 
+    /// Whether the provider list shows `info`: every match while searching, otherwise the
+    /// providers in use or being set up until "Add a provider" opens the rest.
+    fn listed(&self, info: &ProviderInfo, query: &str) -> bool {
+        if info.built_in {
+            return false;
+        }
+        if !query.is_empty() {
+            return info.name.to_lowercase().contains(query) || info.id.contains(query);
+        }
+        if folded(self.kind, info.id) {
+            return false;
+        }
+        // A folded subscription such as ChatGPT shows on its API provider's card.
+        let twin = (self.kind == ProviderKind::Llm)
+            .then(|| subscription::subscription_twin_id(info.id))
+            .flatten();
+        let subscription_id = if info.subscription {
+            Some(info.id)
+        } else {
+            twin
+        };
+        let subscribed = subscription_id
+            .is_some_and(|id| self.subscription_state(id) != SubscriptionStatus::Disconnected);
+        let current = self.provider();
+        let in_use = |id: &str| {
+            current == id
+                || self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.provider_config_value(self.kind, id).is_some())
+        };
+        self.all_providers
+            || self.expanded == Some(info.id)
+            || in_use(info.id)
+            || twin.is_some_and(in_use)
+            || subscribed
+    }
+
     fn subscription_card_visible_and_expanded(
         &self,
         provider_id: &'static str,
@@ -2988,14 +3057,9 @@ impl ProviderView {
             return false;
         }
         let query = self.search.read(cx).buffer.text.trim().to_lowercase();
-        catalog(self.kind).iter().any(|info| {
-            info.id == expanded_id
-                && !info.built_in
-                && (!folded(self.kind, info.id) || !query.is_empty())
-                && (query.is_empty()
-                    || info.name.to_lowercase().contains(&query)
-                    || info.id.contains(&query))
-        })
+        catalog(self.kind)
+            .iter()
+            .any(|info| info.id == expanded_id && self.listed(info, &query))
     }
 
     fn render_reauth_banner(
@@ -3866,6 +3930,7 @@ impl ProviderView {
         let id = info.id;
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
+            .debug_selector(move || format!("provider-card-{id}"))
             .rounded(radius::LG)
             .border_2()
             .border_color(if sub_needs_reauth || sub_cleanup_required {
@@ -4587,15 +4652,14 @@ impl Render for ProviderView {
         let query = self.search.read(cx).buffer.text.trim().to_lowercase();
         let cards = catalog(self.kind)
             .iter()
-            .filter(|info| !info.built_in)
-            .filter(|info| !folded(self.kind, info.id) || !query.is_empty())
-            .filter(|info| {
-                query.is_empty()
-                    || info.name.to_lowercase().contains(&query)
-                    || info.id.contains(&query)
-            })
+            .filter(|info| self.listed(info, &query))
             .collect::<Vec<_>>();
-        let empty = cards.is_empty();
+        let empty = cards.is_empty() && !query.is_empty();
+        let more = query.is_empty()
+            && !self.all_providers
+            && catalog(self.kind).iter().any(|info| {
+                !info.built_in && !folded(self.kind, info.id) && !self.listed(info, "")
+            });
         let reauth_banner = (self.kind == ProviderKind::Llm)
             .then(|| subscription_info(&provider))
             .flatten()
@@ -4661,7 +4725,31 @@ impl Render for ProviderView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(heading(crate::i18n::t("Model being used", cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(heading(crate::i18n::t("Model being used", cx)))
+                                    .children(
+                                        runs_where(&provider, &self.stored_base(&provider)).map(
+                                            |label| {
+                                                let label = crate::i18n::t_resolved(label, cx);
+                                                div()
+                                                    .id("runs-where")
+                                                    .a11y_text(label.text)
+                                                    .a11y_language(label.locale)
+                                                    .px_2()
+                                                    .rounded(radius::FULL)
+                                                    .border_1()
+                                                    .border_color(colors.border)
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(label.text)
+                                            },
+                                        ),
+                                    ),
+                            )
                             .when(provider_locked, |view| {
                                 view.child(controls::lock_note(
                                     "lock:model-being-used",
@@ -4824,6 +4912,24 @@ impl Render for ProviderView {
                         view.child(controls::description(self.status.clone(), &colors))
                     })
                     .children(cards.into_iter().map(|info| self.card(info, &colors, cx)))
+                    .when(more, |view| {
+                        let label = crate::i18n::t_resolved("Add a provider", cx);
+                        view.child(div().flex().child(crate::i18n::locale_scope(
+                            "locale:add-provider",
+                            label.locale,
+                            controls::outline_button(
+                                "add-provider",
+                                label.text,
+                                true,
+                                &colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.all_providers = true;
+                                    cx.notify();
+                                }))),
+                            )
+                            .debug_selector(|| "add-provider".into()),
+                        )))
+                    })
                     .when(empty, |view| {
                         view.child(
                             div()
@@ -5616,6 +5722,116 @@ mod tests {
         }
         view.read_with(cx, |view, _| assert!(view.model_locked()));
         assert!(cx.debug_bounds("model-file").is_some());
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[test]
+    fn where_a_provider_runs_follows_its_endpoint() {
+        for (provider, base_url, expected) in [
+            ("", "", None),
+            ("anarlog", "", Some("Anarlog Cloud")),
+            ("soniqo", "", Some("On this device")),
+            ("apple_foundation", "", Some("On this device")),
+            (
+                "ollama",
+                "http://127.0.0.1:11434/v1",
+                Some("On this device"),
+            ),
+            ("custom", "http://[::1]:8000/v1", Some("On this device")),
+            ("custom", "http://localhost:8000/v1", Some("On this device")),
+            (
+                "custom",
+                "http://[::ffff:127.0.0.1]:8000/v1",
+                Some("On this device"),
+            ),
+            (
+                "custom",
+                "http://[::ffff:192.168.1.20]:8000/v1",
+                Some("Your provider"),
+            ),
+            (
+                "ollama",
+                "http://192.168.1.20:11434/v1",
+                Some("Your provider"),
+            ),
+            ("openai", "https://api.openai.com/v1", Some("Your provider")),
+            ("custom", "not a url", Some("Your provider")),
+        ] {
+            assert_eq!(
+                runs_where(provider, base_url),
+                expected,
+                "{provider} {base_url}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn providers_not_in_use_wait_behind_add_a_provider(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        // Settings kept only in the pre-2.0 document still count as in use, and ChatGPT, folded
+        // into OpenAI's card, keeps that card listed while selected without its credential.
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    for (id, value) in [
+                        (
+                            "legacy_settings_document",
+                            json!({"ai": {"stt": {"gladia": {"api_key": "key"}}}}).to_string(),
+                        ),
+                        ("current_llm_provider", json!("chatgpt").to_string()),
+                    ] {
+                        services
+                            .executor
+                            .execute(
+                                "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?1, ?2)".into(),
+                                vec![json!(id), json!(value)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if cx.debug_bounds("provider-card-deepgram").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cx.debug_bounds("provider-card-deepgram").is_some());
+        assert!(cx.debug_bounds("provider-card-gladia").is_some());
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
+
+        let add = cx.debug_bounds("add-provider").expect("Add a provider");
+        cx.simulate_click(add.center(), gpui::Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
+        assert!(cx.debug_bounds("add-provider").is_none());
+
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if cx.debug_bounds("provider-card-openai").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cx.debug_bounds("provider-card-openai").is_some());
+        assert!(cx.debug_bounds("provider-card-anthropic").is_none());
         drop(view);
         fixture.shutdown();
     }

@@ -279,6 +279,16 @@ struct PendingLogin {
     state: String,
     started: u64,
     verifier: String,
+    /// The redeemed code and its refresh token, so the same callback delivered again after a
+    /// later step failed finishes sign-in instead of presenting the spent single-use code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    redeemed: Option<RedeemedCode>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RedeemedCode {
+    code: String,
+    refresh_token: String,
 }
 
 pub(crate) struct Auth {
@@ -467,6 +477,7 @@ impl Auth {
             state: uuid::Uuid::new_v4().to_string(),
             started: now(),
             verifier: pkce.verifier,
+            redeemed: None,
         };
         self.store
             .write(
@@ -506,7 +517,7 @@ impl Auth {
             .await?
             .ok_or_else(|| failure("No sign-in request is pending"))?;
         // A request saved by a build without PKCE has no verifier and can't be completed.
-        let pending: PendingLogin = serde_json::from_str(&pending)
+        let mut pending: PendingLogin = serde_json::from_str(&pending)
             .map_err(|_| failure("Sign-in request is no longer valid. Start sign-in again"))?;
         let pairs = url.query_pairs().collect::<Vec<_>>();
         let parameter = |name| -> Result<String> {
@@ -524,26 +535,47 @@ impl Auth {
                 "Sign-in request expired or belongs to another device",
             ));
         }
-        let exchange = self
-            .transport
-            .send(
-                Method::POST,
-                self.transport
-                    .config
-                    .web
-                    .join("/api/desktop-auth/token")
-                    .map_err(|_| failure("Invalid auth endpoint"))?,
-                None,
-                Some(&json!({"code": parameter("code")?, "code_verifier": pending.verifier})),
-                &[],
-            )
-            .await?;
-        if exchange.status == StatusCode::BAD_REQUEST {
-            return Err(failure(
-                "Sign-in code expired or was already used. Start sign-in again",
-            ));
-        }
-        let exchange = Transport::checked(exchange)?;
+        let code = parameter("code")?;
+        let refresh_token = match &pending.redeemed {
+            Some(redeemed) if redeemed.code == code => redeemed.refresh_token.clone(),
+            _ => {
+                let exchange = self
+                    .transport
+                    .send(
+                        Method::POST,
+                        self.transport
+                            .config
+                            .web
+                            .join("/api/desktop-auth/token")
+                            .map_err(|_| failure("Invalid auth endpoint"))?,
+                        None,
+                        Some(&json!({"code": code, "code_verifier": pending.verifier})),
+                        &[],
+                    )
+                    .await?;
+                if exchange.status == StatusCode::BAD_REQUEST {
+                    return Err(failure(
+                        "Sign-in code expired or was already used. Start sign-in again",
+                    ));
+                }
+                let exchange = Transport::checked(exchange)?;
+                let refresh_token = text(&exchange, "refresh_token")?.to_owned();
+                pending.redeemed = Some(RedeemedCode {
+                    code,
+                    refresh_token: refresh_token.clone(),
+                });
+                self.store
+                    .write(
+                        self.secrets().pending_sign_in(),
+                        Zeroizing::new(
+                            serde_json::to_string(&pending)
+                                .map_err(|_| failure("Could not continue sign in"))?,
+                        ),
+                    )
+                    .await?;
+                refresh_token
+            }
+        };
         // Exchanging the redeemed refresh token proves it and returns the account.
         let response = self
             .transport
@@ -555,7 +587,7 @@ impl Auth {
                     .join("/auth/v1/token?grant_type=refresh_token")
                     .map_err(|_| failure("Invalid auth endpoint"))?,
                 None,
-                Some(&json!({"refresh_token": text(&exchange, "refresh_token")?})),
+                Some(&json!({"refresh_token": refresh_token})),
                 &[("apikey", self.transport.config.anon_key.clone())],
             )
             .await?;

@@ -1,5 +1,5 @@
 //! Periodic background cloud account refresh with bounded exponential backoff,
-//! consecutive-error deduplication, and immediate reset on sign-in or manual refresh.
+//! error deduplication, and immediate reset on sign-in or manual refresh.
 
 use std::{pin::pin, time::Duration};
 
@@ -55,8 +55,12 @@ impl AccountRefreshState {
         self.needs_reauth = false;
     }
 
+    /// Keeps the last surfaced error: a failure that comes back between successful refreshes,
+    /// such as one tied to the periodic credential renewal, would otherwise toast every time.
     pub(crate) fn record_success(&mut self) -> RefreshOutcome {
-        self.reset();
+        self.consecutive_failures = 0;
+        self.next_delay = BASE_INTERVAL;
+        self.needs_reauth = false;
         RefreshOutcome {
             next_delay: self.next_delay,
             surface_error: None,
@@ -89,12 +93,10 @@ impl AccountRefreshState {
                 }
                 self.needs_reauth = true;
                 let message = error.to_string();
-                let surface_error = (self.last_surfaced_error.as_deref() != Some(message.as_str()))
-                    .then(|| message.clone());
-                self.last_surfaced_error = Some(message);
+                self.last_surfaced_error = Some(message.clone());
                 RefreshOutcome {
                     next_delay: self.next_delay,
-                    surface_error,
+                    surface_error: Some(message),
                 }
             }
             RefreshErrorKind::Transient => {
@@ -408,7 +410,7 @@ mod tests {
             }
         );
 
-        // Success resets delay immediately to 60s and re-arms identical errors.
+        // Success resets delay immediately to 60s; the same error coming back stays quiet.
         assert_eq!(
             state.record_success(),
             RefreshOutcome {
@@ -420,7 +422,7 @@ mod tests {
             state.record_failure(&offline),
             RefreshOutcome {
                 next_delay: Duration::from_secs(120),
-                surface_error: Some("Cloud request failed; retry when online".into()),
+                surface_error: None,
             }
         );
 
@@ -433,6 +435,39 @@ mod tests {
                 next_delay: Duration::from_secs(120),
                 surface_error: Some("Cloud request failed; retry when online".into()),
             }
+        );
+    }
+
+    #[test]
+    fn a_failure_that_recurs_between_successful_refreshes_surfaces_once() {
+        let mut state = AccountRefreshState::new();
+        let malformed = failed("Malformed cloud response");
+        assert_eq!(
+            state.record_failure(&malformed).surface_error.as_deref(),
+            Some("Malformed cloud response")
+        );
+
+        for _ in 0..5 {
+            assert_eq!(state.record_success().next_delay, BASE_INTERVAL);
+            assert_eq!(
+                state.record_failure(&malformed),
+                RefreshOutcome {
+                    next_delay: Duration::from_secs(120),
+                    surface_error: None,
+                }
+            );
+        }
+
+        // Session expiry after a recovery still asks to sign in again.
+        state.record_success();
+        assert_eq!(
+            state.record_failure(&failed(SESSION_EXPIRED)).surface_error,
+            Some(SESSION_EXPIRED.into())
+        );
+        state.record_success();
+        assert_eq!(
+            state.record_failure(&failed(SESSION_EXPIRED)).surface_error,
+            Some(SESSION_EXPIRED.into())
         );
     }
 

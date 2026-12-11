@@ -391,6 +391,10 @@ msgstr "Add a dated update to the selected Notion page."
 msgid "Add a payment method before it ends to keep using Pro without an interruption."
 msgstr "Add a payment method before it ends to keep using Pro without an interruption."
 
+#: src/product/providers.rs
+msgid "Add a provider"
+msgstr "Add a provider"
+
 #: src/sidebar/folder-materials.tsx
 msgid "Add a syllabus or PDF for this folder"
 msgstr "Add a syllabus or PDF for this folder"
@@ -656,6 +660,10 @@ msgstr "Anarlog can read meeting details"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Anarlog CLI"
 msgstr "Anarlog CLI"
+
+#: src/product/providers.rs
+msgid "Anarlog Cloud"
+msgstr "Anarlog Cloud"
 
 #: src/session/components/note-input/enhanced/enhance-error.tsx
 msgid "Anarlog could not generate this summary because you were not signed in. Sign in, then try again."
@@ -7061,6 +7069,10 @@ msgstr "Your Pro trial has ended"
 #: src/billing/trial-started-dialog.tsx
 msgid "Your Pro trial just started"
 msgstr "Your Pro trial just started"
+
+#: src/product/providers.rs
+msgid "Your provider"
+msgstr "Your provider"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Your recovery key encrypts synced notes before they leave this device. Anarlog cannot read or recover it."

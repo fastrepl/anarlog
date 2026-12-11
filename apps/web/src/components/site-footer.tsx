@@ -1,8 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 
+import { cn } from "@anlg/utils";
+
+import { AnarlogLogo } from "@/components/anarlog-logo";
 import { openCookiePreferences } from "@/components/cookie-consent-banner";
 import { fetchUser } from "@/functions/auth";
+
+const linkClass =
+  "text-brand-dark hover:text-fg w-fit text-sm hover:underline hover:decoration-dotted hover:underline-offset-4";
 
 const footerGroups = [
   {
@@ -59,80 +65,92 @@ export function SiteFooter({ client }: { client?: "ios" }) {
       : footerGroups;
 
   return (
-    <footer className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-5 py-10 text-xs text-[#4f4940] sm:flex-row sm:justify-between md:px-8">
-      <div className="flex flex-col gap-2.5 self-start">
-        <a
-          href="https://fastrepl.com"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1.5 text-xs text-[#756b5d] opacity-75 transition-opacity hover:opacity-100"
-        >
-          <img
-            src="/icons/fastrepl.svg"
-            alt="Fastrepl"
-            width={4261}
-            height={1242}
-            className="h-4 w-auto"
-          />
-          <span>© 2026</span>
-        </a>
-        {user ? (
-          <Link
-            to="/app/account/"
-            search={{ client }}
-            reloadDocument
-            className="hover:text-fg w-fit"
+    <footer className="relative overflow-hidden">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "linear-gradient(to bottom, transparent, var(--brand-yellow))",
+        }}
+      />
+      <div className="relative mx-auto flex w-full max-w-6xl flex-col gap-12 px-4 py-12 md:px-8 lg:flex-row lg:py-24">
+        <div className="flex flex-col items-start gap-4 text-sm lg:flex-1">
+          {client === "ios" ? (
+            <AnarlogLogo className="h-6 w-auto" />
+          ) : (
+            <Link to="/" aria-label="Anarlog home" className="inline-flex">
+              <AnarlogLogo className="h-6 w-auto" />
+            </Link>
+          )}
+          {user ? (
+            <Link
+              to="/app/account/"
+              search={{ client }}
+              reloadDocument
+              className={linkClass}
+            >
+              Account
+            </Link>
+          ) : client !== "ios" ? (
+            <Link
+              to="/auth/"
+              search={{ flow: "web" }}
+              reloadDocument
+              className={linkClass}
+            >
+              Get started
+            </Link>
+          ) : null}
+          <a
+            href="https://fastrepl.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 text-xs opacity-50 transition-opacity hover:opacity-100"
           >
-            Account
-          </Link>
-        ) : client !== "ios" ? (
-          <Link
-            to="/auth/"
-            search={{ flow: "web" }}
-            reloadDocument
-            className="hover:text-fg w-fit"
-          >
-            Get started
-          </Link>
-        ) : null}
+            <img
+              src="/icons/fastrepl.svg"
+              alt="Fastrepl"
+              width={4261}
+              height={1242}
+              className="h-4 w-auto"
+            />
+            <span>© 2026</span>
+          </a>
+        </div>
+        <nav className="grid grid-cols-2 gap-8 sm:grid-cols-4 lg:shrink-0 lg:gap-x-12">
+          {groups.map((group) => (
+            <div key={group.title} className="flex flex-col gap-3">
+              <span className="text-fg mb-1 font-mono text-sm font-semibold">
+                {group.title}
+              </span>
+              {group.links.map((link) =>
+                "to" in link ? (
+                  <Link key={link.label} to={link.to} className={linkClass}>
+                    {link.label}
+                  </Link>
+                ) : "onClick" in link ? (
+                  <button
+                    key={link.label}
+                    type="button"
+                    onClick={link.onClick}
+                    className={cn([
+                      linkClass,
+                      "cursor-pointer text-left font-sans",
+                    ])}
+                  >
+                    {link.label}
+                  </button>
+                ) : (
+                  <a key={link.label} href={link.href} className={linkClass}>
+                    {link.label}
+                  </a>
+                ),
+              )}
+            </div>
+          ))}
+        </nav>
       </div>
-      <nav className="grid grid-cols-2 gap-x-12 gap-y-8 sm:grid-cols-4 sm:gap-x-12">
-        {groups.map((group) => (
-          <div key={group.title} className="flex flex-col gap-2.5">
-            <span className="tracking-[0.04em] text-[#756b5d]">
-              {group.title}
-            </span>
-            {group.links.map((link) =>
-              "to" in link ? (
-                <Link
-                  key={link.label}
-                  to={link.to}
-                  className="hover:text-fg w-fit"
-                >
-                  {link.label}
-                </Link>
-              ) : "onClick" in link ? (
-                <button
-                  key={link.label}
-                  type="button"
-                  onClick={link.onClick}
-                  className="hover:text-fg w-fit cursor-pointer text-left"
-                >
-                  {link.label}
-                </button>
-              ) : (
-                <a
-                  key={link.label}
-                  href={link.href}
-                  className="hover:text-fg w-fit"
-                >
-                  {link.label}
-                </a>
-              ),
-            )}
-          </div>
-        ))}
-      </nav>
     </footer>
   );
 }

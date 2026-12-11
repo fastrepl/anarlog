@@ -946,6 +946,82 @@ async fn rejected_sign_in_code_exchange_stores_no_session() {
 }
 
 #[tokio::test]
+async fn sign_in_callback_delivered_again_after_a_failed_refresh_does_not_reuse_the_spent_code() {
+    let server = MockServer::start().await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "resume")).unwrap(),
+        Arc::new(MemoryStore::default()),
+    )
+    .await
+    .unwrap();
+    let login = auth.begin_sign_in().await.unwrap();
+    let state = login
+        .query_pairs()
+        .find(|(key, _)| key == "desktop_state")
+        .unwrap()
+        .1
+        .to_string();
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .and(body_partial_json(json!({"code": "fixture-code"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "fixture-refresh"}),
+        ))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({"error": "invalid_grant"})))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .respond_with(ResponseTemplate::new(403).set_body_string("Forbidden"))
+        .up_to_n_times(1)
+        .with_priority(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "fixture-token")),
+        )
+        .mount(&server)
+        .await;
+    let callback = |code: &str| {
+        let mut callback: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+        callback
+            .query_pairs_mut()
+            .append_pair("code", code)
+            .append_pair("state", &state);
+        callback
+    };
+    assert!(auth.deep_link(callback("fixture-code")).await.is_err());
+    assert!(auth.deep_link(callback("newer-code")).await.is_err());
+    assert!(
+        server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .any(|request| request.url.path() == "/api/desktop-auth/token"
+                && serde_json::from_slice::<Value>(&request.body).unwrap()["code"] == "newer-code")
+    );
+    assert_eq!(
+        auth.deep_link(callback("fixture-code"))
+            .await
+            .unwrap()
+            .account_id
+            .as_deref(),
+        Some(ACCOUNT)
+    );
+}
+
+#[tokio::test]
 async fn recovery_keys_survive_reconstruction() {
     let server = MockServer::start().await;
     let store = Arc::new(MemoryStore::default());

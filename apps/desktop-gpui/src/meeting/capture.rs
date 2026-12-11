@@ -459,6 +459,60 @@ impl ActiveCapture {
         self.repair.recovery.incident();
     }
 
+    /// Folds a listener audio or connection error into this capture.
+    fn apply_listener_error(&mut self, error: &str, audio: bool) {
+        let mut health = self.health;
+        if audio && let Some(lost) = update_health(&mut health, error) {
+            self.health = health;
+            // A lost channel stays a recovery incident; only its display is a warning.
+            if lost {
+                let kind = if health.is_capture_unavailable() {
+                    IncidentKind::SourceOutage
+                } else {
+                    IncidentKind::AudioBoundary
+                };
+                self.record_incident(kind);
+            } else if !health.is_capture_unavailable() {
+                self.repair_progress.mark_source_recovered();
+                self.audio_only_outage_since = None;
+            }
+            return;
+        }
+        let storage_failed = audio && error.starts_with("audio_storage_");
+        self.audio_interrupted |= audio && !storage_failed;
+        self.error = Some(failure(error));
+        let kind = if storage_failed {
+            IncidentKind::AudioStorage
+        } else if audio {
+            IncidentKind::AudioBoundary
+        } else {
+            IncidentKind::Transcription
+        };
+        self.record_incident(kind);
+    }
+
+    fn finish_snapshot(&self) -> FinishSnapshot {
+        FinishSnapshot {
+            capture_id: self.capture.capture_id.clone(),
+            transcribed: self.setup.is_none(),
+            retirer: self.persistence.retirer(),
+            transcript: self.transcript.clone(),
+            retained: self.retention != Retention::Never,
+            duration_seconds: self.capture_start.elapsed().as_secs(),
+            provider: self.provider.clone(),
+            batch: self.batch,
+            live_active: self.live_active == Some(true),
+            requested_live: self.requested_live == Some(true),
+            stopped_at: self.stopped_at.unwrap_or_else(Instant::now),
+            first_transcript_latency: self
+                .live_at
+                .zip(self.first_final_at)
+                .and_then(|(live, first)| first.checked_duration_since(live)),
+            repair: self.repair.clone(),
+            audio_locks: self.activity.session_audio_locks(),
+        }
+    }
+
     fn apply_active_event(
         &mut self,
         requested_transcription_mode: TranscriptionMode,
@@ -702,25 +756,7 @@ impl Lifecycle {
         let Self::Finalizing(active) = self else {
             unreachable!();
         };
-        Some(FinishSnapshot {
-            capture_id: active.capture.capture_id.clone(),
-            transcribed: active.setup.is_none(),
-            retirer: active.persistence.retirer(),
-            transcript: active.transcript.clone(),
-            retained: active.retention != Retention::Never,
-            duration_seconds: active.capture_start.elapsed().as_secs(),
-            provider: active.provider.clone(),
-            batch: active.batch,
-            live_active: active.live_active == Some(true),
-            requested_live: active.requested_live == Some(true),
-            stopped_at: active.stopped_at.unwrap_or_else(Instant::now),
-            first_transcript_latency: active
-                .live_at
-                .zip(active.first_final_at)
-                .and_then(|(live, first)| first.checked_duration_since(live)),
-            repair: active.repair.clone(),
-            audio_locks: active.activity.session_audio_locks(),
-        })
+        Some(active.finish_snapshot())
     }
 
     fn complete_finish(
@@ -807,9 +843,22 @@ impl Lifecycle {
     }
 }
 
+/// How a recording that was still saving when a newer one started ended.
+pub struct SavedInBackground {
+    pub session: SessionId,
+    pub setup: Option<super::config::Setup>,
+    pub audio_stopped_at_ms: Option<u64>,
+    pub error: Option<ServiceError>,
+}
+
 #[derive(Default)]
 struct State {
     lifecycle: Lifecycle,
+    /// Earlier recordings that keep saving after a newer one started.
+    finishing: Vec<ActiveCapture>,
+    saved_in_background: Vec<SavedInBackground>,
+    /// Recent background save failures, kept for a quit that waited on them.
+    failed_in_background: VecDeque<(SessionId, ServiceError)>,
     changes: SegmentChanges,
     history: VecDeque<(u64, Arc<SegmentChanges>)>,
     dropped_through: u64,
@@ -824,6 +873,81 @@ struct State {
     /// Stops finishing right after the recovery chunks are released, as an app exit would.
     #[cfg(test)]
     exit_after_release: bool,
+    /// Holds the next finish until released, as a slow save would.
+    #[cfg(test)]
+    finish_gate: Option<oneshot::Receiver<()>>,
+}
+
+impl State {
+    fn capture(&self, capture_id: &str) -> Option<&ActiveCapture> {
+        self.lifecycle
+            .active()
+            .into_iter()
+            .chain(&self.finishing)
+            .find(|active| active.capture.capture_id == capture_id)
+    }
+
+    fn capture_mut(&mut self, capture_id: &str) -> Option<&mut ActiveCapture> {
+        self.lifecycle
+            .active_mut()
+            .into_iter()
+            .chain(&mut self.finishing)
+            .find(|active| active.capture.capture_id == capture_id)
+    }
+
+    fn session_capture_mut(&mut self, session_id: &str) -> Option<&mut ActiveCapture> {
+        self.lifecycle
+            .active_mut()
+            .into_iter()
+            .chain(&mut self.finishing)
+            .find(|active| active.matches_session(session_id))
+    }
+
+    fn begin_finish(
+        &mut self,
+        session_id: &str,
+        capture_id: Option<&str>,
+    ) -> Option<FinishSnapshot> {
+        match self
+            .finishing
+            .iter()
+            .find(|active| active.matches(session_id, capture_id))
+        {
+            Some(active) => Some(active.finish_snapshot()),
+            None => self.lifecycle.begin_finish(session_id, capture_id),
+        }
+    }
+
+    /// Ends a recording that was still saving when a newer one started, keeping how it ended
+    /// for the app.
+    fn end_finishing(
+        &mut self,
+        capture_id: &str,
+        audio_stopped_at_ms: Option<u64>,
+        error: Option<ServiceError>,
+    ) -> Option<ActiveCapture> {
+        let index = self
+            .finishing
+            .iter()
+            .position(|active| active.capture.capture_id == capture_id)?;
+        let active = self.finishing.remove(index);
+        self.failed_in_background
+            .retain(|(session, _)| *session != active.session);
+        if let Some(error) = &error {
+            if self.failed_in_background.len() == 16 {
+                self.failed_in_background.pop_front();
+            }
+            self.failed_in_background
+                .push_back((active.session.clone(), error.clone()));
+        }
+        self.saved_in_background.push(SavedInBackground {
+            session: active.session.clone(),
+            setup: active.setup,
+            audio_stopped_at_ms,
+            error,
+        });
+        Some(active)
+    }
 }
 
 struct Adapter {
@@ -905,10 +1029,10 @@ impl ListenerRuntime for Adapter {
             .try_send((event, capture_id.map(str::to_owned)))
             .is_err()
         {
-            self.fail(failure(
-                "Capture lifecycle queue failed; recording is stopping for recovery.",
-            ));
-            self.overload.notify_one();
+            self.fail_capture(
+                capture_id,
+                failure("Capture lifecycle queue failed; recording is stopping for recovery."),
+            );
         }
     }
 
@@ -955,56 +1079,17 @@ impl ListenerRuntime for Adapter {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let mut health = state
-            .lifecycle
-            .active()
-            .map(|active| active.health)
-            .unwrap_or_default();
-        if audio && let Some(lost) = update_health(&mut health, &error) {
-            if let Some(active) = state.lifecycle.active_mut()
-                && active.matches_session(&session)
-            {
-                active.health = health;
-                // A lost channel stays a recovery incident; only its display is a warning.
-                if lost {
-                    let kind = if health.is_capture_unavailable() {
-                        IncidentKind::SourceOutage
-                    } else {
-                        IncidentKind::AudioBoundary
-                    };
-                    active.record_incident(kind);
-                } else if !health.is_capture_unavailable() {
-                    active.repair_progress.mark_source_recovered();
-                    active.audio_only_outage_since = None;
-                }
-                state.revision += 1;
-            }
+        if let Some(active) = state.session_capture_mut(&session) {
+            active.apply_listener_error(&error, audio);
+            state.revision += 1;
             return;
         }
-        match &mut state.lifecycle {
-            Lifecycle::Starting(active)
-            | Lifecycle::Listening(active)
-            | Lifecycle::Finalizing(active)
-                if active.matches_session(&session) =>
-            {
-                let storage_failed = audio && error.starts_with("audio_storage_");
-                active.audio_interrupted |= audio && !storage_failed;
-                active.error = Some(failure(error));
-                let kind = if storage_failed {
-                    IncidentKind::AudioStorage
-                } else if audio {
-                    IncidentKind::AudioBoundary
-                } else {
-                    IncidentKind::Transcription
-                };
-                active.record_incident(kind);
-                state.revision += 1;
-            }
-            Lifecycle::Idle(IdleState::Ready { error: slot }) => {
-                *slot = Some(failure(error));
-                state.revision += 1;
-            }
-            _ => {}
+        if audio && update_health(&mut Health::default(), &error).is_some() {
+            return;
+        }
+        if let Lifecycle::Idle(IdleState::Ready { error: slot }) = &mut state.lifecycle {
+            *slot = Some(failure(error));
+            state.revision += 1;
         }
     }
 
@@ -1029,12 +1114,9 @@ impl ListenerRuntime for Adapter {
                 }
             }
             SessionDataEvent::TranscriptDelta { session_id, delta } => {
-                let Some(active) = state.lifecycle.active_mut() else {
+                let Some(active) = state.session_capture_mut(&session_id) else {
                     return;
                 };
-                if !active.matches_session(&session_id) {
-                    return;
-                }
                 active.last_activity = Instant::now();
                 if delta
                     .new_words
@@ -1045,13 +1127,16 @@ impl ListenerRuntime for Adapter {
                     active.last_final = now;
                     active.first_final_at.get_or_insert(now);
                 }
+                let capture_id = active.capture.capture_id.clone();
                 let persistence = active.persistence.handle();
                 drop(state);
                 if let Err(error) = persistence.try_push(*delta) {
-                    self.fail(failure(format!(
-                        "Transcript admission failed ({error}); recording is stopping. Recovery remains pending."
-                    )));
-                    self.overload.notify_one();
+                    self.fail_capture(
+                        Some(&capture_id),
+                        failure(format!(
+                            "Transcript admission failed ({error}); recording is stopping. Recovery remains pending."
+                        )),
+                    );
                 }
             }
             SessionDataEvent::TranscriptSegmentDelta { session_id, delta } => {
@@ -1081,9 +1166,7 @@ impl ListenerRuntime for Adapter {
                 state.revision += 1;
             }
             SessionDataEvent::MicDropouts { session_id, .. } => {
-                if let Some(active) = state.lifecycle.active_mut()
-                    && active.matches_session(&session_id)
-                {
+                if let Some(active) = state.session_capture_mut(&session_id) {
                     active.error = Some(failure(
                         "Microphone dropouts detected; transcript may be incomplete.",
                     ));
@@ -1122,6 +1205,38 @@ fn update_health(health: &mut Health, error: &str) -> Option<bool> {
 }
 
 impl Adapter {
+    /// Fails one capture and stops it if it is still recording. A capture that already stopped,
+    /// including one still saving after a newer recording started, only keeps the error, so it
+    /// can never stop the newer recording.
+    fn fail_capture(&self, capture_id: Option<&str>, error: ServiceError) {
+        let Some(capture_id) = capture_id else {
+            self.fail(error);
+            self.overload.notify_one();
+            return;
+        };
+        let recording = {
+            let mut state = self
+                .state
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let recording = matches!(
+                &state.lifecycle,
+                Lifecycle::Starting(active) | Lifecycle::Listening(active)
+                    if active.capture.capture_id == capture_id
+            );
+            let Some(active) = state.capture_mut(capture_id) else {
+                return;
+            };
+            active.error = Some(error);
+            active.record_incident(IncidentKind::Transcription);
+            state.revision += 1;
+            recording
+        };
+        if recording {
+            self.overload.notify_one();
+        }
+    }
+
     fn fail(&self, error: ServiceError) {
         let mut state = self
             .state
@@ -3848,6 +3963,148 @@ mod callback_tests {
         runtime.shutdown().await.unwrap();
     }
 
+    /// Back-to-back meetings: Record right after Stop failed with Busy ("queue full") until the
+    /// last recording had finished saving.
+    #[tokio::test]
+    async fn record_starts_while_the_previous_recording_is_still_saving() {
+        use crate::meeting::live::{LiveState, SessionMode};
+
+        fn listening(capture: &CaptureService, session: &SessionId) -> bool {
+            let update = capture.take_update(0);
+            update.phase == Phase::Listening && update.session.as_ref() == Some(session)
+        }
+        async fn wait_listening(capture: &CaptureService, session: &SessionId) {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while !listening(capture, session) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        async fn record_then_start(
+            capture: &CaptureService,
+            note: &SessionId,
+            next: &SessionId,
+        ) -> SavedInBackground {
+            capture.start(note.clone()).unwrap().await.unwrap().unwrap();
+            wait_listening(capture, note).await;
+            let (release, gate) = oneshot::channel();
+            capture.state.lock().unwrap().finish_gate = Some(gate);
+            capture.stop().unwrap().await.unwrap().unwrap();
+            let started =
+                tokio::time::timeout(Duration::from_secs(5), capture.start(next.clone()).unwrap())
+                    .await;
+            assert!(
+                matches!(started, Ok(Ok(Ok(())))),
+                "Record must start while the last recording saves: {started:?}"
+            );
+            wait_listening(capture, next).await;
+            assert_eq!(capture.saving_in_background(), vec![note.clone()]);
+            let mut live = LiveState::default();
+            live.refresh(capture);
+            assert_eq!(
+                live.session_mode(note),
+                SessionMode::Finalizing,
+                "the saving note must not offer Record again"
+            );
+            release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while !capture.saving_in_background().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            live.refresh(capture);
+            assert_eq!(live.session_mode(note), SessionMode::Inactive);
+            assert_eq!(live.session_mode(next), SessionMode::Active);
+            let mut saved = capture.take_saved_in_background();
+            assert_eq!(saved.len(), 1);
+            assert!(
+                listening(capture, next),
+                "saving the last recording must not end the new one"
+            );
+            saved.pop().unwrap()
+        }
+
+        let _lock = CAPTURE_TEST_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("back-to-back.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let [first, second, third] = ["first", "second", "third"]
+            .map(|name| SessionId(format!("s-{name}-{}", uuid::Uuid::new_v4()).into()));
+        let ids = [&first, &second, &third].map(|session| session.0.to_string());
+        runtime
+            .submit(move |services| async move {
+                for id in ids {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO sessions (id, title) VALUES (?, 'Back to back')".into(),
+                            vec![json!(id)],
+                        )
+                        .await
+                        .map_err(failure)?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+        let recovery: RecoveryResolver = Arc::new(|_, _| {
+            Box::pin(async { Err(failure("a short recording has nothing to repair")) })
+        });
+        let batch = batch_fixture_resolver();
+        let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(0)),
+            Arc::new(DirStorage(dir.path().to_path_buf())),
+            Arc::new(move |session| {
+                let config = batch(session);
+                // The first recording has no batch recovery adapter, so its save fails.
+                let recovery = (starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0)
+                    .then(|| recovery.clone());
+                Box::pin(async move {
+                    let mut config = config.await?;
+                    config.recovery = recovery;
+                    Ok(config)
+                })
+            }),
+        )
+        .unwrap();
+
+        let saved = record_then_start(&capture, &first, &second).await;
+        assert_eq!(saved.session, first);
+        assert!(saved.error.is_some());
+        assert!(
+            capture
+                .failed_in_background(std::slice::from_ref(&first))
+                .is_some()
+        );
+        capture.stop_and_wait_settled_for_test().await;
+
+        // The same note saves in the background again, so a quit waiting on it must not see the
+        // earlier failure.
+        let saved = record_then_start(&capture, &first, &third).await;
+        assert_eq!(saved.session, first);
+        assert!(saved.error.is_none(), "{:?}", saved.error);
+        assert!(
+            capture
+                .failed_in_background(std::slice::from_ref(&first))
+                .is_none()
+        );
+
+        capture.stop_and_wait_settled_for_test().await;
+        drop(capture);
+        runtime.shutdown().await.unwrap();
+    }
+
     #[tokio::test]
     async fn a_failed_repair_while_recording_is_not_rerun_every_few_seconds() {
         let _lock = CAPTURE_TEST_LOCK.lock().await;
@@ -5634,6 +5891,7 @@ impl CaptureService {
                 };
                 let mut microphone: Option<Option<String>> = None;
                 let mut urgent_stops_closed = false;
+                let mut finishing = tokio::task::JoinSet::new();
                 loop {
                     tokio::select! {
                         biased;
@@ -5652,6 +5910,7 @@ impl CaptureService {
                                     &thread_router,
                                     &adapter,
                                     &mut lifecycle,
+                                    &mut finishing,
                                     capture,
                                 )
                                 .await;
@@ -5661,12 +5920,14 @@ impl CaptureService {
                             }
                             None => urgent_stops_closed = true,
                         },
+                        Some(_) = finishing.join_next(), if !finishing.is_empty() => {}
                         Some((event, capture_id)) = lifecycle.recv() => {
-                            let _ = handle_lifecycle(
+                            let _ = dispatch_lifecycle(
                                 &runtime,
                                 &shared,
                                 &thread_router,
                                 &adapter.storage,
+                                &mut finishing,
                                 event,
                                 capture_id,
                             )
@@ -5705,11 +5966,12 @@ impl CaptureService {
                                 let mut result = root.call(RootMsg::StopSession, Some(Duration::from_secs(30))).await
                                     .map_err(failure).and_then(|reply| reply.success_or_else(|| failure("Capture stop timed out; finalization is still pending.")));
                                 while let Ok((event, capture_id)) = lifecycle.try_recv() {
-                                    if let Err(error) = handle_lifecycle(
+                                    if let Err(error) = dispatch_lifecycle(
                                         &runtime,
                                         &shared,
                                         &thread_router,
                                         &adapter.storage,
+                                        &mut finishing,
                                         event,
                                         capture_id,
                                     )
@@ -5729,6 +5991,7 @@ impl CaptureService {
                                     &thread_router,
                                     &adapter,
                                     &mut lifecycle,
+                                    &mut finishing,
                                     capture,
                                 )
                                 .await;
@@ -5767,6 +6030,7 @@ impl CaptureService {
                             }
                             None => {
                                 let _ = root.call(RootMsg::StopSession, Some(Duration::from_secs(30))).await;
+                                while finishing.join_next().await.is_some() {}
                                 root.stop(None);
                                 let _ = root_task.await;
                                 break;
@@ -5956,7 +6220,7 @@ impl CaptureService {
                 // Treat a poisoned lock conservatively as active so destructive model actions stay blocked.
                 return true;
             };
-            state.lifecycle.is_busy()
+            state.lifecycle.is_busy() || !state.finishing.is_empty()
         })
     }
 
@@ -5966,6 +6230,48 @@ impl CaptureService {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         state.lifecycle.is_active_session(session)
+            || state
+                .finishing
+                .iter()
+                .any(|active| &active.session == session)
+    }
+
+    /// Earlier recordings still saving after a newer one started.
+    pub fn saving_in_background(&self) -> Vec<SessionId> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .finishing
+            .iter()
+            .map(|active| active.session.clone())
+            .collect()
+    }
+
+    /// Why one of `sessions` failed to save in the background, if one did.
+    pub fn failed_in_background(&self, sessions: &[SessionId]) -> Option<ServiceError> {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        state
+            .failed_in_background
+            .iter()
+            .rev()
+            .find(|(session, _)| sessions.contains(session))
+            .map(|(_, error)| error.clone())
+    }
+
+    /// How earlier recordings that saved in the background ended, since the last call.
+    pub fn take_saved_in_background(&self) -> Vec<SavedInBackground> {
+        std::mem::take(
+            &mut self
+                .state
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .saved_in_background,
+        )
     }
 
     pub fn take_update(&self, after: u64) -> CaptureUpdate {
@@ -6151,6 +6457,7 @@ async fn stop_capture_on_worker(
     thread_router: &Arc<MeetingAudioRouter>,
     adapter: &Arc<Adapter>,
     lifecycle: &mut mpsc::Receiver<(SessionLifecycleEvent, Option<String>)>,
+    finishing: &mut tokio::task::JoinSet<()>,
     capture: CaptureIdentity,
 ) -> Result<bool> {
     let mut result: Result<bool> = async {
@@ -6185,11 +6492,12 @@ async fn stop_capture_on_worker(
     }
     .await;
     while let Ok((event, capture_id)) = lifecycle.try_recv() {
-        if let Err(error) = handle_lifecycle(
+        if let Err(error) = dispatch_lifecycle(
             runtime,
             shared,
             thread_router,
             &adapter.storage,
+            finishing,
             event,
             capture_id,
         )
@@ -6278,6 +6586,21 @@ async fn start(
     let requested = Instant::now();
     {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
+        if state
+            .finishing
+            .iter()
+            .any(|active| active.session == session)
+        {
+            return Err(ServiceError::Busy);
+        }
+        // Saving the last recording can outlast the gap to the next meeting, so it carries on in
+        // the background instead of holding up the new recording.
+        if matches!(&state.lifecycle, Lifecycle::Finalizing(active) if active.session != session) {
+            let Lifecycle::Finalizing(active) = std::mem::take(&mut state.lifecycle) else {
+                unreachable!();
+            };
+            state.finishing.push(active);
+        }
         if state.lifecycle.is_busy() {
             return Err(ServiceError::Busy);
         }
@@ -7151,6 +7474,40 @@ async fn cleanup_prepared_start(
     }
 }
 
+/// Saving a stopped recording can take minutes, so it runs beside the worker's command loop
+/// and a new recording can start meanwhile.
+async fn dispatch_lifecycle(
+    runtime: &RuntimeHandle,
+    shared: &Arc<Mutex<State>>,
+    meeting_router: &Arc<MeetingAudioRouter>,
+    storage: &Arc<dyn StorageRuntime>,
+    finishing: &mut tokio::task::JoinSet<()>,
+    event: SessionLifecycleEvent,
+    capture_id: Option<String>,
+) -> Result<()> {
+    if !matches!(event, SessionLifecycleEvent::Inactive { .. }) {
+        return handle_lifecycle(runtime, shared, meeting_router, storage, event, capture_id).await;
+    }
+    let (runtime, shared, meeting_router, storage) = (
+        runtime.clone(),
+        shared.clone(),
+        meeting_router.clone(),
+        storage.clone(),
+    );
+    finishing.spawn(async move {
+        let _ = handle_lifecycle(
+            &runtime,
+            &shared,
+            &meeting_router,
+            &storage,
+            event,
+            capture_id,
+        )
+        .await;
+    });
+    Ok(())
+}
+
 async fn handle_lifecycle(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
@@ -7167,7 +7524,18 @@ async fn handle_lifecycle(
             current_transcription_mode,
         } => {
             let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            if state.lifecycle.on_active_event(
+            if let Some(active) = state
+                .finishing
+                .iter_mut()
+                .find(|active| active.matches(&session_id, capture_id.as_deref()))
+            {
+                active.apply_active_event(
+                    requested_transcription_mode,
+                    current_transcription_mode,
+                    error,
+                    false,
+                );
+            } else if state.lifecycle.on_active_event(
                 &session_id,
                 capture_id.as_deref(),
                 requested_transcription_mode,
@@ -7313,11 +7681,20 @@ async fn finish(
     let Some(snapshot) = shared
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
-        .lifecycle
         .begin_finish(&session_id, capture_id.as_deref())
     else {
         return Ok(());
     };
+    #[cfg(test)]
+    let gate = shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .finish_gate
+        .take();
+    #[cfg(test)]
+    if let Some(gate) = gate {
+        let _ = gate.await;
+    }
     let result = finish_inner(
         runtime,
         shared,
@@ -7333,9 +7710,13 @@ async fn finish(
         // A capture that fails to finish must not stay busy or retain its activity/persistence leases.
         let failed_active = {
             let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            let active = state
-                .lifecycle
-                .fail_finish(&snapshot.capture_id, error.clone());
+            let active = match state.end_finishing(&snapshot.capture_id, None, Some(error.clone()))
+            {
+                Some(active) => Some(active),
+                None => state
+                    .lifecycle
+                    .fail_finish(&snapshot.capture_id, error.clone()),
+            };
             if active.is_some() {
                 state.revision += 1;
             }
@@ -7414,8 +7795,13 @@ async fn finish_inner(
         emit_capture_finish_events(snapshot, Some(("persist", &error, None)));
         return Err(failure(error));
     }
-    if let Err(TranscriptionError { error, kind }) =
-        repair_current_once(runtime, shared, RepairPass::Finalizing).await
+    if let Err(TranscriptionError { error, kind }) = repair_capture_once(
+        runtime,
+        shared,
+        RepairPass::Finalizing,
+        &snapshot.capture_id,
+    )
+    .await
     {
         if !matches!(error, ServiceError::Cancelled) {
             let stage = if snapshot.batch {
@@ -7432,11 +7818,7 @@ async fn finish_inner(
     // An outage that never recovered leaves nothing to repair, so what was recorded is kept.
     let (incomplete, audio_stopped_at_ms) = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        match state
-            .lifecycle
-            .active_mut()
-            .filter(|active| active.capture.capture_id == snapshot.capture_id)
-        {
+        match state.capture_mut(&snapshot.capture_id) {
             Some(active) => {
                 // Unfinished parts keep an audio-only capture for recovery, as they do others.
                 let stopped_at = active.repair_progress.stopped_at().or(active
@@ -7462,7 +7844,7 @@ async fn finish_inner(
         emit_capture_finish_events(snapshot, Some(("persist", error, None)));
         return Err(failure(error));
     }
-    release_chunks(shared, true).await?;
+    release_capture_chunks(shared, &snapshot.capture_id, true).await?;
     #[cfg(test)]
     if shared
         .lock()
@@ -7564,10 +7946,14 @@ async fn finish_inner(
     };
     let finished_active = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        let active =
-            state
-                .lifecycle
-                .complete_finish(&snapshot.capture_id, status, audio_stopped_at_ms);
+        let active = match state.end_finishing(&snapshot.capture_id, audio_stopped_at_ms, None) {
+            Some(active) => Some(active),
+            None => {
+                state
+                    .lifecycle
+                    .complete_finish(&snapshot.capture_id, status, audio_stopped_at_ms)
+            }
+        };
         if active.is_some() {
             state.revision += 1;
         }
@@ -7640,10 +8026,32 @@ async fn repair_current_once(
     shared: &Arc<Mutex<State>>,
     pass: RepairPass,
 ) -> std::result::Result<(), TranscriptionError> {
-    let (capture_id, repair, session, transcript, persistence) = {
+    let capture_id = shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .lifecycle
+        .active()
+        .map(|active| active.capture.capture_id.clone());
+    match capture_id {
+        Some(capture_id) => repair_capture_once(runtime, shared, pass, &capture_id).await,
+        None => Ok(()),
+    }
+}
+
+async fn repair_capture_once(
+    runtime: &RuntimeHandle,
+    shared: &Arc<Mutex<State>>,
+    pass: RepairPass,
+    capture_id: &str,
+) -> std::result::Result<(), TranscriptionError> {
+    let (repair, session, transcript, persistence) = {
         let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        let stalled = state.lifecycle.is_stalled();
-        let Some(active) = state.lifecycle.active_mut() else {
+        let stalled = state.lifecycle.is_stalled()
+            && state
+                .lifecycle
+                .active()
+                .is_some_and(|active| active.capture.capture_id == capture_id);
+        let Some(active) = state.capture_mut(capture_id) else {
             return Ok(());
         };
         if stalled && !active.repair_progress.is_incomplete() {
@@ -7660,7 +8068,6 @@ async fn repair_current_once(
             .into());
         }
         (
-            active.capture.capture_id.clone(),
             active.repair.clone(),
             active.session.clone(),
             active.transcript.clone(),
@@ -7670,11 +8077,7 @@ async fn repair_current_once(
     let _job = repair.job.lock().await;
     let (still_active, should_repair, resolver) = {
         let state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        match state
-            .lifecycle
-            .active()
-            .filter(|active| active.capture.capture_id == capture_id)
-        {
+        match state.capture(capture_id) {
             Some(active) => (
                 true,
                 active.repair_progress.is_incomplete() || active.batch,
@@ -7756,9 +8159,7 @@ async fn repair_current_once(
     };
     let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
     let generation_unchanged = repair.recovery.generation() == generation;
-    if let Some(active) = state.lifecycle.active_mut()
-        && active.capture.capture_id == capture_id
-    {
+    if let Some(active) = state.capture_mut(capture_id) {
         if generation_unchanged {
             if active.repair_progress.finish_pass(
                 pass,
@@ -7912,9 +8313,26 @@ async fn repair_inherited_once(
 /// its speech is persisted, and the rest after its final flush (`settled`). Incomplete captures
 /// keep theirs for `repair_current_once`.
 async fn release_chunks(shared: &Arc<Mutex<State>>, settled: bool) -> Result<()> {
+    let capture_id = shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .lifecycle
+        .active()
+        .map(|active| active.capture.capture_id.clone());
+    match capture_id {
+        Some(capture_id) => release_capture_chunks(shared, &capture_id, settled).await,
+        None => Ok(()),
+    }
+}
+
+async fn release_capture_chunks(
+    shared: &Arc<Mutex<State>>,
+    capture_id: &str,
+    settled: bool,
+) -> Result<()> {
     let (repair, persistence, transcript) = {
         let state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        let Some(active) = state.lifecycle.active() else {
+        let Some(active) = state.capture(capture_id) else {
             return Ok(());
         };
         if active.repair_progress.is_incomplete() || active.batch {
