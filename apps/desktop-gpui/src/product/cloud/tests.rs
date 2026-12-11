@@ -8459,6 +8459,7 @@ async fn a_rejected_refresh_token_is_sent_again_only_after_the_retry_window_or_w
     let renewed = |refresh_token: &str, expiry: u64| {
         let mut renewed = session(expiry, "renewed-token");
         renewed["refresh_token"] = json!(refresh_token);
+        renewed["expires_in"] = json!(expiry.saturating_sub(now()));
         ResponseTemplate::new(200).set_body_json(renewed)
     };
 
