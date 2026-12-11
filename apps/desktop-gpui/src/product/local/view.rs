@@ -302,7 +302,7 @@ impl LocalSettingsView {
             let (title_text, title_locale) = i18n::tf_resolved(&found.title, &[], cx);
             let open_settings = i18n::t_resolved("Open System Settings", cx);
             let request_access = i18n::t_resolved("Request access", cx);
-            let action_label = if granted {
+            let action_label = if action == "settings" {
                 &open_settings
             } else {
                 &request_access
@@ -412,8 +412,13 @@ impl LocalSettingsView {
             .gap_8()
             .child(audio)
             .when(cfg!(target_os = "macos"), |view| {
-                view.children(row("accessibility", cx))
-                    .child(group("OTHERS", row("calendar", cx).into_iter().collect()))
+                view.children(row("accessibility", cx)).child(group(
+                    "OTHERS",
+                    [row("screen_recording", cx), row("calendar", cx)]
+                        .into_iter()
+                        .flatten()
+                        .collect(),
+                ))
             })
     }
 }
@@ -873,12 +878,17 @@ mod tests {
 
     #[test]
     fn permissions_idle_polling_skips_redraws_until_a_grant_changes() {
+        let (id, title) = if cfg!(target_os = "macos") {
+            ("screen_recording", "Screen recording")
+        } else {
+            ("microphone", "Microphone")
+        };
         let make_panel = |detail: &str| Panel {
             scope: Scope::default(),
             status: "".into(),
             rows: Arc::from([Row {
-                id: "microphone".into(),
-                title: "Microphone".into(),
+                id: id.into(),
+                title: title.into(),
                 detail: detail.into(),
             }]),
             fields: Arc::from([]),

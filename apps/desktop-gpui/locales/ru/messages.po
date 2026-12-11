@@ -7033,3 +7033,11 @@ msgstr ""
 #: src/templates/template-sidebar.tsx
 msgid "Z to A"
 msgstr ""
+
+#: src/product/local/mod.rs
+msgid "Screen recording"
+msgstr "Запись экрана"
+
+#: src/meeting/schedule/capture.rs
+msgid "Shared screen capture needs Screen Recording permission in Settings"
+msgstr "Чтобы сохранять демонстрацию экрана, откройте «Настройки» → «Разрешения» → «Запись экрана»."
