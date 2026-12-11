@@ -4268,7 +4268,7 @@ impl Render for NoteView {
                                     }
                                 }
                                 TranscriptEvent::OpenTranscriptionSettings => {
-                                    cx.emit(NoteEvent::Open(Route::settings("transcription")))
+                                    cx.emit(NoteEvent::Open(Route::settings("ai")))
                                 }
                             }),
                             cx.observe(&transcript, |this, transcript, cx| {

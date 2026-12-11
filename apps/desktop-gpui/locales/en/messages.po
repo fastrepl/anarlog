@@ -558,6 +558,10 @@ msgstr "After the meeting summary is ready"
 msgid "Agent skills"
 msgstr "Agent skills"
 
+#: src/product/navigation.rs
+msgid "AI"
+msgstr "AI"
+
 #: src/settings/automations/index.tsx
 msgid "AI step"
 msgstr "AI step"
@@ -6024,6 +6028,10 @@ msgstr "Suggested from your corrections"
 msgid "Suggested templates"
 msgstr "Suggested templates"
 
+#: src/product/mod.rs
+msgid "Summaries and chat"
+msgstr "Summaries and chat"
+
 #: src/contacts/details.tsx
 #: src/edit/tab-content.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
@@ -6765,6 +6773,10 @@ msgstr "View Note"
 #: src/settings/sync/log.tsx
 msgid "View sync log"
 msgstr "View sync log"
+
+#: src/product/pages.rs
+msgid "Vocabulary"
+msgstr "Vocabulary"
 
 #: src/chat/components/input/use-dictation.ts
 msgid "Voice input is unavailable while Anarlog is recording a meeting."
