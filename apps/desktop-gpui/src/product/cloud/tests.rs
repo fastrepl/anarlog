@@ -4320,6 +4320,40 @@ async fn sync_starts_only_when_shippings_cloud_sync_setting_allows_it() {
     runtime.shutdown().await.unwrap();
 }
 
+/// A sync switch that `managed_settings.json` pins reads as managed, so the Sync page can lock it
+/// and say who set it.
+#[tokio::test]
+async fn a_sync_switch_pinned_by_managed_settings_reads_as_managed() {
+    use super::calls::CloudCalls;
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("cloud.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server, Arc::new(MemoryStore::default())).await;
+    assert!(!cloud.sync_state().await.unwrap().managed);
+    runtime
+        .submit(|services| async move {
+            for sql in [
+                "INSERT INTO app_settings (id, value_json) VALUES ('cloud_sync_enabled', 'false')",
+                "INSERT INTO managed_app_settings (id, value_json) VALUES ('cloud_sync_enabled', 'false')",
+            ] {
+                sqlx::query(sql).execute(services.db.pool()).await.unwrap();
+            }
+            Ok(())
+        })
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let state = cloud.sync_state().await.unwrap();
+    assert!(state.managed);
+    assert!(!state.enabled);
+    runtime.shutdown().await.unwrap();
+}
+
 /// A sandbox saved its sync switch in its keychain before it followed `cloud_sync_enabled`,
 /// whose default is on; a pause saved there must not resume sync after the update.
 #[tokio::test]

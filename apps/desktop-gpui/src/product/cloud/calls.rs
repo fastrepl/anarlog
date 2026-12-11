@@ -97,6 +97,8 @@ pub struct SyncHealth {
 pub struct SyncState {
     /// Shipping's `cloud_sync_enabled` device setting.
     pub enabled: bool,
+    /// `managed_settings.json` pins `enabled` on this device.
+    pub managed: bool,
     pub block: Option<SyncBlock>,
     pub status: SyncStatus,
     pub health: SyncHealth,
