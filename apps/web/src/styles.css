@@ -9,23 +9,15 @@
 @source "../../../packages/pricing/src";
 @source "../../../packages/ui/src";
 
-@font-face {
-  font-family: "Lora";
-  src: url("./fonts/lora-latin-wght-normal.woff2") format("woff2");
-  font-weight: 400 700;
-  font-style: normal;
-  font-display: swap;
-}
-
 @theme {
   /* ── Typography ──────────────────────────────── */
   --font-sans:
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-serif: "Lora", ui-serif, Georgia, Cambria, "Times New Roman", serif;
   --font-mono:
     ui-monospace, "SFMono-Regular", "SF Mono", Consolas, "Liberation Mono",
     Menlo, monospace;
-  --font-hand: var(--font-serif);
+  --font-hand:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-signature:
     system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
@@ -155,30 +147,22 @@
   }
 
   h1,
-  h2,
-  h3,
-  h4,
-  h5,
-  h6 {
-    font-family: var(--font-serif);
-  }
-
-  h1,
   h2 {
+    font-family: var(--font-sans);
     font-weight: 500;
     letter-spacing: -0.02em;
     line-height: 1.3;
   }
 
+  h3,
+  h4,
+  h5,
+  h6,
   p,
   small,
   span,
   li {
     font-family: var(--font-sans);
-  }
-
-  :is(h1, h2, h3, h4, h5, h6) span {
-    font-family: inherit;
   }
 
   p {
@@ -831,7 +815,7 @@
   :where(h2):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
   margin-top: 4rem;
   margin-bottom: 1.25rem;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 1.625rem;
   font-weight: 600;
   line-height: 1.2 !important;
@@ -843,7 +827,7 @@
   :where(h3):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
   margin-top: 3.5rem;
   margin-bottom: 1rem;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 1.25rem;
   font-weight: 600;
   line-height: 1.25;
@@ -855,7 +839,7 @@
   :where(h4):not(:where([class~="not-prose"], [class~="not-prose"] *)) {
   margin-top: 2.5rem;
   margin-bottom: 0.75rem;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 1.0625rem;
   font-weight: 600;
   line-height: 1.3;
@@ -907,7 +891,7 @@
   margin-bottom: 1rem;
   min-height: 0;
   color: #756b5d;
-  font-family: var(--font-serif);
+  font-family: var(--font-sans);
   font-size: 1.5rem;
   font-weight: 600;
   letter-spacing: -0.02em;
