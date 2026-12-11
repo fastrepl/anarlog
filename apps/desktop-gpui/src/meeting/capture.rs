@@ -931,6 +931,8 @@ impl State {
             .iter()
             .position(|active| active.capture.capture_id == capture_id)?;
         let active = self.finishing.remove(index);
+        self.failed_in_background
+            .retain(|(session, _)| *session != active.session);
         if let Some(error) = &error {
             if self.failed_in_background.len() == 16 {
                 self.failed_in_background.pop_front();
