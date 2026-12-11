@@ -3967,6 +3967,55 @@ mod callback_tests {
     /// last recording had finished saving.
     #[tokio::test]
     async fn record_starts_while_the_previous_recording_is_still_saving() {
+        fn listening(capture: &CaptureService, session: &SessionId) -> bool {
+            let update = capture.take_update(0);
+            update.phase == Phase::Listening && update.session.as_ref() == Some(session)
+        }
+        async fn wait_listening(capture: &CaptureService, session: &SessionId) {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while !listening(capture, session) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        async fn record_then_start(
+            capture: &CaptureService,
+            note: &SessionId,
+            next: &SessionId,
+        ) -> SavedInBackground {
+            capture.start(note.clone()).unwrap().await.unwrap().unwrap();
+            wait_listening(capture, note).await;
+            let (release, gate) = oneshot::channel();
+            capture.state.lock().unwrap().finish_gate = Some(gate);
+            capture.stop().unwrap().await.unwrap().unwrap();
+            let started =
+                tokio::time::timeout(Duration::from_secs(5), capture.start(next.clone()).unwrap())
+                    .await;
+            assert!(
+                matches!(started, Ok(Ok(Ok(())))),
+                "Record must start while the last recording saves: {started:?}"
+            );
+            wait_listening(capture, next).await;
+            assert_eq!(capture.saving_in_background(), vec![note.clone()]);
+            release.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while !capture.saving_in_background().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let mut saved = capture.take_saved_in_background();
+            assert_eq!(saved.len(), 1);
+            assert!(
+                listening(capture, next),
+                "saving the last recording must not end the new one"
+            );
+            saved.pop().unwrap()
+        }
+
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
@@ -3974,9 +4023,9 @@ mod callback_tests {
         })
         .unwrap();
         ready.receive().await.unwrap();
-        let first = SessionId(format!("s-first-{}", uuid::Uuid::new_v4()).into());
-        let second = SessionId(format!("s-second-{}", uuid::Uuid::new_v4()).into());
-        let ids = [first.0.to_string(), second.0.to_string()];
+        let [first, second, third] = ["first", "second", "third"]
+            .map(|name| SessionId(format!("s-{name}-{}", uuid::Uuid::new_v4()).into()));
+        let ids = [&first, &second, &third].map(|session| session.0.to_string());
         runtime
             .submit(move |services| async move {
                 for id in ids {
@@ -3999,76 +4048,44 @@ mod callback_tests {
             Box::pin(async { Err(failure("a short recording has nothing to repair")) })
         });
         let batch = batch_fixture_resolver();
+        let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let capture = CaptureService::spawn(
             runtime.clone(),
             Arc::new(anlg_audio_mock::MockAudio::new(0)),
             Arc::new(DirStorage(dir.path().to_path_buf())),
             Arc::new(move |session| {
                 let config = batch(session);
-                let recovery = recovery.clone();
+                // The first recording has no batch recovery adapter, so its save fails.
+                let recovery = (starts.fetch_add(1, std::sync::atomic::Ordering::SeqCst) > 0)
+                    .then(|| recovery.clone());
                 Box::pin(async move {
                     let mut config = config.await?;
-                    config.recovery = Some(recovery);
+                    config.recovery = recovery;
                     Ok(config)
                 })
             }),
         )
         .unwrap();
-        let listening = |session: &SessionId| {
-            let update = capture.take_update(0);
-            update.phase == Phase::Listening && update.session.as_ref() == Some(session)
-        };
 
-        capture
-            .start(first.clone())
-            .unwrap()
-            .await
-            .unwrap()
-            .unwrap();
-        tokio::time::timeout(Duration::from_secs(15), async {
-            while !listening(&first) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
-        let (release, gate) = oneshot::channel();
-        capture.state.lock().unwrap().finish_gate = Some(gate);
-        capture.stop().unwrap().await.unwrap().unwrap();
-
-        let started = tokio::time::timeout(
-            Duration::from_secs(5),
-            capture.start(second.clone()).unwrap(),
-        )
-        .await;
+        let saved = record_then_start(&capture, &first, &second).await;
+        assert_eq!(saved.session, first);
+        assert!(saved.error.is_some());
         assert!(
-            matches!(started, Ok(Ok(Ok(())))),
-            "Record must start while the last recording saves: {started:?}"
+            capture
+                .failed_in_background(std::slice::from_ref(&first))
+                .is_some()
         );
-        tokio::time::timeout(Duration::from_secs(15), async {
-            while !listening(&second) {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
-        assert_eq!(capture.saving_in_background(), vec![first.clone()]);
+        capture.stop_and_wait_settled_for_test().await;
 
-        release.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(15), async {
-            while !capture.saving_in_background().is_empty() {
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-        })
-        .await
-        .unwrap();
-        let saved = capture.take_saved_in_background();
-        assert_eq!(saved.len(), 1);
-        assert_eq!(saved[0].session, first);
-        assert!(saved[0].error.is_none(), "{:?}", saved[0].error);
+        // The same note saves in the background again, so a quit waiting on it must not see the
+        // earlier failure.
+        let saved = record_then_start(&capture, &first, &third).await;
+        assert_eq!(saved.session, first);
+        assert!(saved.error.is_none(), "{:?}", saved.error);
         assert!(
-            listening(&second),
-            "saving the last recording must not end the new one"
+            capture
+                .failed_in_background(std::slice::from_ref(&first))
+                .is_none()
         );
 
         capture.stop_and_wait_settled_for_test().await;
