@@ -6,9 +6,9 @@ import { createClient } from "@anlg/api-client/client";
 
 import { env } from "@/env";
 import { getAccessToken } from "@/functions/access-token";
-import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { captureOperationalError } from "@/lib/error-reporting";
+import { useAnalytics } from "@/providers/posthog";
 
 import { IntegrationButton, IntegrationPageLayout } from "./-integration-ui";
 import { getIntegrationDisplay, Route } from "./integration";

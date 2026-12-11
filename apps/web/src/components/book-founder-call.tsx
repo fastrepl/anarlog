@@ -1,10 +1,10 @@
-import { useAnalytics } from "@/hooks/use-posthog";
 import {
   BOOK_CALL_URL,
   ENTERPRISE_EVENTS,
   type EnterpriseCtaLocation,
   type EnterpriseSurface,
 } from "@/lib/enterprise";
+import { useAnalytics } from "@/providers/posthog";
 
 export function BookFounderCall({
   location,

@@ -3,13 +3,13 @@ import type { ReactNode } from "react";
 
 import { cn } from "@anlg/utils";
 
-import { useAnalytics } from "@/hooks/use-posthog";
 import {
   ENTERPRISE_EVENTS,
   type EnterpriseCta,
   type EnterpriseCtaLocation,
   type EnterpriseSurface,
 } from "@/lib/enterprise";
+import { useAnalytics } from "@/providers/posthog";
 
 export function EnterpriseCtaLink({
   to,
