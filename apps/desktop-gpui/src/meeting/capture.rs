@@ -3967,6 +3967,8 @@ mod callback_tests {
     /// last recording had finished saving.
     #[tokio::test]
     async fn record_starts_while_the_previous_recording_is_still_saving() {
+        use crate::meeting::live::{LiveState, SessionMode};
+
         fn listening(capture: &CaptureService, session: &SessionId) -> bool {
             let update = capture.take_update(0);
             update.phase == Phase::Listening && update.session.as_ref() == Some(session)
@@ -3999,6 +4001,13 @@ mod callback_tests {
             );
             wait_listening(capture, next).await;
             assert_eq!(capture.saving_in_background(), vec![note.clone()]);
+            let mut live = LiveState::default();
+            live.refresh(capture);
+            assert_eq!(
+                live.session_mode(note),
+                SessionMode::Finalizing,
+                "the saving note must not offer Record again"
+            );
             release.send(()).unwrap();
             tokio::time::timeout(Duration::from_secs(15), async {
                 while !capture.saving_in_background().is_empty() {
@@ -4007,6 +4016,9 @@ mod callback_tests {
             })
             .await
             .unwrap();
+            live.refresh(capture);
+            assert_eq!(live.session_mode(note), SessionMode::Inactive);
+            assert_eq!(live.session_mode(next), SessionMode::Active);
             let mut saved = capture.take_saved_in_background();
             assert_eq!(saved.len(), 1);
             assert!(

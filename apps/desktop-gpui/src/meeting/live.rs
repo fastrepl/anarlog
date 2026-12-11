@@ -69,6 +69,8 @@ impl LiveMeeting {
 #[derive(Default)]
 pub struct LiveState {
     current: Option<LiveMeeting>,
+    /// Earlier recordings still saving after a newer one started.
+    saving: Vec<SessionId>,
     segments: BTreeMap<String, Arc<LiveTranscriptSegment>>,
     revision: u64,
 }
@@ -100,8 +102,16 @@ impl LiveState {
     /// The session's mode, `Inactive` when nothing is live or the state is not installed.
     pub fn mode(cx: &App, session: &SessionId) -> SessionMode {
         Self::global(cx)
-            .and_then(|state| state.read(cx).session(session).map(|live| live.mode))
+            .map(|state| state.read(cx).session_mode(session))
             .unwrap_or_default()
+    }
+
+    pub(super) fn session_mode(&self, session: &SessionId) -> SessionMode {
+        match self.session(session) {
+            Some(live) => live.mode,
+            None if self.saving.contains(session) => SessionMode::Finalizing,
+            None => SessionMode::Inactive,
+        }
     }
 
     /// Replaces the live meeting outright; the capture poll uses `sync` instead.
@@ -113,13 +123,22 @@ impl LiveState {
 
     /// Folds the capture's latest state in, notifying observers only when something changed.
     pub fn sync(&mut self, capture: &CaptureService, cx: &mut Context<Self>) {
+        if self.refresh(capture) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn refresh(&mut self, capture: &CaptureService) -> bool {
         let update = capture.take_update(self.revision);
         self.revision = update.revision;
         let next = self.apply(update);
-        if next != self.current {
-            self.current = next;
-            cx.notify();
+        let saving = capture.saving_in_background();
+        if next == self.current && saving == self.saving {
+            return false;
         }
+        self.current = next;
+        self.saving = saving;
+        true
     }
 
     fn apply(&mut self, update: CaptureUpdate) -> Option<LiveMeeting> {
