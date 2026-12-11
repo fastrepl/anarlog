@@ -586,6 +586,31 @@ fn folded(kind: ProviderKind, id: &str) -> bool {
     kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
 }
 
+/// Where the chosen provider's requests go, shown beside "Model being used". A provider whose
+/// endpoint is this computer, such as Ollama on its default port, runs on this device.
+fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
+    let loopback = || {
+        reqwest::Url::parse(base_url).is_ok_and(|url| match url.host() {
+            Some(url::Host::Domain(host)) => {
+                let host = host.trim_end_matches('.').to_ascii_lowercase();
+                host == "localhost" || host.ends_with(".localhost")
+            }
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            None => false,
+        })
+    };
+    match provider {
+        "" => None,
+        "anarlog" => Some("Anarlog Cloud"),
+        "soniqo" | "apple_speech" | "local_file" | "local" | "apple_foundation" => {
+            Some("On this device")
+        }
+        _ if loopback() => Some("On this device"),
+        _ => Some("Your provider"),
+    }
+}
+
 fn is_local_stt_provider(kind: ProviderKind, provider: &str) -> bool {
     kind == ProviderKind::Stt && matches!(provider, "soniqo" | "apple_speech" | "local_file")
 }
@@ -4661,7 +4686,27 @@ impl Render for ProviderView {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(heading(crate::i18n::t("Model being used", cx)))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(heading(crate::i18n::t("Model being used", cx)))
+                                    .children(
+                                        runs_where(&provider, &self.stored_base(&provider)).map(
+                                            |label| {
+                                                div()
+                                                    .px_2()
+                                                    .rounded(radius::FULL)
+                                                    .border_1()
+                                                    .border_color(colors.border)
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(crate::i18n::t(label, cx))
+                                            },
+                                        ),
+                                    ),
+                            )
                             .when(provider_locked, |view| {
                                 view.child(controls::lock_note(
                                     "lock:model-being-used",
@@ -5618,6 +5663,36 @@ mod tests {
         assert!(cx.debug_bounds("model-file").is_some());
         drop(view);
         fixture.shutdown();
+    }
+
+    #[test]
+    fn where_a_provider_runs_follows_its_endpoint() {
+        for (provider, base_url, expected) in [
+            ("", "", None),
+            ("anarlog", "", Some("Anarlog Cloud")),
+            ("soniqo", "", Some("On this device")),
+            ("apple_foundation", "", Some("On this device")),
+            (
+                "ollama",
+                "http://127.0.0.1:11434/v1",
+                Some("On this device"),
+            ),
+            ("custom", "http://[::1]:8000/v1", Some("On this device")),
+            ("custom", "http://localhost:8000/v1", Some("On this device")),
+            (
+                "ollama",
+                "http://192.168.1.20:11434/v1",
+                Some("Your provider"),
+            ),
+            ("openai", "https://api.openai.com/v1", Some("Your provider")),
+            ("custom", "not a url", Some("Your provider")),
+        ] {
+            assert_eq!(
+                runs_where(provider, base_url),
+                expected,
+                "{provider} {base_url}"
+            );
+        }
     }
 
     #[gpui::test]

@@ -657,6 +657,10 @@ msgstr "Anarlog can read meeting details"
 msgid "Anarlog CLI"
 msgstr "Anarlog CLI"
 
+#: src/product/providers.rs
+msgid "Anarlog Cloud"
+msgstr "Anarlog Cloud"
+
 #: src/session/components/note-input/enhanced/enhance-error.tsx
 msgid "Anarlog could not generate this summary because you were not signed in. Sign in, then try again."
 msgstr "Anarlog could not generate this summary because you were not signed in. Sign in, then try again."
@@ -7061,6 +7065,10 @@ msgstr "Your Pro trial has ended"
 #: src/billing/trial-started-dialog.tsx
 msgid "Your Pro trial just started"
 msgstr "Your Pro trial just started"
+
+#: src/product/providers.rs
+msgid "Your provider"
+msgstr "Your provider"
 
 #: src/settings/general/e2ee-setup.tsx
 msgid "Your recovery key encrypts synced notes before they leave this device. Anarlog cannot read or recover it."
