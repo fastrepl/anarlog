@@ -92,7 +92,7 @@ fn parse_response_body(status: StatusCode, bytes: &[u8]) -> Result<Value> {
     }
 }
 
-fn is_session_expired_response(status: StatusCode, body: &Value) -> bool {
+pub(super) fn is_session_expired_response(status: StatusCode, body: &Value) -> bool {
     if status == StatusCode::UNAUTHORIZED {
         return true;
     }

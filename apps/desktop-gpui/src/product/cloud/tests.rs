@@ -8347,6 +8347,91 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
 }
 
 #[tokio::test]
+async fn a_refresh_token_supabase_rejected_is_not_sent_again_until_a_new_one_is_stored() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("rejected-refresh.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now().saturating_sub(300), "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store.clone(),
+        Arc::new(FixtureHost),
+    )
+    .await
+    .unwrap();
+
+    let rejected = Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
+        .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+            "code": 400,
+            "error_code": "refresh_token_already_used",
+            "msg": "Invalid Refresh Token: Already Used"
+        })))
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    for _ in 0..5 {
+        assert_eq!(
+            cloud
+                .core
+                .auth
+                .lease(ACCOUNT, false)
+                .await
+                .unwrap_err()
+                .to_string(),
+            SESSION_EXPIRED
+        );
+    }
+    drop(rejected);
+
+    let mut signed_in = session(now().saturating_sub(300), "expired-token");
+    signed_in["refresh_token"] = json!("signed-in-refresh");
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(signed_in.to_string()),
+        )
+        .await
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "signed-in-refresh"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    assert_eq!(
+        cloud
+            .core
+            .auth
+            .lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn automation_client_leases_refreshed_tokens_for_same_account_and_stops_after_sign_out() {
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();

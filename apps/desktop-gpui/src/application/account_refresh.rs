@@ -546,7 +546,7 @@ mod tests {
         use serde_json::json;
         use wiremock::{
             Mock, MockServer, ResponseTemplate,
-            matchers::{method, path, query_param},
+            matchers::{body_json, method, path, query_param},
         };
         use zeroize::Zeroizing;
 
@@ -713,7 +713,7 @@ mod tests {
                     device_fingerprint: "fixture-device".into(),
                     device_name: "Fixture device".into(),
                 },
-                store,
+                store.clone(),
                 host,
             ))
             .unwrap();
@@ -769,11 +769,21 @@ mod tests {
             "sign-in can be retried until the session renews"
         );
 
+        // Supabase never accepts a rejected refresh token again, so the session renews with a new
+        // one, stored by a finished sign-in or another app sharing the session.
         drop(revoked);
+        let mut renewed = session(now.saturating_sub(300));
+        renewed["refresh_token"] = json!("renewed-refresh");
+        rt.block_on(store.write(
+            "expired-session:session".into(),
+            Zeroizing::new(renewed.to_string()),
+        ))
+        .unwrap();
         rt.block_on(
             Mock::given(method("POST"))
                 .and(path("/auth/v1/token"))
                 .and(query_param("grant_type", "refresh_token"))
+                .and(body_json(json!({"refresh_token": "renewed-refresh"})))
                 .respond_with(ResponseTemplate::new(200).set_body_json(session(now + 3600)))
                 .mount(&server),
         );
