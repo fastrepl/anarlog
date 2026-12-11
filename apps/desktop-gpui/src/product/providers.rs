@@ -4201,29 +4201,67 @@ impl ProviderView {
         let select_model = crate::i18n::t("Select a model", cx);
         if locked {
             let current = self.model.read(cx).buffer.text.clone();
-            let display = models
-                .iter()
-                .find(|(id, ..)| id == &current)
-                .map(|(_, label, _)| label.clone())
+            // A policy can pin the user's own whisper.cpp model without naming its file, which
+            // stays theirs to choose.
+            let own_file = self.kind == ProviderKind::Stt
+                && provider == "local_file"
+                && current == "local-file";
+            let display = own_file
+                .then(|| {
+                    std::path::Path::new(&self.model_file_path())
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+                .flatten()
+                .or_else(|| {
+                    models
+                        .iter()
+                        .find(|(id, ..)| id == &current)
+                        .map(|(_, label, _)| label.clone())
+                })
                 .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
                 .or_else(|| (!current.trim().is_empty()).then(|| current.clone()))
                 .unwrap_or_else(|| select_model.into());
-            return field.child(
-                pill(colors)
-                    .id("model-select")
-                    .role(gpui::Role::ComboBox)
-                    .aria_label("Model")
-                    .aria_value(display.clone())
-                    .a11y_disabled(true)
-                    .justify_between()
-                    .opacity(0.5)
-                    .child(div().min_w_0().truncate().child(display))
-                    .child(controls::icon(
-                        "ArrowDown01Icon.svg",
-                        16.,
-                        colors.foreground.opacity(0.5),
-                    )),
-            );
+            let choose_file = own_file.then(|| {
+                let label = crate::i18n::t_resolved("Choose a transcription model", cx);
+                crate::i18n::locale_scope(
+                    "locale:model-file",
+                    label.locale,
+                    controls::outline_button(
+                        "model-file",
+                        label.text,
+                        self.operation.is_none(),
+                        colors,
+                        Some(Box::new(
+                            cx.listener(|this, _, _, cx| this.choose_model_file(cx)),
+                        )),
+                    )
+                    .debug_selector(|| "model-file".into()),
+                )
+            });
+            return field
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    pill(colors)
+                        .id("model-select")
+                        .role(gpui::Role::ComboBox)
+                        .aria_label("Model")
+                        .aria_value(display.clone())
+                        .a11y_disabled(true)
+                        .flex_1()
+                        .min_w_0()
+                        .justify_between()
+                        .opacity(0.5)
+                        .child(div().min_w_0().truncate().child(display))
+                        .child(controls::icon(
+                            "ArrowDown01Icon.svg",
+                            16.,
+                            colors.foreground.opacity(0.5),
+                        )),
+                )
+                .children(choose_file);
         }
         if provider.is_empty() {
             return field.child(
@@ -5557,6 +5595,28 @@ mod tests {
         fixture
             .view
             .read_with(cx, |view, _| assert!(!view.provider_locked()));
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_pinned_own_model_file_can_still_be_chosen(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        lock(&fixture, "current_stt_provider", "\"local_file\"");
+        lock(&fixture, "current_stt_model", "\"local-file\"");
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if cx.debug_bounds("model-file").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        view.read_with(cx, |view, _| assert!(view.model_locked()));
+        assert!(cx.debug_bounds("model-file").is_some());
+        drop(view);
         fixture.shutdown();
     }
 
