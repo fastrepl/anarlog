@@ -2990,14 +2990,23 @@ impl ProviderView {
         if folded(self.kind, info.id) {
             return false;
         }
-        let subscribed = (self.kind == ProviderKind::Llm)
-            .then(|| subscription::subscription_twin_id(info.id))
-            .flatten()
-            .is_some_and(|twin| self.subscription_state(twin) != SubscriptionStatus::Disconnected);
+        let subscription_id = if info.subscription {
+            Some(info.id)
+        } else {
+            (self.kind == ProviderKind::Llm)
+                .then(|| subscription::subscription_twin_id(info.id))
+                .flatten()
+        };
+        let subscribed = subscription_id
+            .is_some_and(|id| self.subscription_state(id) != SubscriptionStatus::Disconnected);
+        let saved = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.provider_config_value(self.kind, info.id).is_some());
         self.all_providers
             || self.expanded == Some(info.id)
             || self.provider() == info.id
-            || self.configured(info.id)
+            || saved
             || subscribed
     }
 
@@ -5664,6 +5673,31 @@ mod tests {
     fn providers_not_in_use_wait_behind_add_a_provider(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         fixture.pick("deepgram", cx);
+        // Settings kept only in the pre-2.0 document still count as in use.
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json) VALUES (?1, ?2)".into(),
+                            vec![
+                                json!("legacy_settings_document"),
+                                json!(
+                                    json!({"ai": {"stt": {"gladia": {"api_key": "key"}}}})
+                                        .to_string()
+                                ),
+                            ],
+                        )
+                        .await
+                        .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
         cx.update(crate::ui::theme::UiFonts::init);
         let services = fixture.services.clone();
         let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
@@ -5677,6 +5711,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(cx.debug_bounds("provider-card-deepgram").is_some());
+        assert!(cx.debug_bounds("provider-card-gladia").is_some());
         assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
 
         let add = cx.debug_bounds("add-provider").expect("Add a provider");
