@@ -142,6 +142,27 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
+        "privacy",
+        "App",
+        "Privacy and data",
+        "product/ShieldCheckIcon.svg",
+        &[
+            "Privacy",
+            "Shared with Anarlog",
+            "Share usage data",
+            "Share error reports",
+            "Send sanitized crash and error reports to help improve Anarlog.",
+            "On this device",
+            "Lock app",
+            "Permissions",
+            "Microphone",
+            "System audio",
+            "Accessibility",
+            "Calendar",
+        ],
+        false,
+    ),
+    page_entry(
         "transcription",
         "AI",
         "Transcription",
@@ -258,26 +279,6 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "privacy",
-        "Advanced",
-        "Privacy",
-        "product/ShieldCheckIcon.svg",
-        &[
-            "Lock app",
-            "Share usage data",
-            "Send sanitized crash and error reports to help improve Anarlog.",
-        ],
-        false,
-    ),
-    page_entry(
-        "permissions",
-        "Advanced",
-        "Permissions",
-        "product/LockPasswordIcon.svg",
-        &["Microphone", "System audio", "Accessibility", "Calendar"],
-        false,
-    ),
-    page_entry(
         "developers",
         "Advanced",
         "Integrations",
@@ -340,6 +341,7 @@ pub fn former_labels(page: Page) -> &'static [&'static str] {
     match page.id {
         "app" => &["Appearance"],
         "account" => &["Billing"],
+        "privacy" => &["Permissions"],
         "developers" => &["Developers"],
         _ => &[],
     }
@@ -363,6 +365,7 @@ pub fn page(id: &str) -> Page {
         "audio" => "meetings",
         "appearance" => "app",
         "stats" => "insights",
+        "permissions" => "privacy",
         "billing" => "account",
         id => id,
     };
@@ -443,6 +446,7 @@ mod tests {
             ("audio", "meetings"),
             ("appearance", "app"),
             ("stats", "insights"),
+            ("permissions", "privacy"),
             ("billing", "account"),
         ] {
             assert_eq!(page(alias), page(canonical));
@@ -458,10 +462,10 @@ mod tests {
             found("api key"),
             ["transcription", "intelligence", "developers"]
         );
-        assert_eq!(found("advanced lock"), ["privacy"]);
+        assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(
             found("microphone"),
-            ["notifications", "dictation", "meetings", "permissions"]
+            ["notifications", "privacy", "dictation", "meetings"]
         );
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());

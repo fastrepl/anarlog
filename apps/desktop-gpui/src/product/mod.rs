@@ -75,6 +75,8 @@ pub struct ProductPane {
     preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
     providers: Option<Entity<providers::ProviderView>>,
     service: Option<Entity<SurfaceView>>,
+    /// The Permissions surface shown at the end of Privacy and data.
+    permissions: Option<(Entity<SurfaceView>, Subscription)>,
     active: navigation::Page,
     account_ui: account_view::AccountUi,
     profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
@@ -163,6 +165,7 @@ impl ProductPane {
             preferences_root: None,
             providers,
             service: None,
+            permissions: None,
             active: navigation::page("app"),
             account_ui: Default::default(),
             profile: None,
@@ -223,10 +226,7 @@ impl ProductPane {
                 .preferences
                 .as_ref()
                 .is_some_and(|view| view.read(cx).has_unsaved(cx))
-            || self
-                .service
-                .as_ref()
-                .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            || self.surface_busy(cx)
         {
             self.notice =
                 "Save or restore your edits and wait for pending work before leaving.".into();
@@ -252,7 +252,7 @@ impl ProductPane {
             ProductRoute::Account => ("account", None),
             ProductRoute::Billing => ("account", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
-            ProductRoute::Permissions => ("permissions", Some(Surface::Permissions)),
+            ProductRoute::Permissions => ("privacy", None),
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
@@ -338,6 +338,9 @@ impl ProductPane {
         if let Some(previous) = self.service.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
         }
+        if let Some((previous, _)) = self.permissions.take() {
+            previous.update(cx, |view, cx| view.suspend(cx));
+        }
         self.service_subscription = None;
         self.scope_subscription = None;
         if let Some(surface) = surface {
@@ -418,9 +421,33 @@ impl ProductPane {
             if let Some(view) = &self.preferences {
                 view.update(cx, |view, cx| view.select(self.active.id, cx));
             }
+            if self.active.id == "privacy" {
+                let view = cx.new(|cx| {
+                    SurfaceView::new(
+                        self.services.clone(),
+                        self.cloud.clone(),
+                        Surface::Permissions,
+                        self.scope.clone(),
+                        cx,
+                    )
+                });
+                let subscription = cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
+                    cx.emit(event.clone())
+                });
+                self.permissions = Some((view, subscription));
+            }
         }
         self.notice.clear();
         cx.notify();
+    }
+
+    /// Whether the open surface, or the Permissions section of Privacy and data, has edits or
+    /// a request in flight.
+    fn surface_busy(&self, cx: &gpui::App) -> bool {
+        self.service
+            .iter()
+            .chain(self.permissions.as_ref().map(|(view, _)| view))
+            .any(|view| view.read(cx).has_unsaved(cx))
     }
 
     fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
@@ -434,11 +461,7 @@ impl ProductPane {
             cx.notify();
             return;
         }
-        if self
-            .service
-            .as_ref()
-            .is_some_and(|view| view.read(cx).has_unsaved(cx))
-        {
+        if self.surface_busy(cx) {
             self.notice =
                 "Finish the current operation or restore form edits before changing pages.".into();
             cx.notify();
@@ -453,7 +476,6 @@ impl ProductPane {
         let surface = match page.id {
             "team" => Some(Surface::Teams),
             "sync" => Some(Surface::CloudSync),
-            "permissions" => Some(Surface::Permissions),
             "developers" => Some(Surface::Developers),
             "changelog" => {
                 cx.emit(OpenWorkspaceSection("changelog"));
@@ -843,6 +865,18 @@ impl ProductPane {
             )
     }
 
+    fn notice(&self, colors: &Theme) -> Option<gpui::Stateful<Div>> {
+        (!self.notice.is_empty()).then(|| {
+            div()
+                .id("settings-notice")
+                .debug_selector(|| "settings-notice".into())
+                .a11y_status(self.notice.clone(), true)
+                .text_sm()
+                .text_color(colors.destructive)
+                .child(self.notice.clone())
+        })
+    }
+
     fn page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let preferences = self.service.is_none()
             && matches!(
@@ -856,10 +890,13 @@ impl ProductPane {
                     | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
+            let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
+            let notice = self.notice(colors);
+            let page = div().flex().flex_col().gap_8();
             if let Some(localized) = self.preferences_root.clone() {
-                return div().child(localized);
+                return page.child(localized).children(notice).children(permissions);
             }
-            return div().child(view);
+            return page.child(view).children(notice).children(permissions);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
         if matches!(
@@ -877,11 +914,10 @@ impl ProductPane {
             cx,
         );
         // These surfaces lay out their own title row, like shipping's pages.
-        let titled = matches!(surface, Some(Surface::Permissions))
-            || self
-                .service
-                .as_ref()
-                .is_some_and(|view| view.read(cx).titled());
+        let titled = self
+            .service
+            .as_ref()
+            .is_some_and(|view| view.read(cx).titled());
         div()
             .flex()
             .flex_col()
@@ -921,16 +957,7 @@ impl ProductPane {
                     view.child(controls::page_title(title.text).a11y_language(title.locale))
                 }
             })
-            .when(!self.notice.is_empty(), |view| {
-                view.child(
-                    div()
-                        .id("settings-notice")
-                        .a11y_status(self.notice.clone(), true)
-                        .text_sm()
-                        .text_color(colors.destructive)
-                        .child(self.notice.clone()),
-                )
-            })
+            .children(self.notice(colors))
             .when_some(self.service.clone(), |view, service| view.child(service))
             .when(
                 matches!(self.active.id, "transcription" | "intelligence")
@@ -1057,6 +1084,45 @@ mod tests {
         cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
+
+        drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn privacy_and_data_shows_why_leaving_was_blocked(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Permissions,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "privacy");
+
+        pane.update(cx, |pane, cx| {
+            pane.notice =
+                "Finish the current operation or restore form edits before changing pages.".into();
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("settings-notice").is_some());
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();

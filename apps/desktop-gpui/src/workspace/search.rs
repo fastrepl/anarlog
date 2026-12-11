@@ -332,6 +332,7 @@ mod tests {
         for (query, page) in [
             ("appearance", "app"),
             ("Billing", "account"),
+            ("permissions", "privacy"),
             ("developers", "developers"),
         ] {
             let found = rows(&library(), &[], query);
@@ -367,7 +368,7 @@ mod tests {
             ["All Notes", "Shared roadmap"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 19);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 18);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))
