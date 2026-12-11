@@ -2990,23 +2990,29 @@ impl ProviderView {
         if folded(self.kind, info.id) {
             return false;
         }
+        // A folded subscription such as ChatGPT shows on its API provider's card.
+        let twin = (self.kind == ProviderKind::Llm)
+            .then(|| subscription::subscription_twin_id(info.id))
+            .flatten();
         let subscription_id = if info.subscription {
             Some(info.id)
         } else {
-            (self.kind == ProviderKind::Llm)
-                .then(|| subscription::subscription_twin_id(info.id))
-                .flatten()
+            twin
         };
         let subscribed = subscription_id
             .is_some_and(|id| self.subscription_state(id) != SubscriptionStatus::Disconnected);
-        let saved = self
-            .snapshot
-            .as_ref()
-            .is_some_and(|snapshot| snapshot.provider_config_value(self.kind, info.id).is_some());
+        let current = self.provider();
+        let in_use = |id: &str| {
+            current == id
+                || self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.provider_config_value(self.kind, id).is_some())
+        };
         self.all_providers
             || self.expanded == Some(info.id)
-            || self.provider() == info.id
-            || saved
+            || in_use(info.id)
+            || twin.is_some_and(in_use)
             || subscribed
     }
 
@@ -5673,25 +5679,28 @@ mod tests {
     fn providers_not_in_use_wait_behind_add_a_provider(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         fixture.pick("deepgram", cx);
-        // Settings kept only in the pre-2.0 document still count as in use.
+        // Settings kept only in the pre-2.0 document still count as in use, and ChatGPT, folded
+        // into OpenAI's card, keeps that card listed while selected without its credential.
         futures::executor::block_on(
             fixture
                 .runtime
                 .submit(move |services| async move {
-                    services
-                        .executor
-                        .execute(
-                            "INSERT INTO app_settings (id, value_json) VALUES (?1, ?2)".into(),
-                            vec![
-                                json!("legacy_settings_document"),
-                                json!(
-                                    json!({"ai": {"stt": {"gladia": {"api_key": "key"}}}})
-                                        .to_string()
-                                ),
-                            ],
-                        )
-                        .await
-                        .map_err(failure)?;
+                    for (id, value) in [
+                        (
+                            "legacy_settings_document",
+                            json!({"ai": {"stt": {"gladia": {"api_key": "key"}}}}).to_string(),
+                        ),
+                        ("current_llm_provider", json!("chatgpt").to_string()),
+                    ] {
+                        services
+                            .executor
+                            .execute(
+                                "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?1, ?2)".into(),
+                                vec![json!(id), json!(value)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                    }
                     Ok(())
                 })
                 .unwrap()
@@ -5720,6 +5729,18 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
         assert!(cx.debug_bounds("add-provider").is_none());
+
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if cx.debug_bounds("provider-card-openai").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cx.debug_bounds("provider-card-openai").is_some());
+        assert!(cx.debug_bounds("provider-card-anthropic").is_none());
         drop(view);
         fixture.shutdown();
     }
