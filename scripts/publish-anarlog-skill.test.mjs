@@ -47,6 +47,10 @@ test("plugin manifests use one stable identity and version", async () => {
     assert.equal(manifest.version, portable.version);
     assert.equal(manifest.license, "MIT");
   }
+
+  const registry = await readJson(`${PLUGIN_ROOT}/server.json`);
+  assert.equal(registry.name, "io.github.fastrepl/anarlog");
+  assert.equal(registry.version, portable.version);
 });
 
 test("repository marketplaces list a single Anarlog plugin", async () => {
@@ -78,7 +82,9 @@ test("repository marketplaces list a single Anarlog plugin", async () => {
   assert.equal(codexMarketplace.plugins[0].policy.authentication, "ON_USE");
 });
 
-test("the Anarlog plugin connects Cloud MCP over HTTP", async () => {
+// Hosts start every bundled server, so a bundled local stdio server would fail
+// for Cloud-only users without the CLI.
+test("the Anarlog plugin bundles only Cloud MCP over HTTP", async () => {
   const portable = await readJson(`${PLUGIN_ROOT}/mcp.json`);
   const native = await readJson(`${PLUGIN_ROOT}/.mcp.json`);
   const expectedServer = {
@@ -86,15 +92,14 @@ test("the Anarlog plugin connects Cloud MCP over HTTP", async () => {
     url: "https://api.anarlog.so/mcp",
   };
 
-  assert.deepEqual(portable.mcpServers.anarlog, {
-    ...expectedServer,
-    type: "streamable-http",
+  assert.deepEqual(portable.mcpServers, {
+    anarlog: { ...expectedServer, type: "streamable-http" },
   });
-  assert.deepEqual(native.mcpServers.anarlog, expectedServer);
+  assert.deepEqual(native.mcpServers, { anarlog: expectedServer });
 
   const cursor = await readJson(`${PLUGIN_ROOT}/.cursor-plugin/plugin.json`);
-  assert.deepEqual(cursor.mcpServers.anarlog, {
-    url: "https://api.anarlog.so/mcp",
+  assert.deepEqual(cursor.mcpServers, {
+    anarlog: { url: "https://api.anarlog.so/mcp" },
   });
 
   const claude = await readJson(`${PLUGIN_ROOT}/.claude-plugin/plugin.json`);

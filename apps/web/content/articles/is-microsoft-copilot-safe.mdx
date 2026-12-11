@@ -1,0 +1,210 @@
+---
+meta_title: "Is Microsoft Copilot Safe for Meetings? Privacy, Retention, EU Data (2026)"
+display_title: "Is Microsoft Copilot Safe for Confidential Meetings?"
+meta_description: "Is Microsoft Copilot safe for Teams meetings? EDP blocks foundation-model training. Recaps, transcripts, and prompts stay in M365. Review EU flex routing and the 15 January 2027 Purview split."
+author:
+  - "John Jeong"
+featured: false
+category: "Comparisons"
+date: "2026-12-11"
+---
+
+**Microsoft Copilot in Teams is safe for confidential meetings when your bar is "stay inside Microsoft 365, governed by Purview."** Signed-in work or school users get [Enterprise Data Protection](https://learn.microsoft.com/en-us/copilot/plan/enterprise-data-protection): prompts, responses, and Graph-backed content are not used to train foundation models. Copilot does not insert a third-party bot into the roster. The residual risk is custody, not a mystery model-training toggle. Recaps, recordings, transcripts, Facilitator notes, and Copilot prompts still land in OneDrive, SharePoint, Exchange, Loop files, and Purview. "Only during the meeting" skips a saved transcript and can still keep the prompts. EU tenants can send LLM inference to the United States, Canada, or Australia when [flex routing](https://learn.microsoft.com/en-us/copilot/manage/copilot-flex-routing) is on. Legacy Teams retention stops covering Copilot interactions on 15 January 2027.
+
+This write-up is for IT, security, DPO, and works-council reviewers in the EU and North America who have to say yes or no to Copilot recap, transcripts, Facilitator, and Copilot chat about meetings. I work on [Anarlog](/), Fastrepl's MIT-licensed desktop notetaker, and I prefer a transcript that lives on the laptop over one Copilot can retrieve through Graph. Treat that preference as disclosed. Microsoft Learn, Message Center MC1481313, Cornell's CLOUD Act text, and the GDPR on EUR-Lex were opened on 11 December 2026. Counsel, not this page, owns your DPIA.
+
+Product setup for native Teams notes sits in [Best AI notetakers for Microsoft Teams](/blog/best-ai-notetaker-for-microsoft-teams/). The IT questionnaire is [AI notetaker security review](/blog/ai-notetaker-security-review/). GDPR Chapter V, Betriebsrat, and US compulsion sit in [GDPR-compliant AI notetaker](/blog/gdpr-compliant-ai-notetaker/).
+
+## Is Microsoft Copilot safe for confidential meetings?
+
+For an organization already running Microsoft 365, Copilot in Teams is the in-house option. Speech stays on Microsoft's stack. Admins already know Purview, sensitivity labels, and eDiscovery. That is a real advantage against a vendor bot that shows up as "Fireflies" or "read.ai meeting notes" on the participant list.
+
+What "safe" means in Microsoft's own pages:
+
+- **Safe as in "covered by the commercial DPA."** [Enterprise Data Protection](https://learn.microsoft.com/en-us/copilot/plan/enterprise-data-protection) is the label Microsoft uses for Copilot and Copilot Chat when the user is an organizational account. Microsoft acts as processor under the Products and Services Data Protection Addendum. Encryption at rest and in transit, tenant isolation, GDPR language, ISO/IEC 27018, and the EU Data Boundary are listed there. HIPAA support is described for "properly configured implementations" and is explicitly **not** applied to Bing web-search queries.
+- **Safe as in "the model is not trained on this tenant's meetings."** The [Copilot privacy article](https://learn.microsoft.com/en-us/copilot/plan/microsoft-365-copilot-privacy) repeats, twice, that prompts, responses, and data reached through Microsoft Graph "aren't used to train foundation LLMs." Intelligent recap's privacy page says customer data is not logged or used for AI model training or testing.
+- **Safe as in "nobody else in the call sees your Copilot pane."** [Copilot prompts in a meeting are private to the licensed user](https://learn.microsoft.com/en-us/microsoftteams/copilot-teams-transcription). [Facilitator is the opposite](https://learn.microsoft.com/en-us/microsoftteams/facilitator-teams): if someone @-mentions Facilitator, the prompt and the reply sit in meeting chat for everyone, including people who have no Copilot license.
+- **Safe as in "no extra participant."** Copilot is a Teams feature, not a calendar bot. Turning Copilot **Off** in meeting options also turns recording and transcription off for that meeting.
+
+If the review asks "can we avoid a third-party notetaker and still get recap, Q&A, and Facilitator notes inside a tenant we already audit?" Copilot can pass. If the review asks "can this speech stay off US-controlled cloud inference, off a searchable recap corpus, and off a works-council monitoring analysis?" Copilot is the wrong shape. Those are different bars. Recording consent is still yours on every path. See [Is AI note-taking legal?](/blog/is-ai-notetaking-legal/).
+
+## What does Copilot keep from a Teams meeting, and where does it live?
+
+Copilot in a Teams meeting is not one file. Microsoft splits capture, recap, chat-with-Copilot, and Facilitator across several stores.
+
+**Two Copilot modes** ([admin reference](https://learn.microsoft.com/en-us/microsoftteams/copilot-teams-transcription); [end-user "only during" guide](https://support.microsoft.com/en-us/teams/copilot/use-copilot-without-transcribing-or-recording-a-teams-meeting-or-call), checked 11 December 2026):
+
+- **During and after the meeting.** Someone has to start transcription. Licensed users can ask Copilot while the call is live and again from Recap. The default Teams meeting policy is **On with saved transcript required** (`EnabledWithTranscript`). Organizers under that policy cannot switch a meeting to "Only during the meeting."
+- **Only during the meeting.** Copilot uses speech-to-text that Microsoft says is not saved after the meeting ends. Recap Copilot is then unavailable unless someone later starts transcription or recording. Late joiners can still query everything from the moment Copilot was started. Once Copilot is started, it stays on for the rest of the meeting. External and multi-tenant-organization guests cannot use this mode. End-to-end encrypted meetings cannot use Copilot at all.
+
+Microsoft is explicit that **"Only during the meeting" is not "nothing is retained."** Both the admin article and the support FAQ say Copilot prompts and responses may still be kept under Microsoft Purview retention, in Commercial, GCC, GCC High, and DoD. The FAQ adds that those interactions can sit in the Microsoft 365 compliance substrate and can be in-scope for eDiscovery.
+
+**Recording and transcript files** ([OneDrive and SharePoint storage](https://learn.microsoft.com/en-us/microsoftteams/tmr-meeting-recording-change); [expiration](https://learn.microsoft.com/en-us/microsoftteams/manage-teams-recording-expiration-policy)):
+
+- Ordinary meetings: recording goes to the organizer's OneDrive `Recordings` folder, even if the organizer never joined.
+- Channel meetings: recording goes to the channel SharePoint site under `Documents/Recordings`.
+- 1:1 and group calls: recording goes to the OneDrive of the person who pressed Record.
+- Default expiration for recordings and transcripts is 120 days. Admins can set 1 to 99,999 days. Changes apply to new files only. A Purview retain-file policy beats expiration until the retain period ends.
+
+**Intelligent recap** ([privacy map](https://learn.microsoft.com/en-us/microsoftteams/privacy/intelligent-recap)):
+
+| Artifact | Built from | Lands in |
+| --- | --- | --- |
+| Recording | Meeting audio and video | Organizer OneDrive, or channel SharePoint |
+| Transcript, when recording is also on | Speech-to-text | Organizer Exchange **and** OneDrive next to the recording |
+| Transcript only | Speech-to-text | Organizer Exchange |
+| AI-generated notes and suggested tasks | Transcript | Exchange folders in **participant** mailboxes |
+| Name-mention, join/leave, speaker timeline markers | Transcript plus related signals | Exchange folders in participant mailboxes |
+| Screen-share markers, chapters, topics | Transcript, recording, PowerPoint Live | OneDrive or SharePoint with the recording |
+
+Notes and tasks in that table currently call Azure OpenAI GPT through a dedicated Microsoft 365 service. Microsoft says customer data is not shared with OpenAI.
+
+**Intelligent recap without a saved transcript** ([separate article](https://learn.microsoft.com/en-us/microsoftteams/intelligent-recap-without-saving-transcripts)): the organizer needs a Copilot license, meeting options must be "Only during the meeting," and nobody can start recording or transcription. The summary is a read-only Word document in the organizer's OneDrive. An ephemeral transcript sits in a service cache and is purged within 24 hours. Microsoft says skipping a saved transcript does **not** anonymize the summary: names and "who agreed" language can still appear. The Word file is eDiscovery- and legal-hold-capable.
+
+**Facilitator** ([admin setup](https://learn.microsoft.com/en-us/microsoftteams/facilitator-teams), checked 11 December 2026):
+
+- Live collaborative notes, Q&A, timeline markers, and (generally available) Word document creation. Planner task tracking and PowerPoint deck creation are public preview. Loop **document** generation stopped on 31 July 2026; live notes continue.
+- Meeting Facilitator data is stored as a `.loop` file in the initiator's OneDrive `Meetings` folder and is treated as meeting transcript data.
+- Unlicensed colleagues can read Facilitator notes and the in-meeting Facilitator chat. They cannot start Facilitator.
+- Facilitator is not supported in 1:1 chats, group chats, or external chats and meetings. AI notes do not inherit the meeting sensitivity label by default. Meeting copy/paste blocks and watermarks do not apply to Facilitator's replies or notes. Microsoft also says Facilitator's AI-generated notes are not automatically collected as cloud attachments in eDiscovery.
+
+**Copilot activity history.** The [privacy article](https://learn.microsoft.com/en-us/copilot/plan/microsoft-365-copilot-privacy) stores the prompt, the response, and citations when someone uses Copilot, including in Teams meetings. Users can delete that history from the My Account portal. Admins search it with Content search and Purview. Teams Export APIs can pull Copilot chat in Teams.
+
+Does Copilot record meetings by itself? No. Recording is a separate Teams action. Copilot can run on temporary speech-to-text, on a live transcript, or on a recording. The organizer's Copilot meeting option plus the admin transcription policy decide which of those three actually happens.
+
+## Does Microsoft Copilot train on your data?
+
+**For Copilot in Teams on a work or school account: Microsoft says no, not for foundation models.**
+
+Three pages say the same thing in slightly different words:
+
+- [Data, Privacy, and Security for Microsoft Copilot](https://learn.microsoft.com/en-us/copilot/plan/microsoft-365-copilot-privacy): "Prompts, responses, and data accessed through Microsoft Graph aren't used to train foundation LLMs, including those used by Microsoft Copilot." Stored interaction history is encrypted and is also excluded from that training.
+- [Enterprise data protection](https://learn.microsoft.com/en-us/copilot/plan/enterprise-data-protection): "Your data isn't used to train foundation models."
+- [Intelligent recap privacy](https://learn.microsoft.com/en-us/microsoftteams/privacy/intelligent-recap): "Customer data isn't logged or used for any AI model training or testing."
+
+Read the nearby clauses. They are not the same promise.
+
+- **Optional feedback.** Microsoft may use optional customer feedback to improve Copilot the way it improves other Microsoft 365 apps. The privacy article says that feedback is **not** used to train the foundation LLMs. Admins can restrict feedback.
+- **Web search is a different contract.** If web grounding is on, Copilot builds a short Bing query from the prompt, strips user and tenant identifiers, and sends it to the Bing Search service. Microsoft says those queries are not used to train foundation LLMs and are not shared with advertisers. Bing still runs **outside** the Microsoft 365 DPA: Microsoft is an independent controller under the Microsoft Services Agreement and the Microsoft Privacy Statement. The EDP page states the EU Data Boundary does not apply to web search queries. HIPAA language does not apply to them either.
+- **Agents and connectors.** An agent the tenant allows can receive a Copilot-generated query on the user's behalf. Microsoft tells admins to read that agent's privacy statement. Graph-connector content can appear in answers if the user already has permission to it.
+- **Abuse monitoring.** Azure OpenAI offers human review for abuse. The Copilot privacy article says Microsoft Copilot services have opted out of that review.
+- **Consumer Copilot is a different product.** The [legacy Privacy FAQ](https://support.microsoft.com/en-us/microsoft-copilot/privacy-faq-for-microsoft-copilot) described opt-out training on conversation and voice activity for personal Microsoft accounts, with Entra, unsigned, under-18, and several country exclusions. Microsoft shipped a new Copilot app on 18 August 2026. For that app, [activity history](https://support.microsoft.com/en-us/privacy/microsoft-copilot/activity-history) now says prompts, responses, and file contents "aren't used to train foundation models." That consumer page does not govern Copilot in a commercial Teams meeting. Do not mix the two when you write the DPIA.
+
+Enterprise Data Protection is the work-account wrapper: processor DPA, tenant permissions, sensitivity labels, retention, audit. It is not "the prompt vanished" and it is not "inference stayed in Dublin."
+
+## Does Copilot keep EU meeting data in the EU?
+
+**At rest, for in-scope Microsoft 365 tenants, Microsoft's EU Data Boundary is the commitment. Inference is the exception you have to configure.**
+
+The [EU Data Boundary overview](https://learn.microsoft.com/en-us/privacy/eudb/eu-data-boundary-learn) (page last updated 26 February 2025 on the date checked) commits to store and process Customer Data and personal data for listed enterprise online services inside EU and EFTA datacenters, with documented transfers. Microsoft 365 customers whose sign-up location is in the EU or EFTA are in scope. **Multi-Geo Capabilities take the tenant out of Microsoft 365 EUDB** even if the tenant country still looks European. Flex routing is then hidden in the Microsoft 365 admin center.
+
+[Flex routing](https://learn.microsoft.com/en-us/copilot/manage/copilot-flex-routing), checked 11 December 2026:
+
+- Lets EU and EFTA tenants send **LLM inferencing** outside the EU Data Boundary during peak load so Copilot stays responsive.
+- When the setting is on and demand spikes, Microsoft says the LLM step may execute in US, Canadian, or Australian regions.
+- **Allowed unless you turn it off** on eligible tenants whose creation date is after 25 March 2026. Older eligible tenants are told to inspect the current value.
+- Toggle path: Microsoft 365 admin center, AI Administrator role, **Copilot -> Settings -> View all -> Flex routing during peak load periods**. Choose "Allow flex routing during periods of peak load" or "Do not allow flex routing."
+- Microsoft says content remains encrypted in transit and at rest. Data at rest stays inside the EU Data Boundary except limited pseudonymized operational data. If you pick "Do not allow," Microsoft says inferencing stays inside the EU Data Boundary even at peak, and existing Microsoft 365 processing and residency commitments continue to apply.
+- Power Platform has a separate toggle that cannot be looser than the Microsoft 365 setting.
+- If the tenant uses Anthropic Claude as a Copilot subprocessor with "Models hosted within the EU," flex routing can still send that inference outside the EU Data Boundary at peak. The EDP footnote now says supported Claude models **are included** in the EU Data Boundary, while they remain excluded from in-country processing commitments. Use the live Learn page, not an older screenshot.
+
+The Copilot privacy article's EU paragraph is shorter and older in tone: EU traffic "stays within the EU Data Boundary" while worldwide traffic can go to the EU or elsewhere for LLM processing, and Copilot "can call into other regions where capacity is available during high utilization periods." Flex routing is the admin-facing control that makes that sentence operational for EU tenants.
+
+[Continuing transfers](https://learn.microsoft.com/en-us/privacy/eudb/eu-data-boundary-transfers-for-all-services) still allow Microsoft DevOps staff outside the boundary to reach EU-stored Customer Data remotely, with no persistent copy at the remote end, when automated repair is not enough. Support case titles and some voicemail can sit outside the boundary. Those are Microsoft's documented operations exceptions, not a secret side channel.
+
+Bing web queries, as noted above, are outside EUDB by design.
+
+So: EU disk for the recap and the transcript is available for in-scope tenants. On an eligible tenant whose creation date is after 25 March 2026, flex routing starts allowed, so peak-load inference can leave the EU Data Boundary unless an admin selects **Do not allow flex routing**. That toggle does not cover Bing. An EU region does not answer the CLOUD Act question. That is the next section.
+
+## What changes in Copilot retention on January 15, 2027?
+
+**Legacy "Teams chats and Copilot interactions" policies become Teams-only. Copilot prompts already sitting under those policies drop out unless you create a Copilot-specific policy.**
+
+Microsoft Learn's [create retention policies](https://learn.microsoft.com/en-us/purview/create-retention-policies) article is the precise text (checked 11 December 2026):
+
+> Beginning 15th January, 2027, Microsoft Purview will treat 'Teams chats and Copilot interactions" policy as Teams-only policies.
+
+After that date, for those legacy locations:
+
+- Microsoft 365 Copilot interactions are no longer retained or deleted through the old Teams policies.
+- The change applies to **previously retained** Copilot interactions and to new ones.
+- Teams content retention does not change.
+- To keep Copilot coverage, create a new policy and select the **Microsoft Copilot experiences** location (Learn's UI string; the same page also writes "Microsoft Copilot Experiences" in one sentence). That location covers built-in and custom Copilot experiences, including Microsoft 365 Copilot, Security Copilot, Copilot in Fabric, and Copilot Studio.
+
+[Learn about retention for Copilot](https://learn.microsoft.com/en-us/purview/retention-policies-copilot) explains why the old combo existed: Copilot messages used the same backend as Teams chat, so they piggy-backed on "Teams chats and Copilot interactions" even when the user never opened Teams. New policies split Copilot from Teams. Copilot prompts and responses are copied into a hidden folder in the user's Exchange mailbox for eDiscovery; a timer job (typically 1 to 7 days) later moves expired items into SubstrateHolds and then permanently deletes them.
+
+[Message Center MC1481313](https://mc.merill.net/message/MC1481313) (published 28 September 2026, reminder 25 November 2026) describes the same split as a worldwide rollout beginning in **mid-January 2027** and finishing by **end of January 2027** (slipped from an earlier October/November 2026 window). Learn names 15 January 2027. Plan cutover work for that day and treat Message Center as the rollout envelope.
+
+If you needed Teams retention to also delete Copilot meeting prompts, that implicit coverage ends. If you needed it to **keep** those prompts for an investigation, that coverage ends too. Either way, the work item is a dedicated Copilot retention policy before the date, plus updated admin runbooks. "Only during the meeting" users are in this blast radius: they may have no transcript file and still have Purview-held prompts until the policy split, then nothing unless you add **Microsoft Copilot experiences**.
+
+## Do works councils need to approve Copilot in Teams?
+
+**Often the Betriebsrat will want a say. This is not legal advice, and it is not a prediction of a specific works-agreement outcome.**
+
+[BetrVG section 87(1) no. 6](https://www.gesetze-im-internet.de/betrvg/__87.html) gives the works council co-determination over the introduction and use of technical equipment that is **intended** to monitor behavior or performance. German commentary and case law commonly read "intended" as "objectively capable," not "HR pinky-swore they will never open Recap."
+
+Copilot in Teams is capable of that monitoring even when nobody builds a scorecard:
+
+- Intelligent recap writes who said what, suggested tasks, name-mention markers, join/leave markers, and speaker timelines into Exchange and OneDrive.
+- Recap without a saved transcript still names people in a Word summary.
+- Facilitator notes are a shared, editable record of the meeting, visible to unlicensed attendees.
+- Copilot lets a licensed colleague ask "who disagreed with the budget?" against a transcript.
+- Purview and eDiscovery can hold prompts and responses after the meeting UI has forgotten them.
+
+None of that requires a third-party "talk time" product. A searchable tenant archive of employee speech is the kind of system German employee representatives review before rollout, including when the stated purpose is "help people catch up on meetings." Brief the Betriebsrat, write the purpose limitation, and get the works agreement before Facilitator or org-wide recap is on by default. Pair that with a [GDPR Article 35](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) DPIA if the processing is systematic monitoring of spoken personal data. An employee clicking Copilot is a weak [Article 6](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) basis. [Recital 43](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) says consent fails when a clear power gap exists, naming public authorities as the example. Employment usually has that gap.
+
+Works-council process is local. Involve counsel in the country of the works council. Anarlog's DPO packet is on [EU & GDPR](/eu/) and in the [DPIA and Works Council guide](https://docs.anarlog.so/enterprise/eu-gdpr-packet); it is a starting architecture note, not a substitute for the BetrVG negotiation.
+
+## Does the US CLOUD Act apply to Copilot data?
+
+**Yes, as a US statutory obligation on Microsoft, independent of which country the disk sits in.**
+
+The CLOUD Act added [18 U.S.C. section 2713](https://www.law.cornell.edu/uscode/text/18/2713). Quoted: a provider of electronic communication service or remote computing service "shall comply with the obligations of this chapter to preserve, backup, or disclose the contents of a wire or electronic communication and any record or other information pertaining to a customer or subscriber within such provider's possession, custody, or control, regardless of whether such communication, record, or other information is located within or outside of the United States."
+
+Microsoft Corporation is that kind of US provider. Teams recordings in a European OneDrive, transcripts in Exchange, Copilot prompts in a hidden mailbox folder, and Facilitator `.loop` files are still in Microsoft's possession, custody, or control. EU Data Boundary, Multi-Geo, and "do not allow flex routing" change where bits sit and which GPU runs the prompt. They do not repeal section 2713.
+
+GDPR [Article 48](https://eur-lex.europa.eu/eli/reg/2016/679/oj/eng) states the inverse: EU law honors a foreign court or agency demand to move or hand over personal data only when an instrument such as an MLAT authorizes it. DPF, SCCs, and the EU Data Boundary are transfer and residency tools. None of them turns 18 U.S.C. section 2713 off.
+
+That collision is why some EU reviews reject "the transcript is in Amsterdam, therefore US law cannot reach it." The honest Microsoft-shaped answer is: Copilot gives you tenant controls, Purview, and EU at-rest options that a Seattle SaaS bot usually does not. The compulsion analysis remains a US-parent analysis. Fastrepl's own hosted path is also US-sited today, which is why local-only and EU-BYOK modes exist; see [security](/security/) and [EU](/eu/).
+
+## What should IT check before turning on Copilot for meetings?
+
+Walk the configuration, not the marketing site. The longer list is [AI notetaker security review](/blog/ai-notetaker-security-review/).
+
+1. **Which Copilot.** Work or school Microsoft 365 Copilot in Teams is the meeting product. Personal Copilot on copilot.com is not a Teams recap control plane. Do not copy consumer training language into the commercial DPIA.
+2. **Meeting policy default.** In Teams admin center, **Meetings > Meeting policies > Recording & transcription > Copilot**. If it is **On with saved transcript required**, organizers cannot choose "Only during the meeting." That is the shipped default (`EnabledWithTranscript`). Confirm whether confidential rooms need `Enabled` (only during) or `Disabled` (off unless the organizer turns it on).
+3. **Transcription policy vs organizer option.** A user can still start a transcript if they have permission, which converts an "only during" meeting into a persistent transcript for the portion after they click. Lock who may transcribe and record.
+4. **Facilitator.** Allowed by default as a Teams app. Block it in **Teams apps > Manage apps** if shared, unlicensed-visible notes are out of scope. Turning off Loop experiences (`IsCollabMeetingNotesFluidEnabled`) disables AI-generated notes tenant-wide. Remember Facilitator chat is public to the meeting.
+5. **Where files go.** Organizer OneDrive vs channel SharePoint vs participant Exchange folders vs initiator OneDrive `Meetings` for Facilitator. Sharing links on those files are a separate leak path from the Copilot pane.
+6. **Expiration vs Purview.** 120-day recording/transcript expiry is a storage janitor. It does not govern Copilot prompts. File retain-policies override expiry.
+7. **The 15 January 2027 split.** Inventory policies on **Teams chats and Copilot interactions**. Add **Microsoft Copilot experiences** if you still need retain or delete on prompts. Budget the mid-to-late January 2027 Message Center rollout, not only the Learn date.
+8. **EU inference.** If the tenant is EUDB-in-scope and not Multi-Geo, open flex routing. Tenants born after 25 March 2026 inherit "allow" unless an admin changes it. Decide "Do not allow" before the first confidential board call. Confirm Bing web grounding and any Anthropic model toggle separately.
+9. **Labels and watermarks.** Copilot honors usage rights on Purview-labeled content the user can already open. Facilitator notes do **not** inherit the meeting label automatically, and meeting watermarks do not wrap Facilitator output.
+10. **E2EE and externals.** Copilot is unavailable in end-to-end encrypted meetings. External participants cannot use "only during" Copilot. If the confidential meeting is with counsel or a customer on another tenant, native Copilot may simply not be in the room; that is when people reach for a bot or a laptop recorder.
+11. **DPA, DPIA, works council.** Execute Microsoft's DPA you already have for M365. Run Article 35 if speech is systematically captured. Involve the Betriebsrat before org-wide recap. Document that "only during" still feeds Purview.
+12. **Exit.** OneDrive, SharePoint, Exchange, and Loop copies are the system of record. Export is possible; the canonical meeting memory is still Microsoft's graph. If that is unacceptable, do not turn Copilot on for those meetings and pick a client whose store you hold. [BYOK AI notetaker](/blog/byok-ai-notetaker/) is the pattern when the model vendor must be on your paper, not Microsoft's.
+
+Copilot is strong at tenant-scoped permissions, eDiscovery, and "no extra participant." It is weak at "this conversation must not become a Microsoft-held corpus." Both can be true.
+
+## What is a local-first alternative when Copilot is not approved?
+
+Copilot fails a review for one of a few structural reasons: EU inference leaving the boundary under flex routing, US CLOUD Act custody of a speech archive, works-council pushback on a searchable recap, Facilitator notes that ignore meeting labels, or a customer meeting where native Copilot cannot run. A second SaaS notetaker does not fix those. It adds another US processor.
+
+[Anarlog](/) is the option we ship for that gap. It is an MIT-licensed desktop app. It listens to the microphone and to system audio on the machine in the call. Teams never admits a bot. Zoom and Meet do not either. In-person rooms work the same way. Each session, transcript, and note is stored in SQLite on that computer (`app.db`). Other people see a copy only if the user exports or shares it. If you need a file, export Markdown. The canonical store is still the local database.
+
+**Pick the model hop per request.** Run speech and summaries on the device, send [bring-your-own keys](/blog/byok-ai-notetaker/) to an endpoint security already contracted (including EU-region endpoints), or use optional Anarlog Cloud. Transcription and Intelligence are separate settings. In BYOK, the desktop talks to your STT and LLM URLs with secrets in the OS keychain. Fastrepl is not in the middle of that hop as a hosted AI reseller. Fastrepl does not use meeting notes, speech captures, transcripts, or calendar connections as training material.
+
+**IT lock file.** Place `managed_settings.json` beside `app.db`. Schema: [Managed deployment and MDM](https://docs.anarlog.so/enterprise/managed-deployment). You can pin Cloud Sync, telemetry, crash reporting, automatic updates, Intelligence off, audio retention, and allowed STT/LLM endpoints. A broken file refuses startup; unlocked defaults are not a fallback. Delete the file and the next launch hands control back to the user, so ship it read-only through MDM. There is no native `.plist` or Windows Registry GPO ingest today. The community client is MIT, so reviewers can read the capture path.
+
+**Limits, stated the same way the [security](/security/) and [EU](/eu/) pages state them.** Fastrepl has not published a SOC 2 report, an ISO 27001 certificate, or a HIPAA BAA for Anarlog, and this article claims none of them. Accounts, encrypted sync blobs, sharing, and hosted AI that Fastrepl operates are hosted in the United States. Fastrepl does not sell a certified EU region. Self-hosted end-to-end encrypted sync is forthcoming, not a product you can deploy. Customer-hosted capture exists as an enterprise path on the EU page; it is not "Anarlog Cloud in Frankfurt." The speech engines bundled in the app (Parakeet via Soniqo, Apple Speech, and whisper.cpp `.bin` files) run on Apple Silicon Macs. The Windows and Linux clients are still in beta. There is no Google Drive export. There is no mobile app in this recommendation. There is no conversation-intelligence CRM. Local-only still needs recording notice, disk encryption, and MDM if policy requires cloud features to stay off. Consent stays on the person who starts capture, whether that person used Teams Copilot or a desktop recorder.
+
+To keep meeting content off Fastrepl servers: on-device models or EU/internal BYOK, stay signed out of Anarlog Cloud, and lock Cloud Sync, telemetry, and crash reporting off. Cloud Sync, when you turn it on, encrypts records on the device before upload. Share links and the Cloud API store a copy a server can read; that is deliberate. Read the [privacy policy](/privacy/) before you enable those.
+
+Copilot is the competent Microsoft-native answer for meetings that are allowed to become M365 content. Safety for a confidential call is then a question of flex routing, Purview after 15 January 2027, Facilitator visibility, and whether a US provider holding the corpus is in policy. If any of those fail, use a local-first client and put the speech and LLM vendors on contracts you chose.
+
+<CtaCard
+  href="/download/"
+  title="Take Teams notes without handing the transcript to Copilot"
+  description="Install Anarlog (MIT): no meeting bot, SQLite on the laptop, on-device or BYOK models. Windows/Linux clients are still in beta."
+  cta="Download Anarlog"
+/>
