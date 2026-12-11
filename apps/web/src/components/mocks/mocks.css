@@ -82,3 +82,146 @@
 .mock-nav-menu > summary::-webkit-details-marker {
   display: none;
 }
+
+@font-face {
+  font-family: "Mock Besley";
+  src: url("/mocks/fonts/besley-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Mock Besley";
+  src: url("/mocks/fonts/besley-500.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Mock Reenie Beanie";
+  src: url("/mocks/fonts/reenie-beanie-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Mock Lora";
+  src: url("/mocks/fonts/lora-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Mock Lora";
+  src: url("/mocks/fonts/lora-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Mock Newsreader";
+  src: url("/mocks/fonts/newsreader-opsz.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Mock Newsreader";
+  src: url("/mocks/fonts/newsreader-400-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+
+.mock-c {
+  --c-page: #f7f5f0;
+  --c-paper: #fffdf9;
+  --c-ink: #24211c;
+  --c-muted: #6b655b;
+  --c-line: #e2ddd2;
+  background: var(--c-page);
+  color: var(--c-ink);
+  font-family:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.mock-c .c-serif {
+  font-family: "Mock Besley", Georgia, serif;
+  font-weight: 500;
+}
+
+.mock-c .c-window {
+  box-shadow: 0 24px 48px -28px rgba(31, 28, 23, 0.45);
+}
+
+.mock-c .c-hand {
+  font-family: "Mock Reenie Beanie", cursive;
+}
+
+.mock-d {
+  --d-page: var(--color-page);
+  --d-paper: #fbfaf7;
+  --d-ink: #1c1a17;
+  --d-muted: #6a655d;
+  --d-line: #dedad2;
+  --d-rule: rgba(28, 26, 23, 0.06);
+  background: var(--d-page);
+  color: var(--d-ink);
+  font-family:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.mock-d .d-sheet {
+  background: var(--d-paper);
+}
+
+.mock-d .d-ruled {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 31px,
+    var(--d-rule) 31px 32px
+  );
+}
+
+.mock-d .d-serif {
+  font-family: "Mock Lora", Georgia, serif;
+  font-weight: 400;
+}
+
+.mock-e {
+  --e-page: #f4f3ef;
+  --e-ink: #171614;
+  --e-muted: #5f5b54;
+  --e-line: #dcd9d1;
+  --e-grid: rgba(23, 22, 20, 0.055);
+  background-color: var(--e-page);
+  color: var(--e-ink);
+  font-family:
+    system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.mock-e.e-grid {
+  background-image:
+    linear-gradient(to right, var(--e-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--e-grid) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.mock-e .e-serif {
+  font-family: "Mock Newsreader", Georgia, serif;
+  font-optical-sizing: auto;
+  font-weight: 400;
+}
+
+.mock-e .e-mark {
+  background-image: linear-gradient(
+    to bottom,
+    transparent 58%,
+    var(--brand-yellow) 58%,
+    var(--brand-yellow) 92%,
+    transparent 92%
+  );
+  padding: 0 0.06em;
+  margin: 0 -0.06em;
+}
+
+.mock-e .e-clip img {
+  box-shadow: 0 18px 36px -24px rgba(23, 22, 20, 0.4);
+}

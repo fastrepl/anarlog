@@ -61,6 +61,9 @@ import { Route as ChangelogStreamVersionRouteImport } from './routes/changelog/$
 import { Route as GuidesTranscriptionIndexRouteImport } from './routes/guides/transcription/index'
 import { Route as MocksAIndexRouteImport } from './routes/mocks/a/index'
 import { Route as MocksBIndexRouteImport } from './routes/mocks/b/index'
+import { Route as MocksCIndexRouteImport } from './routes/mocks/c/index'
+import { Route as MocksDIndexRouteImport } from './routes/mocks/d/index'
+import { Route as MocksEIndexRouteImport } from './routes/mocks/e/index'
 import { Route as ShareInviteInvitationIdRouteImport } from './routes/share/invite/$invitationId'
 import { Route as ShareLinkShareIdRouteImport } from './routes/share/link/$shareId'
 import { Route as SharePublicPublicSlugRouteImport } from './routes/share/public/$publicSlug'
@@ -334,6 +337,21 @@ const MocksBIndexRoute = MocksBIndexRouteImport.update({
   path: '/mocks/b/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MocksCIndexRoute = MocksCIndexRouteImport.update({
+  id: '/mocks/c/',
+  path: '/mocks/c/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MocksDIndexRoute = MocksDIndexRouteImport.update({
+  id: '/mocks/d/',
+  path: '/mocks/d/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MocksEIndexRoute = MocksEIndexRouteImport.update({
+  id: '/mocks/e/',
+  path: '/mocks/e/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ShareInviteInvitationIdRoute = ShareInviteInvitationIdRouteImport.update({
   id: '/share/invite/$invitationId',
   path: '/share/invite/$invitationId',
@@ -438,6 +456,9 @@ export interface FileRoutesByFullPath {
   '/guides/transcription/': typeof GuidesTranscriptionIndexRoute
   '/mocks/a/': typeof MocksAIndexRoute
   '/mocks/b/': typeof MocksBIndexRoute
+  '/mocks/c/': typeof MocksCIndexRoute
+  '/mocks/d/': typeof MocksDIndexRoute
+  '/mocks/e/': typeof MocksEIndexRoute
   '/api/og/blog/$slug': typeof ApiOgBlogSlugRoute
   '/download/nightly/': typeof ViewDownloadNightlyIndexRoute
   '/api/og/share/link/$shareId': typeof ApiOgShareLinkShareIdRoute
@@ -499,6 +520,9 @@ export interface FileRoutesByTo {
   '/guides/transcription': typeof GuidesTranscriptionIndexRoute
   '/mocks/a': typeof MocksAIndexRoute
   '/mocks/b': typeof MocksBIndexRoute
+  '/mocks/c': typeof MocksCIndexRoute
+  '/mocks/d': typeof MocksDIndexRoute
+  '/mocks/e': typeof MocksEIndexRoute
   '/api/og/blog/$slug': typeof ApiOgBlogSlugRoute
   '/download/nightly': typeof ViewDownloadNightlyIndexRoute
   '/api/og/share/link/$shareId': typeof ApiOgShareLinkShareIdRoute
@@ -563,6 +587,9 @@ export interface FileRoutesById {
   '/guides/transcription/': typeof GuidesTranscriptionIndexRoute
   '/mocks/a/': typeof MocksAIndexRoute
   '/mocks/b/': typeof MocksBIndexRoute
+  '/mocks/c/': typeof MocksCIndexRoute
+  '/mocks/d/': typeof MocksDIndexRoute
+  '/mocks/e/': typeof MocksEIndexRoute
   '/api/og/blog/$slug': typeof ApiOgBlogSlugRoute
   '/_view/download/nightly/': typeof ViewDownloadNightlyIndexRoute
   '/api/og/share/link/$shareId': typeof ApiOgShareLinkShareIdRoute
@@ -627,6 +654,9 @@ export interface FileRouteTypes {
     | '/guides/transcription/'
     | '/mocks/a/'
     | '/mocks/b/'
+    | '/mocks/c/'
+    | '/mocks/d/'
+    | '/mocks/e/'
     | '/api/og/blog/$slug'
     | '/download/nightly/'
     | '/api/og/share/link/$shareId'
@@ -688,6 +718,9 @@ export interface FileRouteTypes {
     | '/guides/transcription'
     | '/mocks/a'
     | '/mocks/b'
+    | '/mocks/c'
+    | '/mocks/d'
+    | '/mocks/e'
     | '/api/og/blog/$slug'
     | '/download/nightly'
     | '/api/og/share/link/$shareId'
@@ -751,6 +784,9 @@ export interface FileRouteTypes {
     | '/guides/transcription/'
     | '/mocks/a/'
     | '/mocks/b/'
+    | '/mocks/c/'
+    | '/mocks/d/'
+    | '/mocks/e/'
     | '/api/og/blog/$slug'
     | '/_view/download/nightly/'
     | '/api/og/share/link/$shareId'
@@ -799,6 +835,9 @@ export interface RootRouteChildren {
   GuidesTranscriptionIndexRoute: typeof GuidesTranscriptionIndexRoute
   MocksAIndexRoute: typeof MocksAIndexRoute
   MocksBIndexRoute: typeof MocksBIndexRoute
+  MocksCIndexRoute: typeof MocksCIndexRoute
+  MocksDIndexRoute: typeof MocksDIndexRoute
+  MocksEIndexRoute: typeof MocksEIndexRoute
   ApiOgBlogSlugRoute: typeof ApiOgBlogSlugRoute
   ApiOgShareLinkShareIdRoute: typeof ApiOgShareLinkShareIdRoute
   ApiOgSharePublicPublicSlugRoute: typeof ApiOgSharePublicPublicSlugRoute
@@ -1171,6 +1210,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MocksBIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/mocks/c/': {
+      id: '/mocks/c/'
+      path: '/mocks/c'
+      fullPath: '/mocks/c/'
+      preLoaderRoute: typeof MocksCIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mocks/d/': {
+      id: '/mocks/d/'
+      path: '/mocks/d'
+      fullPath: '/mocks/d/'
+      preLoaderRoute: typeof MocksDIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/mocks/e/': {
+      id: '/mocks/e/'
+      path: '/mocks/e'
+      fullPath: '/mocks/e/'
+      preLoaderRoute: typeof MocksEIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/share/invite/$invitationId': {
       id: '/share/invite/$invitationId'
       path: '/share/invite/$invitationId'
@@ -1332,6 +1392,9 @@ const rootRouteChildren: RootRouteChildren = {
   GuidesTranscriptionIndexRoute: GuidesTranscriptionIndexRoute,
   MocksAIndexRoute: MocksAIndexRoute,
   MocksBIndexRoute: MocksBIndexRoute,
+  MocksCIndexRoute: MocksCIndexRoute,
+  MocksDIndexRoute: MocksDIndexRoute,
+  MocksEIndexRoute: MocksEIndexRoute,
   ApiOgBlogSlugRoute: ApiOgBlogSlugRoute,
   ApiOgShareLinkShareIdRoute: ApiOgShareLinkShareIdRoute,
   ApiOgSharePublicPublicSlugRoute: ApiOgSharePublicPublicSlugRoute,
