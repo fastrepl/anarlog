@@ -136,6 +136,8 @@ pub(super) struct MeetingSchedule {
     phase: Option<(Phase, Option<SessionId>)>,
     /// Apps found carrying the live call besides detection's own triggers.
     triggers: Vec<String>,
+    /// Apps whose reported call ended and has not started again.
+    ended_calls: Vec<String>,
     pending: Option<Pending>,
     pending_task: Option<Task<()>>,
     prompts: Prompts,
@@ -172,9 +174,21 @@ impl MeetingSchedule {
             .unwrap_or(default)
     }
 
-    /// A trigger back on a call invalidates a stop, or a countdown, scheduled after its last
-    /// call ended.
-    fn call_restarted(&mut self, session: &SessionId, triggers: &[String], started: &[String]) {
+    /// Folds in the calls apps reported starting and ending. A trigger back on a call
+    /// invalidates a stop, or a countdown, scheduled after its last call ended.
+    fn calls_changed(
+        &mut self,
+        session: &SessionId,
+        triggers: &[String],
+        started: &[String],
+        ended: &[String],
+    ) {
+        self.ended_calls.retain(|id| !started.contains(id));
+        for id in ended {
+            if !self.ended_calls.contains(id) {
+                self.ended_calls.push(id.clone());
+            }
+        }
         if started.iter().any(|id| triggers.contains(id)) {
             self.pending = None;
             self.pending_task = None;
@@ -770,6 +784,7 @@ impl ApplicationView {
             // A new recording invalidates any earlier "Did your meeting end?" countdown.
             self.schedule.prompts.cancel(&session);
             self.schedule.triggers.clear();
+            self.schedule.ended_calls.clear();
             self.start_meeting_capture(session, cx);
         }
         if self.schedule.started {
@@ -995,6 +1010,7 @@ impl ApplicationView {
                         &this.triggers(cx),
                         mic.as_deref().map_err(|_| ()),
                         calls.as_deref().map_err(|_| ()),
+                        &this.schedule.ended_calls,
                     )
                 })
             }) else {
@@ -1188,7 +1204,7 @@ impl ApplicationView {
                         .cloned()
                         .collect();
                     this.schedule
-                        .call_restarted(&session, &triggers, &restarted);
+                        .calls_changed(&session, &triggers, &restarted, &ended);
                     if !this.schedule.flag("auto_stop_meetings", true) {
                         return;
                     }
@@ -1820,12 +1836,12 @@ mod tests {
         let teams = vec!["com.microsoft.teams2".to_owned()];
         let mut schedule = MeetingSchedule::default();
         let countdown = schedule.prompts.key(&session);
-        schedule.call_restarted(&session, &teams, &["us.zoom.xos".to_owned()]);
+        schedule.calls_changed(&session, &teams, &["us.zoom.xos".to_owned()], &[]);
         assert!(
             schedule.prompts.is_active(&countdown),
             "with Teams still off its call, the countdown stops the recording"
         );
-        schedule.call_restarted(&session, &teams, &teams);
+        schedule.calls_changed(&session, &teams, &teams, &[]);
         assert_eq!(
             schedule.prompts.consume(&countdown),
             None,
