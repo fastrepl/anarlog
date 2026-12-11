@@ -476,8 +476,9 @@ mod tests {
         let start = Instant::now();
         let mut watch = CallWatch::default();
         assert_eq!(watch.observe(on_call, start), (on_call.to_vec(), vec![]));
-        assert_eq!(watch.observe(&[], start + CALL_POLL), (vec![], vec![]));
-        let (_, ended) = watch.observe(&[], start + CALL_POLL + CALL_END_GRACE);
+        assert_eq!(watch.observe(on_call, start + CALL_POLL), (vec![], vec![]));
+        assert_eq!(watch.observe(&[], start + CALL_POLL * 2), (vec![], vec![]));
+        let (_, ended) = watch.observe(&[], start + CALL_POLL * 2 + CALL_END_GRACE);
         assert_eq!(ended, on_call);
         let pending = Pending::call_ended(session(), &triggers, &ended).unwrap();
         assert_eq!(
@@ -494,7 +495,7 @@ mod tests {
         );
 
         // A new call reports itself as started, which cancels a stop still pending.
-        let (started, _) = watch.observe(on_call, start + CALL_POLL * 6);
+        let (started, _) = watch.observe(on_call, start + CALL_POLL * 8);
         assert_eq!(started, on_call);
     }
 
