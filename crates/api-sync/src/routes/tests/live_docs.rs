@@ -14,6 +14,14 @@ use crate::live_docs::{decode_hex, encode_hex};
 
 const SHARE_ID: &str = "11111111-1111-4111-8111-111111111111";
 
+// A live document's poller keeps querying Supabase until the test's runtime
+// stops, so a poll can still be in flight when the test ends. A dedicated server
+// goes down with the test; a pooled one would hand that request to whichever
+// test takes the server next.
+async fn live_supabase() -> MockServer {
+    MockServer::builder().start().await
+}
+
 fn live_test_state(server: &MockServer) -> AppState {
     // Live documents run entirely on Supabase, with SQLite Cloud retired.
     AppState::new(SyncConfig::new(server.uri(), "anon-key", "service-role-key").unwrap())
@@ -305,7 +313,7 @@ fn body_text(doc: &Doc) -> String {
 
 #[tokio::test]
 async fn issues_tickets_that_carry_the_resolved_capability() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     mock_access(&server, "user-123", "viewer").await;
     let response = issue_ticket(authed_router(live_test_state(&server), "user-123")).await;
     assert_eq!(response["capability"], "viewer");
@@ -316,7 +324,7 @@ async fn issues_tickets_that_carry_the_resolved_capability() {
 
 #[tokio::test]
 async fn rejects_tickets_for_users_without_access() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/resolve_session_share_live_access"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
@@ -335,7 +343,7 @@ async fn rejects_tickets_for_users_without_access() {
 
 #[tokio::test]
 async fn rejects_socket_upgrades_without_a_valid_ticket() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let base = serve(authed_router(live_test_state(&server), "user-123")).await;
     let error = tokio_tungstenite::connect_async(format!(
         "{base}/shares/{SHARE_ID}/live?ticket=forged.ticket"
@@ -352,7 +360,7 @@ async fn rejects_socket_upgrades_without_a_valid_ticket() {
 
 #[tokio::test]
 async fn relays_updates_between_editors_and_persists_them() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     store.mount(&server).await;
     mock_access(&server, "editor-a", "editor").await;
@@ -409,7 +417,7 @@ async fn relays_updates_between_editors_and_persists_them() {
 
 #[tokio::test]
 async fn viewers_receive_state_but_cannot_publish() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     {
         let seed = Doc::new();
@@ -473,7 +481,7 @@ async fn viewers_receive_state_but_cannot_publish() {
 
 #[tokio::test]
 async fn bootstrap_pages_through_long_update_logs() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     let source = Doc::new();
     for index in 0..300 {
@@ -496,7 +504,7 @@ async fn bootstrap_pages_through_long_update_logs() {
 
 #[tokio::test]
 async fn compaction_by_another_instance_does_not_lose_updates() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     let source = Doc::new();
     store
@@ -549,7 +557,7 @@ async fn compaction_by_another_instance_does_not_lose_updates() {
 
 #[tokio::test]
 async fn peers_on_another_instance_converge_through_the_durable_log() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     store.mount(&server).await;
     mock_access(&server, "editor-a", "editor").await;
@@ -599,7 +607,7 @@ async fn peers_on_another_instance_converge_through_the_durable_log() {
 
 #[tokio::test]
 async fn racing_seeds_reset_the_losing_peer() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     store.mount(&server).await;
     mock_access(&server, "editor-a", "editor").await;
@@ -656,8 +664,11 @@ async fn racing_seeds_reset_the_losing_peer() {
 
 #[tokio::test]
 async fn revoked_readers_receive_neither_handshake_broadcasts_nor_requested_state() {
+    // Each iteration's poller runs until the test ends, so its server stays up
+    // too; a later bind could otherwise reuse the port it polls.
+    let mut servers = Vec::new();
     for trigger in ["handshake", "local", "remote", "diff", "unavailable"] {
-        let server = MockServer::start().await;
+        let server = live_supabase().await;
         let store = FakeStore::default();
         store.mount(&server).await;
         mock_access(&server, "reader", "viewer").await;
@@ -720,12 +731,13 @@ async fn revoked_readers_receive_neither_handshake_broadcasts_nor_requested_stat
             matches!(received, None | Some(Ok(WsMessage::Close(_)))),
             "{trigger} must not deliver a frame: {received:?}"
         );
+        servers.push(server);
     }
 }
 
 #[tokio::test]
 async fn empty_sync_step2_does_not_brick_subsequent_seed() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     store.mount(&server).await;
     mock_access(&server, "editor-a", "editor").await;
@@ -771,6 +783,9 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
     // compacted empty state) still requests snapshot seeding so reopening and
     // editing preserves the saved note body instead of overwriting it blank,
     // while still resetting a concurrent losing seeder.
+    // Each iteration's poller runs until the test ends, so its server stays up
+    // too; a later bind could otherwise reuse the port it polls.
+    let mut legacy_servers = Vec::new();
     for (label, seed_legacy_store, expected_seed_seq) in [
         (
             "vacuous_update_row",
@@ -788,7 +803,7 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
             11i64,
         ),
     ] {
-        let legacy_server = MockServer::start().await;
+        let legacy_server = live_supabase().await;
         let legacy_store = FakeStore::default();
         seed_legacy_store(&mut legacy_store.0.lock().unwrap());
         legacy_store.mount(&legacy_server).await;
@@ -881,12 +896,13 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
             "saved paragraph + edit",
             "{label}"
         );
+        legacy_servers.push(legacy_server);
     }
 }
 
 #[tokio::test]
 async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_duplication() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     store
         .0
@@ -985,7 +1001,7 @@ async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_dupli
 
 #[tokio::test]
 async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_empty_seed() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     store.mount(&server).await;
     mock_access(&server, "alice", "editor").await;
@@ -1083,7 +1099,7 @@ async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_emp
 
 #[tokio::test]
 async fn bootstrap_with_full_update_page_and_missing_compaction_metadata_does_not_stall() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     let source = Doc::new();
     for index in 0..256 {
@@ -1118,7 +1134,7 @@ async fn bootstrap_with_full_update_page_and_missing_compaction_metadata_does_no
 
 #[tokio::test]
 async fn compaction_with_empty_update_tail_reaches_peers_without_idle_reload_spin() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     let source = Doc::new();
     store
@@ -1201,7 +1217,7 @@ impl crate::LiveSessionGate for TestDrainGate {
 
 #[tokio::test]
 async fn draining_rejects_new_live_sockets_while_holding_permits_for_active_editors() {
-    let server = MockServer::start().await;
+    let server = live_supabase().await;
     let store = FakeStore::default();
     store.mount(&server).await;
     mock_access(&server, "editor-a", "editor").await;

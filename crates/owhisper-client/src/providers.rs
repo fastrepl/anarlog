@@ -99,6 +99,8 @@ pub enum Provider {
     Pyannote,
     #[strum(serialize = "cohere")]
     Cohere,
+    #[strum(serialize = "fishaudio")]
+    FishAudio,
     #[strum(serialize = "aws_transcribe")]
     AwsTranscribe,
     #[strum(serialize = "azure_speech")]
@@ -124,7 +126,7 @@ pub enum Provider {
 }
 
 impl Provider {
-    const ALL: [Provider; 25] = [
+    const ALL: [Provider; 26] = [
         Self::AquaVoice,
         Self::Cartesia,
         Self::Deepgram,
@@ -139,6 +141,7 @@ impl Provider {
         Self::Meta,
         Self::Pyannote,
         Self::Cohere,
+        Self::FishAudio,
         Self::AwsTranscribe,
         Self::AzureSpeech,
         Self::GoogleCloud,
@@ -204,7 +207,7 @@ impl Provider {
                 name: "Authorization",
                 prefix: Some("Bearer "),
             },
-            Self::Cohere => Auth::Header {
+            Self::Cohere | Self::FishAudio => Auth::Header {
                 name: "Authorization",
                 prefix: Some("Bearer "),
             },
@@ -258,6 +261,7 @@ impl Provider {
             Self::Meta => "api.meta.ai",
             Self::Pyannote => "api.pyannote.ai",
             Self::Cohere => "api.cohere.com",
+            Self::FishAudio => "api.fish.audio",
             Self::AwsTranscribe => "transcribe.us-east-1.amazonaws.com",
             Self::AzureSpeech => "api.cognitive.microsoft.com",
             Self::GoogleCloud => "speech.googleapis.com",
@@ -288,6 +292,7 @@ impl Provider {
             Self::Meta => "api.meta.ai",
             Self::Pyannote => "api.pyannote.ai",
             Self::Cohere => "api.cohere.com",
+            Self::FishAudio => "api.fish.audio",
             Self::AwsTranscribe => "transcribestreaming.us-east-1.amazonaws.com",
             Self::AzureSpeech => "api.cognitive.microsoft.com",
             Self::GoogleCloud => "speech.googleapis.com",
@@ -317,7 +322,7 @@ impl Provider {
             Self::Mistral => "/v1/audio/transcriptions/realtime",
             Self::Meta => crate::adapter::meta::WS_PATH,
             Self::Pyannote => "/v1/diarize",
-            Self::Cohere => "",
+            Self::Cohere | Self::FishAudio => "",
             Self::Xai => "/v1/stt",
             Self::Nari => "/v1/realtime",
             Self::SmallestAI => crate::adapter::smallestai::LIVE_PATH,
@@ -347,6 +352,7 @@ impl Provider {
             Self::Mistral | Self::Meta => None,
             Self::Pyannote => Some("https://api.pyannote.ai/v1"),
             Self::Cohere => Some("https://api.cohere.com/v2"),
+            Self::FishAudio => None,
             Self::AwsTranscribe
             | Self::AzureSpeech
             | Self::GoogleCloud
@@ -377,6 +383,7 @@ impl Provider {
             Self::Meta => crate::adapter::meta::DEFAULT_API_BASE,
             Self::Pyannote => "https://api.pyannote.ai",
             Self::Cohere => "https://api.cohere.com/v2",
+            Self::FishAudio => "https://api.fish.audio/v1",
             Self::AwsTranscribe => "https://transcribe.us-east-1.amazonaws.com",
             Self::AzureSpeech => "https://api.cognitive.microsoft.com",
             Self::GoogleCloud => "https://speech.googleapis.com/v1",
@@ -418,6 +425,7 @@ impl Provider {
             Self::Meta => "meta.ai",
             Self::Pyannote => "pyannote.ai",
             Self::Cohere => "cohere.com",
+            Self::FishAudio => "fish.audio",
             Self::AwsTranscribe => "amazonaws.com",
             Self::AzureSpeech => "cognitive.microsoft.com",
             Self::GoogleCloud => "speech.googleapis.com",
@@ -472,6 +480,7 @@ impl Provider {
             Self::Meta => "META_API_KEY",
             Self::Pyannote => "PYANNOTE_API_KEY",
             Self::Cohere => "COHERE_API_KEY",
+            Self::FishAudio => "FISH_AUDIO_API_KEY",
             Self::AwsTranscribe => "AWS_TRANSCRIBE_API_KEY",
             Self::AzureSpeech => "AZURE_SPEECH_API_KEY",
             Self::GoogleCloud => "GOOGLE_CLOUD_ACCESS_TOKEN",
@@ -498,10 +507,11 @@ impl Provider {
             Self::Gladia => "solaria-1",
             Self::ElevenLabs => "scribe_v2_realtime",
             Self::DashScope => "qwen3-asr-flash-realtime",
-            Self::Mistral => "voxtral-mini-transcribe-realtime-2602",
+            Self::Mistral => crate::adapter::mistral::VOXTRAL_3_REALTIME_MODEL,
             Self::Meta => crate::adapter::meta::MODEL,
             Self::Pyannote => "parakeet-tdt-0.6b-v3",
             Self::Cohere => crate::adapter::cohere::DEFAULT_MODEL,
+            Self::FishAudio => crate::adapter::fishaudio::DEFAULT_MODEL,
             Self::AwsTranscribe => "amazon-transcribe",
             Self::AzureSpeech => "fast-transcription",
             Self::GoogleCloud => "latest_long",
@@ -526,6 +536,7 @@ impl Provider {
             | Self::Meta
             | Self::Pyannote
             | Self::Cohere
+            | Self::FishAudio
             | Self::AwsTranscribe
             | Self::AzureSpeech
             | Self::GoogleCloud
@@ -552,10 +563,11 @@ impl Provider {
             Self::Gladia => "solaria-1",
             Self::ElevenLabs => "scribe_v2",
             Self::DashScope => "qwen3-asr-flash-filetrans",
-            Self::Mistral => "voxtral-mini-2602",
+            Self::Mistral => crate::adapter::mistral::VOXTRAL_3_BATCH_MODEL,
             Self::Meta => crate::adapter::meta::MODEL,
             Self::Pyannote => "parakeet-tdt-0.6b-v3",
             Self::Cohere => crate::adapter::cohere::DEFAULT_MODEL,
+            Self::FishAudio => crate::adapter::fishaudio::DEFAULT_MODEL,
             Self::AwsTranscribe => "amazon-transcribe",
             Self::AzureSpeech => "fast-transcription",
             Self::GoogleCloud => "latest_long",
@@ -580,6 +592,7 @@ impl Provider {
             | Self::Meta
             | Self::Pyannote
             | Self::Cohere
+            | Self::FishAudio
             | Self::AwsTranscribe
             | Self::AzureSpeech
             | Self::GoogleCloud
@@ -608,6 +621,7 @@ impl Provider {
             | Self::Meta
             | Self::Pyannote
             | Self::Cohere
+            | Self::FishAudio
             | Self::AwsTranscribe
             | Self::AzureSpeech
             | Self::GoogleCloud
@@ -643,6 +657,7 @@ impl Provider {
             | Self::Mistral
             | Self::Pyannote
             | Self::Cohere
+            | Self::FishAudio
             | Self::AwsTranscribe
             | Self::AzureSpeech
             | Self::GoogleCloud
@@ -676,6 +691,7 @@ impl Provider {
             | Self::Meta
             | Self::Pyannote
             | Self::Cohere
+            | Self::FishAudio
             | Self::AwsTranscribe
             | Self::AzureSpeech
             | Self::GoogleCloud
@@ -727,7 +743,7 @@ impl Provider {
             Self::Cartesia => from_adapter(&crate::adapter::CartesiaAdapter, msg),
             Self::OpenAI => from_adapter(&crate::adapter::OpenAIAdapter::default(), msg),
             Self::Pyannote => None,
-            Self::Cohere => None,
+            Self::Cohere | Self::FishAudio => None,
             Self::Xai => from_adapter(&crate::adapter::XaiAdapter::default(), msg),
             Self::Nari => from_adapter(&crate::adapter::NariAdapter::default(), msg),
             Self::SmallestAI => from_adapter(&crate::adapter::SmallestAIAdapter, msg),
@@ -760,6 +776,7 @@ impl Provider {
             | Self::Meta
             | Self::Pyannote
             | Self::Cohere
+            | Self::FishAudio
             | Self::AwsTranscribe
             | Self::AzureSpeech
             | Self::GoogleCloud

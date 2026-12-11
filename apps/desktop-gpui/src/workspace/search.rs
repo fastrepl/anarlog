@@ -7,7 +7,7 @@ use std::sync::Arc;
 use desktop_runtime::SessionId;
 
 use super::navigation::Route;
-use crate::product::navigation::{PAGES, Page, opens_workspace};
+use crate::product::navigation::{PAGES, Page, former_labels, opens_workspace};
 
 /// Recently opened notes kept (and persisted), newest first; the dialog shows the first five.
 pub const MAX_RECENT: usize = 10;
@@ -120,6 +120,7 @@ pub fn rows_for_locale(
                 [Some(page.label), Some(page.group), hint(*page)]
                     .into_iter()
                     .flatten()
+                    .chain(former_labels(*page).iter().copied())
                     .any(|text| {
                         text.to_lowercase().contains(&trimmed)
                             || crate::i18n::t_static(locale, text)
@@ -327,6 +328,23 @@ mod tests {
     }
 
     #[test]
+    fn merged_settings_pages_are_found_by_their_former_labels() {
+        for (query, page) in [
+            ("appearance", "app"),
+            ("Billing", "account"),
+            ("developers", "developers"),
+        ] {
+            let found = rows(&library(), &[], query);
+            assert!(
+                found
+                    .iter()
+                    .any(|row| row.destination() == Some((Route::Settings(page.into()), true))),
+                "{query} should open {page}"
+            );
+        }
+    }
+
+    #[test]
     fn query_matches_page_labels_groups_and_hints_before_notes_by_title() {
         let recent = [SessionId("a".into())];
         assert_eq!(
@@ -349,7 +367,7 @@ mod tests {
             ["All Notes", "Shared roadmap"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 21);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 19);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))

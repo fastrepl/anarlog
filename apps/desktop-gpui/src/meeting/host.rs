@@ -10,7 +10,9 @@ use gpui::{
 use tokio::sync::oneshot;
 
 use super::MeetingServices;
-use super::floating::{FloatingBar, FloatingEvent, container_size, shows_expand};
+use super::floating::{
+    FloatingBar, FloatingEvent, container_size, shows_expand, transcript_allowed,
+};
 use super::live::{LiveState, SessionMode};
 use super::playback;
 
@@ -177,8 +179,9 @@ impl MeetingHost {
                     .filter(|saved| saved.session == live.session);
                 let expanded =
                     saved.as_ref().is_some_and(|saved| saved.expanded) && shows_expand(live);
+                let allowed = transcript_allowed(live, cx);
                 let size =
-                    crate::zoom::window_size(container_size(expanded, shows_expand(live)), cx);
+                    crate::zoom::window_size(container_size(expanded && allowed, allowed), cx);
                 let saved_placement = saved.filter(|saved| {
                     saved
                         .display_id

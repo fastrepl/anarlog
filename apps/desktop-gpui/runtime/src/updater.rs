@@ -9,11 +9,13 @@ pub use updater_core::ResolvedRelease;
 
 pub struct NativeUpdater {
     checker: Arc<UpdateChecker>,
+    pubkey: String,
 }
 
+#[derive(Clone)]
 pub struct VerifiedUpdate {
     pub release: ResolvedRelease,
-    bytes: Vec<u8>,
+    bytes: Arc<Vec<u8>>,
 }
 
 impl VerifiedUpdate {
@@ -37,7 +39,23 @@ impl NativeUpdater {
             ));
         }
         Ok(Self {
+            pubkey: config.pubkey.clone(),
             checker: Arc::new(UpdateChecker::new(config).map_err(failure)?),
+        })
+    }
+
+    /// `check` on the caller's Tokio runtime, for a launch that hasn't started the app's runtime.
+    pub async fn check_now(&self) -> Result<Option<ResolvedRelease>> {
+        self.checker.check().await.map_err(failure)
+    }
+
+    /// Bytes an earlier run downloaded, verified again against `release`'s signature.
+    pub fn verify(&self, release: ResolvedRelease, bytes: Vec<u8>) -> Result<VerifiedUpdate> {
+        updater_core::verify_signature(&bytes, &release.signature, &self.pubkey)
+            .map_err(failure)?;
+        Ok(VerifiedUpdate {
+            release,
+            bytes: Arc::new(bytes),
         })
     }
 
@@ -87,7 +105,10 @@ impl NativeUpdater {
                 _ = services.shutdown_requested.cancelled() => return Err(ServiceError::Cancelled),
                 result = checker.download(&release, &mut progress) => result.map_err(failure)?,
             };
-            Ok(VerifiedUpdate { release, bytes })
+            Ok(VerifiedUpdate {
+                release,
+                bytes: Arc::new(bytes),
+            })
         })
     }
 

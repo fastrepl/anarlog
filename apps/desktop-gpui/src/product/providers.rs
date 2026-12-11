@@ -28,6 +28,8 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 
+mod antigravity;
+
 impl gpui::Global for ProviderServices {}
 
 /// Shipping's `BillingProvider` runs `configurePaidSettings` each time the account turns paid,
@@ -730,6 +732,7 @@ pub struct ProviderView {
     subscription_state_epochs: std::collections::HashMap<&'static str, u64>,
     subscription_connect: Option<ActiveSubscriptionConnect>,
     connect_generation: u64,
+    antigravity: antigravity::Card,
     oauth_endpoints: OAuthEndpoints,
     chatgpt_callback_port: u16,
     /// Unsaved edits to the model choice and to the expanded card, which save separately.
@@ -739,6 +742,8 @@ pub struct ProviderView {
     discovery_seq: u64,
     secret_revisions: std::collections::HashMap<(ProviderKind, String), u64>,
     generation: u64,
+    model_lists_open: CancellationToken,
+    window_hidden: bool,
     operation: Option<Operation>,
     pending_reload: Option<ReloadRestore>,
     status: String,
@@ -747,6 +752,8 @@ pub struct ProviderView {
 
 impl Drop for ProviderView {
     fn drop(&mut self) {
+        self.model_lists_open.cancel();
+        self.antigravity.stop();
         if let Some(active) = self.subscription_connect.take()
             && !matches!(active.phase, ConnectPhase::Saving | ConnectPhase::Repairing)
         {
@@ -756,6 +763,23 @@ impl Drop for ProviderView {
 }
 
 impl ProviderView {
+    /// The Transcription and Intelligence pages are no longer shown: a pending model list check
+    /// is dropped and one in flight is abandoned, though an abandoned request still counts as the
+    /// day's check.
+    pub fn hide(&mut self) {
+        self.model_lists_open.cancel();
+    }
+
+    /// While the main window is hidden or inactive, which also covers app hiding and
+    /// minimizing, no check starts, even if a background change re-selects this page. Activating
+    /// the window again lifts this.
+    pub fn set_window_hidden(&mut self, hidden: bool) {
+        self.window_hidden = hidden;
+        if hidden {
+            self.hide();
+        }
+    }
+
     /// Shows `kind`'s page, starting from the saved choice unless edits are unsaved.
     pub fn select_kind(&mut self, kind: ProviderKind, cx: &mut Context<Self>) {
         if self.has_unsaved(cx) {
@@ -773,11 +797,37 @@ impl ProviderView {
         self.manual_model = false;
         self.effort_menu = false;
         self.refresh_on_device(cx);
+        self.refresh_model_catalog(cx);
+        if kind == ProviderKind::Llm {
+            self.refresh_antigravity(cx);
+        }
         let active = self.provider();
         if !active.is_empty() {
             self.ensure_models(active, false, cx);
         }
         self.restore(cx);
+    }
+
+    /// Checks for newer model lists while a list is on screen, at most once a day.
+    fn refresh_model_catalog(&mut self, cx: &mut Context<Self>) {
+        if self.window_hidden {
+            return;
+        }
+        if self.model_lists_open.is_cancelled() {
+            self.model_lists_open = CancellationToken::new();
+        }
+        let open = self.model_lists_open.clone();
+        let Ok(reply) = self.services.runtime.service(move |_| async move {
+            Ok(super::catalog_remote::refresh_if_due(&open).await)
+        }) else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            if matches!(reply.receive().await, Ok(true)) {
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }
+        })
+        .detach();
     }
 
     pub fn new(services: ProviderServices, cx: &mut Context<Self>) -> Self {
@@ -858,6 +908,7 @@ impl ProviderView {
             subscription_state_epochs: std::collections::HashMap::new(),
             subscription_connect: None,
             connect_generation: 0,
+            antigravity: Default::default(),
             oauth_endpoints: OAuthEndpoints::default(),
             chatgpt_callback_port: CHATGPT_CALLBACK_PORT,
             dirty_choice: false,
@@ -866,6 +917,8 @@ impl ProviderView {
             discovery_seq: 0,
             secret_revisions: std::collections::HashMap::new(),
             generation: 0,
+            model_lists_open: CancellationToken::new(),
+            window_hidden: false,
             operation: None,
             pending_reload: None,
             status: String::new(),
@@ -1006,9 +1059,9 @@ impl ProviderView {
             .collect();
         let secret_reader = self.services.secret.clone();
         let runtime = self.services.runtime.clone();
-        let reply = self.services.runtime.service(move |_| async move {
+        let reload = move |shutdown: CancellationToken| async move {
             let snapshot = runtime
-                .read(CancellationToken::new(), |services| async move {
+                .read(shutdown, |services| async move {
                     let rows = services.executor.execute("SELECT id,value_json FROM app_settings WHERE (id LIKE 'ai_provider:%' OR id IN ('legacy_settings_document','current_stt_provider','current_stt_model','local_stt_model_path','current_llm_provider','current_llm_model','current_llm_reasoning_effort')) AND length(CAST(value_json AS BLOB)) <= 524288 LIMIT 256".into(), vec![]).await.map_err(failure)?;
                     let mut values = BTreeMap::new();
                     let mut parsed = BTreeMap::new();
@@ -1081,6 +1134,13 @@ impl ProviderView {
                 sub_states.insert(provider_id, state);
             }
             Ok((snapshot, sub_states))
+        };
+        let reply = self.services.runtime.service(move |services| async move {
+            tokio::select! {
+                biased;
+                _ = services.shutdown_requested.cancelled() => Err(ServiceError::Cancelled),
+                reload = reload(services.shutdown_requested.clone()) => reload,
+            }
         });
         let on_device = (self.services.on_device)();
         cx.spawn(async move |this, cx| {
@@ -1147,6 +1207,7 @@ impl ProviderView {
                             }
                         }
                     }
+                    Err(ServiceError::Cancelled) => {}
                     Err(error) => this.status = error.to_string(),
                 }
                 this.drain_pending_work(cx);
@@ -1225,6 +1286,9 @@ impl ProviderView {
     }
 
     fn subscription_state(&self, provider: &str) -> SubscriptionStatus {
+        if provider == crate::meeting::antigravity::PROVIDER {
+            return self.antigravity.status();
+        }
         self.subscription_states
             .get(provider)
             .cloned()
@@ -1244,6 +1308,9 @@ impl ProviderView {
         kind: ProviderKind,
         provider: &ProviderInfo,
     ) -> Option<String> {
+        if provider.id == crate::meeting::antigravity::PROVIDER && self.antigravity.managed_off {
+            return Some(crate::meeting::antigravity::MANAGED_OFF.into());
+        }
         if provider.subscription {
             return match self.subscription_state(provider.id) {
                 SubscriptionStatus::Connected => None,
@@ -1528,6 +1595,13 @@ impl ProviderView {
                 (self.kind == ProviderKind::Stt && !is_local_stt_provider(self.kind, provider))
                     .then(|| provider_catalog::default_stt_model(provider))
                     .flatten()
+                    .filter(|model| {
+                        !super::catalog_remote::effective().is_retired(
+                            super::catalog_remote::Kind::Stt,
+                            provider,
+                            model,
+                        )
+                    })
                     .map(str::to_owned)
             })
             .unwrap_or_default()
@@ -1726,6 +1800,9 @@ impl ProviderView {
                         (entry.id, entry.label, disabled_reason)
                     })
                     .collect()
+            }
+            ProviderKind::Llm if provider == crate::meeting::antigravity::PROVIDER => {
+                self.antigravity.models()
             }
             ProviderKind::Llm if provider == "apple_foundation" => vec![(
                 provider_catalog::APPLE_FOUNDATION_MODEL.to_owned(),
@@ -2967,6 +3044,9 @@ impl ProviderView {
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Div {
+        if info.id == crate::meeting::antigravity::PROVIDER {
+            return self.render_antigravity_section(info, colors, cx);
+        }
         let id = info.id;
         let name = info.name;
         let state = self.subscription_state(id);
@@ -4131,6 +4211,7 @@ impl ProviderView {
                 .flatten();
         let display = own_file
             .or_else(|| selected.as_ref().map(|(_, label)| label.clone()))
+            .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
             .or_else(|| {
                 (!current.trim().is_empty()).then(|| match self.kind {
                     ProviderKind::Stt => provider_catalog::stt_model_label(&current).to_owned(),
@@ -4677,6 +4758,7 @@ mod tests {
                 })
             }),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
         let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
         let fixture = Fixture {
@@ -4938,7 +5020,7 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
-            "flux-general-multi"
+            "nova-3-general"
         );
         assert!(fixture.view.read_with(cx, |view, cx| !view.has_unsaved(cx)));
         // A language model provider whose models are typed waits for one, without
@@ -5790,6 +5872,23 @@ mod tests {
             }
             view.ensure_models("openai".into(), false, cx);
             assert!(!has_stale(view, cx));
+        });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn showing_the_page_in_a_hidden_main_window_starts_no_model_list_check(
+        cx: &mut TestAppContext,
+    ) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.set_window_hidden(true);
+            view.select_kind(ProviderKind::Stt, cx);
+            assert!(view.model_lists_open.is_cancelled());
+
+            view.set_window_hidden(false);
+            view.select_kind(ProviderKind::Stt, cx);
+            assert!(!view.model_lists_open.is_cancelled());
         });
         fixture.shutdown();
     }
@@ -7217,6 +7316,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
         let view = cx.new(|cx| ProviderView::new(services.clone(), cx));
         let settle = |view: &Entity<ProviderView>, cx: &mut TestAppContext| {
@@ -7484,6 +7584,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         // Start with ChatGPT in NeedsReauth state.
@@ -7704,6 +7805,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let cred = subscription::serialize(&subscription::Credential {
@@ -8277,6 +8379,7 @@ mod tests {
                 })
             },
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
 
         let legacy_cred = subscription::serialize(&subscription::Credential {

@@ -91,6 +91,11 @@ jobs:
       - working-directory: .
         run: python3 -m unittest discover -s apps/desktop-gpui/packaging
       - run: cargo test --locked --workspace
+      # The transcription engine contract and its conformance checks live in the root workspace.
+      - working-directory: .
+        run: |
+          rustup show
+          cargo test --locked -p transcribe-core
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       # cargo test already links the real app binary, which the package's integration tests need,
       # but with dev-dependency features on (gpui test-support, hyper full). Check the shipping
@@ -134,6 +139,10 @@ jobs:
       - working-directory: .
         run: python3 -m unittest discover -s apps/desktop-gpui/packaging
       - run: cargo test --locked --workspace
+      - working-directory: .
+        run: |
+          rustup show
+          cargo test --locked -p transcribe-core
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       - run: cargo build --locked
 

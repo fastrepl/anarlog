@@ -15,6 +15,7 @@ mod folder_catalog_ops;
 mod legacy_import;
 mod managed_settings;
 mod meeting_notice_ops;
+mod note_homes;
 mod pilot_usage_ops;
 mod session_audio_ops;
 mod session_content_ops;
@@ -53,6 +54,7 @@ pub use folder_catalog_ops::*;
 pub use legacy_import::*;
 pub use managed_settings::*;
 pub use meeting_notice_ops::*;
+pub use note_homes::*;
 pub use pilot_usage_ops::*;
 pub use session_audio_ops::*;
 pub use session_content_ops::*;
@@ -633,6 +635,16 @@ pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
         scope: anlg_db_migrate::MigrationScope::Plain,
         sql: include_str!("../migrations/20261203000000_calendar_event_lookup_indexes.sql"),
     },
+    anlg_db_migrate::MigrationStep {
+        id: "20261208090000_note_home_rules",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261208090000_note_home_rules.sql"),
+    },
+    anlg_db_migrate::MigrationStep {
+        id: "20261208100000_note_home_moves",
+        scope: anlg_db_migrate::MigrationScope::Plain,
+        sql: include_str!("../migrations/20261208100000_note_home_moves.sql"),
+    },
 ];
 
 pub fn schema() -> anlg_db_migrate::DbSchema {
@@ -750,6 +762,7 @@ pub async fn prepare_schema_with_progress(
     requeue_parked_e2ee_records(db.pool()).await?;
     backfill_session_share_activation(db.pool()).await?;
     ensure_cloudsync_workspace_binding(db.pool()).await?;
+    ensure_device_home(db.pool()).await?;
     apply_managed_settings(db.pool()).await?;
     Ok(())
 }

@@ -363,6 +363,13 @@ function credentialRequest({ provider, baseUrl, apiKey }: ProviderCredential) {
       body = "{}";
       accept = (value) => record(value).valid === true;
       break;
+    case "fishaudio":
+      url = `${origin}/apikey/self`;
+      accept = (value) => {
+        const scopes = record(value).effective_scopes;
+        return Array.isArray(scopes) && scopes.includes("stt:write");
+      };
+      break;
     case "soniox":
       url = `${base}/v1/transcriptions?limit=1`;
       accept = (value) => Array.isArray(record(value).transcriptions);

@@ -132,6 +132,12 @@ impl ProviderServices {
                         Arc::new(super::foundation::FoundationModel) as Arc<dyn ProviderAdapter>
                     );
                 }
+                if settings.text("current_llm_provider") == super::antigravity::PROVIDER {
+                    let model =
+                        super::antigravity::resolve(services.antigravity.as_ref(), &settings)
+                            .await?;
+                    return Ok(Arc::new(model) as Arc<dyn ProviderAdapter>);
+                }
                 let mut connection = services
                     .connection(&settings, ProviderKind::Llm, false)
                     .await?;
@@ -156,13 +162,17 @@ impl HttpProvider {
             _ => Protocol::OpenAi,
         };
         let timeout = request_timeout(&connection.provider, &connection.base_url);
+        let mut client = reqwest::Client::builder()
+            .user_agent(ANARLOG_USER_AGENT)
+            .connect_timeout(Duration::from_secs(15))
+            .redirect(reqwest::redirect::Policy::none());
+        if reqwest::Url::parse(connection.base_url.trim())
+            .is_ok_and(|url| url.host_str().is_some_and(anlg_http::is_loopback_host))
+        {
+            client = client.no_proxy();
+        }
         Ok(Self {
-            client: reqwest::Client::builder()
-                .user_agent(ANARLOG_USER_AGENT)
-                .connect_timeout(Duration::from_secs(15))
-                .redirect(reqwest::redirect::Policy::none())
-                .build()
-                .map_err(failure)?,
+            client: client.build().map_err(failure)?,
             connection,
             protocol,
             timeout,

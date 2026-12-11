@@ -79,13 +79,14 @@ const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 /// Every native-startup failure toast shares this id, so a late success can clear it.
 const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 
-/// Tests hold native startup here, after the runtime is ready, and release it with a result.
-#[cfg(test)]
-struct HeldStartup(
-    std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
+/// Tests and the screens harness hold native startup here, after the runtime is ready, and
+/// release it with a result.
+#[cfg(any(test, debug_assertions))]
+pub struct HeldStartup(
+    pub std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
 );
 
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 impl gpui::Global for HeldStartup {}
 
 struct PendingProduct {
@@ -239,6 +240,7 @@ impl ApplicationView {
                     } else if let Some(product) = &this.product {
                         product.update(cx, |product, cx| product.cancel_shortcut_capture(cx));
                     }
+                    this.sync_product_window_hidden(cx);
                     this.sync_floating_bar(cx);
                 }
             }),
@@ -337,6 +339,7 @@ impl ApplicationView {
         subscriptions.push(lock::install(&runtime, window, cx));
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
+        subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
@@ -386,13 +389,14 @@ impl ApplicationView {
                 Err(error) => this.status(&error.to_string(), cx),
             });
             let _ = this.update(cx, |_, cx| {
-                release_notes::open_after_update(pins_runtime.clone(), cx)
+                release_notes::offer_after_update(pins_runtime.clone(), cx)
             });
         })
         .detach();
         let startup_runtime = runtime.clone();
         let telemetry_store = shipping_store.clone();
         let editor_vault = storage.vault();
+        let pending_update = storage.pending_update();
         let tray_settings = match shipping_store.clone() {
             Some(store) => lifecycle::TraySettings::Shipping(store),
             None => lifecycle::TraySettings::File(profile.join("tray.json")),
@@ -465,7 +469,7 @@ impl ApplicationView {
         let test_capture = cx
             .try_global::<crate::meeting::capture::TestCapture>()
             .cloned();
-        #[cfg(test)]
+        #[cfg(any(test, debug_assertions))]
         let held_startup = cx.try_global::<HeldStartup>().and_then(|held| {
             held.0
                 .lock()
@@ -484,7 +488,7 @@ impl ApplicationView {
                 }
                 state.changed().await.map_err(|_| ServiceError::Closed)?;
             }
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             if let Some(held) = held_startup {
                 held.await.map_err(|_| ServiceError::Closed)??;
             }
@@ -762,7 +766,7 @@ impl ApplicationView {
             #[cfg(test)]
             host_effects,
             background_cancel: desktop_runtime::CancellationToken::new(),
-            lifecycle: lifecycle::Lifecycle::new(tray_settings),
+            lifecycle: lifecycle::Lifecycle::new(tray_settings, pending_update),
             toasts,
             capture_session: None,
             capture_setup: None,
@@ -888,6 +892,12 @@ impl ApplicationView {
                                 matches!(link, desktop_runtime::deeplink::DeepLink::Auth { .. });
                             let billing =
                                 matches!(link, desktop_runtime::deeplink::DeepLink::BillingRefresh);
+                            let download_labels = match &link {
+                                desktop_runtime::deeplink::DeepLink::Auth(callback) => {
+                                    callback.download_labels()
+                                }
+                                _ => Vec::new(),
+                            };
                             let result = match url::Url::parse(&raw) {
                                 Ok(url) if is_auth => {
                                     use crate::product::processing;
@@ -906,7 +916,13 @@ impl ApplicationView {
                             let _ = this.update(cx, |this, cx| match result {
                                 Ok(_) => {
                                     if is_auth {
-                                        crate::telemetry::track("user_signed_in", &[]);
+                                        let properties = download_labels
+                                            .into_iter()
+                                            .map(|(key, value)| {
+                                                (key, serde_json::Value::String(value))
+                                            })
+                                            .collect::<Vec<_>>();
+                                        crate::telemetry::track("user_signed_in", &properties);
                                     } else if !billing {
                                         cloud.notify_manual_refresh(false);
                                     }
@@ -2111,10 +2127,14 @@ impl ApplicationView {
         self.product_subscriptions = vec![
             cx.observe(&product, |_, _, cx| cx.notify()),
             cx.subscribe(&product, |this, _, event, cx| match event {
-                ProductEvent::NavigateWorkspace => this.leave_product(Route::Empty, cx),
+                ProductEvent::NavigateWorkspace => this.leave_product(Route::Home, cx),
                 ProductEvent::OpenSession(id) => this.leave_product(Route::Session(id.clone()), cx),
                 ProductEvent::Failed(error) => this.status(&error.to_string(), cx),
             }),
+            cx.subscribe(
+                &product,
+                |this, _, _: &crate::product::RestartToUpdate, cx| this.apply_update(false, cx),
+            ),
             cx.subscribe(&product, |this, _, event: &OpenWorkspaceSection, cx| {
                 let route = match event.0 {
                     "contacts" => Route::Contacts,
@@ -2130,6 +2150,7 @@ impl ApplicationView {
             }),
         ];
         self.product = Some(product);
+        self.sync_product_window_hidden(cx);
         cx.notify();
     }
 
@@ -2185,8 +2206,16 @@ impl ApplicationView {
     }
 
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
+        self.request_quit_with(true, cx);
+    }
+
+    /// `install_update`: a downloaded automatic update installs first (`install_at_quit`).
+    fn request_quit_with(&mut self, install_update: bool, cx: &mut Context<Self>) {
         if !self.closing && !self.drained && self.recording_in_progress() {
             self.confirm_quit_while_recording(cx);
+            return;
+        }
+        if install_update && self.install_at_quit(cx) {
             return;
         }
         self.request_quit_inner(false, cx);
@@ -2341,6 +2370,13 @@ impl ApplicationView {
                         }
                     }
                 }
+                // The workspace marks a stopped recording only on the native loop's next tick.
+                this.update(cx, |this, cx| {
+                    if let Some(services) = &this.services {
+                        this.meeting_host.tick(services, cx);
+                    }
+                })
+                .map_err(|_| ServiceError::Closed)?;
                 let runtime = this.update(cx, |this, cx| {
                     // The mounted editor's flush finished above; its dirty flag can lag that save.
                     let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
@@ -2695,6 +2731,7 @@ impl Render for ApplicationView {
                 .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
+                .children(self.top_row(window, cx))
                 .child(
                     div()
                         .id("application-content-scope")

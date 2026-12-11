@@ -1,5 +1,5 @@
-//! Settings › Developers (shipping's `settings/developers`): CLI & MCP, agent skills, Cloud API &
-//! Connectors and webhooks.
+//! Settings › Integrations, below Connected apps (shipping's `settings/developers`): Cloud API &
+//! Connectors, CLI & MCP, agent skills and webhooks.
 
 use std::{sync::Arc, time::Duration};
 
@@ -931,11 +931,31 @@ impl DevelopersView {
                     }))
                 }),
         );
+        let guide = i18n::t_resolved("Guide", cx);
         div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(controls::section_title(i18n::t("CLI & MCP", cx)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(controls::section_title(i18n::t("CLI & MCP", cx)))
+                    .child(
+                        button("developers-guide", Variant::Outline, true, colors)
+                            .a11y_button(guide.text)
+                            .a11y_language(guide.locale)
+                            .child(guide.text)
+                            .child(controls::icon(
+                                "product/ExternalLinkIcon.svg",
+                                14.,
+                                colors.foreground,
+                            ))
+                            .on_click(|_, _, cx| cx.open_url(GUIDE_URL)),
+                    ),
+            )
             .child(
                 div()
                     .flex()
@@ -1538,33 +1558,12 @@ fn date(timestamp: &str) -> &str {
 impl Render for DevelopersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let guide = i18n::t_resolved("Guide", cx);
         div()
             .flex()
             .flex_col()
             .gap_8()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(controls::page_title(i18n::t("Developers", cx)))
-                    .child(
-                        button("developers-guide", Variant::Outline, true, &colors)
-                            .a11y_button(guide.text)
-                            .a11y_language(guide.locale)
-                            .child(guide.text)
-                            .child(controls::icon(
-                                "product/ExternalLinkIcon.svg",
-                                14.,
-                                colors.foreground,
-                            ))
-                            .on_click(|_, _, cx| cx.open_url(GUIDE_URL)),
-                    ),
-            )
-            .child(self.cli_section(&colors, window, cx))
             .child(self.cloud_section(&colors, cx))
+            .child(self.cli_section(&colors, window, cx))
             .child(self.webhooks_section(&colors, cx))
     }
 }

@@ -482,6 +482,14 @@ impl super::ApplicationView {
         }
     }
 
+    /// Model list checks run only while the main window is shown and active.
+    pub(super) fn sync_product_window_hidden(&self, cx: &mut Context<Self>) {
+        let hidden = !self.main_window_active;
+        if let Some(product) = &self.product {
+            product.update(cx, |product, cx| product.set_main_window_hidden(hidden, cx));
+        }
+    }
+
     /// The window while the card shows; quitting still works from the keyboard.
     pub(super) fn instruction_root(&self, cx: &mut Context<Self>) -> gpui::Div {
         div()
@@ -638,7 +646,9 @@ impl Render for Instruction {
             ))
             .text_color(colors.foreground)
             // Shipping makes the whole card a window drag region; its controls stop the drag.
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                crate::platform::windows::start_window_move(window)
+            })
             .child(
                 div()
                     .absolute()

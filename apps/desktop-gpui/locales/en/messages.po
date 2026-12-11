@@ -25,6 +25,22 @@ msgstr "(default)"
 msgid "(Unavailable — using current default)"
 msgstr "(Unavailable — using current default)"
 
+#: src/product/account_view.rs
+msgid "Calendars"
+msgstr "Calendars"
+
+#: src/product/account_view.rs
+msgid "Connected apps"
+msgstr "Connected apps"
+
+#: src/product/account_view.rs
+msgid "Import notes"
+msgstr "Import notes"
+
+#: src/product/account_view.rs
+msgid "Integrations"
+msgstr "Integrations"
+
 #. placeholder {0}: group.sessionIds.length
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{0} {noteLabel} deleted"
@@ -249,6 +265,10 @@ msgstr "A to Z"
 msgid "a week ago"
 msgstr "a week ago"
 
+#: src/product/pages.rs
+msgid "About"
+msgstr "About"
+
 #: src/settings/team/index.tsx
 msgid "Accept"
 msgstr "Accept"
@@ -294,6 +314,10 @@ msgstr "Accessibility"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Account"
 msgstr "Account"
+
+#: src/product/account_view.rs
+msgid "Account and billing"
+msgstr "Account and billing"
 
 #: src/settings/team/index.tsx
 msgid "Acme"
@@ -4153,6 +4177,10 @@ msgstr "notes"
 msgid "Notes"
 msgstr "Notes"
 
+#: src/product/navigation.rs
+msgid "Notes and sync"
+msgstr "Notes and sync"
+
 #: src/settings/general/storage/data-location.tsx
 msgid "Notes database"
 msgstr "Notes database"
@@ -5363,6 +5391,10 @@ msgstr "Set as current"
 msgid "Set as default"
 msgstr "Set as default"
 
+#: src/product/preferences_view.rs
+msgid "Set by your IT administrator"
+msgstr "Set by your IT administrator"
+
 #: src/session/components/note-input/enhanced/config-error.tsx
 msgid "Set up AI summaries"
 msgstr "Set up AI summaries"
@@ -5758,6 +5790,10 @@ msgstr "Software Engineer"
 #: src/calendar/components/calendar-selection.tsx
 msgid "Some calendars could not sync. Refresh to try again."
 msgstr "Some calendars could not sync. Refresh to try again."
+
+#: src/product/preferences_view.rs
+msgid "Some settings on this page are set by your IT administrator."
+msgstr "Some settings on this page are set by your IT administrator."
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 #: src/shared/control.tsx
@@ -6788,6 +6824,10 @@ msgstr "What these notes are usually about"
 #: src/chat/components/body/empty.tsx
 msgid "What were the key decisions that have been made?"
 msgstr "What were the key decisions that have been made?"
+
+#: src/product/pages.rs
+msgid "What's new"
+msgstr "What's new"
 
 #: src/changelog/index.tsx
 msgid "What's new in {version}?"

@@ -4,9 +4,10 @@ mod events;
 mod runtime;
 mod subtitle;
 
+pub use anlg_transcribe_core::CoverageCounts;
 pub use batch::{
-    BatchParams, BatchProvider, BatchRunMode, BatchRunOutput, KnownSpeaker,
-    expects_progressive_batch, run_batch, uses_local_diarization,
+    AppleSpeechEngine, BatchParams, BatchProvider, BatchRunMode, BatchRunOutput, KnownSpeaker,
+    SoniqoEngine, expects_progressive_batch, run_batch, uses_local_diarization,
 };
 pub use error::*;
 pub use events::*;

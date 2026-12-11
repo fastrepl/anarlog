@@ -9,6 +9,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
         "ko",
         &[
             (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} 설치 준비 완료",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Anarlog를 종료하면 설치됩니다.",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog {0}(으)로 업데이트됨"),
+            ("What's new", "새로운 기능"),
+            (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "전사가 설정되지 않았습니다. 설정에서 제공업체를 선택하세요.",
             ),
@@ -112,10 +122,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "클라우드 백업에서 첨부 파일 제거",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "사용 이벤트와 민감한 정보를 제거한 오류 보고서가 포함됩니다. 나중에 설정 → 개인정보 보호에서 변경할 수 있습니다.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "회의를 어디에서 처리할까요?",
             ),
@@ -142,6 +148,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "나중에 설정에서 변경할 수 있습니다.",
             ),
+            ("Home", "홈"),
+            ("Upcoming", "예정"),
+            ("Past notes", "지난 노트"),
+            ("No upcoming events", "예정된 일정 없음"),
             (
                 "Audio stopped {0} into the recording",
                 "녹음 {0} 지점에서 오디오가 멈췄습니다",
@@ -155,6 +165,19 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ja",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} をインストールする準備ができました",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Anarlog を終了するとインストールされます。",
+            ),
+            (
+                "Updated to Anarlog {0}",
+                "Anarlog {0} にアップデートしました",
+            ),
+            ("What's new", "新機能"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "文字起こしが設定されていません。「設定」でプロバイダーを選んでください。",
@@ -262,10 +285,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "クラウドバックアップから添付ファイルを削除",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "利用状況イベントと、機密情報を取り除いたエラーレポートが含まれます。後から「設定」→「プライバシー」で変更できます。",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "会議をどこで処理しますか？",
             ),
@@ -292,6 +311,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "後から「設定」で変更できます。",
             ),
+            ("Home", "ホーム"),
+            ("Upcoming", "今後の予定"),
+            ("Past notes", "過去のノート"),
+            ("No upcoming events", "今後の予定はありません"),
             (
                 "Audio stopped {0} into the recording",
                 "録音の {0} の時点で音声が止まりました",
@@ -305,6 +328,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "es",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} está listo para instalarse",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Se instalará cuando cierres Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Actualizado a Anarlog {0}"),
+            ("What's new", "Novedades"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcripción no está configurada. Elige un proveedor en Ajustes.",
@@ -421,10 +454,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Quitar adjunto de la copia de seguridad en la nube",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Incluye eventos de uso e informes de errores sin datos sensibles. Puedes cambiarlo más tarde en Ajustes → Privacidad.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "¿Dónde quieres procesar tus reuniones?",
             ),
@@ -451,6 +480,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Puedes cambiarlo más tarde en Ajustes.",
             ),
+            ("Home", "Inicio"),
+            ("Upcoming", "Próximos"),
+            ("Past notes", "Notas anteriores"),
+            ("No upcoming events", "No hay eventos próximos"),
             (
                 "Audio stopped {0} into the recording",
                 "El audio se detuvo a los {0} de la grabación",
@@ -464,6 +497,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "fr",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} est prêt à être installé",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "La mise à jour s'installera quand vous quitterez Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Mis à jour vers Anarlog {0}"),
+            ("What's new", "Nouveautés"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcription n'est pas configurée. Choisissez un fournisseur dans les Réglages.",
@@ -580,10 +623,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Retirer la pièce jointe de la sauvegarde cloud",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Comprend les événements d'utilisation et les rapports d'erreur expurgés. Vous pourrez modifier ce choix plus tard dans Réglages → Confidentialité.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Où vos réunions doivent-elles être traitées ?",
             ),
@@ -610,6 +649,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Vous pourrez modifier ce choix plus tard dans Réglages.",
             ),
+            ("Home", "Accueil"),
+            ("Upcoming", "À venir"),
+            ("Past notes", "Notes passées"),
+            ("No upcoming events", "Aucun événement à venir"),
             (
                 "Audio stopped {0} into the recording",
                 "L'audio s'est arrêté à {0} de l'enregistrement",
@@ -623,6 +666,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "de",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} ist bereit zur Installation",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Wird installiert, wenn Sie Anarlog beenden.",
+            ),
+            ("Updated to Anarlog {0}", "Auf Anarlog {0} aktualisiert"),
+            ("What's new", "Neuigkeiten"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Die Transkription ist nicht eingerichtet. Wählen Sie in den Einstellungen einen Anbieter aus.",
@@ -733,10 +786,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anhang aus Cloud-Backup entfernen",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Umfasst Nutzungsereignisse und bereinigte Fehlerberichte. Sie können dies später unter Einstellungen → Datenschutz ändern.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Wo sollen Ihre Meetings verarbeitet werden?",
             ),
@@ -763,6 +812,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Sie können dies später in den Einstellungen ändern.",
             ),
+            ("Home", "Startseite"),
+            ("Upcoming", "Anstehend"),
+            ("Past notes", "Frühere Notizen"),
+            ("No upcoming events", "Keine anstehenden Termine"),
             (
                 "Audio stopped {0} into the recording",
                 "Audio nach {0} der Aufnahme unterbrochen",
@@ -776,6 +829,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "zh",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} 已准备好安装",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "退出 Anarlog 时将自动安装。",
+            ),
+            ("Updated to Anarlog {0}", "已更新到 Anarlog {0}"),
+            ("What's new", "新功能"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "尚未设置转录。请在设置中选择提供商。",
@@ -877,10 +940,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "从云端备份中移除附件",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "包括使用事件和已去除敏感信息的错误报告。您可以稍后在“设置”→“隐私”中更改。",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "您希望在哪里处理会议？",
             ),
@@ -907,6 +966,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "您可以稍后在“设置”中更改。",
             ),
+            ("Home", "首页"),
+            ("Upcoming", "即将开始"),
+            ("Past notes", "过往笔记"),
+            ("No upcoming events", "没有即将开始的活动"),
             (
                 "Audio stopped {0} into the recording",
                 "录音进行到 {0} 时音频中断",
@@ -920,6 +983,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pt",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "O Anarlog {0} está pronto para instalar",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Será instalado quando você sair do Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Atualizado para o Anarlog {0}"),
+            ("What's new", "Novidades"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "A transcrição não está configurada. Escolha um provedor em Configurações.",
@@ -1033,10 +1106,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Remover anexo do backup na nuvem",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Inclui eventos de uso e relatórios de erros sem dados sensíveis. Você pode alterar isso depois em Configurações → Privacidade.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Onde suas reuniões devem ser processadas?",
             ),
@@ -1063,6 +1132,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Você pode alterar isso depois em Configurações.",
             ),
+            ("Home", "Início"),
+            ("Upcoming", "Próximos"),
+            ("Past notes", "Notas anteriores"),
+            ("No upcoming events", "Nenhum evento próximo"),
             (
                 "Audio stopped {0} into the recording",
                 "O áudio parou aos {0} da gravação",
@@ -1076,6 +1149,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "it",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} è pronto per l'installazione",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Verrà installato quando chiudi Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Aggiornato ad Anarlog {0}"),
+            ("What's new", "Novità"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La trascrizione non è configurata. Scegli un provider nelle Impostazioni.",
@@ -1192,10 +1275,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Rimuovi allegato dal backup cloud",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Include eventi di utilizzo e segnalazioni di errore prive di dati sensibili. Puoi modificarlo in seguito in Impostazioni → Privacy.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Dove vuoi elaborare le tue riunioni?",
             ),
@@ -1222,6 +1301,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Puoi modificarlo in seguito in Impostazioni.",
             ),
+            ("Home", "Home"),
+            ("Upcoming", "In programma"),
+            ("Past notes", "Note passate"),
+            ("No upcoming events", "Nessun evento in programma"),
             (
                 "Audio stopped {0} into the recording",
                 "L'audio si è interrotto a {0} della registrazione",
@@ -1235,6 +1318,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} готов к установке",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Обновление установится, когда вы закроете Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog обновлён до версии {0}"),
+            ("What's new", "Что нового"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Расшифровка не настроена. Выберите провайдера в настройках.",
@@ -1342,10 +1435,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Удалить вложение из облачной копии",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Включает события использования и очищенные от личных данных отчёты об ошибках. Это можно изменить позже в разделе Настройки → Конфиденциальность.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Где обрабатывать ваши встречи?",
             ),
@@ -1375,6 +1464,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Это можно изменить позже в разделе Настройки.",
             ),
+            ("Home", "Главная"),
+            ("Upcoming", "Предстоящие"),
+            ("Past notes", "Прошлые заметки"),
+            ("No upcoming events", "Нет предстоящих событий"),
             (
                 "Audio stopped {0} into the recording",
                 "Звук прервался на {0} записи",
@@ -1388,6 +1481,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ar",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} جاهز للتثبيت",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "سيتم التثبيت عند إنهاء Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "تم التحديث إلى Anarlog {0}"),
+            ("What's new", "ما الجديد"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "لم يتم إعداد النسخ النصي. اختر مزوّدًا من الإعدادات.",
@@ -1492,10 +1595,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "إزالة المرفق من النسخ الاحتياطي السحابي",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "يشمل أحداث الاستخدام وتقارير الأخطاء بعد إزالة البيانات الحساسة. يمكنك تغيير ذلك لاحقًا من الإعدادات ← الخصوصية.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "أين تريد معالجة اجتماعاتك؟",
             ),
@@ -1522,6 +1621,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "يمكنك تغيير ذلك لاحقًا من الإعدادات.",
             ),
+            ("Home", "الرئيسية"),
+            ("Upcoming", "القادمة"),
+            ("Past notes", "الملاحظات السابقة"),
+            ("No upcoming events", "لا توجد أحداث قادمة"),
             (
                 "Audio stopped {0} into the recording",
                 "توقف الصوت عند {0} من التسجيل",
@@ -1535,6 +1638,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "nl",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} is klaar om te installeren",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Wordt geïnstalleerd wanneer je Anarlog afsluit.",
+            ),
+            ("Updated to Anarlog {0}", "Bijgewerkt naar Anarlog {0}"),
+            ("What's new", "Wat is er nieuw"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transcriptie is niet ingesteld. Kies een provider in Instellingen.",
@@ -1645,10 +1758,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Verwijder bijlage uit cloudback-up",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Omvat gebruiksgebeurtenissen en opgeschoonde foutrapporten. Je kunt dit later wijzigen in Instellingen → Privacy.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Waar moeten je vergaderingen worden verwerkt?",
             ),
@@ -1675,6 +1784,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Je kunt dit later wijzigen in Instellingen.",
             ),
+            ("Home", "Home"),
+            ("Upcoming", "Aankomend"),
+            ("Past notes", "Eerdere notities"),
+            ("No upcoming events", "Geen aankomende afspraken"),
             (
                 "Audio stopped {0} into the recording",
                 "Audio stopte na {0} van de opname",
@@ -1688,6 +1801,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "pl",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} jest gotowy do instalacji",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Zainstaluje się po zamknięciu Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Zaktualizowano do Anarlog {0}"),
+            ("What's new", "Co nowego"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkrypcja nie jest skonfigurowana. Wybierz dostawcę w Ustawieniach.",
@@ -1801,10 +1924,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Usuń załącznik z kopii w chmurze",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Obejmuje zdarzenia użytkowania i raporty o błędach pozbawione danych wrażliwych. Można to później zmienić w Ustawienia → Prywatność.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Gdzie mają być przetwarzane Twoje spotkania?",
             ),
@@ -1831,6 +1950,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Można to później zmienić w Ustawieniach.",
             ),
+            ("Home", "Strona główna"),
+            ("Upcoming", "Nadchodzące"),
+            ("Past notes", "Poprzednie notatki"),
+            ("No upcoming events", "Brak nadchodzących wydarzeń"),
             (
                 "Audio stopped {0} into the recording",
                 "Dźwięk urwał się po {0} nagrania",
@@ -1844,6 +1967,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "tr",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} yüklenmeye hazır",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Anarlog'dan çıktığınızda yüklenecek.",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog {0} sürümüne güncellendi"),
+            ("What's new", "Yenilikler"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Yazıya dökme ayarlanmadı. Ayarlar'dan bir sağlayıcı seçin.",
@@ -1957,10 +2090,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Eki bulut yedeklemesinden kaldır",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Kullanım olaylarını ve hassas verilerden arındırılmış hata raporlarını kapsar. Bunu daha sonra Ayarlar → Gizlilik bölümünden değiştirebilirsiniz.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Toplantılarınız nerede işlensin?",
             ),
@@ -1987,6 +2116,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Bunu daha sonra Ayarlar'dan değiştirebilirsiniz.",
             ),
+            ("Home", "Ana sayfa"),
+            ("Upcoming", "Yaklaşan"),
+            ("Past notes", "Geçmiş notlar"),
+            ("No upcoming events", "Yaklaşan etkinlik yok"),
             (
                 "Audio stopped {0} into the recording",
                 "Ses, kaydın {0} noktasında durdu",
@@ -2000,6 +2133,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "vi",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} đã sẵn sàng để cài đặt",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Bản cập nhật sẽ được cài khi bạn thoát Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Đã cập nhật lên Anarlog {0}"),
+            ("What's new", "Có gì mới"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Chưa thiết lập chép lời. Hãy chọn nhà cung cấp trong Cài đặt.",
@@ -2116,10 +2259,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Xóa tệp đính kèm khỏi bản sao lưu đám mây",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Bao gồm sự kiện sử dụng và báo cáo lỗi đã loại bỏ dữ liệu nhạy cảm. Bạn có thể thay đổi sau trong Cài đặt → Quyền riêng tư.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Bạn muốn xử lý các cuộc họp ở đâu?",
             ),
@@ -2146,6 +2285,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Bạn có thể thay đổi điều này sau trong Cài đặt.",
             ),
+            ("Home", "Trang chủ"),
+            ("Upcoming", "Sắp tới"),
+            ("Past notes", "Ghi chú trước đây"),
+            ("No upcoming events", "Không có sự kiện sắp tới"),
             (
                 "Audio stopped {0} into the recording",
                 "Âm thanh dừng ở {0} của bản ghi",
@@ -2159,6 +2302,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "sv",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} är redo att installeras",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Installeras när du avslutar Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Uppdaterad till Anarlog {0}"),
+            ("What's new", "Nyheter"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkription är inte konfigurerad. Välj en leverantör i Inställningar.",
@@ -2272,10 +2425,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Ta bort bilaga från molnsäkerhetskopia",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Omfattar användningshändelser och rensade felrapporter. Du kan ändra detta senare under Inställningar → Integritet.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Var ska dina möten bearbetas?",
             ),
@@ -2302,6 +2451,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Du kan ändra detta senare under Inställningar.",
             ),
+            ("Home", "Hem"),
+            ("Upcoming", "Kommande"),
+            ("Past notes", "Tidigare anteckningar"),
+            ("No upcoming events", "Inga kommande händelser"),
             (
                 "Audio stopped {0} into the recording",
                 "Ljudet slutade efter {0} av inspelningen",
@@ -2315,6 +2468,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "uk",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} готовий до встановлення",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Оновлення встановиться, коли ви закриєте Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog оновлено до версії {0}"),
+            ("What's new", "Що нового"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Розшифровку не налаштовано. Виберіть постачальника в налаштуваннях.",
@@ -2419,10 +2582,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Видалити вкладення з хмарної копії",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Охоплює події використання та звіти про помилки без чутливих даних. Це можна змінити пізніше в розділі Налаштування → Конфіденційність.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Де обробляти ваші зустрічі?",
             ),
@@ -2449,6 +2608,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Це можна змінити пізніше в розділі Налаштування.",
             ),
+            ("Home", "Головна"),
+            ("Upcoming", "Майбутні"),
+            ("Past notes", "Минулі нотатки"),
+            ("No upcoming events", "Немає майбутніх подій"),
             (
                 "Audio stopped {0} into the recording",
                 "Звук перервався на {0} запису",
@@ -2462,6 +2625,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "id",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} siap dipasang",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Akan dipasang saat Anda keluar dari Anarlog.",
+            ),
+            ("Updated to Anarlog {0}", "Diperbarui ke Anarlog {0}"),
+            ("What's new", "Yang baru"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkripsi belum disiapkan. Pilih penyedia di Pengaturan.",
@@ -2569,10 +2742,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Hapus lampiran dari cadangan cloud",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "Mencakup peristiwa penggunaan dan laporan kesalahan yang sudah dibersihkan dari data sensitif. Anda dapat mengubahnya nanti di Pengaturan → Privasi.",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "Di mana rapat Anda akan diproses?",
             ),
@@ -2599,6 +2768,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "Anda dapat mengubahnya nanti di Pengaturan.",
             ),
+            ("Home", "Beranda"),
+            ("Upcoming", "Mendatang"),
+            ("Past notes", "Catatan sebelumnya"),
+            ("No upcoming events", "Tidak ada acara mendatang"),
             (
                 "Audio stopped {0} into the recording",
                 "Audio berhenti pada {0} rekaman",
@@ -2612,6 +2785,13 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "th",
         &[
+            ("Anarlog {0} is ready to install", "Anarlog {0} พร้อมติดตั้งแล้ว"),
+            (
+                "It installs when you quit Anarlog.",
+                "จะติดตั้งเมื่อคุณปิด Anarlog",
+            ),
+            ("Updated to Anarlog {0}", "อัปเดตเป็น Anarlog {0} แล้ว"),
+            ("What's new", "มีอะไรใหม่"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "ยังไม่ได้ตั้งค่าการถอดเสียง เลือกผู้ให้บริการในการตั้งค่า",
@@ -2719,10 +2899,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "ลบไฟล์แนบออกจากการสำรองบนคลาวด์",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "รวมเหตุการณ์การใช้งานและรายงานข้อผิดพลาดที่ลบข้อมูลอ่อนไหวแล้ว คุณเปลี่ยนได้ภายหลังที่ การตั้งค่า → ความเป็นส่วนตัว",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "ต้องการให้ประมวลผลการประชุมของคุณที่ไหน",
             ),
@@ -2749,6 +2925,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "คุณเปลี่ยนได้ภายหลังใน การตั้งค่า",
             ),
+            ("Home", "หน้าหลัก"),
+            ("Upcoming", "กำลังจะมาถึง"),
+            ("Past notes", "โน้ตที่ผ่านมา"),
+            ("No upcoming events", "ไม่มีกิจกรรมที่กำลังจะมาถึง"),
             (
                 "Audio stopped {0} into the recording",
                 "เสียงหยุดที่ {0} ของการบันทึก",
@@ -2762,6 +2942,16 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "hi",
         &[
+            (
+                "Anarlog {0} is ready to install",
+                "Anarlog {0} इंस्टॉल करने के लिए तैयार है",
+            ),
+            (
+                "It installs when you quit Anarlog.",
+                "Anarlog बंद करने पर यह इंस्टॉल हो जाएगा।",
+            ),
+            ("Updated to Anarlog {0}", "Anarlog {0} में अपडेट किया गया"),
+            ("What's new", "नया क्या है"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "ट्रांसक्रिप्शन सेट अप नहीं है। सेटिंग्स में कोई प्रदाता चुनें।",
@@ -2866,10 +3056,6 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "क्लाउड बैकअप से अटैचमेंट हटाएँ",
             ),
             (
-                "Covers usage events and sanitized error reports. You can change this later in Settings → Privacy.",
-                "इसमें उपयोग इवेंट और संवेदनशील जानकारी हटाई गई त्रुटि रिपोर्ट शामिल हैं। आप इसे बाद में सेटिंग्स → गोपनीयता में बदल सकते हैं।",
-            ),
-            (
                 "Where should your meetings be processed?",
                 "आप अपनी मीटिंग कहाँ प्रोसेस करवाना चाहते हैं?",
             ),
@@ -2896,6 +3082,10 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "You can change this later in Settings.",
                 "आप इसे बाद में सेटिंग्स में बदल सकते हैं।",
             ),
+            ("Home", "होम"),
+            ("Upcoming", "आगामी"),
+            ("Past notes", "पिछले नोट्स"),
+            ("No upcoming events", "कोई आगामी इवेंट नहीं"),
             (
                 "Audio stopped {0} into the recording",
                 "रिकॉर्डिंग के {0} पर ऑडियो रुक गया",
