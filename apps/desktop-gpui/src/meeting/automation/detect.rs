@@ -92,7 +92,8 @@ impl Policy {
 
 #[derive(Default)]
 pub struct Detection {
-    timers: HashMap<String, (Instant, MicApp)>,
+    /// Deadline, app, and whether the app started while a capture was running.
+    timers: HashMap<String, (Instant, MicApp, bool)>,
     cooldowns: HashMap<String, Instant>,
 }
 
@@ -110,7 +111,25 @@ impl Detection {
                 && !self.cooldowns.contains_key(&app.id)
             {
                 self.timers
-                    .insert(app.id.clone(), (now + policy.threshold, app.clone()));
+                    .insert(app.id.clone(), (now + policy.threshold, app.clone(), false));
+            }
+        }
+    }
+
+    /// While a capture runs, an app that holds the microphone for the delay joins the
+    /// capture's triggers even if it was announced minutes ago or alerts are off: the cooldown
+    /// and the alert settings only limit prompts, not which call a recording belongs to.
+    pub fn mic_started_while_capturing(&mut self, apps: &[MicApp], policy: &Policy, now: Instant) {
+        for app in apps {
+            if !policy.tracks(&app.id) {
+                continue;
+            }
+            match self.timers.get_mut(&app.id) {
+                Some((_, _, capturing)) => *capturing = true,
+                None => {
+                    self.timers
+                        .insert(app.id.clone(), (now + policy.threshold, app.clone(), true));
+                }
             }
         }
     }
@@ -122,7 +141,7 @@ impl Detection {
     }
 
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.timers.values().map(|(deadline, _)| *deadline).min()
+        self.timers.values().map(|(deadline, _, _)| *deadline).min()
     }
 
     /// Apps whose delay elapsed. Each starts its cooldown even when the policy then
@@ -136,16 +155,16 @@ impl Detection {
         let due: Vec<String> = self
             .timers
             .iter()
-            .filter(|(_, (deadline, _))| *deadline <= now)
+            .filter(|(_, (deadline, _, _))| *deadline <= now)
             .map(|(id, _)| id.clone())
             .collect();
         let mut detected = Vec::new();
         for id in due {
-            let Some((_, app)) = self.timers.remove(&id) else {
+            let Some((_, app, capturing)) = self.timers.remove(&id) else {
                 continue;
             };
             self.cooldowns.insert(id, now);
-            if policy.enabled && !(policy.respect_dnd && do_not_disturb()) {
+            if capturing || (policy.enabled && !(policy.respect_dnd && do_not_disturb())) {
                 detected.push(app);
             }
         }
@@ -286,6 +305,26 @@ mod tests {
         detection.mic_started(&[vscode], &policy, due);
         assert_eq!(detection.next_deadline(), None);
     }
+    #[test]
+    fn an_app_that_joins_a_running_capture_becomes_due_despite_its_cooldown() {
+        let policy = Policy {
+            enabled: false,
+            respect_dnd: true,
+            ..Policy::default()
+        };
+        let start = Instant::now();
+        let mut detection = Detection::default();
+        detection.cooldowns.insert(zoom().id, start);
+        detection.mic_started(&[zoom()], &policy, start);
+        assert_eq!(detection.next_deadline(), None);
+        detection.mic_started_while_capturing(&[zoom()], &policy, start);
+        assert!(detection.due(start, &policy, || true).is_empty());
+        assert_eq!(
+            detection.due(start + policy.threshold, &policy, || true),
+            vec![zoom()]
+        );
+    }
+
     #[test]
     fn re_including_a_default_excluded_app_lets_detection_watch_it() {
         let vscode = "com.microsoft.VSCode";
