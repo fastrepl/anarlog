@@ -111,7 +111,7 @@ pub const PAGES: &[Page] = &[
         "App",
         "Team",
         "product/UserGroupIcon.svg",
-        &["Members", "Join automatically with a work email"],
+        &["Teams", "Members", "Join automatically with a work email"],
         true,
     ),
     page_entry(
@@ -521,6 +521,7 @@ mod tests {
         assert_eq!(found(" 24-HOUR "), ["app"]);
         assert_eq!(found("api key"), ["ai", "developers"]);
         assert_eq!(found("dictionary"), ["ai"]);
+        assert_eq!(found("teams"), ["team"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("microphone"), ["privacy", "dictation", "meetings"]);
