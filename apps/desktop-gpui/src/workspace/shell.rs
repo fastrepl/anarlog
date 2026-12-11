@@ -517,6 +517,7 @@ impl WorkspaceView {
         let first_page = match startup_list.as_mut().map(|list| list.0.try_recv()) {
             None | Some(Ok(None)) => None,
             Some(Ok(Some(Ok(page)))) => {
+                crate::startup_timing::mark("library_loaded");
                 let timeline = startup_list
                     .take()
                     .and_then(|mut list| list.2.try_recv().ok().flatten());
@@ -541,6 +542,7 @@ impl WorkspaceView {
             let result = ready.receive().await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
+                    crate::startup_timing::mark("runtime_ready");
                     this.ready = true;
                     // The runtime reads one query at a time: the visible note list goes first.
                     match startup_list {
@@ -1527,6 +1529,7 @@ impl WorkspaceView {
         {
             return;
         }
+        crate::startup_timing::mark("library_loaded");
         let page = Arc::new(page);
         self.page = Some(page.clone());
         self.library

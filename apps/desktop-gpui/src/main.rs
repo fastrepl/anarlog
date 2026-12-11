@@ -19,6 +19,7 @@ use gpui::AppContext;
 use tracing_subscriber::prelude::*;
 
 fn main() -> anyhow::Result<()> {
+    desktop_gpui::startup_timing::mark("main");
     desktop_gpui::telemetry::mark_process_start();
     let (mode, urls) = match launch::parse(
         std::env::args_os().skip(1),
@@ -228,6 +229,7 @@ fn main() -> anyhow::Result<()> {
         );
         match result {
             Ok(main) => {
+                desktop_gpui::startup_timing::mark("window_opened");
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
                 // The tray also follows the app lock at once instead of on the next tick.
                 let (lock_changed, mut lock_changes) = futures::channel::mpsc::unbounded();
