@@ -638,11 +638,11 @@ impl Auth {
     }
 }
 
+/// Supabase's `expires_at` is on the server's clock. On a device whose clock runs ahead, a
+/// renewed session would already look expired, so every lease would renew it again.
 fn normalize_expiry(session: &mut Session) {
-    if session.expires_at.is_none() {
-        session.expires_at = session
-            .expires_in
-            .map(|duration| now().saturating_add(duration));
+    if let Some(duration) = session.expires_in {
+        session.expires_at = Some(now().saturating_add(duration));
     }
 }
 

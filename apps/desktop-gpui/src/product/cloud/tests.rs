@@ -711,6 +711,60 @@ fn now() -> u64 {
 }
 
 #[tokio::test]
+async fn a_renewed_session_lasts_on_a_device_clock_that_runs_ahead_of_the_server() {
+    let server = MockServer::start().await;
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("clock-ahead.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let store = Arc::new(MemoryStore::default());
+    store
+        .write(
+            "fixture:session".into(),
+            Zeroizing::new(session(now().saturating_sub(300), "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let cloud = CloudServices::new(
+        runtime.clone(),
+        config(&server, "fixture"),
+        store,
+        Arc::new(FixtureHost),
+    )
+    .await
+    .unwrap();
+
+    // The server's clock is two hours behind this device's, so its absolute expiry has passed
+    // here although the token is valid for an hour.
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(session(now().saturating_sub(7200), "renewed-token")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    for _ in 0..3 {
+        assert_eq!(
+            cloud
+                .core
+                .auth
+                .lease(ACCOUNT, false)
+                .await
+                .unwrap()
+                .access_token()
+                .unwrap(),
+            "renewed-token"
+        );
+    }
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
 async fn persisted_sessions_are_isolated_and_logout_invalidates_leases() {
     let server = MockServer::start().await;
     let store = Arc::new(MemoryStore::default());
