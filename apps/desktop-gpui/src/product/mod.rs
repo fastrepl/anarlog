@@ -73,7 +73,8 @@ pub struct ProductPane {
     search: Entity<TextInput>,
     preferences: Option<Entity<PreferencesView>>,
     preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
-    providers: Option<Entity<providers::ProviderView>>,
+    /// AI's transcription and summaries-and-chat providers, in that order.
+    providers: Vec<Entity<providers::ProviderView>>,
     service: Option<Entity<SurfaceView>>,
     /// The Permissions surface shown at the end of Privacy and data.
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
@@ -153,7 +154,12 @@ impl ProductPane {
         let providers = cx
             .try_global::<crate::meeting::config::ProviderServices>()
             .cloned()
-            .map(|services| cx.new(|cx| providers::ProviderView::new(services, cx)));
+            .map(|services| {
+                (0..2)
+                    .map(|_| cx.new(|cx| providers::ProviderView::new(services.clone(), cx)))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut this = Self {
             context,
             route: route.clone(),
@@ -220,8 +226,8 @@ impl ProductPane {
         }
         if self
             .providers
-            .as_ref()
-            .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            .iter()
+            .any(|view| view.read(cx).has_unsaved(cx))
             || self
                 .preferences
                 .as_ref()
@@ -247,8 +253,7 @@ impl ProductPane {
         self.onboarding_root = None;
         let (page, surface) = match route {
             ProductRoute::Settings => ("app", None),
-            ProductRoute::Transcription => ("transcription", None),
-            ProductRoute::Intelligence => ("intelligence", None),
+            ProductRoute::Transcription | ProductRoute::Intelligence => ("ai", None),
             ProductRoute::Account => ("account", None),
             ProductRoute::Billing => ("account", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
@@ -256,7 +261,7 @@ impl ProductPane {
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
-            ProductRoute::Models => ("transcription", Some(Surface::Models)),
+            ProductRoute::Models => ("ai", Some(Surface::Models)),
             ProductRoute::Integrations => ("developers", Some(Surface::Developers)),
             ProductRoute::Calendar => ("calendar", Some(Surface::Calendar)),
             ProductRoute::Onboarding => {
@@ -296,14 +301,14 @@ impl ProductPane {
 
     /// Drops a model list check that hasn't started once no model list is on screen.
     fn hide_model_lists(&mut self, cx: &mut Context<Self>) {
-        if let Some(providers) = &self.providers {
+        for providers in &self.providers {
             providers.update(cx, |view, _| view.hide());
         }
     }
 
     /// No model list check starts while the main window is hidden or inactive.
     pub fn set_main_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
-        if let Some(providers) = &self.providers {
+        for providers in &self.providers {
             providers.update(cx, |view, _| view.set_window_hidden(hidden));
         }
     }
@@ -332,7 +337,7 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
-        if surface.is_some() || !matches!(self.active.id, "transcription" | "intelligence") {
+        if surface.is_some() || self.active.id != "ai" {
             self.hide_model_lists(cx);
         }
         if let Some(previous) = self.service.take() {
@@ -374,13 +379,12 @@ impl ProductPane {
             }));
             self.service = Some(view);
         } else {
-            if let Some(providers) = &self.providers {
-                let kind = match self.active.id {
-                    "transcription" => Some(crate::meeting::config::ProviderKind::Stt),
-                    "intelligence" => Some(crate::meeting::config::ProviderKind::Llm),
-                    _ => None,
-                };
-                if let Some(kind) = kind {
+            if self.active.id == "ai" {
+                let kinds = [
+                    crate::meeting::config::ProviderKind::Stt,
+                    crate::meeting::config::ProviderKind::Llm,
+                ];
+                for (providers, kind) in self.providers.iter().zip(kinds) {
                     providers.update(cx, |view, cx| {
                         view.select_kind(kind, cx);
                         view.refresh(cx);
@@ -453,8 +457,8 @@ impl ProductPane {
     fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
         if self
             .providers
-            .as_ref()
-            .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            .iter()
+            .any(|view| view.read(cx).has_unsaved(cx))
             && page != self.active
         {
             self.notice = "Save or restore provider edits before changing pages.".into();
@@ -883,13 +887,7 @@ impl ProductPane {
         let preferences = self.service.is_none()
             && matches!(
                 self.active.id,
-                "app"
-                    | "notifications"
-                    | "meetings"
-                    | "privacy"
-                    | "dictation"
-                    | "dictionary"
-                    | "todo"
+                "app" | "notifications" | "meetings" | "privacy" | "dictation" | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
             let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
@@ -925,7 +923,7 @@ impl ProductPane {
             .flex_col()
             .gap_6()
             .when(!titled, |view| {
-                let action = if self.active.id == "transcription" && self.service.is_none() {
+                let action = if self.active.id == "ai" && self.service.is_none() {
                     Some(("local-models", "Manage local models", Some(Surface::Models)))
                 } else if surface == Some(Surface::Models) {
                     Some(("local-models-back", "Back", None))
@@ -961,15 +959,33 @@ impl ProductPane {
             })
             .children(self.notice(colors))
             .when_some(self.service.clone(), |view, service| view.child(service))
-            .when(
-                matches!(self.active.id, "transcription" | "intelligence")
-                    && self.service.is_none(),
-                |view| {
-                    view.when_some(self.providers.clone(), |view, providers| {
-                        view.child(providers)
-                    })
-                },
-            )
+            .when(self.active.id == "ai" && self.service.is_none(), |view| {
+                let sections = ["Transcription", "Summaries and chat"]
+                    .into_iter()
+                    .zip(self.providers.clone())
+                    .map(|(title, providers)| {
+                        let title = crate::i18n::t_resolved(title, cx);
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(controls::section_title(title.text).a11y_language(title.locale))
+                            .child(providers)
+                    });
+                let vocabulary = self
+                    .preferences_root
+                    .clone()
+                    .map(|root| root.into_any_element())
+                    .or_else(|| self.preferences.clone().map(|view| view.into_any_element()));
+                view.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_10()
+                        .children(sections)
+                        .children(vocabulary),
+                )
+            })
     }
 }
 

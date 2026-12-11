@@ -2217,32 +2217,25 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
-                    .child(
-                        div().flex().flex_wrap().gap_2().children(
-                            [
-                                ("Permissions", "permissions"),
-                                ("Language & transcription", "transcription"),
-                                ("Dictionary", "dictionary"),
-                            ]
-                            .map(|(label, page)| {
-                                let open = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                    cx.emit(super::OpenSettingsPage(page))
-                                });
-                                let resolved = i18n::t_resolved(label, cx);
-                                i18n::locale_scope(
-                                    SharedString::from(format!("locale:dictation-link-{page}")),
-                                    resolved.locale,
-                                    controls::outline_button(
-                                        label,
-                                        resolved.text,
-                                        true,
-                                        &colors,
-                                        Some(Box::new(open)),
-                                    ),
-                                )
-                            }),
-                        ),
-                    )
+                    .child(div().flex().flex_wrap().gap_2().children(
+                        [("Permissions", "permissions"), ("AI", "ai")].map(|(label, page)| {
+                            let open = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                                cx.emit(super::OpenSettingsPage(page))
+                            });
+                            let resolved = i18n::t_resolved(label, cx);
+                            i18n::locale_scope(
+                                SharedString::from(format!("locale:dictation-link-{page}")),
+                                resolved.locale,
+                                controls::outline_button(
+                                    label,
+                                    resolved.text,
+                                    true,
+                                    &colors,
+                                    Some(Box::new(open)),
+                                ),
+                            )
+                        }),
+                    ))
                     .when(self.flag("dictation_enabled"), |view| {
                         view.child(self.dictation_status(&colors, cx))
                     })
@@ -2431,12 +2424,17 @@ impl PreferencesView {
     }
 
     /// `settings/dictionary/index.tsx`.
-    pub(super) fn dictionary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// AI's Vocabulary section: the dictionary terms transcription prefers.
+    pub(super) fn vocabulary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let terms = stored_terms(&self.text("personalization_dictionary_terms"));
         let enabled =
             super::account::is_pro(cx) && self.writable("personalization_dictionary_terms");
-        page(i18n::t_resolved("Dictionary", cx), 32.)
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(section_title(i18n::t_resolved("Vocabulary", cx)))
             .child(plan_gate(
                 super::account::is_pro(cx),
                 div()

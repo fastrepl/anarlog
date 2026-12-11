@@ -162,11 +162,23 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "transcription",
+        "ai",
         "AI",
-        "Transcription",
-        "product/AudioWaveformIcon.svg",
-        &["Configure Providers", "API Key"],
+        "AI",
+        "product/SparkleIcon.svg",
+        &[
+            "Transcription",
+            "Summaries and chat",
+            "Intelligence",
+            "Model being used",
+            "Configure Providers",
+            "Add a provider",
+            "API Key",
+            "Reasoning effort",
+            "Vocabulary",
+            "Dictionary",
+            "Add names, jargon, or product terms to prefer",
+        ],
         false,
     ),
     page_entry(
@@ -182,22 +194,6 @@ pub const PAGES: &[Page] = &[
             "Click here, then use your dictation shortcut.",
             "Last dictation",
         ],
-        true,
-    ),
-    page_entry(
-        "intelligence",
-        "AI",
-        "Intelligence",
-        "product/SparkleIcon.svg",
-        &["Configure Providers", "API Key"],
-        false,
-    ),
-    page_entry(
-        "dictionary",
-        "AI",
-        "Dictionary",
-        "product/BookOpen01Icon.svg",
-        &["Add names, jargon, or product terms to prefer"],
         true,
     ),
     page_entry(
@@ -372,6 +368,7 @@ pub fn former_labels(page: Page) -> &'static [&'static str] {
         "account" => &["Billing"],
         "privacy" => &["Permissions"],
         "developers" => &["Developers"],
+        "ai" => &["Transcription", "Intelligence", "Dictionary"],
         _ => &[],
     }
 }
@@ -390,7 +387,7 @@ pub fn page(id: &str) -> Page {
     }
     let id = match id {
         "data" => "imports",
-        "personalization" => "dictionary",
+        "transcription" | "intelligence" | "dictionary" | "personalization" => "ai",
         "audio" => "meetings",
         "appearance" => "app",
         "stats" => "insights",
@@ -471,7 +468,10 @@ mod tests {
     fn aliases_resolve_like_shipping_navigation() {
         for (alias, canonical) in [
             ("data", "imports"),
-            ("personalization", "dictionary"),
+            ("transcription", "ai"),
+            ("intelligence", "ai"),
+            ("dictionary", "ai"),
+            ("personalization", "ai"),
             ("audio", "meetings"),
             ("appearance", "app"),
             ("stats", "insights"),
@@ -487,10 +487,8 @@ mod tests {
     fn search_finds_pages_by_the_controls_they_contain() {
         assert_eq!(found("dock"), ["app"]);
         assert_eq!(found(" 24-HOUR "), ["app"]);
-        assert_eq!(
-            found("api key"),
-            ["transcription", "intelligence", "developers"]
-        );
+        assert_eq!(found("api key"), ["ai", "developers"]);
+        assert_eq!(found("dictionary"), ["ai"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("microphone"), ["privacy", "dictation", "meetings"]);

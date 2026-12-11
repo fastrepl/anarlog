@@ -374,7 +374,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
             )
         });
     }
-    if !usable_stt && inputs.section != Some("transcription") {
+    if !usable_stt && inputs.section != Some("ai") {
         let message = crate::i18n::t_resolved_for(locale, "Transcription provider needed");
         notices.push(Notice {
             action: Some((
@@ -389,7 +389,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
             )
         });
     }
-    if usable_stt && !usable_llm && inputs.section != Some("intelligence") {
+    if usable_stt && !usable_llm && inputs.section != Some("ai") {
         let message = crate::i18n::t_resolved_for(locale, "Language model needed");
         notices.push(Notice {
             action: Some((
@@ -943,8 +943,15 @@ mod tests {
         assert_eq!(ids(&registry(&inputs(missing, missing))), ["missing-stt"]);
         assert!(
             registry(&Inputs {
-                section: Some("transcription"),
+                section: Some("ai"),
                 ..inputs(missing, missing)
+            })
+            .is_empty()
+        );
+        assert!(
+            registry(&Inputs {
+                section: Some("ai"),
+                ..inputs(local, missing)
             })
             .is_empty()
         );
