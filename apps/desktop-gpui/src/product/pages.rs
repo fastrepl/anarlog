@@ -1306,6 +1306,7 @@ impl PreferencesView {
         let included = detect::parse_ids(&self.text("included_platforms"));
         let writable =
             enabled && self.writable("ignored_platforms") && self.writable("included_platforms");
+        let open = writable && self.menu == Some(MENU);
         let name = |id: &str| {
             installed
                 .iter()
@@ -1376,7 +1377,7 @@ impl PreferencesView {
             .id(MENU)
             .role(gpui::Role::ComboBox)
             .aria_label(search_apps.text)
-            .aria_expanded(self.menu == Some(MENU))
+            .aria_expanded(open)
             .a11y_language(search_apps.locale)
             .min_h(px(38.))
             .w_full()
@@ -1407,7 +1408,7 @@ impl PreferencesView {
                     cx.notify();
                 }))
             });
-        let menu = (self.menu == Some(MENU)).then(|| {
+        let menu = open.then(|| {
             let query = self.menu_search.read(cx).buffer.text.clone();
             let apps = detect::excludable(&installed, &ignored, &included, &query);
             let empty = apps.is_empty();

@@ -1120,7 +1120,7 @@ impl PreferencesView {
             Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
             _ => option.label.clone(),
         });
-        let open = self.menu == Some(id);
+        let open = enabled && self.menu == Some(id);
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
             .aria_label(if placeholder.text.is_empty() {
                 "Select"
@@ -1165,6 +1165,7 @@ impl PreferencesView {
                 .collect::<Vec<_>>();
             let empty = visible.is_empty();
             controls::menu_panel(&colors)
+                .debug_selector(move || format!("{id}-menu"))
                 .when(searchable, |view| view.w(px(width)))
                 .when(searchable, |view| {
                     view.child(
@@ -1376,6 +1377,41 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[gpui::test]
+    fn turning_microphone_detection_off_closes_its_open_delay_menu(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| {
+            view.select("meetings", cx);
+            view.open_advanced("meetings", cx);
+            view.menu = Some("mic_active_threshold");
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_some());
+
+        view.update(cx, |view, cx| {
+            view.set("notification_detect", Value::Bool(false), cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_none());
+
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
