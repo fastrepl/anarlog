@@ -85,7 +85,7 @@ function Component() {
                     ? entry.version
                     : `${entry.stream}-${entry.version}`
                 }
-                className="border-border-subtle scroll-mt-8 border-b last:border-b-0"
+                className="border-border-subtle border-b last:border-b-0"
               >
                 <article>
                   <Link

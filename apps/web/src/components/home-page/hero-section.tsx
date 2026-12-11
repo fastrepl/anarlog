@@ -51,7 +51,7 @@ export function HeroSection({
               href="https://github.com/fastrepl/anarlog"
               target="_blank"
               rel="noopener noreferrer"
-              className="border-color-brand text-fg hover:bg-brand-dark flex h-14 items-center gap-2 rounded-full border px-8 text-base whitespace-nowrap transition-colors hover:text-white"
+              className="border-color-brand text-fg hover:bg-brand-dark flex h-12 items-center gap-2 rounded-full border px-6 text-sm whitespace-nowrap transition-colors hover:text-white sm:h-14 sm:px-8 sm:text-base"
             >
               <Icon
                 icon={simpleIconsGithub}
@@ -422,7 +422,7 @@ function DownloadButton() {
   return (
     <div
       ref={containerRef}
-      className="relative inline-flex h-14 text-base whitespace-nowrap"
+      className="relative inline-flex h-12 text-sm whitespace-nowrap sm:h-14 sm:text-base"
     >
       <a
         href={preferredDownload.url}
@@ -437,7 +437,7 @@ function DownloadButton() {
             event,
           )
         }
-        className="surface-dark inline-flex items-center gap-2 rounded-l-full pr-3 pl-6 text-white"
+        className="surface-dark inline-flex items-center gap-2 rounded-l-full pr-2 pl-4 text-white sm:pr-3 sm:pl-6"
       >
         {getPlatformIcon(preferredSection.platform, 16)}
         <span>{preferredLabel}</span>
@@ -448,7 +448,7 @@ function DownloadButton() {
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen((previous) => !previous)}
-        className="surface-dark inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-5 pl-3 text-white"
+        className="surface-dark inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-3 pl-2 text-white sm:pr-5 sm:pl-3"
       >
         <CaretDown size={17} weight="bold" aria-hidden="true" />
       </button>

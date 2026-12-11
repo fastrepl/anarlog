@@ -102,7 +102,7 @@ function TranscriptionGuides() {
 
         <div className="space-y-16">
           {sections.map((section) => (
-            <section key={section.id} id={section.id} className="scroll-mt-8">
+            <section key={section.id} id={section.id}>
               <h2 className="text-2xl leading-tight font-semibold tracking-tight md:text-3xl">
                 {section.title}
               </h2>
