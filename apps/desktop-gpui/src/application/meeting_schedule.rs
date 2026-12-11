@@ -3,7 +3,11 @@
 //! while a meeting is listening. Decisions live in `meeting::schedule`; this file only feeds
 //! them the clock, the calendar, the capture phase and the meeting-app adapter.
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anlg_audio::meeting::{CaptureIdentity, NoticeOutcome};
 use anlg_transcription_core::{
@@ -37,7 +41,7 @@ use crate::{
         schedule::{
             apps::{self, MeetingApps, MicApp},
             auto_start::{self, Live, Meeting, Outcome, Scheduler, Step},
-            auto_stop::{self, MicCheck, Pending, Prompts, Verdict},
+            auto_stop::{self, CallWatch, MicCheck, Pending, Prompts, Verdict},
             brief_schedule::{self, BriefAttemptOutcome, BriefScheduler},
             capture::{self, ChatState, Consent, Delivery},
             records,
@@ -971,9 +975,11 @@ impl ApplicationView {
                 return;
             }
             let mic = apps.mic_apps().await;
+            let calls = calls(&apps, cx).await.unwrap_or_default();
             let Ok(check) = this.update(cx, |this, cx| {
-                current(this, cx)
-                    .then(|| pending.check_mic(&this.triggers(cx), mic.as_deref().map_err(|_| ())))
+                current(this, cx).then(|| {
+                    pending.check_mic(&this.triggers(cx), mic.as_deref().map_err(|_| ()), &calls)
+                })
             }) else {
                 return;
             };
@@ -1081,7 +1087,7 @@ impl ApplicationView {
         let tasks = vec![
             self.capture_chat(session.clone(), apps.clone(), cx),
             self.capture_screens(session.clone(), apps.clone(), cx),
-            self.seed_triggers(session.clone(), apps.clone(), cx),
+            self.watch_calls(session.clone(), apps.clone(), cx),
         ];
         self.schedule.capture = Some((session.clone(), tasks));
         if self.schedule.flag("consent_auto_send_chat", false)
@@ -1095,38 +1101,51 @@ impl ApplicationView {
         self.live_phase() == (Phase::Listening, Some(session.clone()))
     }
 
-    /// A meeting app already on a call when recording starts becomes a trigger, so auto-stop
-    /// sees it hang up.
-    fn seed_triggers(
+    /// Meeting apps already on a call when recording starts become triggers, so auto-stop sees
+    /// them hang up. Afterwards, a call an app reported itself stops the recording once it ends.
+    fn watch_calls(
         &mut self,
         session: SessionId,
         apps: Arc<dyn MeetingApps>,
         cx: &mut Context<Self>,
     ) -> Task<()> {
         cx.spawn(async move |this, cx| {
-            let mic = match apps.mic_apps().await {
-                Ok(mic) => mic,
-                Err(error) => {
-                    tracing::warn!(%error, "failed to read microphone usage");
-                    return;
-                }
-            };
-            if !mic.iter().any(apps::is_meeting_capable) {
-                return;
-            }
-            let timeout = cx
-                .background_executor()
-                .timer(auto_stop::ACCESSIBILITY_TIMEOUT);
-            let timeout = std::pin::pin!(timeout);
-            let Either::Left((Ok(inspections), _)) = select(apps.inspect(), timeout).await else {
-                return;
-            };
-            let on_call = auto_stop::on_call_at_start(&mic, &inspections);
+            let mut watch = CallWatch::default();
+            let reported = calls(&apps, cx).await.unwrap_or_default();
+            watch.observe(&reported, Instant::now());
+            let on_call = on_call_when_recording_starts(&apps, &reported, cx).await;
             let _ = this.update(cx, |this, cx| {
                 if !on_call.is_empty() && this.listening(&session) {
                     this.meeting_mic_started(&on_call, cx);
                 }
             });
+            loop {
+                cx.background_executor().timer(auto_stop::CALL_POLL).await;
+                let reported = match calls(&apps, cx).await {
+                    Ok(reported) => reported,
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to read meeting calls");
+                        continue;
+                    }
+                };
+                let ended = watch.observe(&reported, Instant::now());
+                if ended.is_empty() {
+                    continue;
+                }
+                let Ok(()) = this.update(cx, |this, cx| {
+                    if !this.schedule.flag("auto_stop_meetings", true) || !this.listening(&session)
+                    {
+                        return;
+                    }
+                    if let Some(pending) =
+                        Pending::call_ended(session.clone(), &this.triggers(cx), &ended)
+                    {
+                        this.confirm_auto_stop(auto_stop::CONFIRM_DELAY, pending, cx);
+                    }
+                }) else {
+                    return;
+                };
+            }
         })
     }
 
@@ -1594,6 +1613,47 @@ fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
     super::toasts::show(super::toasts::Toast::warning(message).id(id).sticky(), cx);
 }
 
+/// Apps reporting a call in progress themselves, read off the UI thread.
+async fn calls(
+    apps: &Arc<dyn MeetingApps>,
+    cx: &gpui::AsyncApp,
+) -> std::result::Result<Vec<String>, String> {
+    let apps = apps.clone();
+    cx.background_executor()
+        .spawn(async move { apps.calls().await })
+        .await
+}
+
+/// Meeting apps on a call as a recording starts. Only apps holding the microphone without
+/// reporting their call send the meeting window through accessibility.
+async fn on_call_when_recording_starts(
+    apps: &Arc<dyn MeetingApps>,
+    reported: &[String],
+    cx: &gpui::AsyncApp,
+) -> Vec<MicApp> {
+    let mic = match apps.mic_apps().await {
+        Ok(mic) => mic,
+        Err(error) => {
+            tracing::warn!(%error, "failed to read microphone usage");
+            Vec::new()
+        }
+    };
+    let mut inspections = Vec::new();
+    if mic
+        .iter()
+        .any(|app| apps::is_meeting_capable(app) && !reported.contains(&app.id))
+    {
+        let timeout = cx
+            .background_executor()
+            .timer(auto_stop::ACCESSIBILITY_TIMEOUT);
+        let timeout = std::pin::pin!(timeout);
+        if let Either::Left((Ok(found), _)) = select(apps.inspect(), timeout).await {
+            inspections = found;
+        }
+    }
+    auto_stop::on_call_at_start(&mic, &inspections, reported)
+}
+
 async fn transact(
     runtime: &RuntimeHandle,
     statements: Vec<anlg_db_execute::TransactionStatement>,
@@ -1880,6 +1940,10 @@ mod tests {
                 Ok(vec![MicApp::new("us.zoom.xos", "Zoom")])
             };
             futures::future::ready(result).boxed()
+        }
+
+        fn calls(&self) -> apps::Reply<Vec<String>> {
+            futures::future::ready(Ok(Vec::new())).boxed()
         }
 
         fn inspect(&self) -> apps::Reply<Vec<apps::Inspection>> {

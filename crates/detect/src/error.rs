@@ -4,6 +4,8 @@ pub enum Error {
     AudioProcessQuery(String),
     #[error("failed to inspect audio process state: {0}")]
     AudioProcessState(String),
+    #[error("failed to read power assertions: {0}")]
+    PowerAssertionQuery(String),
     #[cfg(target_os = "linux")]
     #[error("failed to create pulseaudio mainloop")]
     PulseMainloop,

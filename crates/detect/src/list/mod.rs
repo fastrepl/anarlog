@@ -110,6 +110,44 @@ pub fn list_mic_using_apps() -> Result<Vec<InstalledApp>, crate::Error> {
     Ok(apps.into_iter().filter(|app| !is_self_app(app)).collect())
 }
 
+/// Apps holding a power assertion whose name contains `name`. Only macOS reports them.
+pub fn list_apps_holding_power_assertion(name: &str) -> Result<Vec<InstalledApp>, crate::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::apps_holding_power_assertion(name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = name;
+        Ok(Vec::new())
+    }
+}
+
+/// Owners of the assertions named `name` in `pmset -g assertions` output, whose lines read
+/// `pid 123(Name): [0x…] 00:01:02 Type named: "…"`.
+#[cfg(any(target_os = "macos", test))]
+fn power_assertion_pids(output: &str, name: &str) -> Vec<i32> {
+    let mut pids = Vec::new();
+    for line in output.lines() {
+        let Some(rest) = line.trim_start().strip_prefix("pid ") else {
+            continue;
+        };
+        let Some((pid, rest)) = rest.split_once('(') else {
+            continue;
+        };
+        let Ok(pid) = pid.trim().parse::<i32>() else {
+            continue;
+        };
+        let named = rest
+            .split_once(" named: ")
+            .is_some_and(|(_, assertion)| assertion.contains(name));
+        if named && !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    pids
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct InstalledApp {
     pub id: String,
@@ -119,6 +157,27 @@ pub struct InstalledApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn power_assertion_pids_finds_the_owners_of_a_named_assertion() {
+        let output = r#"Assertion status system-wide:
+   PreventUserIdleDisplaySleep    1
+   PreventUserIdleSystemSleep     1
+Listed by owning process:
+   pid 412(coreaudiod): [0x000a1b2c00019f3e] 00:03:10 PreventUserIdleSystemSleep named: "com.apple.audio.context123.preventuseridlesleep"
+	Created for PID: 9876.
+   pid 9876(MSTeams): [0x000a1b2c00019f40] 00:03:08 NoIdleSleepAssertion named: "Microsoft Teams Call in progress"
+   pid 9876(MSTeams): [0x000a1b2c00019f41] 00:03:08 NoDisplaySleepAssertion named: "Microsoft Teams Call in progress"
+   pid 5550(Microsoft Teams WebView Helper (Renderer)): [0x000a1b2c00019f42] 00:20:00 NoDisplaySleepAssertion named: "Video Wake Lock"
+Kernel Assertions: 0x4=USB
+   id=500  level=255 0x4=USB mod=12/11/26, 9:00 AM description=com.apple.usb.externaldevice.14100000 owner=AppleUSBXHCI
+"#;
+        assert_eq!(
+            power_assertion_pids(output, "Microsoft Teams Call in progress"),
+            vec![9876]
+        );
+        assert!(power_assertion_pids(output, "Zoom Call in progress").is_empty());
+    }
 
     fn app(id: &str, name: &str) -> InstalledApp {
         InstalledApp {

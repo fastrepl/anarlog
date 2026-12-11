@@ -150,6 +150,30 @@ fn label_apple_call_daemon(apps: &mut [InstalledApp], running_app_name: Option<&
     }
 }
 
+pub(super) fn apps_holding_power_assertion(
+    name: &str,
+) -> Result<Vec<InstalledApp>, crate::Error> {
+    let output = std::process::Command::new("/usr/bin/pmset")
+        .args(["-g", "assertions"])
+        .output()
+        .map_err(|error| crate::Error::PowerAssertionQuery(error.to_string()))?;
+    if !output.status.success() {
+        return Err(crate::Error::PowerAssertionQuery(format!(
+            "pmset exited with {}",
+            output.status
+        )));
+    }
+    let output = String::from_utf8_lossy(&output.stdout);
+    let mut apps: Vec<InstalledApp> = Vec::new();
+    for pid in super::power_assertion_pids(&output, name) {
+        let app = resolve_to_app(pid).unwrap_or_else(|| fallback_app_for_pid(pid));
+        if !apps.iter().any(|known| known.id == app.id) {
+            apps.push(app);
+        }
+    }
+    Ok(apps)
+}
+
 fn resolve_to_app(pid: i32) -> Option<InstalledApp> {
     resolve_via_nsrunningapp(pid).or_else(|| resolve_via_sysinfo(pid))
 }

@@ -4,7 +4,10 @@
 //! current microphone users and the meeting window; ambiguous cases ask "Did your meeting
 //! end?" and stop after a 30-second countdown.
 
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use anlg_notification_interface::{Notification, NotificationActionVariant, NotificationIcon};
 use desktop_runtime::SessionId;
@@ -13,6 +16,9 @@ use super::apps::{Inspection, MeetingPlatform, MicApp, is_browser, is_meeting_ca
 
 pub const CONFIRM_DELAY: Duration = Duration::from_secs(5);
 pub const ACCESSIBILITY_TIMEOUT: Duration = Duration::from_secs(10);
+pub const CALL_POLL: Duration = Duration::from_secs(5);
+/// How long a call an app reported must stay gone, so a brief release is not an ending.
+pub const CALL_END_GRACE: Duration = Duration::from_secs(20);
 pub const PROMPT_SECONDS: u64 = 30;
 pub const PROMPT_PREFIX: &str = "auto-stop-ended:";
 const PROMPT_SEPARATOR: &str = ":prompt:";
@@ -84,18 +90,64 @@ pub fn shows_active_meeting(inspections: &[Inspection], app_ids: &[String]) -> b
     })
 }
 
-/// Meeting apps on the microphone when a recording starts whose window shows the call. A call
-/// joined before Record never starts the microphone again, so detection never makes its app a
-/// trigger. An app that only holds the microphone stays out: its later release would stop an
-/// unrelated recording.
-pub fn on_call_at_start(mic: &[MicApp], inspections: &[Inspection]) -> Vec<MicApp> {
-    mic.iter()
-        .filter(|app| {
-            is_meeting_capable(app)
-                && shows_active_meeting(inspections, std::slice::from_ref(&app.id))
+/// Meeting apps on a call when a recording starts: those reporting a call themselves, and those
+/// on the microphone whose window shows the call. A call joined before Record never starts the
+/// microphone again, so detection never makes its app a trigger. An app that only holds the
+/// microphone stays out: its later release would stop an unrelated recording.
+pub fn on_call_at_start(
+    mic: &[MicApp],
+    inspections: &[Inspection],
+    calls: &[String],
+) -> Vec<MicApp> {
+    let mut on_call: Vec<MicApp> = calls
+        .iter()
+        .map(|id| {
+            mic.iter()
+                .find(|app| &app.id == id)
+                .cloned()
+                .unwrap_or_else(|| MicApp::new(id.clone(), ""))
         })
-        .cloned()
-        .collect()
+        .collect();
+    for app in mic {
+        if is_meeting_capable(app)
+            && !calls.contains(&app.id)
+            && shows_active_meeting(inspections, std::slice::from_ref(&app.id))
+        {
+            on_call.push(app.clone());
+        }
+    }
+    on_call
+}
+
+/// Calls apps reported themselves during one recording. A call ends only once it was seen and
+/// has then been gone for `CALL_END_GRACE`, so a missing or renamed signal misses a stop rather
+/// than causing one.
+#[derive(Default)]
+pub struct CallWatch {
+    /// Each app seen on a call, with when its call went missing.
+    seen: HashMap<String, Option<Instant>>,
+}
+
+impl CallWatch {
+    /// Folds in the apps on a call now and returns those whose call ended.
+    pub fn observe(&mut self, calls: &[String], now: Instant) -> Vec<String> {
+        for id in calls {
+            self.seen.insert(id.clone(), None);
+        }
+        let mut ended = Vec::new();
+        self.seen.retain(|id, missing| {
+            if calls.contains(id) {
+                return true;
+            }
+            let since = *missing.get_or_insert(now);
+            if now.saturating_duration_since(since) < CALL_END_GRACE {
+                return true;
+            }
+            ended.push(id.clone());
+            false
+        });
+        ended
+    }
 }
 
 /// A scheduled confirmation of an auto-stop.
@@ -106,6 +158,8 @@ pub struct Pending {
     pub stopped: Vec<MicApp>,
     /// No trigger app itself went quiet, so only a microphone snapshot can confirm.
     pub require_mic_snapshot: bool,
+    /// A trigger reported its call ended. It may keep the microphone open afterwards.
+    pub call_ended: bool,
 }
 
 /// After the microphone snapshot.
@@ -145,6 +199,29 @@ impl Pending {
             candidates,
             stopped: stopped.to_vec(),
             require_mic_snapshot,
+            call_ended: false,
+        })
+    }
+
+    /// Triggers whose own call report ended.
+    pub fn call_ended(session: SessionId, triggers: &[String], ended: &[String]) -> Option<Self> {
+        let candidates: Vec<String> = triggers
+            .iter()
+            .filter(|id| ended.contains(id))
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        Some(Self {
+            session,
+            stopped: candidates
+                .iter()
+                .map(|id| MicApp::new(id.clone(), ""))
+                .collect(),
+            candidates,
+            require_mic_snapshot: false,
+            call_ended: true,
         })
     }
 
@@ -152,7 +229,20 @@ impl Pending {
         active_check(triggers, &self.candidates)
     }
 
-    pub fn check_mic(&self, triggers: &[String], mic: Result<&[MicApp], ()>) -> MicCheck {
+    /// `calls` are the apps reporting a call in progress themselves.
+    pub fn check_mic(
+        &self,
+        triggers: &[String],
+        mic: Result<&[MicApp], ()>,
+        calls: &[String],
+    ) -> MicCheck {
+        // A mid-call microphone drop, such as a headset handoff, is not the end of the call.
+        if self.candidates.iter().any(|id| calls.contains(id)) {
+            return MicCheck::StillActive;
+        }
+        if self.call_ended {
+            return MicCheck::Inspect;
+        }
         let active_check = self.active_check(triggers);
         match mic {
             Ok(mic) => {
@@ -333,7 +423,10 @@ mod tests {
         let triggers = vec![zoom().id];
         let pending = Pending::after_stop(session(), &triggers, &[zoom()], None).unwrap();
         assert!(!pending.require_mic_snapshot);
-        assert_eq!(pending.check_mic(&triggers, Ok(&[])), MicCheck::Inspect);
+        assert_eq!(
+            pending.check_mic(&triggers, Ok(&[]), &[]),
+            MicCheck::Inspect
+        );
         assert_eq!(
             pending.decide(&triggers, Some(&[inspection(&zoom(), false)])),
             Verdict::Stop
@@ -345,29 +438,51 @@ mod tests {
         assert_eq!(pending.decide(&triggers, None), Verdict::Prompt);
     }
 
+    /// New Teams exposes no call window to accessibility and can keep the microphone after a
+    /// call, so only its own call report says when the call it was on ends.
     #[test]
-    fn a_teams_call_joined_before_record_stops_when_teams_releases_the_mic() {
+    fn a_teams_call_stops_the_recording_only_when_teams_reports_it_ended() {
         let teams = MicApp::new("com.microsoft.teams2", "Microsoft Teams");
-        let call = |active| Inspection {
+        let blind = Inspection {
             platform: MeetingPlatform::MicrosoftTeams,
-            window_title: Some("Weekly sync | Microsoft Teams".into()),
-            ..inspection(&teams, active)
+            window_title: None,
+            ..inspection(&teams, false)
         };
         let held = std::slice::from_ref(&teams);
+        let on_call = std::slice::from_ref(&teams.id);
+        let window = std::slice::from_ref(&blind);
         assert!(
-            on_call_at_start(held, &[call(false)]).is_empty(),
+            on_call_at_start(held, window, &[]).is_empty(),
             "Teams holding the mic without a call must not stop a later recording"
         );
-        let triggers: Vec<String> = on_call_at_start(held, &[call(true)])
+
+        // Recording started during the call.
+        let triggers: Vec<String> = on_call_at_start(held, window, on_call)
             .into_iter()
             .map(|app| app.id)
             .collect();
-        let pending = Pending::after_stop(session(), &triggers, held, None).unwrap();
-        assert_eq!(pending.check_mic(&triggers, Ok(&[])), MicCheck::Inspect);
+        assert_eq!(triggers, on_call);
+
+        // A headset handoff drops the mic mid-call.
+        let dropped = Pending::after_stop(session(), &triggers, held, None).unwrap();
         assert_eq!(
-            pending.decide(&triggers, Some(&[call(false)])),
-            Verdict::Stop
+            dropped.check_mic(&triggers, Ok(&[]), on_call),
+            MicCheck::StillActive
         );
+
+        // The call ends, and Teams keeps the mic open.
+        let start = Instant::now();
+        let mut watch = CallWatch::default();
+        assert!(watch.observe(on_call, start).is_empty());
+        assert!(watch.observe(&[], start + CALL_POLL).is_empty());
+        let ended = watch.observe(&[], start + CALL_POLL + CALL_END_GRACE);
+        assert_eq!(ended, on_call);
+        let pending = Pending::call_ended(session(), &triggers, &ended).unwrap();
+        assert_eq!(
+            pending.check_mic(&triggers, Ok(held), &[]),
+            MicCheck::Inspect
+        );
+        assert_eq!(pending.decide(&triggers, Some(window)), Verdict::Stop);
     }
 
     #[test]
@@ -375,11 +490,11 @@ mod tests {
         let triggers = vec![chrome().id, zoom().id];
         let pending = Pending::after_stop(session(), &triggers, &[chrome()], None).unwrap();
         assert_eq!(
-            pending.check_mic(&triggers, Ok(&[zoom()])),
+            pending.check_mic(&triggers, Ok(&[zoom()]), &[]),
             MicCheck::OnCall(vec![zoom()])
         );
         assert_eq!(
-            pending.check_mic(&triggers, Ok(&[chrome()])),
+            pending.check_mic(&triggers, Ok(&[chrome()]), &[]),
             MicCheck::StillActive
         );
         assert_eq!(pending.decide(&triggers, Some(&[])), Verdict::Prompt);

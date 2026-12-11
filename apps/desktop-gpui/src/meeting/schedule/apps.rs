@@ -51,8 +51,14 @@ impl std::fmt::Display for ChatSendError {
 
 pub type ChatSendReply = BoxFuture<'static, Result<ChatSend, ChatSendError>>;
 
+/// The power assertion new Teams holds for exactly the length of a call.
+pub const TEAMS_CALL_ASSERTION: &str = "Microsoft Teams Call in progress";
+
 pub trait MeetingApps: Send + Sync {
     fn mic_apps(&self) -> Reply<Vec<MicApp>>;
+    /// Apps that report a call in progress themselves. Blocks on a subprocess, so callers run
+    /// it off the UI thread.
+    fn calls(&self) -> Reply<Vec<String>>;
     fn inspect(&self) -> Reply<Vec<Inspection>>;
     /// Posts into the meeting chat of an app that still holds the microphone.
     fn send_chat(&self, message: String, mic_app_ids: Vec<String>) -> ChatSendReply;
@@ -274,6 +280,15 @@ fn mic_apps() -> Result<Vec<MicApp>, String> {
 impl MeetingApps for DetectMeetingApps {
     fn mic_apps(&self) -> Reply<Vec<MicApp>> {
         ready(mic_apps()).boxed()
+    }
+
+    fn calls(&self) -> Reply<Vec<String>> {
+        ready(
+            anlg_detect::list_apps_holding_power_assertion(TEAMS_CALL_ASSERTION)
+                .map(|apps| apps.into_iter().map(|app| app.id).collect())
+                .map_err(|error| error.to_string()),
+        )
+        .boxed()
     }
 
     fn inspect(&self) -> Reply<Vec<Inspection>> {
