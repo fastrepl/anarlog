@@ -12,12 +12,12 @@ import { cn } from "@anlg/utils";
 import { Icon } from "@/components/icon";
 import { SiteFooter } from "@/components/site-footer";
 import { useExperiment } from "@/hooks/use-experiment";
-import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
 import { desktopDownloadSections, platformIcons } from "@/lib/download";
 import { experimentProperties } from "@/lib/experiments";
 import { getCanonicalUrl } from "@/lib/seo";
+import { useAnalytics } from "@/providers/posthog";
 
 const downloadSections = desktopDownloadSections;
 

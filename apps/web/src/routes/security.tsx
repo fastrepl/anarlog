@@ -6,7 +6,6 @@ import { EnterpriseCtaLink } from "@/components/enterprise-cta-link";
 import { PilotPath } from "@/components/pilot-path";
 import { SecurityReviewList } from "@/components/security-review-list";
 import { SiteFooter } from "@/components/site-footer";
-import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import {
   ENTERPRISE_EVENTS,
@@ -26,6 +25,7 @@ import {
   subprocessors,
   TRUST_CENTER_UPDATED_ON,
 } from "@/lib/trust-center";
+import { useAnalytics } from "@/providers/posthog";
 
 const title = "Security · Anarlog";
 const description =

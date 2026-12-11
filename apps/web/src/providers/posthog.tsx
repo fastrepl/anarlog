@@ -1,6 +1,7 @@
 import type { PostHog } from "posthog-js";
 import {
   createContext,
+  type MouseEvent,
   useCallback,
   useContext,
   useEffect,
@@ -10,11 +11,20 @@ import {
 
 import { env } from "../env";
 import {
+  sanitizeAnalyticsEventName,
+  sanitizeAnalyticsProperties,
   sanitizePostHogEvent,
   sanitizePostHogPersistence,
 } from "../lib/analytics-sanitization";
-import { isTelemetryPrivateLocation } from "../lib/auth-route-privacy";
+import {
+  isAdminPathname,
+  isTelemetryPrivateLocation,
+} from "../lib/auth-route-privacy";
+import { readCookieConsent } from "../lib/cookie-consent";
+import { desktopDownloadSections } from "../lib/download";
+import { rememberDownloadAttribution } from "../lib/download-attribution";
 import { hasGlobalPrivacyControl } from "../lib/global-privacy-control";
+import { reportDownloadConversion } from "../lib/google-ads-conversion";
 import { getPostHogPersistenceName } from "../lib/private-route-analytics-identity";
 import { runWhenIdle } from "../lib/run-when-idle";
 
@@ -195,4 +205,96 @@ export function PostHogProvider({
       {children}
     </PostHogContext.Provider>
   );
+}
+
+/**
+ * Hook for type-safe PostHog event tracking.
+ * All callbacks are stable references that use the latest readiness state.
+ */
+export function useAnalytics() {
+  const {
+    analyticsReady,
+    client: posthog,
+    runOrQueue,
+  } = useContext(PostHogContext);
+
+  const track = useCallback(
+    (
+      eventName: string,
+      properties?: Record<string, any>,
+      click?: MouseEvent<HTMLAnchorElement>,
+    ) => {
+      if (
+        eventName === "download_clicked" &&
+        desktopDownloadSections.some(
+          (section) => section.platform === properties?.platform,
+        )
+      ) {
+        rememberDownloadAttribution();
+      }
+      runOrQueue((client) => {
+        client.capture(sanitizeAnalyticsEventName(eventName), {
+          ...sanitizeAnalyticsProperties(properties ?? {}),
+          surface: "web",
+          analytics_schema_version: 1,
+          app_version: env.VITE_APP_VERSION ?? "unknown",
+        });
+      });
+      if (eventName === "download_clicked" && typeof window !== "undefined") {
+        const analyticsWindow = window as Window & {
+          gtag?: (...args: unknown[]) => void;
+        };
+        if (
+          !import.meta.env.DEV &&
+          readCookieConsent().marketing &&
+          !hasGlobalPrivacyControl() &&
+          !isAdminPathname(window.location.pathname) &&
+          !isTelemetryPrivateLocation(
+            window.location.pathname,
+            window.location.search,
+          )
+        ) {
+          const anchor = click?.currentTarget;
+          const delayNavigation =
+            click &&
+            anchor &&
+            !click.defaultPrevented &&
+            click.button === 0 &&
+            !click.metaKey &&
+            !click.ctrlKey &&
+            !click.shiftKey &&
+            !click.altKey &&
+            anchor.target !== "_blank";
+          if (delayNavigation) click.preventDefault();
+          const url = anchor?.href;
+          reportDownloadConversion(
+            analyticsWindow.gtag,
+            delayNavigation
+              ? () => {
+                  if (url) window.location.assign(url);
+                }
+              : undefined,
+          );
+        }
+      }
+    },
+    [runOrQueue],
+  );
+
+  const identify = useCallback(
+    (_userId: string, _properties?: Record<string, any>) => undefined,
+    [],
+  );
+
+  const reset = useCallback(() => {
+    runOrQueue((client) => client.reset());
+  }, [runOrQueue]);
+
+  return {
+    track,
+    identify,
+    reset,
+    posthog,
+    analyticsReady,
+  };
 }
