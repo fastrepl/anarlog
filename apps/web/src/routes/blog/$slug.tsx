@@ -195,7 +195,7 @@ function Component() {
           </nav>
         )}
 
-        <article className="blog-prose prose prose-stone prose-headings:font-sans prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-[#756b5d] prose-p:text-[#363029] prose-a:text-[#181613] prose-a:underline hover:prose-a:text-[#4f4940] prose-strong:text-[#181613] prose-li:text-[#363029] prose-img:rounded-md max-w-none">
+        <article className="blog-prose prose prose-stone prose-headings:font-serif prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-[#756b5d] prose-p:text-[#363029] prose-a:text-[#181613] prose-a:underline hover:prose-a:text-[#4f4940] prose-strong:text-[#181613] prose-li:text-[#363029] prose-img:rounded-md max-w-none">
           <MDXContent code={article.mdx} components={blogMdxComponents} />
         </article>
 
