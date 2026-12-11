@@ -1,7 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 
-import { AnarlogLogo } from "@/components/anarlog-logo";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import {
   ABOUT_UPDATED_ON,
   differentiators,
@@ -112,12 +111,9 @@ function AboutPage() {
   });
 
   return (
-    <main className="min-h-screen bg-white text-[#181613]">
+    <SiteShell className="text-[#181613]">
       <div className="mx-auto w-full max-w-[700px] px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
         <section className="pt-10 pb-4 text-center md:pt-12 md:pb-6">
-          <Link to="/" aria-label="Anarlog home" className="inline-flex">
-            <AnarlogLogo className="h-8 w-auto md:h-9" />
-          </Link>
           <h1 className="mt-12 text-3xl leading-tight font-semibold tracking-[-0.025em] text-[#181613] md:mt-16 md:text-4xl">
             About Anarlog
           </h1>
@@ -274,8 +270,6 @@ function AboutPage() {
           </div>
         </section>
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }

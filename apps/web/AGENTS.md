@@ -41,8 +41,11 @@ Note: there is no `--color-brand` token. CTAs use `from-stone-600 to-stone-500`.
 
 ### Typography
 
-- **Headings, body & UI text**: `font-sans` (system sans) — h1/h2 display headings, body copy, labels, button labels, nav links (`--font-hand` and `--font-signature` alias system sans)
-- **Code / metadata**: `font-mono` (ui-monospace) — inline code, code blocks, technical metadata
+- **Body & UI text**: `font-sans` (Geist) — body copy, labels, nav links
+- **Headings & buttons**: `font-mono` (Geist Mono) — h1/h2, button labels, code, technical metadata (`--font-hand` aliases it)
+- **Margin note**: `font-note` (Reenie Beanie) — the one handwritten line in the homepage hero
+- Fonts are self-hosted from `src/fonts/` with their OFL texts; never load fonts from Google Fonts or another CDN
+- Marketing pages render inside `SiteShell` (side nav, mobile bar, footer, paper wash)
 - **Editorial**: `font-serif` (Fraunces) — editorial emphasis, decorative moments
 - **Italic accent**: `font-serif2` (Instrument Serif) — italic editorial accents
 

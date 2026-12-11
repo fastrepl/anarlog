@@ -6,8 +6,8 @@ import { DancingSticks } from "@anlg/ui/components/ui/dancing-sticks";
 import { Spinner } from "@anlg/ui/components/ui/spinner";
 import { cn } from "@anlg/utils";
 
-import { AnarlogLogo } from "@/components/anarlog-logo";
 import { Icon } from "@/components/icon";
+import { NotebookGrid } from "@/components/notebook-grid";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
 import {
@@ -17,6 +17,7 @@ import {
 } from "@/lib/download";
 import {
   simpleIconsApple,
+  simpleIconsGithub,
   simpleIconsLinux,
   simpleIconsWindows,
 } from "@/lib/icons";
@@ -25,25 +26,75 @@ import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
 import { useAnalytics } from "@/providers/posthog";
 
-export function HeroSection() {
+export function HeroSection({
+  formattedGithubStars,
+}: {
+  formattedGithubStars: string;
+}) {
   return (
-    <section className="isolate pt-10 pb-2 md:pt-12 md:pb-4">
-      <Link to="/" aria-label="Anarlog home" className="inline-flex">
-        <AnarlogLogo className="h-8 w-auto md:h-9" />
-      </Link>
-      <h1 className="mx-auto mt-12 max-w-3xl text-4xl leading-[1.06] font-semibold tracking-[-0.03em] text-balance md:mt-16 md:text-5xl lg:text-6xl">
-        <span className="block lg:inline">The AI notepad for</span>{" "}
-        <span className="block lg:inline">private meetings.</span>
-      </h1>
-      <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-[#4f4940]">
-        Take bot-free, open-source meeting notes while keeping sensitive
-        conversations secure and under your control.
-      </p>
-      <div className="mt-8 flex flex-wrap justify-center gap-x-5 gap-y-3 text-sm">
-        <DownloadButton />
+    <section id="hero" className="isolate pt-6 text-left md:pt-10">
+      <div className="border-fg flex min-h-[80vh] flex-col rounded-lg border md:flex-row">
+        <div className="flex flex-col gap-2 px-4 pt-8 pb-8 md:w-1/2 md:px-6 md:pt-12 md:pr-8 md:pb-12 md:pl-12">
+          <h1
+            className="text-color break-words"
+            style={{ fontSize: "clamp(1.5rem, 2rem + 3.2vw, 3.75rem)" }}
+          >
+            The AI notepad for private meetings.
+          </h1>
+          <p className="text-brand-dark text-base leading-relaxed sm:text-xl">
+            Take bot-free, open-source meeting notes while keeping sensitive
+            conversations secure and under your control.
+          </p>
+          <div className="mt-4 flex flex-wrap items-start gap-4">
+            <DownloadButton />
+            <a
+              href="https://github.com/fastrepl/anarlog"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="border-color-brand text-fg hover:bg-brand-dark flex h-14 items-center gap-2 rounded-full border px-8 text-base whitespace-nowrap transition-colors hover:text-white"
+            >
+              <Icon
+                icon={simpleIconsGithub}
+                width={18}
+                height={18}
+                className="shrink-0"
+                aria-hidden="true"
+              />
+              <span>{formattedGithubStars} stars</span>
+            </a>
+          </div>
+        </div>
+        <div className="relative flex min-h-[480px] flex-col justify-end p-4 md:w-1/2 md:p-8">
+          <NotebookGrid className="absolute inset-4 md:inset-8" />
+          <div className="relative flex flex-col gap-3 p-3 md:p-6">
+            <MarginNote />
+            <HeroWorkflowDemo />
+          </div>
+        </div>
       </div>
-      <HeroWorkflowDemo />
     </section>
+  );
+}
+
+function MarginNote() {
+  return (
+    <p className="font-note relative w-fit -rotate-2 text-[2rem] leading-none text-blue-600 md:text-[2.5rem]">
+      no bot joined this call
+      <svg
+        viewBox="0 0 300 12"
+        preserveAspectRatio="none"
+        className="absolute -bottom-2 left-0 h-3 w-[104%]"
+        aria-hidden="true"
+      >
+        <path
+          d="M2 8c48-4 97-6 146-5s100 2 150-2"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+      </svg>
+    </p>
   );
 }
 
@@ -125,24 +176,8 @@ function HeroWorkflowDemo() {
   const isGeneratingSummary = enhancedLines > 0 && enhancedLines < 6;
 
   return (
-    <div className="relative left-1/2 mt-10 w-screen max-w-[500px] -translate-x-1/2 px-8 sm:px-10">
-      <div
-        className="pointer-events-none absolute top-10 bottom-24 left-8 w-12 rounded-full bg-neutral-950/10 blur-2xl sm:left-10"
-        aria-hidden="true"
-      />
-      <div
-        className="pointer-events-none absolute top-10 right-8 bottom-24 w-12 rounded-full bg-neutral-950/10 blur-2xl sm:right-10"
-        aria-hidden="true"
-      />
-      <div
-        className="relative mx-auto max-w-[420px] overflow-hidden rounded-3xl border-x border-t border-neutral-200 bg-white shadow-[0_24px_70px_rgba(24,22,19,0.08)] [corner-shape:squircle]"
-        style={{
-          WebkitMaskImage:
-            "linear-gradient(to bottom, black 0%, black calc(100% - 5rem), transparent 100%)",
-          maskImage:
-            "linear-gradient(to bottom, black 0%, black calc(100% - 5rem), transparent 100%)",
-        }}
-      >
+    <div className="relative w-full max-w-[420px] self-end pb-6">
+      <div className="surface border-color-brand relative overflow-hidden rounded-xl border shadow-xl">
         <div className="flex items-center gap-2 px-4 py-3">
           <div className="flex gap-2 [&>*]:[corner-shape:round]">
             <div className="h-3 w-3 rounded-full bg-red-400"></div>
@@ -161,7 +196,15 @@ function HeroWorkflowDemo() {
             ) : null}
           </div>
         </div>
-        <div className="relative min-h-[260px] overflow-hidden text-left text-sm sm:min-h-[300px]">
+        <div
+          className="relative min-h-[260px] overflow-hidden text-left text-sm sm:min-h-[300px]"
+          style={{
+            WebkitMaskImage:
+              "linear-gradient(to bottom, black 0%, black calc(100% - 4rem), transparent 100%)",
+            maskImage:
+              "linear-gradient(to bottom, black 0%, black calc(100% - 4rem), transparent 100%)",
+          }}
+        >
           <div
             className={cn([
               "absolute inset-0 space-y-3 px-5 pt-2 pb-5 transition-opacity duration-75 sm:px-6 sm:pt-3 sm:pb-6",
@@ -307,7 +350,7 @@ function HeroWorkflowDemo() {
       </div>
       <div
         className={cn([
-          "pointer-events-none absolute right-1 bottom-9 z-10 w-[66%] transition-all duration-75 sm:-right-2 sm:bottom-12 sm:w-[68%]",
+          "pointer-events-none absolute -right-2 bottom-0 z-10 w-[66%] transition-all duration-75 sm:-right-4 sm:w-[68%]",
           isSummaryPhase
             ? "translate-y-2 opacity-0"
             : "translate-y-0 opacity-100",
@@ -331,10 +374,6 @@ function HeroWorkflowDemo() {
           decoding="async"
         />
       </div>
-      <div
-        className="pointer-events-none absolute right-0 bottom-0 left-0 h-28 bg-linear-to-t from-white to-transparent"
-        aria-hidden="true"
-      />
     </div>
   );
 }
@@ -383,7 +422,7 @@ function DownloadButton() {
   return (
     <div
       ref={containerRef}
-      className="relative inline-flex text-sm font-medium"
+      className="relative inline-flex h-14 text-base whitespace-nowrap"
     >
       <a
         href={preferredDownload.url}
@@ -398,7 +437,7 @@ function DownloadButton() {
             event,
           )
         }
-        className="inline-flex items-center gap-1.5 rounded-l-full bg-[#181613] py-3 pr-2 pl-4 text-[13px] text-white sm:pl-5 sm:text-sm"
+        className="surface-dark inline-flex items-center gap-2 rounded-l-full pr-3 pl-6 text-white"
       >
         {getPlatformIcon(preferredSection.platform, 16)}
         <span>{preferredLabel}</span>
@@ -409,14 +448,14 @@ function DownloadButton() {
         aria-expanded={open}
         aria-haspopup="menu"
         onClick={() => setOpen((previous) => !previous)}
-        className="inline-flex h-full cursor-pointer items-center rounded-r-full bg-[#181613] py-3 pr-3 pl-2 text-white"
+        className="surface-dark inline-flex h-full cursor-pointer items-center rounded-r-full border-l border-white/15 pr-5 pl-3 text-white"
       >
         <CaretDown size={17} weight="bold" aria-hidden="true" />
       </button>
       {open && (
         <div
           role="menu"
-          className="surface border-color-brand absolute top-[calc(100%+0.5rem)] left-1/2 z-10 w-72 max-w-[calc(100vw-2.5rem)] -translate-x-1/2 rounded-2xl border p-2 text-left shadow-[0_14px_40px_rgba(24,22,19,0.12)]"
+          className="surface border-color-brand absolute top-[calc(100%+0.5rem)] left-0 z-30 w-72 max-w-[calc(100vw-2.5rem)] rounded-2xl border p-2 text-left text-sm shadow-[0_14px_40px_rgba(24,22,19,0.12)]"
         >
           {orderedSections.map((section) =>
             section.downloads.map((download) => {

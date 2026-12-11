@@ -1,10 +1,9 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
-import { AnarlogLogo } from "@/components/anarlog-logo";
 import { BookFounderCall } from "@/components/book-founder-call";
 import { EnterpriseCtaLink } from "@/components/enterprise-cta-link";
 import { PilotPath } from "@/components/pilot-path";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { ENTERPRISE_EVENTS, PROCUREMENT_EMAIL } from "@/lib/enterprise";
 import { getCanonicalUrl } from "@/lib/seo";
@@ -47,13 +46,10 @@ function EuPage() {
   });
 
   return (
-    <main className="bg-surface text-fg min-h-screen">
+    <SiteShell className="text-fg">
       <div className="mx-auto w-full max-w-[700px] px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
         <div className="min-w-0">
           <section className="pt-10 pb-4 text-center md:pt-12 md:pb-6">
-            <Link to="/" aria-label="Anarlog home" className="inline-flex">
-              <AnarlogLogo className="h-8 w-auto md:h-9" />
-            </Link>
             <h1 className="font-hand text-fg mt-12 text-4xl leading-none font-semibold md:mt-16 md:text-5xl">
               Open-source, local-first meeting notes for European teams
             </h1>
@@ -100,7 +96,7 @@ function EuPage() {
               require zero US data transfer choose Local-Only, EU BYOK /
               internal gateway, or customer-hosted capture.
             </p>
-            <div className="relative left-1/2 mt-6 w-screen max-w-[1040px] -translate-x-1/2 px-5 md:px-8">
+            <div className="relative left-1/2 mt-6 w-[100cqw] max-w-[1040px] -translate-x-1/2 px-5 md:px-8">
               <div className="border-border-subtle overflow-x-auto border">
                 <table className="w-full min-w-[46rem] border-collapse text-left text-sm">
                   <thead>
@@ -254,8 +250,6 @@ function EuPage() {
           </section>
         </div>
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }

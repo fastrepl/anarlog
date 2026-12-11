@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import allArticleSummaries from "article-summaries";
 
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { transcriptionGuideSections } from "@/lib/blog-related";
 import {
   DEFAULT_OG_IMAGE_URL,
@@ -66,12 +66,9 @@ function TranscriptionGuides() {
   const sections = Route.useLoaderData();
 
   return (
-    <main className="bg-surface text-fg min-h-screen">
+    <SiteShell className="text-fg" paper={false}>
       <div className="mx-auto w-full max-w-[860px] px-5 py-8 md:px-8 md:py-12">
         <header className="flex items-center justify-between gap-6">
-          <Link to="/" aria-label="Anarlog home">
-            <img src="/logo.svg" alt="Anarlog" className="h-9 w-auto" />
-          </Link>
           <Link to="/blog/" className="text-sm hover:underline">
             All articles
           </Link>
@@ -163,7 +160,6 @@ function TranscriptionGuides() {
           </div>
         </section>
       </div>
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }
