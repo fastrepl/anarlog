@@ -1231,3 +1231,33 @@
   --cc-toggle-on-bg: var(--color-brand-dark);
   --cc-modal-transition-duration: 70ms;
 }
+
+.site-nav-panel {
+  transition:
+    translate var(--default-transition-duration),
+    opacity var(--default-transition-duration);
+}
+
+[data-hero-visible="false"]
+  [data-site-nav]:not(:hover, :has(:focus-visible))
+  .site-nav-panel {
+  translate: -100% 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+[data-site-nav]:hover .site-nav-zone {
+  width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-nav-panel {
+    transition: none;
+  }
+
+  [data-hero-visible="false"]
+    [data-site-nav]:not(:hover, :has(:focus-visible))
+    .site-nav-panel {
+    translate: none;
+  }
+}

@@ -44,7 +44,7 @@ function Component() {
   return (
     <SiteShell className="text-fg" paper={false}>
       <div className="mx-auto w-full max-w-[860px] px-5 py-8 md:px-8 md:py-12">
-        <section className="pt-24 pb-16 md:pt-32">
+        <section data-shell-hero className="pt-24 pb-16 md:pt-32">
           <h1 className="text-fg text-4xl leading-[1.06] font-semibold tracking-[-0.03em] text-balance md:text-6xl">
             Changelog
           </h1>

@@ -71,7 +71,10 @@ function Component() {
           Changelog
         </Link>
 
-        <header className="max-w-[760px] pt-10 pb-12 md:pt-14 md:pb-16">
+        <header
+          data-shell-hero
+          className="max-w-[760px] pt-10 pb-12 md:pt-14 md:pb-16"
+        >
           <div className="text-brand-dark flex flex-wrap items-center gap-2 text-sm">
             <span className="font-medium tracking-[0.14em] uppercase">
               Release notes

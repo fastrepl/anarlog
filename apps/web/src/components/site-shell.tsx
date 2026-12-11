@@ -1,11 +1,12 @@
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { X } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
 import { AnarlogLogo } from "@/components/anarlog-logo";
 import { SiteFooter } from "@/components/site-footer";
+import { useMountEffect } from "@/hooks/useMountEffect";
 
 const navLinks = [
   { label: "About", to: "/about/" },
@@ -30,8 +31,23 @@ export function SiteShell({
   className?: string;
   paper?: boolean;
 }) {
+  const shellRef = useRef<HTMLDivElement>(null);
+
+  // The xl side nav steps aside once the page's [data-shell-hero] block
+  // scrolls away; styles.css reveals it again on hover or keyboard focus.
+  useMountEffect(() => {
+    const shell = shellRef.current;
+    const hero = shell?.querySelector("[data-shell-hero]");
+    if (!shell || !hero) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      shell.dataset.heroVisible = String(entry.isIntersecting);
+    });
+    observer.observe(hero);
+    return () => observer.disconnect();
+  });
+
   return (
-    <div className="text-fg relative flex min-h-screen flex-col">
+    <div ref={shellRef} className="text-fg relative flex min-h-screen flex-col">
       {paper ? <PaperWash /> : null}
       <MobileBar />
       <div className="h-14 xl:hidden" />
@@ -112,8 +128,15 @@ function NavLink({
 
 function SideNav() {
   return (
-    <aside className="wide:w-[160px] relative z-20 hidden w-[120px] shrink-0 xl:block">
-      <div className="sticky top-0 flex flex-col px-4">
+    <aside
+      data-site-nav
+      className="wide:w-[160px] pointer-events-none relative z-20 hidden w-[120px] shrink-0 xl:block"
+    >
+      <div
+        aria-hidden="true"
+        className="site-nav-zone pointer-events-auto absolute inset-y-0 left-0 w-7"
+      />
+      <div className="site-nav-panel pointer-events-auto sticky top-0 flex flex-col px-4">
         <div className="pt-12 pb-4">
           <Link to="/" aria-label="Anarlog home" className="inline-flex">
             <AnarlogLogo className="wide:h-8 h-6 w-auto transition-transform duration-75 hover:scale-105" />

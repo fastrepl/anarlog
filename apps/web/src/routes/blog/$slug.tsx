@@ -133,7 +133,7 @@ function Component() {
           )}
         </nav>
 
-        <header className="pt-10 pb-12">
+        <header data-shell-hero className="pt-10 pb-12">
           <h1 className="text-3xl leading-[1.08] font-semibold tracking-[-0.025em] text-pretty text-black md:text-5xl">
             {article.title}
           </h1>

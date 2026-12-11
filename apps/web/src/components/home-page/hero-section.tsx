@@ -32,7 +32,11 @@ export function HeroSection({
   formattedGithubStars: string;
 }) {
   return (
-    <section id="hero" className="isolate pt-6 text-left md:pt-10">
+    <section
+      data-shell-hero
+      id="hero"
+      className="isolate pt-6 text-left md:pt-10"
+    >
       <div className="border-fg flex min-h-[80vh] flex-col rounded-lg border md:flex-row">
         <div className="flex flex-col gap-2 px-4 pt-8 pb-8 md:w-1/2 md:px-6 md:pt-12 md:pr-8 md:pb-12 md:pl-12">
           <h1

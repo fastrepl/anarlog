@@ -67,7 +67,10 @@ function SecurityPage() {
     <SiteShell className="text-[#181613]">
       <div className="mx-auto w-full max-w-[700px] px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
         <div className="min-w-0">
-          <section className="pt-10 pb-4 text-center md:pt-12 md:pb-6">
+          <section
+            data-shell-hero
+            className="pt-10 pb-4 text-center md:pt-12 md:pb-6"
+          >
             <h1 className="font-hand mt-12 text-4xl leading-none font-semibold text-[#181613] md:mt-16 md:text-5xl">
               Security
             </h1>

@@ -17,7 +17,7 @@ export function PricingSection({
 }) {
   return (
     <section id="pricing" className="pt-24 pb-8 md:pt-28 md:pb-10">
-      <div>
+      <div data-shell-hero={Heading === "h1" || undefined}>
         <Heading className="text-color text-2xl leading-tight tracking-wide md:text-4xl">
           Simple pricing
         </Heading>

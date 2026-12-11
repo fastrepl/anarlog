@@ -46,7 +46,7 @@ Note: there is no `--color-brand` token. CTAs use `from-stone-600 to-stone-500`.
 - **Headings & buttons**: `font-mono` (Geist Mono) — h1/h2, button labels, code, technical metadata (`--font-hand` aliases it)
 - **Margin note**: `font-note` (Reenie Beanie) — the one handwritten line in the homepage hero
 - Fonts are self-hosted from `src/fonts/` with their OFL texts; never load fonts from Google Fonts or another CDN
-- Marketing pages render inside `SiteShell` (side nav, mobile bar, footer, paper wash)
+- Marketing pages render inside `SiteShell` (side nav, mobile bar, footer, paper wash). Mark the page's top section with `data-shell-hero`: the xl side nav stays visible while it is on screen, then hides until the pointer reaches the left edge or a nav link gets keyboard focus. Without a marker the nav stays visible
 - **Editorial**: `font-serif` (Fraunces) — editorial emphasis, decorative moments
 - **Italic accent**: `font-serif2` (Instrument Serif) — italic editorial accents
 
