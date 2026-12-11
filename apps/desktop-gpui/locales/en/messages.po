@@ -391,6 +391,10 @@ msgstr "Add a dated update to the selected Notion page."
 msgid "Add a payment method before it ends to keep using Pro without an interruption."
 msgstr "Add a payment method before it ends to keep using Pro without an interruption."
 
+#: src/product/providers.rs
+msgid "Add a provider"
+msgstr "Add a provider"
+
 #: src/sidebar/folder-materials.tsx
 msgid "Add a syllabus or PDF for this folder"
 msgstr "Add a syllabus or PDF for this folder"

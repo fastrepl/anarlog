@@ -728,6 +728,8 @@ pub struct ProviderView {
     manual_model: bool,
     effort_menu: bool,
     expanded: Option<&'static str>,
+    /// "Add a provider" was pressed, so the list shows providers not yet in use.
+    all_providers: bool,
     base: Entity<TextInput>,
     secret: Entity<TextInput>,
     subscription_input: Entity<TextInput>,
@@ -792,6 +794,7 @@ impl ProviderView {
         if self.kind != kind {
             self.kind = kind;
             self.expanded = None;
+            self.all_providers = false;
             if kind != ProviderKind::Llm {
                 self.cancel_subscription_connect(cx);
             }
@@ -904,6 +907,7 @@ impl ProviderView {
             manual_model: false,
             effort_menu: false,
             expanded: None,
+            all_providers: false,
             base,
             secret,
             subscription_input,
@@ -2974,6 +2978,29 @@ impl ProviderView {
         cx.notify();
     }
 
+    /// Whether the provider list shows `info`: every match while searching, otherwise the
+    /// providers in use or being set up until "Add a provider" opens the rest.
+    fn listed(&self, info: &ProviderInfo, query: &str) -> bool {
+        if info.built_in {
+            return false;
+        }
+        if !query.is_empty() {
+            return info.name.to_lowercase().contains(query) || info.id.contains(query);
+        }
+        if folded(self.kind, info.id) {
+            return false;
+        }
+        let subscribed = (self.kind == ProviderKind::Llm)
+            .then(|| subscription::subscription_twin_id(info.id))
+            .flatten()
+            .is_some_and(|twin| self.subscription_state(twin) != SubscriptionStatus::Disconnected);
+        self.all_providers
+            || self.expanded == Some(info.id)
+            || self.provider() == info.id
+            || self.configured(info.id)
+            || subscribed
+    }
+
     fn subscription_card_visible_and_expanded(
         &self,
         provider_id: &'static str,
@@ -2988,14 +3015,9 @@ impl ProviderView {
             return false;
         }
         let query = self.search.read(cx).buffer.text.trim().to_lowercase();
-        catalog(self.kind).iter().any(|info| {
-            info.id == expanded_id
-                && !info.built_in
-                && (!folded(self.kind, info.id) || !query.is_empty())
-                && (query.is_empty()
-                    || info.name.to_lowercase().contains(&query)
-                    || info.id.contains(&query))
-        })
+        catalog(self.kind)
+            .iter()
+            .any(|info| info.id == expanded_id && self.listed(info, &query))
     }
 
     fn render_reauth_banner(
@@ -3866,6 +3888,7 @@ impl ProviderView {
         let id = info.id;
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
+            .debug_selector(move || format!("provider-card-{id}"))
             .rounded(radius::LG)
             .border_2()
             .border_color(if sub_needs_reauth || sub_cleanup_required {
@@ -4587,15 +4610,14 @@ impl Render for ProviderView {
         let query = self.search.read(cx).buffer.text.trim().to_lowercase();
         let cards = catalog(self.kind)
             .iter()
-            .filter(|info| !info.built_in)
-            .filter(|info| !folded(self.kind, info.id) || !query.is_empty())
-            .filter(|info| {
-                query.is_empty()
-                    || info.name.to_lowercase().contains(&query)
-                    || info.id.contains(&query)
-            })
+            .filter(|info| self.listed(info, &query))
             .collect::<Vec<_>>();
-        let empty = cards.is_empty();
+        let empty = cards.is_empty() && !query.is_empty();
+        let more = query.is_empty()
+            && !self.all_providers
+            && catalog(self.kind).iter().any(|info| {
+                !info.built_in && !folded(self.kind, info.id) && !self.listed(info, "")
+            });
         let reauth_banner = (self.kind == ProviderKind::Llm)
             .then(|| subscription_info(&provider))
             .flatten()
@@ -4824,6 +4846,24 @@ impl Render for ProviderView {
                         view.child(controls::description(self.status.clone(), &colors))
                     })
                     .children(cards.into_iter().map(|info| self.card(info, &colors, cx)))
+                    .when(more, |view| {
+                        let label = crate::i18n::t_resolved("Add a provider", cx);
+                        view.child(div().flex().child(crate::i18n::locale_scope(
+                            "locale:add-provider",
+                            label.locale,
+                            controls::outline_button(
+                                "add-provider",
+                                label.text,
+                                true,
+                                &colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.all_providers = true;
+                                    cx.notify();
+                                }))),
+                            )
+                            .debug_selector(|| "add-provider".into()),
+                        )))
+                    })
                     .when(empty, |view| {
                         view.child(
                             div()
@@ -5616,6 +5656,35 @@ mod tests {
         }
         view.read_with(cx, |view, _| assert!(view.model_locked()));
         assert!(cx.debug_bounds("model-file").is_some());
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn providers_not_in_use_wait_behind_add_a_provider(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if cx.debug_bounds("provider-card-deepgram").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cx.debug_bounds("provider-card-deepgram").is_some());
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
+
+        let add = cx.debug_bounds("add-provider").expect("Add a provider");
+        cx.simulate_click(add.center(), gpui::Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
+        assert!(cx.debug_bounds("add-provider").is_none());
         drop(view);
         fixture.shutdown();
     }
