@@ -596,7 +596,9 @@ fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
                 host == "localhost" || host.ends_with(".localhost")
             }
             Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => {
+                ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+            }
             None => false,
         })
     };
@@ -4695,14 +4697,18 @@ impl Render for ProviderView {
                                     .children(
                                         runs_where(&provider, &self.stored_base(&provider)).map(
                                             |label| {
+                                                let label = crate::i18n::t_resolved(label, cx);
                                                 div()
+                                                    .id("runs-where")
+                                                    .a11y_text(label.text)
+                                                    .a11y_language(label.locale)
                                                     .px_2()
                                                     .rounded(radius::FULL)
                                                     .border_1()
                                                     .border_color(colors.border)
                                                     .text_xs()
                                                     .text_color(colors.muted_foreground)
-                                                    .child(crate::i18n::t(label, cx))
+                                                    .child(label.text)
                                             },
                                         ),
                                     ),
@@ -5679,6 +5685,16 @@ mod tests {
             ),
             ("custom", "http://[::1]:8000/v1", Some("On this device")),
             ("custom", "http://localhost:8000/v1", Some("On this device")),
+            (
+                "custom",
+                "http://[::ffff:127.0.0.1]:8000/v1",
+                Some("On this device"),
+            ),
+            (
+                "custom",
+                "http://[::ffff:192.168.1.20]:8000/v1",
+                Some("Your provider"),
+            ),
             (
                 "ollama",
                 "http://192.168.1.20:11434/v1",
