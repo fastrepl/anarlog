@@ -6,7 +6,7 @@ import type { ComponentProps } from "react";
 import { ArrowLeft, ArrowRight } from "@anlg/ui/components/icons";
 
 import { mdxComponents } from "@/components/mdx-components";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { formatBlogDate } from "@/lib/blog-date";
 import { getRelatedArticles, isTranscriptionArticle } from "@/lib/blog-related";
 import { prepareBlogTable } from "@/lib/blog-table";
@@ -113,14 +113,8 @@ function Component() {
   const showToc = shouldRenderBlogToc(headings);
 
   return (
-    <main className="min-h-screen bg-white text-[#181613]">
+    <SiteShell className="text-[#181613]" paper={false}>
       <div className="mx-auto w-full max-w-[860px] px-5 py-8 md:px-8 md:py-12">
-        <header className="flex items-center justify-between gap-6">
-          <Link to="/" aria-label="Anarlog home">
-            <img src="/logo.svg" alt="Anarlog" className="h-9 w-auto" />
-          </Link>
-        </header>
-
         <nav
           aria-label="Article navigation"
           className="text-brand-dark mt-16 flex flex-wrap items-center gap-5 text-sm"
@@ -139,7 +133,7 @@ function Component() {
           )}
         </nav>
 
-        <header className="pt-10 pb-12">
+        <header data-shell-hero className="pt-10 pb-12">
           <h1 className="text-3xl leading-[1.08] font-semibold tracking-[-0.025em] text-pretty text-black md:text-5xl">
             {article.title}
           </h1>
@@ -202,9 +196,7 @@ function Component() {
         <RelatedArticles articles={relatedArticles} />
         <BlogArticleCta />
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }
 

@@ -1,11 +1,10 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
-import { AnarlogLogo } from "@/components/anarlog-logo";
 import { BookFounderCall } from "@/components/book-founder-call";
 import { EnterpriseCtaLink } from "@/components/enterprise-cta-link";
 import { PilotPath } from "@/components/pilot-path";
 import { SecurityReviewList } from "@/components/security-review-list";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import {
   ENTERPRISE_EVENTS,
@@ -65,13 +64,13 @@ function SecurityPage() {
   });
 
   return (
-    <main className="min-h-screen bg-white text-[#181613]">
+    <SiteShell className="text-[#181613]">
       <div className="mx-auto w-full max-w-[700px] px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
         <div className="min-w-0">
-          <section className="pt-10 pb-4 text-center md:pt-12 md:pb-6">
-            <Link to="/" aria-label="Anarlog home" className="inline-flex">
-              <AnarlogLogo className="h-8 w-auto md:h-9" />
-            </Link>
+          <section
+            data-shell-hero
+            className="pt-10 pb-4 text-center md:pt-12 md:pb-6"
+          >
             <h1 className="font-hand mt-12 text-4xl leading-none font-semibold text-[#181613] md:mt-16 md:text-5xl">
               Security
             </h1>
@@ -368,8 +367,6 @@ function SecurityPage() {
           </section>
         </div>
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }

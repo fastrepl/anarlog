@@ -397,37 +397,38 @@ pub fn lock_app(cx: &mut App) {
         (lock.revealed.drain().collect::<Vec<_>>(), locked_notes)
     });
     for id in revealed {
-        close_access(&id, capturing.as_ref());
+        close_access(&id, &capturing);
         // Only dismiss recovery toasts for notes that actually relock; permanently unlocked
         // notes remain accessible after app authentication and must keep their Discard action.
         let becomes_locked = locked_notes
             .as_ref()
             .is_none_or(|locked| locked.contains(&id));
-        if becomes_locked && capturing.as_ref() != Some(&id) {
+        if becomes_locked && !capturing.contains(&id) {
             super::toasts::dismiss(&super::recovery_toast_id(&id), cx);
         }
     }
 }
 
 /// Shipping's capture keeps writing when its note locks, so that note stays open to meeting
-/// work until the capture ends.
-fn capturing(cx: &App) -> Option<SessionId> {
-    let update = cx
-        .try_global::<crate::meeting::MeetingServices>()?
-        .capture
-        .take_update(u64::MAX);
+/// work until the capture ends, as do notes whose earlier recordings are still saving.
+fn capturing(cx: &App) -> Vec<SessionId> {
+    let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() else {
+        return Vec::new();
+    };
+    let update = services.capture.take_update(u64::MAX);
+    let mut sessions = services.capture.saving_in_background();
     if matches!(
         update.phase,
         Phase::Loading | Phase::Listening | Phase::Finalizing
-    ) {
-        update.session
-    } else {
-        None
+    ) && let Some(session) = update.session
+    {
+        sessions.push(session);
     }
+    sessions
 }
 
-fn close_access(id: &SessionId, capturing: Option<&SessionId>) {
-    if capturing != Some(id) {
+fn close_access(id: &SessionId, capturing: &[SessionId]) {
+    if !capturing.contains(id) {
         access::close(&id.0);
     }
 }
@@ -474,7 +475,7 @@ pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
             notes.insert(id.clone());
             lock.revealed.remove(&id);
             lock.pending_recoveries.remove(&id);
-            close_access(&id, capturing.as_ref());
+            close_access(&id, &capturing);
         } else {
             notes.remove(&id);
             access::open(&id.0);
@@ -482,7 +483,7 @@ pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
         }
     });
     if locked {
-        if capturing.as_ref() != Some(&session) {
+        if !capturing.contains(&session) {
             super::toasts::dismiss(&super::recovery_toast_id(&session), cx);
         }
     } else {

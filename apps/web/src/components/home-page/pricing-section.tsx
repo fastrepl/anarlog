@@ -17,8 +17,8 @@ export function PricingSection({
 }) {
   return (
     <section id="pricing" className="pt-24 pb-8 md:pt-28 md:pb-10">
-      <div>
-        <Heading className="text-2xl leading-tight font-semibold tracking-tight text-[#756b5d] md:text-3xl">
+      <div data-shell-hero={Heading === "h1" || undefined}>
+        <Heading className="text-color text-2xl leading-tight tracking-wide md:text-4xl">
           Simple pricing
         </Heading>
         <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-[#4f4940]">
@@ -27,7 +27,7 @@ export function PricingSection({
         </p>
       </div>
 
-      <div className="relative left-1/2 mt-8 grid w-screen max-w-[1380px] -translate-x-1/2 grid-cols-1 gap-4 px-5 text-left md:grid-cols-2 md:px-8 lg:grid-cols-3">
+      <div className="relative left-1/2 mt-8 grid w-[100cqw] max-w-[1380px] -translate-x-1/2 grid-cols-1 gap-4 px-5 text-left md:grid-cols-2 md:px-8 lg:grid-cols-3">
         {MARKETING_PLAN_TIERS.map((plan) => (
           <PricingCard key={plan.id} plan={plan} />
         ))}

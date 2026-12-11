@@ -1,13 +1,12 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 
 import { cn } from "@anlg/utils";
 
-import { AnarlogLogo } from "@/components/anarlog-logo";
 import { BookFounderCall } from "@/components/book-founder-call";
 import { EnterpriseCtaLink } from "@/components/enterprise-cta-link";
 import { PilotPath } from "@/components/pilot-path";
 import { SecurityReviewList } from "@/components/security-review-list";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { ENTERPRISE_EVENTS } from "@/lib/enterprise";
 import { getCanonicalUrl } from "@/lib/seo";
@@ -75,13 +74,10 @@ function EnterprisePage() {
   });
 
   return (
-    <main className="min-h-screen bg-white text-[#181613]">
+    <SiteShell className="text-[#181613]">
       <div className="mx-auto w-full max-w-[700px] px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
         <div className="min-w-0 text-center">
-          <section className="pt-10 pb-4 md:pt-12 md:pb-6">
-            <Link to="/" aria-label="Anarlog home" className="inline-flex">
-              <AnarlogLogo className="h-8 w-auto md:h-9" />
-            </Link>
+          <section data-shell-hero className="pt-10 pb-4 md:pt-12 md:pb-6">
             <h1 className="font-hand mt-12 text-4xl leading-none font-semibold text-[#181613] md:mt-16 md:text-5xl">
               Enterprise meeting memory your company owns
             </h1>
@@ -120,7 +116,7 @@ function EnterprisePage() {
             <h2 className="font-hand text-3xl leading-none font-semibold text-[#756b5d]">
               Why organizations pick Anarlog
             </h2>
-            <div className="relative left-1/2 mt-6 w-screen max-w-[1120px] -translate-x-1/2">
+            <div className="relative left-1/2 mt-6 w-[100cqw] max-w-[1120px] -translate-x-1/2">
               <div className="flex flex-col gap-4 md:gap-8">
                 {pillarRows.map((row) => (
                   <div
@@ -248,9 +244,7 @@ function EnterprisePage() {
           </section>
         </div>
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }
 

@@ -5,8 +5,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { ArrowUpRight, Check, CircleNotch } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
-import { AnarlogLogo } from "@/components/anarlog-logo";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { fetchUser } from "@/functions/auth";
 import { applyYcPerk, submitYcPerkRequest } from "@/functions/yc-perk";
 import { getCanonicalUrl } from "@/lib/seo";
@@ -99,17 +98,9 @@ function YcPerkPage() {
         : invalidVerificationMessage;
 
   return (
-    <div className="flex min-h-screen flex-col bg-white text-[#181613]">
-      <main className="mx-auto w-full max-w-[700px] flex-1 px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
+    <SiteShell className="text-[#181613]">
+      <div className="mx-auto w-full max-w-[700px] px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
         <section className="pt-10 pb-20 text-center md:pt-12 md:pb-24">
-          <Link
-            to="/"
-            aria-label="Anarlog home"
-            className="flex justify-center"
-          >
-            <AnarlogLogo className="h-8 w-auto md:h-9" />
-          </Link>
-
           <div className="mt-12 inline-flex items-center gap-2 text-sm font-medium text-[#756b5d] md:mt-16">
             <img
               src="/icons/yc.svg"
@@ -265,9 +256,8 @@ function YcPerkPage() {
             )}
           </div>
         </section>
-      </main>
-      <SiteFooter />
-    </div>
+      </div>
+    </SiteShell>
   );
 }
 

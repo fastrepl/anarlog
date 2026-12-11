@@ -12,7 +12,7 @@ import {
 } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { formatBlogDate } from "@/lib/blog-date";
 import { getCanonicalUrl } from "@/lib/seo";
 
@@ -56,15 +56,9 @@ function Component() {
   );
 
   return (
-    <main className="min-h-screen bg-white text-[#181613]">
+    <SiteShell className="text-[#181613]" paper={false}>
       <div className="mx-auto w-full max-w-[860px] px-5 py-8 md:px-8 md:py-12">
-        <header className="flex items-center justify-between gap-6">
-          <Link to="/" aria-label="Anarlog home">
-            <img src="/logo.svg" alt="Anarlog" className="h-9 w-auto" />
-          </Link>
-        </header>
-
-        <section className="pt-24 pb-16 md:pt-32">
+        <section data-shell-hero className="pt-24 pb-16 md:pt-32">
           <h1 className="text-4xl leading-[1.06] font-semibold tracking-[-0.03em] text-balance text-black md:text-6xl">
             Blog
           </h1>
@@ -143,8 +137,6 @@ function Component() {
           ))}
         </ul>
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }
