@@ -1054,14 +1054,16 @@ impl ApplicationView {
             Phase::Failed => self.capture_phase_failed(update.error.as_ref(), cx),
         }
         for saved in saved_in_background {
+            // Recordings without a transcript share one notice; a newer recording's stays.
+            let setup = saved.setup.filter(|_| self.capture_setup.is_none());
             match saved.error {
-                None => self.capture_completed(
-                    saved.session,
-                    saved.setup,
-                    saved.audio_stopped_at_ms,
-                    cx,
-                ),
-                Some(error) => recording_failed(&saved.session, "finalize", Some(&error), cx),
+                None => self.capture_completed(saved.session, setup, saved.audio_stopped_at_ms, cx),
+                Some(error) => {
+                    if setup.is_some() {
+                        self.recording_without_transcript_failed(cx);
+                    }
+                    recording_failed(&saved.session, "finalize", Some(&error), cx);
+                }
             }
         }
         self.schedule_capture_phase(cx);
