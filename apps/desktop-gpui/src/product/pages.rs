@@ -1545,21 +1545,11 @@ impl PreferencesView {
         let macos = cfg!(target_os = "macos");
         let windows = cfg!(target_os = "windows");
         let share = self.text("default_meeting_share_access");
-        let retention = self.text("audio_retention");
-        let retention_keys = ["audio_retention", "save_recordings"];
         let only_me = i18n::t_resolved("Only me", cx);
         let notify = !self.flag("notification_disabled");
         let detect = self.flag("notification_detect");
         page(i18n::t_resolved("Meetings", cx), 32.)
-            .children(self.lock_banner(
-                &[
-                    "auto_start_scheduled_meetings",
-                    "audio_retention",
-                    "save_recordings",
-                ],
-                &colors,
-                cx,
-            ))
+            .children(self.lock_banner(&["auto_start_scheduled_meetings"], &colors, cx))
             .child(
                 div()
                     .flex()
@@ -1685,41 +1675,7 @@ impl PreferencesView {
                             .flex()
                             .flex_col()
                             .gap_4()
-                            .child(self.microphone_row(window, cx))
-                            .child(locked_setting_row(
-                                i18n::t_resolved("Audio file retention", cx),
-                                None,
-                                retention_keys
-                                    .into_iter()
-                                    .find_map(|key| self.lock_note(key, cx)),
-                                true,
-                                self.dropdown_select(
-                                    "audio_retention",
-                                    [
-                                        ("none", i18n::t_resolved("Don't save", cx)),
-                                        ("oneDay", i18n::t_resolved("1 day", cx)),
-                                        ("threeDays", i18n::t_resolved("3 days", cx)),
-                                        ("oneWeek", i18n::t_resolved("1 week", cx)),
-                                        ("oneMonth", i18n::t_resolved("1 month", cx)),
-                                        ("forever", i18n::t_resolved("Forever", cx)),
-                                    ]
-                                    .into_iter()
-                                    .map(|(value, label)| SelectOption::localized(value, label))
-                                    .collect(),
-                                    &retention,
-                                    i18n::LocalizedText::english(""),
-                                    retention_keys.into_iter().all(|key| self.writable(key)),
-                                    false,
-                                    controls::CONTROL_WIDTH,
-                                    |this, value, cx| {
-                                        this.set("save_recordings", json!(value != "none"), cx);
-                                        this.set("audio_retention", json!(value), cx);
-                                    },
-                                    window,
-                                    cx,
-                                ),
-                                &colors,
-                            )),
+                            .child(self.microphone_row(window, cx)),
                     ),
             )
             .when(!windows, |view| {
@@ -1975,9 +1931,16 @@ impl PreferencesView {
     pub(super) fn privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let lock_label = i18n::t_resolved("Lock app", cx);
+        let retention = self.text("audio_retention");
+        let retention_keys = ["audio_retention", "save_recordings"];
         page(i18n::t_resolved("Privacy and data", cx), 32.)
             .children(self.lock_banner(
-                &["telemetry_consent", "crash_reporting_consent"],
+                &[
+                    "telemetry_consent",
+                    "crash_reporting_consent",
+                    "audio_retention",
+                    "save_recordings",
+                ],
                 &colors,
                 cx,
             ))
@@ -2010,10 +1973,49 @@ impl PreferencesView {
             .child(
                 div()
                     .child(section_title(i18n::t_resolved("On this device", cx)).mb_4())
-                    .child({
-                        let available = self.lock_available;
-                        let checked = self.flag("lock_app") && available;
-                        setting_row(
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(locked_setting_row(
+                                i18n::t_resolved("Audio file retention", cx),
+                                None,
+                                retention_keys
+                                    .into_iter()
+                                    .find_map(|key| self.lock_note(key, cx)),
+                                true,
+                                self.dropdown_select(
+                                    "audio_retention",
+                                    [
+                                        ("none", i18n::t_resolved("Don't save", cx)),
+                                        ("oneDay", i18n::t_resolved("1 day", cx)),
+                                        ("threeDays", i18n::t_resolved("3 days", cx)),
+                                        ("oneWeek", i18n::t_resolved("1 week", cx)),
+                                        ("oneMonth", i18n::t_resolved("1 month", cx)),
+                                        ("forever", i18n::t_resolved("Forever", cx)),
+                                    ]
+                                    .into_iter()
+                                    .map(|(value, label)| SelectOption::localized(value, label))
+                                    .collect(),
+                                    &retention,
+                                    i18n::LocalizedText::english(""),
+                                    retention_keys.into_iter().all(|key| self.writable(key)),
+                                    false,
+                                    controls::CONTROL_WIDTH,
+                                    |this, value, cx| {
+                                        this.set("save_recordings", json!(value != "none"), cx);
+                                        this.set("audio_retention", json!(value), cx);
+                                    },
+                                    window,
+                                    cx,
+                                ),
+                                &colors,
+                            ))
+                            .child({
+                                let available = self.lock_available;
+                                let checked = self.flag("lock_app") && available;
+                                setting_row(
                             lock_label,
                             (!available).then_some(
                                 i18n::t(
@@ -2033,7 +2035,8 @@ impl PreferencesView {
                             .aria_label(lock_label.text),
                             &colors,
                         )
-                    }),
+                            }),
+                    ),
             )
             .into_any_element()
     }

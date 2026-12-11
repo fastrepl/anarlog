@@ -150,6 +150,8 @@ pub const PAGES: &[Page] = &[
             "Share error reports",
             "Send sanitized crash and error reports to help improve Anarlog.",
             "On this device",
+            "Audio file retention",
+            "Choose how long recordings stay on this device.",
             "Lock app",
             "Permissions",
             "Microphone",
@@ -215,8 +217,6 @@ pub const PAGES: &[Page] = &[
             "Show floating bar",
             "Recording shortcut",
             "Microphone",
-            "Audio file retention",
-            "Choose how long recordings stay on this device.",
             "Detection delay",
             "Exclude apps from detection",
             "Anarlog Camera",
@@ -482,6 +482,7 @@ mod tests {
             ["transcription", "intelligence", "developers"]
         );
         assert_eq!(found("app lock"), ["privacy"]);
+        assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("microphone"), ["privacy", "dictation", "meetings"]);
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
