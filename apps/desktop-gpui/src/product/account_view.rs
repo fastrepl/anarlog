@@ -552,7 +552,7 @@ impl ProductPane {
                     ))
             }
             "team" if !signed_in => {
-                page(crate::i18n::t_resolved("Teams", cx)).child(text_sm(colors, true).child(
+                page(crate::i18n::t_resolved("Team", cx)).child(text_sm(colors, true).child(
                     crate::i18n::t("Sign in to create a shared workspace for your team.", cx),
                 ))
             }
