@@ -41,7 +41,7 @@ use crate::{
         schedule::{
             apps::{self, MeetingApps, MicApp},
             auto_start::{self, Live, Meeting, Outcome, Scheduler, Step},
-            auto_stop::{self, CallWatch, MicCheck, Pending, Prompts, Verdict},
+            auto_stop::{self, CallChanges, CallWatch, MicCheck, Pending, Prompts, Verdict},
             brief_schedule::{self, BriefAttemptOutcome, BriefScheduler},
             capture::{self, ChatState, Consent, Delivery},
             records,
@@ -1171,8 +1171,6 @@ impl ApplicationView {
                     this.add_triggers(&ids);
                 }
             });
-            // Calls the failed first read missed are seeded at the first read that works.
-            let mut seeded = first.is_ok();
             loop {
                 cx.background_executor().timer(auto_stop::CALL_POLL).await;
                 let listening = this.update(cx, |this, _| this.listening(&session));
@@ -1186,25 +1184,24 @@ impl ApplicationView {
                         continue;
                     }
                 };
-                let (started, ended) = watch.observe(&reported, Instant::now());
-                let seed = if seeded { Vec::new() } else { started.clone() };
-                seeded = true;
-                if started.is_empty() && ended.is_empty() {
+                let changes = watch.observe(&reported, Instant::now());
+                if changes == CallChanges::default() {
                     continue;
                 }
+                let CallChanges {
+                    seed,
+                    started,
+                    ended,
+                } = changes;
                 let Ok(()) = this.update(cx, |this, cx| {
                     if !this.listening(&session) {
                         return;
                     }
+                    // Calls a failed first read missed.
                     this.add_triggers(&seed);
                     let triggers = this.triggers(cx);
-                    let restarted: Vec<String> = started
-                        .iter()
-                        .filter(|id| !seed.contains(id))
-                        .cloned()
-                        .collect();
                     this.schedule
-                        .calls_changed(&session, &triggers, &restarted, &ended);
+                        .calls_changed(&session, &triggers, &started, &ended);
                     if !this.schedule.flag("auto_stop_meetings", true) {
                         return;
                     }

@@ -126,19 +126,32 @@ pub fn on_call_at_start(
 pub struct CallWatch {
     /// Each app seen on a call, with when its call went missing.
     seen: HashMap<String, Option<Instant>>,
+    read: bool,
+}
+
+/// What one read of the reported calls changed.
+#[derive(Debug, Default, PartialEq)]
+pub struct CallChanges {
+    /// Calls on at the first read that worked, which were already on when recording started.
+    pub seed: Vec<String>,
+    pub started: Vec<String>,
+    pub ended: Vec<String>,
 }
 
 impl CallWatch {
-    /// Folds in the apps on a call now and returns those whose call started and those whose
-    /// call ended.
-    pub fn observe(&mut self, calls: &[String], now: Instant) -> (Vec<String>, Vec<String>) {
-        let mut started = Vec::new();
+    /// Folds in the apps on a call now.
+    pub fn observe(&mut self, calls: &[String], now: Instant) -> CallChanges {
+        let mut changes = CallChanges::default();
+        let first = !std::mem::replace(&mut self.read, true);
         for id in calls {
             if self.seen.insert(id.clone(), None).is_none() {
-                started.push(id.clone());
+                if first {
+                    changes.seed.push(id.clone());
+                } else {
+                    changes.started.push(id.clone());
+                }
             }
         }
-        let mut ended = Vec::new();
         self.seen.retain(|id, missing| {
             if calls.contains(id) {
                 return true;
@@ -147,10 +160,10 @@ impl CallWatch {
             if now.saturating_duration_since(since) < CALL_END_GRACE {
                 return true;
             }
-            ended.push(id.clone());
+            changes.ended.push(id.clone());
             false
         });
-        (started, ended)
+        changes
     }
 }
 
@@ -244,8 +257,9 @@ impl Pending {
         let Ok(calls) = calls else {
             return MicCheck::Recheck;
         };
-        // A mid-call microphone drop, such as a headset handoff, is not the end of the call.
-        if self.candidates.iter().any(|id| calls.contains(id)) {
+        // A trigger still reporting its call keeps recording, whatever its microphone does: a
+        // headset handoff drops it mid-call, and a call can restart before `ended` catches up.
+        if triggers.iter().any(|id| calls.contains(id)) {
             return MicCheck::StillActive;
         }
         let active_check = self.active_check(triggers);
@@ -486,13 +500,23 @@ mod tests {
             "an unreadable call report must not let the drop stop the call"
         );
 
-        // The call ends, and Teams keeps the mic open.
+        // The first read that works, even after a failed one, seeds the call already on.
         let start = Instant::now();
         let mut watch = CallWatch::default();
-        assert_eq!(watch.observe(on_call, start), (on_call.to_vec(), vec![]));
-        assert_eq!(watch.observe(on_call, start + CALL_POLL), (vec![], vec![]));
-        assert_eq!(watch.observe(&[], start + CALL_POLL * 2), (vec![], vec![]));
-        let (_, ended) = watch.observe(&[], start + CALL_POLL * 2 + CALL_END_GRACE);
+        assert_eq!(watch.observe(on_call, start).seed, on_call);
+        assert_eq!(
+            watch.observe(on_call, start + CALL_POLL),
+            CallChanges::default()
+        );
+
+        // The call ends, and Teams keeps the mic open.
+        assert_eq!(
+            watch.observe(&[], start + CALL_POLL * 2),
+            CallChanges::default()
+        );
+        let ended = watch
+            .observe(&[], start + CALL_POLL * 2 + CALL_END_GRACE)
+            .ended;
         assert_eq!(ended, on_call);
         let pending = Pending::call_ended(session(), &triggers, &ended).unwrap();
         assert_eq!(
@@ -513,10 +537,17 @@ mod tests {
             zoom_left.check_mic(&with_zoom, Ok(held), Ok(&[]), &ended),
             MicCheck::Inspect
         );
+        assert_eq!(
+            zoom_left.check_mic(&with_zoom, Ok(held), Ok(on_call), &ended),
+            MicCheck::StillActive,
+            "a Teams call that restarted before the next poll keeps recording"
+        );
 
         // A new call reports itself as started, which cancels a stop still pending.
-        let (started, _) = watch.observe(on_call, start + CALL_POLL * 8);
-        assert_eq!(started, on_call);
+        assert_eq!(
+            watch.observe(on_call, start + CALL_POLL * 8).started,
+            on_call
+        );
     }
 
     #[test]
