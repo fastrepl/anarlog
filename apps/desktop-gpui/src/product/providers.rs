@@ -1244,11 +1244,14 @@ impl ProviderView {
             .is_some_and(|snapshot| snapshot.managed.contains(key))
     }
 
-    /// Whether the policy pins this page's provider or model.
-    fn choice_managed(&self) -> bool {
-        ["provider", "model"]
-            .iter()
-            .any(|field| self.managed(&format!("current_{}_{field}", self.kind.key())))
+    /// Whether the policy pins this page's model. Picking another provider would change it too.
+    fn model_locked(&self) -> bool {
+        self.managed(&format!("current_{}_model", self.kind.key()))
+    }
+
+    /// Whether this page's provider can't change: the policy pins it or its model.
+    fn provider_locked(&self) -> bool {
+        self.model_locked() || self.managed(&format!("current_{}_provider", self.kind.key()))
     }
 
     /// Whether the policy pins `provider`'s endpoint.
@@ -4592,7 +4595,8 @@ impl Render for ProviderView {
                 .snapshot
                 .as_ref()
                 .is_some_and(|snapshot| snapshot.intelligence_off);
-        let locked = self.choice_managed();
+        let provider_locked = self.provider_locked();
+        let model_locked = self.model_locked();
         div()
             .flex()
             .flex_col()
@@ -4620,7 +4624,7 @@ impl Render for ProviderView {
                             .flex_col()
                             .gap_1()
                             .child(heading(crate::i18n::t("Model being used", cx)))
-                            .when(locked, |view| {
+                            .when(provider_locked, |view| {
                                 view.child(controls::lock_note(
                                     "lock:model-being-used",
                                     crate::i18n::t_resolved("Set by your IT administrator", cx),
@@ -4644,11 +4648,11 @@ impl Render for ProviderView {
                                             .id("provider-select")
                                             .role(gpui::Role::ComboBox)
                                             .aria_label("Provider")
-                                            .aria_expanded(self.menu && !locked)
-                                            .a11y_disabled(locked)
+                                            .aria_expanded(self.menu && !provider_locked)
+                                            .a11y_disabled(provider_locked)
                                             .justify_between()
-                                            .when(locked, |view| view.opacity(0.5))
-                                            .when(!locked, |view| {
+                                            .when(provider_locked, |view| view.opacity(0.5))
+                                            .when(!provider_locked, |view| {
                                                 view.cursor_pointer().on_click(cx.listener(
                                                     |this, _, _, cx| {
                                                         this.menu = !this.menu;
@@ -4698,7 +4702,7 @@ impl Render for ProviderView {
                                     )
                                     .child(controls::dropdown(
                                         "provider-select-menu",
-                                        (self.menu && !locked)
+                                        (self.menu && !provider_locked)
                                             .then(|| self.provider_menu(&colors, cx)),
                                         false,
                                         |this: &mut Self| this.menu = false,
@@ -4707,7 +4711,13 @@ impl Render for ProviderView {
                                     )),
                             )
                             .child(div().text_color(colors.muted_foreground).child("/"))
-                            .child(self.model_select(&provider, locked, &colors, window, cx)),
+                            .child(self.model_select(
+                                &provider,
+                                model_locked,
+                                &colors,
+                                window,
+                                cx,
+                            )),
                     )
                     .when_some(reauth_banner, |view, (provider_id, reason)| {
                         view.child(self.render_reauth_banner(provider_id, &reason, &colors, cx))
@@ -5535,7 +5545,8 @@ mod tests {
         });
         fixture.settle(cx);
         fixture.view.read_with(cx, |view, _| {
-            assert!(view.choice_managed());
+            assert!(view.provider_locked());
+            assert!(!view.model_locked());
             assert!(view.card_managed("ollama"));
             assert!(!view.card_managed("openai"));
             assert!(view.snapshot.as_ref().unwrap().intelligence_off);
@@ -5545,7 +5556,7 @@ mod tests {
             .update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
         fixture
             .view
-            .read_with(cx, |view, _| assert!(!view.choice_managed()));
+            .read_with(cx, |view, _| assert!(!view.provider_locked()));
         fixture.shutdown();
     }
 
