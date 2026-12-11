@@ -5412,6 +5412,74 @@ mod tests {
         fixture.shutdown();
     }
 
+    #[gpui::test]
+    fn reopening_ai_shows_the_saved_provider_instead_of_an_unsaved_pick(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"ollama\"'), ('current_llm_model', '\"llama3.2\"')".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        cx.update(|cx| cx.set_global(services));
+        let runtime = fixture.runtime.clone();
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            super::super::ProductPane::new(
+                super::super::LaneContext { runtime },
+                super::super::ProductRoute::Intelligence,
+                window,
+                cx,
+            )
+        });
+        let summaries = pane.read_with(cx, |pane, _| pane.providers[1].clone());
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if summaries.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("provider view did not settle");
+        };
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "ollama");
+
+        summaries.update(cx, |view, cx| view.pick_provider("custom", cx));
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "custom");
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "ollama");
+
+        for page in ["app", "ai"] {
+            pane.update(cx, |pane, cx| {
+                pane.select_page(super::super::navigation::page(page), cx)
+            });
+        }
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "ollama");
+
+        drop(pane);
+        fixture.shutdown();
+    }
+
     /// FAS-78: an EU account turning paid was switched to Anarlog Cloud (US) without being
     /// asked. It now waits for its processing choice, and only Anarlog Cloud (US) saves the
     /// hosted models.

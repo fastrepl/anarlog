@@ -155,16 +155,9 @@ impl ProductPane {
             .try_global::<crate::meeting::config::ProviderServices>()
             .cloned()
             .map(|services| {
-                [
-                    crate::meeting::config::ProviderKind::Stt,
-                    crate::meeting::config::ProviderKind::Llm,
-                ]
-                .map(|kind| {
-                    let view = cx.new(|cx| providers::ProviderView::new(services.clone(), cx));
-                    view.update(cx, |view, cx| view.select_kind(kind, cx));
-                    view
-                })
-                .to_vec()
+                (0..2)
+                    .map(|_| cx.new(|cx| providers::ProviderView::new(services.clone(), cx)))
+                    .collect()
             })
             .unwrap_or_default();
         let mut this = Self {
@@ -387,8 +380,15 @@ impl ProductPane {
             self.service = Some(view);
         } else {
             if self.active.id == "ai" {
-                for providers in &self.providers {
-                    providers.update(cx, |view, cx| view.refresh(cx));
+                let kinds = [
+                    crate::meeting::config::ProviderKind::Stt,
+                    crate::meeting::config::ProviderKind::Llm,
+                ];
+                for (providers, kind) in self.providers.iter().zip(kinds) {
+                    providers.update(cx, |view, cx| {
+                        view.select_kind(kind, cx);
+                        view.refresh(cx);
+                    });
                 }
             }
             if self.preferences.is_none() {
