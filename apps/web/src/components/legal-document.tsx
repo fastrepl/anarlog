@@ -116,7 +116,7 @@ export function LegalDocument({ doc }: { doc: Legal }) {
           ref={article}
           className={cn([
             "prose prose-lg prose-stone max-w-none",
-            "prose-headings:font-serif prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-[#181613] prose-h2:scroll-mt-6 prose-h2:text-2xl prose-h3:text-xl",
+            "prose-headings:font-sans prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-[#181613] prose-h2:scroll-mt-6 prose-h2:text-2xl prose-h3:text-xl",
             "prose-p:text-[#4f4940] prose-li:text-[#4f4940] prose-strong:text-[#181613]",
             "prose-a:text-[#181613] prose-a:underline hover:prose-a:text-[#4f4940]",
             "prose-blockquote:rounded-[3px] prose-blockquote:border prose-blockquote:border-[#eadfce] prose-blockquote:bg-[#fffaf0] prose-blockquote:px-6 prose-blockquote:py-1 prose-blockquote:font-normal prose-blockquote:not-italic prose-blockquote:text-[#363029] prose-blockquote:shadow-[0_18px_50px_rgba(68,54,36,0.08)]",

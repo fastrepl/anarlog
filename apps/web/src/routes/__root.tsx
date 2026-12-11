@@ -11,7 +11,6 @@ import {
 import { Toaster } from "@anlg/ui/components/ui/toast";
 
 import { WebProviders } from "@/components/web-providers";
-import loraLatinUrl from "@/fonts/lora-latin-wght-normal.woff2?url";
 import { isTelemetryPrivateLocation } from "@/lib/auth-route-privacy";
 import { redirectRootAuthReturn } from "@/lib/root-auth-callback";
 import {
@@ -89,13 +88,6 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         sizes: "180x180",
       },
       { rel: "manifest", href: "/manifest.json" },
-      {
-        rel: "preload",
-        href: loraLatinUrl,
-        as: "font",
-        type: "font/woff2",
-        crossOrigin: "anonymous",
-      },
     ],
   }),
   component: RootApp,
