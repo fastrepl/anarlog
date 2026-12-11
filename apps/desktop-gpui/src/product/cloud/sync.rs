@@ -903,6 +903,18 @@ impl Sync {
         Ok(self.setting(services).await?.unwrap_or(true))
     }
 
+    async fn managed(&self, services: &Services) -> Result<bool> {
+        let rows = services
+            .executor
+            .execute(
+                "SELECT 1 FROM managed_app_settings WHERE id = ?1".into(),
+                vec![json!(ENABLED)],
+            )
+            .await
+            .map_err(|_| failure("Could not read the sync preference"))?;
+        Ok(!rows.is_empty())
+    }
+
     async fn setting(&self, services: &Services) -> Result<Option<bool>> {
         let rows = services
             .executor
@@ -2120,6 +2132,7 @@ impl Sync {
     /// The Sync page's view of this device: preference, block, status, health and log.
     pub async fn state(&self, core: &Core, services: &Services) -> Result<SyncState> {
         let enabled = self.enabled(services).await?;
+        let managed = self.managed(services).await?;
         let health = health(services).await;
         let current_account = core.auth.identity().account_id;
         let (block, running, configured, replica, activity_paused) = {
@@ -2157,6 +2170,7 @@ impl Sync {
             });
         Ok(SyncState {
             enabled,
+            managed,
             block,
             status: SyncStatus {
                 configured,

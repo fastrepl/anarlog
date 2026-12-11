@@ -3807,6 +3807,7 @@ fn teams_and_sync(
     );
     let synced = SyncState {
         enabled: true,
+        managed: false,
         block: None,
         status: SyncStatus {
             configured: true,
@@ -4084,6 +4085,7 @@ fn device_approval(
     );
     let synced = SyncState {
         enabled: true,
+        managed: false,
         block: None,
         status: SyncStatus {
             configured: true,

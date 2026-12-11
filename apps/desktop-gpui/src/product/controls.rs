@@ -111,23 +111,7 @@ pub fn locked_setting_row(
                 })
                 .when_some(lock, |view, lock| {
                     view.child(
-                        div()
-                            .id(lock_id)
-                            .a11y_text(lock.text)
-                            .a11y_language(lock.locale)
-                            .when(has_detail, |view| view.mt_1())
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_xs()
-                            .line_height(px(16.))
-                            .text_color(colors.muted_foreground)
-                            .child(icon(
-                                "product/LockPasswordIcon.svg",
-                                12.,
-                                colors.muted_foreground,
-                            ))
-                            .child(lock.text),
+                        lock_note(lock_id, lock, colors).when(has_detail, |view| view.mt_1()),
                     )
                 }),
         )
@@ -139,6 +123,30 @@ pub fn locked_setting_row(
                 .when(!fixed, |view| view.flex_shrink_0())
                 .child(control),
         )
+}
+
+/// The lock icon and text under a managed setting's title.
+pub fn lock_note(
+    id: impl Into<ElementId>,
+    lock: crate::i18n::LocalizedText,
+    colors: &Theme,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .a11y_text(lock.text)
+        .a11y_language(lock.locale)
+        .flex()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .line_height(px(16.))
+        .text_color(colors.muted_foreground)
+        .child(icon(
+            "product/LockPasswordIcon.svg",
+            12.,
+            colors.muted_foreground,
+        ))
+        .child(lock.text)
 }
 
 /// A one-line notice under a page title for settings someone else set on this device.
