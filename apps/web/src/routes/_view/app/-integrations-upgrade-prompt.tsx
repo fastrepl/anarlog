@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 
-import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
+import { useAnalytics } from "@/providers/posthog";
 
 import {
   IntegrationPageLayout,

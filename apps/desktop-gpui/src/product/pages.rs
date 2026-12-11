@@ -1074,14 +1074,6 @@ impl PreferencesView {
                         cx,
                     ))
                     .child(self.switch_row(
-                        "notification_cloudsync_complete",
-                        i18n::t_resolved("Cloud sync complete", cx),
-                        None,
-                        enabled,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
                         "notification_event",
                         i18n::t_resolved("Event notifications", cx),
                         None,
@@ -1187,93 +1179,53 @@ impl PreferencesView {
                                     )),
                                 )
                             }),
-                    )
-                    .when(bounce, |view| {
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(self.advanced_toggle(&colors, cx))
+                    .when(self.advanced_open(), |view| {
                         view.child(self.switch_row(
-                            "notification_bounce",
-                            i18n::t_resolved("Bounce app icon", cx),
+                            "notification_cloudsync_complete",
+                            i18n::t_resolved("Cloud sync complete", cx),
                             None,
                             enabled,
                             &colors,
                             cx,
                         ))
-                    })
-                    .when(!cfg!(target_os = "windows"), |view| {
-                        view.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_4()
-                                .child(self.switch_row(
-                                    "notification_detect",
-                                    i18n::t_resolved("Microphone detection", cx),
-                                    None,
-                                    enabled,
-                                    &colors,
-                                    cx,
-                                ))
-                                .when(detect && enabled, |view| {
-                                    view.child(self.detection_settings(&colors, window, cx))
-                                }),
-                        )
-                    })
-                    .when(cfg!(target_os = "macos"), |view| {
-                        view.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_6()
-                                .child(
-                                    div()
-                                        .pt_4()
-                                        .pb_2()
-                                        .flex()
-                                        .items_center()
-                                        .gap_4()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .border_t_1()
-                                                .border_color(colors.muted),
-                                        )
-                                        .child({
-                                            let enabled_label =
-                                                i18n::t_resolved("For enabled notifications", cx);
-                                            div()
-                                                .id("enabled-notifications-divider")
-                                                .a11y_text(enabled_label.text)
-                                                .a11y_language(enabled_label.locale)
-                                                .flex_shrink_0()
-                                                .text_xs()
-                                                .font_weight(crate::ui::theme::MEDIUM)
-                                                .text_color(colors.muted_foreground)
-                                                .child(enabled_label.text)
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .border_t_1()
-                                                .border_color(colors.muted),
-                                        ),
-                                )
-                                .child(self.switch_row(
-                                    "respect_dnd",
-                                    i18n::t_resolved("Respect Do-Not-Disturb mode", cx),
-                                    None,
-                                    enabled && (self.flag("notification_event") || detect),
-                                    &colors,
-                                    cx,
-                                )),
-                        )
+                        .when(bounce, |view| {
+                            view.child(self.switch_row(
+                                "notification_bounce",
+                                i18n::t_resolved("Bounce app icon", cx),
+                                None,
+                                enabled,
+                                &colors,
+                                cx,
+                            ))
+                        })
+                        .when(cfg!(target_os = "macos"), |view| {
+                            view.child(self.switch_row(
+                                "respect_dnd",
+                                i18n::t_resolved("Respect Do-Not-Disturb mode", cx),
+                                None,
+                                enabled && (self.flag("notification_event") || detect),
+                                &colors,
+                                cx,
+                            ))
+                        })
                     }),
             )
             .into_any_element()
     }
 
+    /// Microphone detection's delay and excluded apps, for Meetings' Advanced group; they can't
+    /// be changed while detection is off.
     fn detection_settings(
         &self,
+        enabled: bool,
         colors: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1283,62 +1235,48 @@ impl PreferencesView {
             .as_f64()
             .map(|value| (value as i64).to_string())
             .unwrap_or_default();
-        let delay_label = i18n::t_resolved("Detection delay", cx);
-        controls::nested(colors)
-            .pt_2()
-            .child(
-                div()
-                    .id("detection-delay")
-                    .a11y_group(gpui::Role::Group, delay_label.text)
-                    .a11y_language(delay_label.locale)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .child(delay_label.text),
-                    )
-                    .child(
-                        div().w(px(100.)).child(
-                            self.dropdown_select(
-                                "mic_active_threshold",
-                                [
-                                    ("5", i18n::t_resolved("5 sec", cx)),
-                                    ("10", i18n::t_resolved("10 sec", cx)),
-                                    ("15", i18n::t_resolved("15 sec", cx)),
-                                    ("30", i18n::t_resolved("30 sec", cx)),
-                                    ("60", i18n::t_resolved("1 min", cx)),
-                                    ("120", i18n::t_resolved("2 min", cx)),
-                                ]
-                                .into_iter()
-                                .map(|(value, label)| SelectOption::localized(value, label))
-                                .collect(),
-                                &threshold,
-                                i18n::LocalizedText::english(""),
-                                self.writable("mic_active_threshold"),
-                                false,
-                                100.,
-                                |this, value, cx| {
-                                    if let Ok(seconds) = value.parse::<u64>() {
-                                        this.set("mic_active_threshold", json!(seconds), cx)
-                                    }
-                                },
-                                window,
-                                cx,
-                            ),
-                        ),
-                    ),
-            )
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(setting_row(
+                i18n::t_resolved("Detection delay", cx),
+                None,
+                true,
+                self.dropdown_select(
+                    "mic_active_threshold",
+                    [
+                        ("5", i18n::t_resolved("5 sec", cx)),
+                        ("10", i18n::t_resolved("10 sec", cx)),
+                        ("15", i18n::t_resolved("15 sec", cx)),
+                        ("30", i18n::t_resolved("30 sec", cx)),
+                        ("60", i18n::t_resolved("1 min", cx)),
+                        ("120", i18n::t_resolved("2 min", cx)),
+                    ]
+                    .into_iter()
+                    .map(|(value, label)| SelectOption::localized(value, label))
+                    .collect(),
+                    &threshold,
+                    i18n::LocalizedText::english(""),
+                    enabled && self.writable("mic_active_threshold"),
+                    false,
+                    controls::CONTROL_WIDTH,
+                    |this, value, cx| {
+                        if let Ok(seconds) = value.parse::<u64>() {
+                            this.set("mic_active_threshold", json!(seconds), cx)
+                        }
+                    },
+                    window,
+                    cx,
+                ),
+                colors,
+            ))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_3()
+                    .when(!enabled, |view| view.opacity(0.5))
                     .child({
                         let exclude_label = i18n::t_resolved("Exclude apps from detection", cx);
                         div()
@@ -1349,18 +1287,27 @@ impl PreferencesView {
                             .font_weight(crate::ui::theme::MEDIUM)
                             .child(exclude_label.text)
                     })
-                    .child(self.excluded_apps(colors, window, cx)),
+                    .child(self.excluded_apps(enabled, colors, window, cx)),
             )
     }
 
     /// The excluded-apps badges and their installed-apps search popover.
-    fn excluded_apps(&self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn excluded_apps(
+        &self,
+        enabled: bool,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         use crate::meeting::automation::detect;
         const MENU: &str = "excluded-apps";
         let installed = crate::meeting::automation::installed_apps(cx);
         let ignored = detect::parse_ids(&self.text("ignored_platforms"));
         let included = detect::parse_ids(&self.text("included_platforms"));
-        let writable = self.writable("ignored_platforms") && self.writable("included_platforms");
+        let writable =
+            enabled && self.writable("ignored_platforms") && self.writable("included_platforms");
+        self.close_disabled_menu(MENU, writable, window, cx);
+        let open = writable && self.menu == Some(MENU);
         let name = |id: &str| {
             installed
                 .iter()
@@ -1431,8 +1378,8 @@ impl PreferencesView {
             .id(MENU)
             .role(gpui::Role::ComboBox)
             .aria_label(search_apps.text)
-            .aria_expanded(self.menu == Some(MENU))
-            .a11y_language(search_apps.locale)
+            .aria_expanded(open)
+            .a11y_disabled_language(!writable, search_apps.locale)
             .min_h(px(38.))
             .w_full()
             .p_2()
@@ -1462,7 +1409,7 @@ impl PreferencesView {
                     cx.notify();
                 }))
             });
-        let menu = (self.menu == Some(MENU)).then(|| {
+        let menu = open.then(|| {
             let query = self.menu_search.read(cx).buffer.text.clone();
             let apps = detect::excludable(&installed, &ignored, &included, &query);
             let empty = apps.is_empty();
@@ -1601,6 +1548,8 @@ impl PreferencesView {
         let retention = self.text("audio_retention");
         let retention_keys = ["audio_retention", "save_recordings"];
         let only_me = i18n::t_resolved("Only me", cx);
+        let notify = !self.flag("notification_disabled");
+        let detect = self.flag("notification_detect");
         page(i18n::t_resolved("Meetings", cx), 32.)
             .children(self.lock_banner(
                 &[
@@ -1678,6 +1627,14 @@ impl PreferencesView {
                             i18n::t_resolved("Stop when meeting ends", cx),
                             None,
                             true,
+                            &colors,
+                            cx,
+                        ))
+                        .child(self.switch_row(
+                            "notification_detect",
+                            i18n::t_resolved("Microphone detection", cx),
+                            None,
+                            notify,
                             &colors,
                             cx,
                         ))
@@ -1765,6 +1722,24 @@ impl PreferencesView {
                             )),
                     ),
             )
+            .when(!windows, |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(self.advanced_toggle(&colors, cx))
+                        .when(self.advanced_open(), |view| {
+                            view.child(self.detection_settings(
+                                detect && notify,
+                                &colors,
+                                window,
+                                cx,
+                            ))
+                            .children(self.camera_section(window, cx))
+                        }),
+                )
+            })
             .into_any_element()
     }
 

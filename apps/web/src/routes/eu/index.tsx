@@ -5,7 +5,6 @@ import { BookFounderCall } from "@/components/book-founder-call";
 import { EnterpriseCtaLink } from "@/components/enterprise-cta-link";
 import { PilotPath } from "@/components/pilot-path";
 import { SiteFooter } from "@/components/site-footer";
-import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { ENTERPRISE_EVENTS, PROCUREMENT_EMAIL } from "@/lib/enterprise";
 import { getCanonicalUrl } from "@/lib/seo";
@@ -17,6 +16,7 @@ import {
   euProcurementLinks,
   proofStatus,
 } from "@/lib/trust-center";
+import { useAnalytics } from "@/providers/posthog";
 
 const title = "EU & GDPR · Anarlog";
 const description =

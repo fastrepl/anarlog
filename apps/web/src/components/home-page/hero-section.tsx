@@ -8,7 +8,6 @@ import { cn } from "@anlg/utils";
 
 import { AnarlogLogo } from "@/components/anarlog-logo";
 import { Icon } from "@/components/icon";
-import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { toAnalyticsToken } from "@/lib/analytics-sanitization";
 import {
@@ -24,8 +23,7 @@ import {
 import { getResizedImageUrl } from "@/lib/image-cdn";
 import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
-
-import { CredibilityLogoMarquee } from "./social-proof-sections";
+import { useAnalytics } from "@/providers/posthog";
 
 export function HeroSection() {
   return (
@@ -45,7 +43,6 @@ export function HeroSection() {
         <DownloadButton />
       </div>
       <HeroWorkflowDemo />
-      <CredibilityLogoMarquee />
     </section>
   );
 }
