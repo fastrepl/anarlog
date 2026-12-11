@@ -586,7 +586,7 @@ fn folded(kind: ProviderKind, id: &str) -> bool {
     kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
 }
 
-/// Where the chosen provider's requests go, shown beside "Model being used". A provider whose
+/// Where the chosen provider's requests go, shown beside "Model". A provider whose
 /// endpoint is this computer, such as Ollama on its default port, runs on this device.
 fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
     let loopback = || {
@@ -635,7 +635,7 @@ enum Saved {
     Effort,
 }
 
-/// `settings/ai/{stt,llm}`: "Model being used" plus the provider cards. Choices save as one
+/// `settings/ai/{stt,llm}`: "Model" plus the provider cards. Choices save as one
 /// compare-and-swap transaction; API keys go to the system keyring.
 #[derive(Clone, Default)]
 struct FetchedModels {
@@ -1926,7 +1926,7 @@ impl ProviderView {
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
-    /// Saves the active provider and model ("Model being used"), after the load or save in
+    /// Saves the active provider and model, after the load or save in
     /// flight if there is one.
     fn save_choice(&mut self, cx: &mut Context<Self>) {
         if self.operation.is_some() {
@@ -4251,7 +4251,7 @@ fn field(label: &'static str, input: Entity<TextInput>) -> Div {
 }
 
 impl ProviderView {
-    /// The model half of "Model being used": a menu of the provider's models when it has a
+    /// The model half of "Model": a menu of the provider's models when it has a
     /// fixed list, else the typed identifier.
     fn model_select(
         &self,
@@ -4730,7 +4730,7 @@ impl Render for ProviderView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(heading(crate::i18n::t("Model being used", cx)))
+                                    .child(heading(crate::i18n::t("Model", cx)))
                                     .children(
                                         runs_where(&provider, &self.stored_base(&provider)).map(
                                             |label| {
@@ -4879,7 +4879,7 @@ impl Render for ProviderView {
                             .items_center()
                             .justify_between()
                             .gap_3()
-                            .child(heading(crate::i18n::t("Configure Providers", cx)))
+                            .child(heading(crate::i18n::t("Your own providers", cx)))
                             .child(
                                 div()
                                     .w(px(224.))
@@ -5515,6 +5515,74 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_model").unwrap(), "cloud");
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "anarlog");
         assert_eq!(fixture.setting("current_llm_model").unwrap(), "Auto");
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn reopening_ai_shows_the_saved_provider_instead_of_an_unsaved_pick(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"ollama\"'), ('current_llm_model', '\"llama3.2\"')".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        cx.update(|cx| cx.set_global(services));
+        let runtime = fixture.runtime.clone();
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            super::super::ProductPane::new(
+                super::super::LaneContext { runtime },
+                super::super::ProductRoute::Intelligence,
+                window,
+                cx,
+            )
+        });
+        let summaries = pane.read_with(cx, |pane, _| pane.providers[1].clone());
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if summaries.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("provider view did not settle");
+        };
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "ollama");
+
+        summaries.update(cx, |view, cx| view.pick_provider("custom", cx));
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "custom");
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "ollama");
+
+        for page in ["app", "ai"] {
+            pane.update(cx, |pane, cx| {
+                pane.select_page(super::super::navigation::page(page), cx)
+            });
+        }
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "ollama");
+
+        drop(pane);
         fixture.shutdown();
     }
 

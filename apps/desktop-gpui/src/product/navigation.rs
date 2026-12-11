@@ -36,12 +36,18 @@ pub const PAGES: &[Page] = &[
         "product/Settings02Icon.svg",
         &[
             "Start Anarlog at login",
+            "Install updates automatically",
             "Automatically install updates",
             "Update model lists",
+            "Show in Dock",
             "Show app in Dock",
+            "Show in menu bar",
+            "Show in system tray",
             "Show tray icon",
             "Language & Region",
+            "Language",
             "Main language",
+            "Other languages in your meetings",
             "Additional spoken languages",
             "Appearance",
             "Theme",
@@ -103,9 +109,9 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "team",
         "App",
-        "Teams",
+        "Team",
         "product/UserGroupIcon.svg",
-        &["Members", "Join automatically with a work email"],
+        &["Teams", "Members", "Join automatically with a work email"],
         true,
     ),
     page_entry(
@@ -128,12 +134,18 @@ pub const PAGES: &[Page] = &[
         "product/BellIcon.svg",
         &[
             "Disable all notifications",
+            "Summary ready",
             "Summary complete",
+            "Sync finished",
             "Cloud sync complete",
+            "Upcoming meetings",
             "Event notifications",
+            "Recording reminders",
             "Recording status prompts",
             "Completion sound",
+            "Bounce the app icon",
             "Bounce app icon",
+            "Stay quiet during Do Not Disturb",
             "Respect Do-Not-Disturb mode",
         ],
         false,
@@ -150,6 +162,7 @@ pub const PAGES: &[Page] = &[
             "Share error reports",
             "Send sanitized crash and error reports to help improve Anarlog.",
             "On this device",
+            "Keep recordings",
             "Audio file retention",
             "Choose how long recordings stay on this device.",
             "Lock app",
@@ -162,11 +175,25 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "transcription",
+        "ai",
         "AI",
-        "Transcription",
-        "product/AudioWaveformIcon.svg",
-        &["Configure Providers", "API Key"],
+        "AI",
+        "product/SparkleIcon.svg",
+        &[
+            "Transcription",
+            "Summaries and chat",
+            "Intelligence",
+            "Model",
+            "Model being used",
+            "Your own providers",
+            "Configure Providers",
+            "Add a provider",
+            "API Key",
+            "Reasoning effort",
+            "Vocabulary",
+            "Dictionary",
+            "Add names, jargon, or product terms to prefer",
+        ],
         false,
     ),
     page_entry(
@@ -185,39 +212,34 @@ pub const PAGES: &[Page] = &[
         true,
     ),
     page_entry(
-        "intelligence",
-        "AI",
-        "Intelligence",
-        "product/SparkleIcon.svg",
-        &["Configure Providers", "API Key"],
-        false,
-    ),
-    page_entry(
-        "dictionary",
-        "AI",
-        "Dictionary",
-        "product/BookOpen01Icon.svg",
-        &["Add names, jargon, or product terms to prefer"],
-        true,
-    ),
-    page_entry(
         "meetings",
         "Workspace",
         "Meetings",
         "product/Video01Icon.svg",
         &[
+            "Who can open new meeting notes",
             "Default sharing",
+            "Record scheduled meetings automatically",
             "Start when meeting begins",
+            "Open the meeting link when recording starts",
             "Join scheduled meetings",
+            "Stop recording when the meeting ends",
             "Stop when meeting ends",
+            "Ask to record when a call starts",
             "Microphone detection",
+            "Post a recording notice in the meeting chat",
             "Post recording disclosure in meeting chat",
+            "Save the meeting chat to Memos",
             "Capture meeting chat in Memos",
+            "Save shared screens to Memos",
             "Capture shared screens in Memos",
+            "Show the floating recording bar",
             "Show floating bar",
             "Recording shortcut",
             "Microphone",
+            "Ask after the microphone is in use for",
             "Detection delay",
+            "Apps to ignore",
             "Exclude apps from detection",
             "Anarlog Camera",
         ],
@@ -331,15 +353,20 @@ const ADVANCED: &[(&str, &[&str])] = &[
     (
         "notifications",
         &[
+            "Sync finished",
             "Cloud sync complete",
+            "Bounce the app icon",
             "Bounce app icon",
+            "Stay quiet during Do Not Disturb",
             "Respect Do-Not-Disturb mode",
         ],
     ),
     (
         "meetings",
         &[
+            "Ask after the microphone is in use for",
             "Detection delay",
+            "Apps to ignore",
             "Exclude apps from detection",
             "Anarlog Camera",
         ],
@@ -372,6 +399,8 @@ pub fn former_labels(page: Page) -> &'static [&'static str] {
         "account" => &["Billing"],
         "privacy" => &["Permissions"],
         "developers" => &["Developers"],
+        "ai" => &["Transcription", "Intelligence", "Dictionary"],
+        "team" => &["Teams"],
         _ => &[],
     }
 }
@@ -390,7 +419,7 @@ pub fn page(id: &str) -> Page {
     }
     let id = match id {
         "data" => "imports",
-        "personalization" => "dictionary",
+        "transcription" | "intelligence" | "dictionary" | "personalization" => "ai",
         "audio" => "meetings",
         "appearance" => "app",
         "stats" => "insights",
@@ -471,7 +500,10 @@ mod tests {
     fn aliases_resolve_like_shipping_navigation() {
         for (alias, canonical) in [
             ("data", "imports"),
-            ("personalization", "dictionary"),
+            ("transcription", "ai"),
+            ("intelligence", "ai"),
+            ("dictionary", "ai"),
+            ("personalization", "ai"),
             ("audio", "meetings"),
             ("appearance", "app"),
             ("stats", "insights"),
@@ -487,10 +519,9 @@ mod tests {
     fn search_finds_pages_by_the_controls_they_contain() {
         assert_eq!(found("dock"), ["app"]);
         assert_eq!(found(" 24-HOUR "), ["app"]);
-        assert_eq!(
-            found("api key"),
-            ["transcription", "intelligence", "developers"]
-        );
+        assert_eq!(found("api key"), ["ai", "developers"]);
+        assert_eq!(found("dictionary"), ["ai"]);
+        assert_eq!(found("teams"), ["team"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("microphone"), ["privacy", "dictation", "meetings"]);

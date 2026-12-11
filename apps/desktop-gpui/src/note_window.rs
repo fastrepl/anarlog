@@ -780,12 +780,10 @@ mod tests {
         });
 
         let note = note_window.read_with(cx, |win, _| win.note());
-        note.update(cx, |_, cx| {
-            cx.emit(NoteEvent::Open(Route::settings("transcription")))
-        });
+        note.update(cx, |_, cx| cx.emit(NoteEvent::Open(Route::settings("ai"))));
         cx.run_until_parked();
 
-        assert_eq!(*opened.borrow(), [Route::settings("transcription")]);
+        assert_eq!(*opened.borrow(), [Route::settings("ai")]);
         drop((note, note_window));
         block_on(runtime.shutdown()).unwrap();
     }

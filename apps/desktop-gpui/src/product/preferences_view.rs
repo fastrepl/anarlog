@@ -1324,7 +1324,7 @@ impl Render for PreferencesView {
             "meetings" => self.meetings(window, cx),
             "privacy" => self.privacy(window, cx),
             "dictation" => self.dictation(window, cx),
-            "dictionary" => self.dictionary(window, cx),
+            "ai" => self.vocabulary(window, cx),
             "todo" => self.ticket(window, cx),
             _ => div().into_any_element(),
         };

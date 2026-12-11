@@ -309,10 +309,8 @@ fn main() {
         "sync",
         "appearance",
         "notifications",
-        "transcription",
+        "ai",
         "dictation",
-        "intelligence",
-        "dictionary",
         "meetings",
         "imports",
         "crm",
@@ -322,7 +320,7 @@ fn main() {
     ] {
         open(&mut cx, window, Route::Settings(page.into()));
         capture(&mut cx, window, &out, &format!("settings-{page}"));
-        if page == "transcription" {
+        if page == "ai" {
             provider_menus(&mut cx, window, &runtime, &out);
         }
     }
@@ -583,13 +581,13 @@ fn provider_menus(
     runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
-    click(cx, window, 350., 143.);
+    click(cx, window, 350., 225.);
     capture(cx, window, out, "settings-transcription-provider-menu");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 350., 143.);
+    click(cx, window, 350., 225.);
     // Deepgram, the fifth provider.
-    click(cx, window, 350., 314.);
-    click(cx, window, 700., 143.);
+    click(cx, window, 350., 444.);
+    click(cx, window, 700., 225.);
     capture(cx, window, out, "settings-transcription-model-menu");
     type_text(cx, window, &["escape"]);
     sql(

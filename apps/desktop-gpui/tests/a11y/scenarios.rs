@@ -483,7 +483,7 @@ fn settings_navigation_and_controls_are_named() {
         assert!(!switch.label().is_empty(), "{}", switch.line());
         assert!(switch.toggled().is_some());
     }
-    let language = tree.find(Role::Group, "Main language");
+    let language = tree.find(Role::Group, "Language");
     let select = language.items(Role::ComboBox)[0];
     assert_eq!(select.expanded(), Some(false));
     assert!(select.value().is_some());
@@ -553,10 +553,8 @@ fn every_page_names_its_controls() {
         "sync",
         "appearance",
         "notifications",
-        "transcription",
+        "ai",
         "dictation",
-        "intelligence",
-        "dictionary",
         "meetings",
         "imports",
         "crm",
@@ -1194,10 +1192,10 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     app.open(Route::Settings("app".into()));
     let tree = app.tree();
     tree.find(Role::Heading, "Language & Region");
-    let language = tree.find(Role::Group, "Main language");
+    let language = tree.find(Role::Group, "Language");
     tree.find(Role::Switch, "Start Anarlog at login");
 
-    // Pick Korean through the live searchable Main language dropdown.
+    // Pick Korean through the live searchable Language dropdown.
     let select = language.items(Role::ComboBox)[0];
     app.press(select.id);
     app.keys(&["k", "o", "r", "e", "a", "n"]);
@@ -1207,10 +1205,10 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     assert_eq!(app.app.update(|cx| i18n::current_locale(cx)), "ko");
     let tree = app.tree();
     let region_heading = tree.find(Role::Heading, "언어 및 지역");
-    let main_language_group = tree.find(Role::Group, "기본 언어");
+    let main_language_group = tree.find(Role::Group, "Language");
     let autostart_switch = tree.find(Role::Switch, "로그인 시 Anarlog 시작");
     let general_heading = tree.find(Role::Heading, "General");
-    let updates_switch = tree.find(Role::Switch, "Automatically install updates");
+    let updates_switch = tree.find(Role::Switch, "Install updates automatically");
     let go_home = tree.find(Role::Button, "Go home");
     let nav = tree.find(Role::Navigation, "설정");
     assert_eq!(nav.effective_language(), Some("ko"));
@@ -1224,7 +1222,8 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         Some("ko")
     );
     assert_eq!(region_heading.effective_language(), Some("ko"));
-    assert_eq!(main_language_group.effective_language(), Some("ko"));
+    // "Language" has no Korean translation yet, while its picker's "Select language" does.
+    assert_eq!(main_language_group.effective_language(), Some("en"));
     assert_eq!(
         main_language_group.items(Role::ComboBox)[0].effective_language(),
         Some("ko")
@@ -1266,16 +1265,17 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
         tree.find(Role::Heading, "회의").effective_language(),
         Some("ko")
     );
+    // The renamed rows have no Korean translation yet, so they stay tagged as English.
     assert_eq!(
-        tree.find(Role::Switch, "회의 시작 시 시작")
+        tree.find(Role::Switch, "Record scheduled meetings automatically")
             .effective_language(),
-        Some("ko")
+        Some("en")
     );
     #[cfg(not(target_os = "windows"))]
     assert_eq!(
-        tree.find(Role::Switch, "회의 종료 시 중지")
+        tree.find(Role::Switch, "Stop recording when the meeting ends")
             .effective_language(),
-        Some("ko")
+        Some("en")
     );
 
     // Returning to the untranslated English workspace must keep English AccessKit language.

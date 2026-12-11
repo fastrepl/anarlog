@@ -140,7 +140,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
     tree.find(Role::Heading, "Transcription");
     assert_eq!(
         tree.find(Role::Navigation, "Settings")
-            .find(Role::Button, "Transcription")
+            .find(Role::Button, "AI")
             .selected(),
         Some(true)
     );

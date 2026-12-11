@@ -562,6 +562,10 @@ msgstr "After the meeting summary is ready"
 msgid "Agent skills"
 msgstr "Agent skills"
 
+#: src/product/navigation.rs
+msgid "AI"
+msgstr "AI"
+
 #: src/settings/automations/index.tsx
 msgid "AI step"
 msgstr "AI step"
@@ -811,6 +815,14 @@ msgstr "Approve"
 msgid "Approve Anarlog Camera in System Settings under Login Items & Extensions."
 msgstr "Approve Anarlog Camera in System Settings under Login Items & Extensions."
 
+#: src/product/pages.rs
+msgid "Apps to ignore"
+msgstr "Apps to ignore"
+
+#: src/product/pages.rs
+msgid "Ask after the microphone is in use for"
+msgstr "Ask after the microphone is in use for"
+
 #: src/composer/index.tsx
 msgid "Ask Anarlog AI anything"
 msgstr "Ask Anarlog AI anything"
@@ -827,6 +839,10 @@ msgstr "Ask anything"
 #: src/settings/general/primary-recording-device.tsx
 msgid "Ask each meeting"
 msgstr "Ask each meeting"
+
+#: src/product/pages.rs
+msgid "Ask to record when a call starts"
+msgstr "Ask to record when a call starts"
 
 #: src/task/resource-view.tsx
 msgid "Assignees:"
@@ -994,6 +1010,10 @@ msgstr "Blur"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Bounce app icon"
 msgstr "Bounce app icon"
+
+#: src/product/pages.rs
+msgid "Bounce the app icon"
+msgstr "Bounce the app icon"
 
 #: src/settings/appearance/theme.tsx
 msgid "Bright canvas"
@@ -3127,6 +3147,10 @@ msgstr "Install Anarlog and sign in with this account on the new device. Keep th
 msgid "Install to all agents"
 msgstr "Install to all agents"
 
+#: src/product/pages.rs
+msgid "Install updates automatically"
+msgstr "Install updates automatically"
+
 #: src/settings/developers/cli.tsx
 msgid "Installed"
 msgstr "Installed"
@@ -3268,6 +3292,14 @@ msgstr "Keep notes current automatically."
 msgid "Keep notes encrypted and synced across your devices."
 msgstr "Keep notes encrypted and synced across your devices."
 
+#: src/product/pages.rs
+msgid "Keep recordings"
+msgstr "Keep recordings"
+
+#: src/product/cloud/teams_view.rs
+msgid "Keep shared notes for (days)"
+msgstr "Keep shared notes for (days)"
+
 #: src/session/components/note-conflict-banner.tsx
 msgid "Keep this version"
 msgstr "Keep this version"
@@ -3295,6 +3327,10 @@ msgstr "Key name (e.g. Claude Code)"
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Kimi Code API key"
 msgstr "Kimi Code API key"
+
+#: src/product/pages.rs
+msgid "Language"
+msgstr "Language"
 
 #: src/settings/general/index.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -3783,6 +3819,10 @@ msgstr "Minimize"
 #: src/settings/referrals.tsx
 msgid "Missing a referral reward?"
 msgstr "Missing a referral reward?"
+
+#: src/product/providers.rs
+msgid "Model"
+msgstr "Model"
 
 #: src/settings/ai/llm/select.tsx
 #: src/settings/ai/stt/select.tsx
@@ -4360,6 +4400,10 @@ msgstr "Open System Settings"
 msgid "Open Teams"
 msgstr "Open Teams"
 
+#: src/product/pages.rs
+msgid "Open the meeting link when recording starts"
+msgstr "Open the meeting link when recording starts"
+
 #: src/session-sharing/management-panel.tsx
 msgid "Open web copy"
 msgstr "Open web copy"
@@ -4419,6 +4463,10 @@ msgstr "Other apps"
 #: src/session/components/version-history-dialog.tsx
 msgid "Other device's version"
 msgstr "Other device's version"
+
+#: src/product/pages.rs
+msgid "Other languages in your meetings"
+msgstr "Other languages in your meetings"
 
 #: src/settings/general/permissions.tsx
 msgid "Others"
@@ -4569,6 +4617,10 @@ msgstr "Post a meeting recap to a Slack channel."
 #: src/settings/automations/workflow-builder.tsx
 msgid "Post a recap to Slack"
 msgstr "Post a recap to Slack"
+
+#: src/product/pages.rs
+msgid "Post a recording notice in the meeting chat"
+msgstr "Post a recording notice in the meeting chat"
 
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4772,6 +4824,10 @@ msgstr "Reconnect your calendar account to resume syncing."
 msgid "Record"
 msgstr "Record"
 
+#: src/product/pages.rs
+msgid "Record scheduled meetings automatically"
+msgstr "Record scheduled meetings automatically"
+
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
@@ -4780,6 +4836,10 @@ msgstr "Recording not found. It may have been deleted."
 #: src/dictation/recovery.tsx
 msgid "Recording not transcribed yet."
 msgstr "Recording not transcribed yet."
+
+#: src/product/pages.rs
+msgid "Recording reminders"
+msgstr "Recording reminders"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5158,9 +5218,17 @@ msgstr "Save policies"
 msgid "Save SCIM token"
 msgstr "Save SCIM token"
 
+#: src/product/pages.rs
+msgid "Save shared screens to Memos"
+msgstr "Save shared screens to Memos"
+
 #: src/settings/team/index.tsx
 msgid "Save subdomain"
 msgstr "Save subdomain"
+
+#: src/product/pages.rs
+msgid "Save the meeting chat to Memos"
+msgstr "Save the meeting chat to Memos"
 
 #: src/automations/starters.tsx
 msgid "Save the summary and transcript to the selected folder."
@@ -5590,6 +5658,10 @@ msgstr "Show Event"
 msgid "Show floating bar"
 msgstr "Show floating bar"
 
+#: src/product/pages.rs
+msgid "Show in Dock"
+msgstr "Show in Dock"
+
 #: src/calendar/components/session-chip.tsx
 #: src/settings/ai/stt/select.tsx
 #: src/sidebar/timeline/item.tsx
@@ -5600,6 +5672,14 @@ msgstr "Show in Finder"
 #: src/sidebar/timeline/item.tsx
 msgid "Show in folder"
 msgstr "Show in folder"
+
+#: src/product/pages.rs
+msgid "Show in menu bar"
+msgstr "Show in menu bar"
+
+#: src/product/pages.rs
+msgid "Show in system tray"
+msgstr "Show in system tray"
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5613,6 +5693,10 @@ msgstr "Show sidebar"
 #: src/main/windows-title-bar.tsx
 msgid "Show Sidebar"
 msgstr "Show Sidebar"
+
+#: src/product/pages.rs
+msgid "Show the floating recording bar"
+msgstr "Show the floating recording bar"
 
 #: src/sidebar/timeline/item.tsx
 msgid "Show This Event"
@@ -5948,6 +6032,10 @@ msgstr "Starting your trial..."
 msgid "Starting…"
 msgstr "Starting…"
 
+#: src/product/pages.rs
+msgid "Stay quiet during Do Not Disturb"
+msgstr "Stay quiet during Do Not Disturb"
+
 #: src/settings/automations/index.tsx
 msgid "Steps run from top to bottom."
 msgstr "Steps run from top to bottom."
@@ -5969,6 +6057,10 @@ msgstr "Stop auto-add"
 #: src/sidebar/timeline/item.tsx
 msgid "Stop listening"
 msgstr "Stop listening"
+
+#: src/product/pages.rs
+msgid "Stop recording when the meeting ends"
+msgstr "Stop recording when the meeting ends"
 
 #: src/chat/components/input/index.tsx
 msgid "Stop response"
@@ -6032,6 +6124,10 @@ msgstr "Suggested from your corrections"
 msgid "Suggested templates"
 msgstr "Suggested templates"
 
+#: src/product/mod.rs
+msgid "Summaries and chat"
+msgstr "Summaries and chat"
+
 #: src/contacts/details.tsx
 #: src/edit/tab-content.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
@@ -6086,6 +6182,10 @@ msgstr "Symbols"
 #: src/sidebar/settings-nav-groups.ts
 msgid "Sync"
 msgstr "Sync"
+
+#: src/product/pages.rs
+msgid "Sync finished"
+msgstr "Sync finished"
 
 #: src/settings/sync/health.tsx
 msgid "Sync health"
@@ -6578,6 +6678,10 @@ msgstr "Upcoming bot attendance"
 msgid "Upcoming Event"
 msgstr "Upcoming Event"
 
+#: src/product/pages.rs
+msgid "Upcoming meetings"
+msgstr "Upcoming meetings"
+
 #: src/resource-sharing/share-dialog.tsx
 msgid "Update"
 msgstr "Update"
@@ -6736,6 +6840,10 @@ msgstr "Use work email"
 msgid "Use your microphone to capture your voice"
 msgstr "Use your microphone to capture your voice"
 
+#: src/product/pages.rs
+msgid "Used for the app, transcripts, and summaries"
+msgstr "Used for the app, transcripts, and summaries"
+
 #: src/settings/team/index.tsx
 msgid "Verify domain"
 msgstr "Verify domain"
@@ -6773,6 +6881,10 @@ msgstr "View Note"
 #: src/settings/sync/log.tsx
 msgid "View sync log"
 msgstr "View sync log"
+
+#: src/product/pages.rs
+msgid "Vocabulary"
+msgstr "Vocabulary"
 
 #: src/chat/components/input/use-dictation.ts
 msgid "Voice input is unavailable while Anarlog is recording a meeting."
@@ -6872,6 +6984,10 @@ msgstr "When this happens"
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "whisper.cpp models"
 msgstr "whisper.cpp models"
+
+#: src/product/pages.rs
+msgid "Who can open new meeting notes"
+msgstr "Who can open new meeting notes"
 
 #: src/settings/dictionary/replacements.tsx
 msgid "Words you fixed after dictating. Add them so dictation spells them right next time."
@@ -7035,6 +7151,10 @@ msgstr "Your notes remain available locally. Anarlog will keep retrying."
 #: src/settings/sync/index.tsx
 msgid "Your notes remain available locally. Try again in a moment."
 msgstr "Your notes remain available locally. Try again in a moment."
+
+#: src/product/providers.rs
+msgid "Your own providers"
+msgstr "Your own providers"
 
 #: src/auth/connect-local-library-dialog.tsx
 msgid "Your personal notes and recordings stay on this device. Sync will connect them to this account and bring in its existing notes. Copies already in your previous account remain there. Team and shared notes stay with their workspace. Reconnect integrations for this account. After connecting, this library requires an app version that supports account switching."
