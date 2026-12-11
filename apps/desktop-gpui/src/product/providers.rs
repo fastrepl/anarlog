@@ -586,7 +586,7 @@ fn folded(kind: ProviderKind, id: &str) -> bool {
     kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
 }
 
-/// Where the chosen provider's requests go, shown beside "Model being used". A provider whose
+/// Where the chosen provider's requests go, shown beside "Model". A provider whose
 /// endpoint is this computer, such as Ollama on its default port, runs on this device.
 fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
     let loopback = || {
@@ -635,7 +635,7 @@ enum Saved {
     Effort,
 }
 
-/// `settings/ai/{stt,llm}`: "Model being used" plus the provider cards. Choices save as one
+/// `settings/ai/{stt,llm}`: "Model" plus the provider cards. Choices save as one
 /// compare-and-swap transaction; API keys go to the system keyring.
 #[derive(Clone, Default)]
 struct FetchedModels {
@@ -1926,7 +1926,7 @@ impl ProviderView {
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
-    /// Saves the active provider and model ("Model being used"), after the load or save in
+    /// Saves the active provider and model, after the load or save in
     /// flight if there is one.
     fn save_choice(&mut self, cx: &mut Context<Self>) {
         if self.operation.is_some() {
@@ -4251,7 +4251,7 @@ fn field(label: &'static str, input: Entity<TextInput>) -> Div {
 }
 
 impl ProviderView {
-    /// The model half of "Model being used": a menu of the provider's models when it has a
+    /// The model half of "Model": a menu of the provider's models when it has a
     /// fixed list, else the typed identifier.
     fn model_select(
         &self,
@@ -4730,7 +4730,7 @@ impl Render for ProviderView {
                                     .flex()
                                     .items_center()
                                     .gap_2()
-                                    .child(heading(crate::i18n::t("Model being used", cx)))
+                                    .child(heading(crate::i18n::t("Model", cx)))
                                     .children(
                                         runs_where(&provider, &self.stored_base(&provider)).map(
                                             |label| {
@@ -4879,7 +4879,7 @@ impl Render for ProviderView {
                             .items_center()
                             .justify_between()
                             .gap_3()
-                            .child(heading(crate::i18n::t("Configure Providers", cx)))
+                            .child(heading(crate::i18n::t("Your own providers", cx)))
                             .child(
                                 div()
                                     .w(px(224.))
