@@ -172,6 +172,16 @@ impl MeetingSchedule {
             .unwrap_or(default)
     }
 
+    /// A trigger back on a call invalidates a stop, or a countdown, scheduled after its last
+    /// call ended.
+    fn call_restarted(&mut self, session: &SessionId, triggers: &[String], started: &[String]) {
+        if started.iter().any(|id| triggers.contains(id)) {
+            self.pending = None;
+            self.pending_task = None;
+            self.prompts.cancel(session);
+        }
+    }
+
     fn prompts_enabled(&self) -> bool {
         self.flag("notification_recording", true) && !self.flag("notification_disabled", false)
     }
@@ -1160,15 +1170,13 @@ impl ApplicationView {
                     }
                     this.add_triggers(&seed);
                     let triggers = this.triggers(cx);
-                    // A trigger back on a call invalidates a stop scheduled after its last call.
-                    if started
+                    let restarted: Vec<String> = started
                         .iter()
-                        .any(|id| triggers.contains(id) && !seed.contains(id))
-                    {
-                        this.schedule.pending = None;
-                        this.schedule.pending_task = None;
-                        this.schedule.prompts.cancel(&session);
-                    }
+                        .filter(|id| !seed.contains(id))
+                        .cloned()
+                        .collect();
+                    this.schedule
+                        .call_restarted(&session, &triggers, &restarted);
                     if !this.schedule.flag("auto_stop_meetings", true) {
                         return;
                     }
@@ -1793,6 +1801,25 @@ mod tests {
     use gpui::AppContext as _;
 
     use super::*;
+
+    #[test]
+    fn a_teams_call_starting_again_cancels_the_countdown_from_its_last_call() {
+        let session = SessionId("s-1".into());
+        let teams = vec!["com.microsoft.teams2".to_owned()];
+        let mut schedule = MeetingSchedule::default();
+        let countdown = schedule.prompts.key(&session);
+        schedule.call_restarted(&session, &teams, &["us.zoom.xos".to_owned()]);
+        assert!(
+            schedule.prompts.is_active(&countdown),
+            "with Teams still off its call, the countdown stops the recording"
+        );
+        schedule.call_restarted(&session, &teams, &teams);
+        assert_eq!(
+            schedule.prompts.consume(&countdown),
+            None,
+            "the old countdown's timeout must not stop the new call"
+        );
+    }
 
     #[gpui::test]
     fn schedule_watch_retries_failed_read_without_new_snapshot(cx: &mut gpui::TestAppContext) {
