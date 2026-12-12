@@ -294,7 +294,6 @@ impl Harness {
 
     /// Settles until `found` sees what it waits for in the tree, failing with the last tree
     /// after a bounded number of tries.
-    #[cfg(debug_assertions)]
     pub fn until<T>(&self, what: &str, found: impl Fn(&Tree) -> Option<T>) -> T {
         for _ in 0..50 {
             if let Some(value) = found(&self.tree()) {
