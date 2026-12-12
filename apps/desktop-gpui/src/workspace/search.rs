@@ -79,7 +79,7 @@ fn push_typed(out: &mut String, text: &str) {
                 let syllable = code - 0xAC00;
                 out.push(INITIALS[syllable / 588]);
                 push_jamo(out, VOWELS[syllable % 588 / 28]);
-                if syllable % 28 > 0 {
+                if !syllable.is_multiple_of(28) {
                     push_jamo(out, FINALS[syllable % 28 - 1]);
                 }
             }
