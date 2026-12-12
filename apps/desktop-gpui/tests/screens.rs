@@ -335,8 +335,7 @@ fn main() {
 /// sidebars that replace the navigation, a folder's page beside the navigation that lists it,
 /// Home in a window too narrow for the sidebar, and Home without a calendar or anything
 /// upcoming. Only routes, the sidebar toggle, the window size and the library drive it, so it
-/// renders the same under every platform's titlebar. Linux first renders its title row under
-/// three desktops' decorations.
+/// renders the same under every platform's titlebar.
 fn navigation(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -363,8 +362,8 @@ fn navigation(
         .unwrap();
         settle(cx);
     };
-    // GNOME's default close-only layout, one with the buttons on the left, and a title bar the
-    // desktop draws.
+    // Linux first renders its title row under three desktops' decorations: GNOME's default
+    // close-only layout, one with the buttons on the left, and a title bar the desktop draws.
     #[cfg(all(target_os = "linux", debug_assertions))]
     {
         use desktop_gpui::application::DesktopDecorations;
