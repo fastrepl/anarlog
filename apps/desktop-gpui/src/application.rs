@@ -2011,7 +2011,7 @@ impl ApplicationView {
                 .map(|(session, _)| session.clone());
             let runtime = self.runtime.clone();
             self.meeting_host.live().clone().update(cx, |live, cx| {
-                live.follow_remote_name(&runtime, recording, cx)
+                live.follow_note_speakers(&runtime, recording, cx)
             });
         }
         for (session, active) in changes {

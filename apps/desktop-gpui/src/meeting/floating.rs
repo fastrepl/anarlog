@@ -13,7 +13,7 @@ use gpui::{
     canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 
-use super::live::{CaptureMode, LiveMeeting, LiveState};
+use super::live::{CaptureMode, LiveMeeting, LiveState, NoteSpeakers};
 use super::widgets::dancing_bars;
 use crate::ui::{
     a11y::Accessible,
@@ -321,12 +321,12 @@ pub fn bubbles(
     bubbles_for_locale(segments, labeler, crate::i18n::SOURCE_LOCALE, None)
 }
 
-/// [`bubbles`] in `locale`, with unassigned remote voices named `remote` as the note names them.
+/// [`bubbles`] in `locale`, naming voices as the recording note does when `speakers` is known.
 pub fn bubbles_for_locale(
     segments: &[Arc<LiveTranscriptSegment>],
     labeler: &mut SpeakerLabeler,
     locale: &str,
-    remote: Option<&str>,
+    speakers: Option<&NoteSpeakers>,
 ) -> Vec<Bubble> {
     let start = segments.len().saturating_sub(BUBBLE_LIMIT);
     let self_label = crate::i18n::t_static(locale, "You");
@@ -341,13 +341,22 @@ pub fn bubbles_for_locale(
             // remote voices keep the transcript tab's numbers.
             let number = labeler.unknown_speaker_number(&anonymous(&segment.key));
             let is_self = segment.key.channel == ChannelProfile::DirectMic;
-            let speaker = if is_self {
+            let assigned = speakers.and_then(|speakers| {
+                segment
+                    .words
+                    .iter()
+                    .find_map(|word| speakers.assigned.get(word.id.as_deref()?))
+            });
+            let remote = speakers.and_then(|speakers| speakers.remote.as_ref());
+            let speaker = if let Some(assigned) = assigned {
+                assigned.to_string()
+            } else if is_self {
                 self_label.to_owned()
             } else if segment.key.channel == ChannelProfile::RemoteParty
                 && segment.key.speaker_human_id.is_none()
                 && let Some(remote) = remote
             {
-                remote.to_owned()
+                remote.to_string()
             } else {
                 format!("Speaker {number}")
             };
@@ -432,7 +441,7 @@ pub struct FloatingBar {
     labeler: SpeakerLabeler,
     bubbles: Vec<Bubble>,
     segments: Option<Arc<[Arc<LiveTranscriptSegment>]>>,
-    remote_name: Option<SharedString>,
+    speakers: Option<Arc<NoteSpeakers>>,
     locale: &'static str,
     scroll: BottomAnchor,
     drag: Rc<RefCell<FloatingDrag>>,
@@ -456,7 +465,7 @@ impl FloatingBar {
             labeler: SpeakerLabeler::new(),
             bubbles: Vec::new(),
             segments: None,
-            remote_name: None,
+            speakers: None,
             locale: crate::i18n::current_locale(cx),
             scroll: BottomAnchor::new(true),
             drag: Rc::new(RefCell::new(FloatingDrag::default())),
@@ -498,22 +507,22 @@ impl FloatingBar {
             self.set_expanded(false, cx);
         }
         let locale = crate::i18n::current_locale(cx);
-        let remote_name = self.live.read(cx).remote_name(&live.session).cloned();
+        let speakers = self.live.read(cx).note_speakers(&live.session).cloned();
         let changed = self
             .segments
             .as_ref()
             .is_none_or(|segments| !Arc::ptr_eq(segments, &live.segments))
             || self.locale != locale
-            || self.remote_name != remote_name;
+            || self.speakers != speakers;
         if changed {
             self.bubbles = bubbles_for_locale(
                 &live.segments,
                 &mut self.labeler,
                 locale,
-                remote_name.as_deref(),
+                speakers.as_deref(),
             );
             self.segments = Some(live.segments.clone());
-            self.remote_name = remote_name;
+            self.speakers = speakers;
             self.locale = locale;
         }
         cx.notify();
@@ -1121,9 +1130,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn live_captions_name_remote_voices_after_the_recording_notes_only_other_participant(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn live_captions_name_voices_as_the_recording_note_does(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
@@ -1152,36 +1159,51 @@ mod tests {
         sql(
             "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-ana', 's', 'h-ana', 'auto')",
         );
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, speaker_hints_json)
+            VALUES ('t', 's', 0, 4000,
+              '[{"id":"wa","text":"Hello","start_ms":0,"end_ms":900,"channel":0},{"id":"wb","text":"Hi","start_ms":1000,"end_ms":1900,"channel":1}]',
+              '[{"id":"wb:user_speaker_assignment:segment","word_id":"wb","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"wb\"]}"}]')"#,
+        );
         let follow = runtime.clone();
         let (bar, cx) = cx.add_window_view(|_, cx| {
             let session = SessionId("s".into());
             let live = LiveState::install(cx);
             let mut meeting =
                 LiveMeeting::new(session.clone(), super::super::live::SessionMode::Active);
+            let mut assigned = segment(
+                "b",
+                ChannelProfile::RemoteParty,
+                Some(0),
+                (1000, 1900),
+                &["Hi"],
+            );
+            Arc::get_mut(&mut assigned).unwrap().words[0].id = Some("wb".into());
             meeting.segments = Arc::from([
-                segment("a", ChannelProfile::DirectMic, None, (0, 1000), &["Hello"]),
-                segment(
-                    "b",
-                    ChannelProfile::RemoteParty,
-                    Some(0),
-                    (1000, 2000),
-                    &["Hi"],
-                ),
+                segment("a", ChannelProfile::DirectMic, None, (0, 900), &["Hello"]),
+                assigned,
                 segment(
                     "c",
                     ChannelProfile::MixedCapture,
                     None,
-                    (2000, 3000),
+                    (2000, 2900),
                     &["Room"],
+                ),
+                segment(
+                    "d",
+                    ChannelProfile::RemoteParty,
+                    Some(1),
+                    (3000, 3900),
+                    &["Later"],
                 ),
             ]);
             live.update(cx, |state, cx| {
                 state.set(Some(meeting), cx);
-                state.follow_remote_name(&follow, Some(session), cx);
+                state.follow_note_speakers(&follow, Some(session), cx);
             });
             FloatingBar::new(live, cx)
         });
-        let settle = |cx: &mut gpui::VisualTestContext, expected: [&str; 3]| {
+        let settle = |cx: &mut gpui::VisualTestContext, expected: [&str; 4]| {
             for _ in 0..400 {
                 cx.run_until_parked();
                 let speakers = bar.read_with(cx, |bar, _| {
@@ -1198,12 +1220,17 @@ mod tests {
             panic!("captions never showed {expected:?}");
         };
 
-        settle(cx, ["You", "Ana Lima", "Speaker 3"]);
+        settle(cx, ["You", "Ben Ortiz", "Speaker 3", "Ana Lima"]);
 
         sql(
             "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-ben', 's', 'h-ben', 'manual')",
         );
-        settle(cx, ["You", "Speaker 2", "Speaker 3"]);
+        settle(cx, ["You", "Ben Ortiz", "Speaker 3", "Speaker 4"]);
+
+        sql(
+            "UPDATE transcripts SET speaker_hints_json = '[]', content_revision = content_revision + 1 WHERE id = 't'",
+        );
+        settle(cx, ["You", "Speaker 2", "Speaker 3", "Speaker 4"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
