@@ -7385,7 +7385,7 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
     })
     .await
     .unwrap();
-    tokio::spawn(async move { lease.retire().await });
+    let retire = tokio::spawn(async move { lease.retire().await });
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while !matches!(
             handle.try_push(delta("late", "rejected", 2_000)),
@@ -7424,6 +7424,8 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
     let _tempdir = fixture.tempdir;
     fixture.runtime.shutdown().await.unwrap();
     release_producer.await.unwrap();
+    // Stop's own barrier races shutdown closing the database, so only a panic fails here.
+    let _ = retire.await.unwrap();
 
     let (runtime, ready) = RuntimeHandle::start_with(
         Profile { database: db_path },
