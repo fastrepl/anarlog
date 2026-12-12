@@ -141,6 +141,10 @@ $res = [UIntPtr]::Zero
 $install = Start-Process $Installer -ArgumentList '/S' -Wait -PassThru
 if ($install.ExitCode -ne 0) { throw "installer exited with $($install.ExitCode)" }
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) "$product.lnk"
+$exe = Join-Path (Join-Path $env:LOCALAPPDATA $product) "$exeName.exe"
+$print = Start-Process $exe -ArgumentList '--print-package' -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Out 'print-package.json')
+Get-Content (Join-Path $Out 'print-package.json')
+python -I (Join-Path (Split-Path $Seed) 'build_sha.py') $exe @($env:EXPECT_SHAS -split ' ' | Where-Object { $_ }) 2>&1 | Tee-Object (Join-Path $Out 'build-sha.txt')
 
 Start-Process explorer.exe -ArgumentList "`"$shortcut`""
 $main = Main-Window 90
