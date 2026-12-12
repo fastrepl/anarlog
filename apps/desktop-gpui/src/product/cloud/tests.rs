@@ -1107,8 +1107,9 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
         }
     }
 
-    // The dropped save lands before the next lease, or only after a later renewal.
-    for late in [false, true] {
+    // The dropped save lands before the next lease, only after a later renewal, or after a
+    // sign-out.
+    for case in ["first", "late", "sign-out"] {
         let server = MockServer::start().await;
         let store = Arc::new(StalledSession::default());
         store
@@ -1118,10 +1119,14 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
             )
             .await
             .unwrap();
-        for (from, to, token) in [
+        let rotations = [
             ("fixture-refresh", "rotated-refresh", "renewed-token"),
             ("rotated-refresh", "second-refresh", "second-token"),
-        ] {
+        ];
+        for (from, to, token) in rotations
+            .into_iter()
+            .take(if case == "sign-out" { 1 } else { 2 })
+        {
             let mut renewed = session(now() + 3600, token);
             renewed["refresh_token"] = json!(to);
             Mock::given(method("POST"))
@@ -1151,7 +1156,19 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
                 tokio::task::yield_now().await;
             }
         };
-        if !late {
+        if case == "sign-out" {
+            auth.sign_out().await.unwrap();
+            land().await;
+            tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                while store.read("test:session".into()).await.unwrap().is_some() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the late save restores the signed-out session");
+            continue;
+        }
+        if case == "first" {
             land().await;
         }
         // Leases serve the renewal without waiting for a save still in flight.
@@ -1170,14 +1187,14 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
                 .to_owned()
             }
         };
-        assert_eq!(lease(false).await, "renewed-token", "late: {late}");
-        assert_eq!(lease(true).await, "second-token", "late: {late}");
-        if late {
+        assert_eq!(lease(false).await, "renewed-token", "{case}");
+        assert_eq!(lease(true).await, "second-token", "{case}");
+        if case == "late" {
             land().await;
             assert_eq!(lease(false).await, "second-token");
         }
         let stored = store.read("test:session".into()).await.unwrap().unwrap();
-        assert!(stored.contains("second-refresh"), "late: {late}");
+        assert!(stored.contains("second-refresh"), "{case}");
     }
 }
 

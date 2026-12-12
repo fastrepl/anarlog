@@ -485,10 +485,15 @@ impl Auth {
         self.write_session(self.session.save(session)).await
     }
 
-    /// Session writes run one at a time and to completion even when their caller is dropped, so
-    /// a save that outlives a dropped lease can't land over a later one.
+    /// Session saves run one at a time and to completion even when their caller is dropped. One
+    /// that would start while another is still in flight, such as a save a dropped lease left,
+    /// fails at once, so it neither lands out of order nor waits on a write that may never finish.
     async fn write_session(&self, write: BoxFuture<'static, Result<()>>) -> Result<()> {
-        let turn = self.writing.clone().lock_owned().await;
+        let turn = self
+            .writing
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| storage_error())?;
         tokio::spawn(async move {
             let _turn = turn;
             write.await
@@ -503,8 +508,8 @@ impl Auth {
     /// taken up, as it is before any refresh. Anything else (an empty or unreadable store, or
     /// another account's session) is left as it is, and the renewal is served from memory.
     async fn settle_unsaved(&self, state: &mut State, account: &str, adopt: bool) {
-        // A write still in flight, such as one a dropped lease left, settles first; waiting for
-        // it here would hold every lease behind a write that may never finish.
+        // Nothing is settled while a write is still in flight, such as one a dropped lease left:
+        // it may yet land a spent token over whatever this finds.
         if self.writing.try_lock().is_err() {
             return;
         }
@@ -580,6 +585,11 @@ impl Auth {
             return Err(failure("Unexpected sign-in callback"));
         }
         let mut state = self.state.lock().await;
+        // A sign-in can't be saved while an earlier save is still in flight, so it is refused
+        // before its single-use code is spent.
+        if self.writing.try_lock().is_err() {
+            return Err(storage_error());
+        }
         let pending = self
             .store
             .read(self.secrets().pending_sign_in())
@@ -695,6 +705,17 @@ impl Auth {
         state.unsaved.clear();
         self.announce(&mut state, None);
         let removed = self.session.clear().await;
+        // A save still in flight, such as one a dropped lease left, would put the session back,
+        // so the store is cleared again once it lands.
+        if self.writing.try_lock().is_err() {
+            let (writing, clear) = (self.writing.clone(), self.session.clear());
+            tokio::spawn(async move {
+                let _turn = writing.lock_owned().await;
+                if let Err(error) = clear.await {
+                    tracing::warn!(%error, "session not cleared after a late save");
+                }
+            });
+        }
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;
         if let Some(session) = old {
             // Local erasure must not depend on reachability of the logout endpoint.
