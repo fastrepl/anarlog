@@ -4676,13 +4676,17 @@ mod tests {
     }
 
     /// The streaming preview of a generating summary sat in a box that didn't scroll, so once the
-    /// streamed text ran past the window the wheel did nothing until the summary finished.
+    /// streamed text ran past the window the wheel did nothing until the summary finished. The
+    /// reader's position must also hold while more text streams in.
     #[gpui::test]
     fn a_streaming_summary_scrolls_with_the_wheel(cx: &mut gpui::TestAppContext) {
         use futures::StreamExt;
 
-        struct LongSummary;
-        impl crate::meeting::ai::ProviderAdapter for LongSummary {
+        type Events = futures::channel::mpsc::UnboundedReceiver<
+            Result<crate::meeting::ai::ProviderEvent, desktop_runtime::ServiceError>,
+        >;
+        struct StreamedSummary(std::sync::Mutex<Option<Events>>);
+        impl crate::meeting::ai::ProviderAdapter for StreamedSummary {
             fn stream(
                 &self,
                 _request: crate::meeting::ai::Request,
@@ -4696,18 +4700,20 @@ mod tests {
                     desktop_runtime::ServiceError,
                 >,
             > {
-                let text = (1..=80)
-                    .map(|line| format!("- Point {line} from the roadmap discussion\n"))
-                    .collect::<String>();
-                Box::pin(async move {
-                    Ok(futures::stream::once(async move {
-                        Ok(crate::meeting::ai::ProviderEvent::Text(text))
-                    })
-                    .chain(futures::stream::pending())
-                    .boxed())
-                })
+                let events = self.0.lock().unwrap().take().expect("one summary request");
+                Box::pin(async move { Ok(events.boxed()) })
             }
         }
+        let (events, receiver) = futures::channel::mpsc::unbounded();
+        let lines = |range: std::ops::RangeInclusive<u32>| {
+            crate::meeting::ai::ProviderEvent::Text(
+                range
+                    .map(|line| format!("- Point {line} from the roadmap discussion\n"))
+                    .collect(),
+            )
+        };
+        events.unbounded_send(Ok(lines(1..=80))).unwrap();
+        let provider = Arc::new(StreamedSummary(std::sync::Mutex::new(Some(receiver))));
 
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
@@ -4751,10 +4757,11 @@ mod tests {
         let ai = Arc::new(
             crate::meeting::ai::AiServices::new(
                 runtime.clone(),
-                Arc::new(|_| {
-                    Box::pin(async {
-                        Ok(Arc::new(LongSummary) as Arc<dyn crate::meeting::ai::ProviderAdapter>)
-                    })
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(
+                        async move { Ok(provider as Arc<dyn crate::meeting::ai::ProviderAdapter>) },
+                    )
                 }),
                 Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
                 Arc::new(|_| false),
@@ -4796,6 +4803,15 @@ mod tests {
             after.top() < before.top(),
             "the streamed summary stayed at {:?} after the wheel",
             before.top()
+        );
+        events.unbounded_send(Ok(lines(81..=120))).unwrap();
+        settle(cx, |cx| {
+            streamed(cx).is_some_and(|bounds| bounds.size.height > after.size.height)
+        });
+        assert_eq!(
+            cx.debug_bounds("summary-streaming").unwrap().top(),
+            after.top(),
+            "more streamed text moved the reader"
         );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
