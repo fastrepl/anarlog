@@ -503,6 +503,11 @@ impl Auth {
     /// taken up, as it is before any refresh. Anything else (an empty or unreadable store, or
     /// another account's session) is left as it is, and the renewal is served from memory.
     async fn settle_unsaved(&self, state: &mut State, account: &str, adopt: bool) {
+        // A write still in flight, such as one a dropped lease left, settles first; waiting for
+        // it here would hold every lease behind a write that may never finish.
+        if self.writing.try_lock().is_err() {
+            return;
+        }
         let Some(session) = state.session.as_ref() else {
             return;
         };
@@ -689,7 +694,7 @@ impl Auth {
         let old = state.session.take();
         state.unsaved.clear();
         self.announce(&mut state, None);
-        let removed = self.write_session(self.session.clear()).await;
+        let removed = self.session.clear().await;
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;
         if let Some(session) = old {
             // Local erasure must not depend on reachability of the logout endpoint.

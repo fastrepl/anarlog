@@ -1107,7 +1107,7 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
         }
     }
 
-    // The dropped save lands before the next lease, or only once the next lease is underway.
+    // The dropped save lands before the next lease, or only after a later renewal.
     for late in [false, true] {
         let server = MockServer::start().await;
         let store = Arc::new(StalledSession::default());
@@ -1145,43 +1145,36 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
             _ = store.2.notified() => {}
         }
         store.1.store(false, Ordering::SeqCst);
-        if !late {
+        let land = || async {
             store.3.notify_one();
             while !store.4.load(Ordering::SeqCst) {
                 tokio::task::yield_now().await;
             }
-            assert_eq!(
-                auth.lease(ACCOUNT, false)
-                    .await
-                    .unwrap()
-                    .access_token()
-                    .unwrap(),
-                "renewed-token"
-            );
-        }
-
-        let mut next = tokio::spawn({
-            let auth = auth.clone();
-            async move { auth.lease(ACCOUNT, true).await }
-        });
-        let mut finished = None;
-        if late {
-            finished = tokio::time::timeout(std::time::Duration::from_millis(200), &mut next)
-                .await
-                .ok();
-            store.3.notify_one();
-        }
-        let lease = match finished {
-            Some(lease) => lease,
-            None => next.await,
         };
-        assert_eq!(
-            lease.unwrap().unwrap().access_token().unwrap(),
-            "second-token",
-            "late: {late}"
-        );
-        while !store.4.load(Ordering::SeqCst) {
-            tokio::task::yield_now().await;
+        if !late {
+            land().await;
+        }
+        // Leases serve the renewal without waiting for a save still in flight.
+        let lease = |force| {
+            let auth = auth.clone();
+            async move {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    auth.lease(ACCOUNT, force),
+                )
+                .await
+                .expect("the lease waits for the stalled save")
+                .unwrap()
+                .access_token()
+                .unwrap()
+                .to_owned()
+            }
+        };
+        assert_eq!(lease(false).await, "renewed-token", "late: {late}");
+        assert_eq!(lease(true).await, "second-token", "late: {late}");
+        if late {
+            land().await;
+            assert_eq!(lease(false).await, "second-token");
         }
         let stored = store.read("test:session".into()).await.unwrap().unwrap();
         assert!(stored.contains("second-refresh"), "late: {late}");
