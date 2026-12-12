@@ -94,17 +94,14 @@ pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
 }
 
 impl WorkspaceView {
-    /// The top row's leading control: the sidebar toggle, or on a note page with the sidebar
-    /// hidden the way back to Home. It carries the shipping red dot while the sidebar is hidden
-    /// and a meeting is about to start.
+    /// The top row's leading controls: the sidebar toggle, then on a note page the way back to
+    /// Home, which stands alone while the sidebar is hidden. Whichever shows while the sidebar is
+    /// hidden carries the shipping red dot when a meeting is about to start.
     pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let expanded = self.sidebar.expanded;
         let route = self.current_route();
-        // A custom sidebar can't be hidden, so its routes get no toggle.
-        let control = if route.custom_sidebar() {
-            None
-        } else if !expanded && route.note() {
+        let back_home = route.note().then(|| {
             let home = crate::i18n::t_resolved("Home", cx);
             let icon = |path| {
                 svg()
@@ -113,29 +110,31 @@ impl WorkspaceView {
                     .text_color(colors.muted_foreground)
                     .group_hover("back-home", |style| style.text_color(colors.foreground))
             };
-            Some(
-                div()
-                    .id("back-home")
-                    .group("back-home")
-                    .relative()
-                    .h(px(28.))
-                    .px_2()
-                    .rounded(radius::FULL)
-                    .border_1()
-                    .border_color(colors.border)
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.accent))
-                    .a11y_button(home.text)
-                    .a11y_language(home.locale)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.navigate(Navigate::Open(Route::Home, false), cx)
-                    }))
-                    .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
-                    .child(icon("workspace/Home03Icon.svg").size(px(16.))),
-            )
+            div()
+                .id("back-home")
+                .group("back-home")
+                .relative()
+                .h(px(28.))
+                .px_2()
+                .rounded(radius::FULL)
+                .border_1()
+                .border_color(colors.border)
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.accent))
+                .a11y_button(home.text)
+                .a11y_language(home.locale)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.navigate(Navigate::Open(Route::Home, false), cx)
+                }))
+                .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
+                .child(icon("workspace/Home03Icon.svg").size(px(16.)))
+        });
+        // A custom sidebar can't be hidden, so its routes get no toggle.
+        let toggle = if route.custom_sidebar() || !expanded && route.note() {
+            None
         } else {
             let (id, icon, label) = if expanded {
                 (
@@ -159,28 +158,33 @@ impl WorkspaceView {
             )
         };
         let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
-        div().flex().items_center().children(control.map(|control| {
-            control.when(upcoming, |control| {
-                control.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(2.))
-                        .size(px(10.))
-                        .rounded(radius::FULL)
-                        .bg(colors.background)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .size(px(6.))
-                                .rounded(radius::FULL)
-                                .bg(gpui::rgb(0xfb2c36)),
-                        ),
-                )
-            })
-        }))
+        let controls = toggle.into_iter().chain(back_home);
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(controls.map(|control| {
+                control.when(upcoming, |control| {
+                    control.child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .right(px(2.))
+                            .size(px(10.))
+                            .rounded(radius::FULL)
+                            .bg(colors.background)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded(radius::FULL)
+                                    .bg(gpui::rgb(0xfb2c36)),
+                            ),
+                    )
+                })
+            }))
     }
 
     /// Whether the route keeps the top row, as every route with the navigation sidebar does.
@@ -218,8 +222,9 @@ impl WorkspaceView {
         )
     }
 
-    /// The navigation that replaces the timeline in the sidebar: destinations and the folders,
-    /// which scroll, then Settings pinned to the bottom.
+    /// The navigation that replaces the timeline in the sidebar: the folders, which scroll, then
+    /// Settings pinned to the bottom. Home, Calendar, Templates, Contacts and the Folders page open
+    /// from Home, the top row and Settings instead.
     pub(super) fn navigation(
         &self,
         route: &Route,
@@ -228,27 +233,6 @@ impl WorkspaceView {
     ) -> gpui::Stateful<gpui::Div> {
         let colors = theme(window);
         let label = crate::i18n::t_resolved("Workspace", cx);
-        let rows = [
-            ("nav-home", Route::Home, "Home", "workspace/Home03Icon.svg"),
-            (
-                "nav-calendar",
-                Route::Calendar,
-                "Calendar",
-                "workspace/Calendar03Icon.svg",
-            ),
-            (
-                "nav-templates",
-                Route::Templates,
-                "Templates",
-                "workspace/FileTextIcon.svg",
-            ),
-            (
-                "nav-contacts",
-                Route::Contacts,
-                "Contacts",
-                "workspace/UsersIcon.svg",
-            ),
-        ];
         let folders = crate::i18n::t_resolved("Folders", cx);
         div()
             .id("navigation")
@@ -268,38 +252,9 @@ impl WorkspaceView {
                     .py_2()
                     .flex()
                     .flex_col()
+                    .a11y_group(gpui::Role::List, folders.text)
+                    .a11y_language(folders.locale)
                     .gap(px(2.))
-                    .children(rows.into_iter().map(|(id, target, label, icon)| {
-                        let active = route.same_resource(&target);
-                        self.nav_row(id, label, icon, active, colors, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.navigate(Navigate::Open(target.clone(), false), cx)
-                            }))
-                    }))
-                    .child(
-                        div().mt_3().h(px(24.)).flex().items_center().child(
-                            div()
-                                .id("nav-folders")
-                                .a11y_row(folders.text, *route == Route::Folders)
-                                .a11y_language(folders.locale)
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .px_2()
-                                .flex()
-                                .items_center()
-                                .text_xs()
-                                .line_height(px(16.))
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.muted_foreground)
-                                .cursor_pointer()
-                                .hover(|style| style.text_color(colors.foreground))
-                                .child(folders.text)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.navigate(Navigate::Open(Route::Folders, false), cx)
-                                })),
-                        ),
-                    )
                     .children(self.folder_rows(route, colors, cx)),
             )
             .child(
@@ -349,8 +304,9 @@ impl WorkspaceView {
             .child(div().flex_1().min_w_0().truncate().child(label.text))
     }
 
-    /// The folder tree under the Folders label. A folder opens its page; one only notes or
-    /// materials reference has no page of its own, so it opens selected on the Folders page.
+    /// The folder tree, which needs no visible heading. A folder opens its page, and clicking the
+    /// open folder again goes back to Home; one only notes or materials reference has no page of
+    /// its own, so it opens selected on the Folders page.
     fn folder_rows(
         &self,
         route: &Route,
@@ -426,6 +382,7 @@ impl WorkspaceView {
                     )
                 })
                 .on_click(cx.listener(move |this, _, _, cx| match &id {
+                    Some(_) if active => this.navigate(Navigate::Open(Route::Home, false), cx),
                     Some(id) => this.navigate(Navigate::Open(Route::Folder(id.clone()), false), cx),
                     None => {
                         this.folders
