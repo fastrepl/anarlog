@@ -1482,16 +1482,18 @@ fn merge(
             {
                 return SharedString::from(identity.label().to_owned());
             }
-            if let Some(row) = rows.iter().find(|row| row.key == segment.key) {
-                return row.label.clone();
-            }
             if segment.key.channel == ChannelProfile::RemoteParty
                 && segment.key.speaker_human_id.is_none()
                 && let Some(remote) = sole_remote
             {
                 return SharedString::from(remote.name.clone());
             }
-            format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into()
+            rows.iter()
+                .find(|row| row.key == segment.key)
+                .map(|row| row.label.clone())
+                .unwrap_or_else(|| {
+                    format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into()
+                })
         };
         let transcript = row_transcript(&segment.words, word_transcripts, live_transcript);
         if segment.words.is_empty() {
@@ -3920,7 +3922,7 @@ mod tests {
     }
 
     #[test]
-    fn a_live_remote_turn_keeps_the_name_its_stored_voice_shows() {
+    fn a_live_remote_turn_shows_the_only_other_participant_beside_an_older_numbered_voice() {
         let key = SegmentKey {
             channel: ChannelProfile::RemoteParty,
             speaker_index: Some(0),
@@ -3930,7 +3932,7 @@ mod tests {
             provisional_speaker: None,
             id: "stored".into(),
             key: key.clone(),
-            speaker_label: "Ben Ortiz".into(),
+            speaker_label: "Speaker 1".into(),
             start_ms: 0,
             end_ms: 400,
             text: "Hello".into(),
@@ -3953,7 +3955,7 @@ mod tests {
             rows.iter()
                 .map(|row| row.label.as_ref())
                 .collect::<Vec<_>>(),
-            ["Ben Ortiz"]
+            ["Speaker 1", "Ana Lima"]
         );
     }
 
