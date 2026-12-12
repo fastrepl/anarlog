@@ -1,26 +1,13 @@
-# Installs the installers a desktop_cd.yaml build uploaded on clean Windows, macOS and Linux
-# runners, and checks that each one installs silently, reports its package, and launches to the
-# first onboarding screen. On Windows it also checks that no console window opens and that
-# dragging the title bar moves the window. desktop_release_train.yaml gates publication on it;
-# dispatch it with an earlier run's id to smoke-test that run's installers.
+# SCRATCH (ANAR-79, never merged): installs a desktop_cd.yaml run's installers on clean runners,
+# skips onboarding with the screens fixtures, and screenshots Home with the sidebar expanded and
+# collapsed on Windows, macOS and Linux.
 name: Desktop install smoke
 
 on:
-  workflow_call:
-    inputs:
-      run_id:
-        required: true
-        type: string
-      channel:
-        required: true
-        type: string
-      version:
-        required: true
-        type: string
   workflow_dispatch:
     inputs:
       run_id:
-        description: "desktop_cd.yaml run (or release train run) whose installers to test"
+        description: "desktop_cd.yaml run whose installers to use"
         required: true
         type: string
       channel:
@@ -34,6 +21,11 @@ on:
         description: "Version the run built"
         required: true
         type: string
+      variant:
+        description: "Label for the screenshot artifacts"
+        required: false
+        type: string
+        default: main
 
 permissions:
   contents: read
@@ -41,7 +33,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       actions: read
       contents: read
@@ -52,9 +44,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/desktop-install-smoke
-      # The smoke launches must not reach usage analytics; error reports are off through
-      # ANARLOG_DISABLE_SENTRY in the scripts.
+          sparse-checkout: |
+            scripts/desktop-install-smoke
+            apps/desktop-gpui/tests/screens
       - run: |
           $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
           $block = 'us.i.posthog.com', 'eu.i.posthog.com', 'i.posthog.com', 'app.posthog.com'
@@ -68,21 +60,20 @@ jobs:
           path: ${{ runner.temp }}/installer
       - env:
           CHANNEL: ${{ inputs.channel }}
-          VERSION: ${{ inputs.version }}
         run: |
           $setup = @(Get-ChildItem "$env:RUNNER_TEMP\installer" -Recurse -File -Filter '*-setup.exe')
           if ($setup.Count -ne 1) { throw "Expected one installer, found $($setup.Count)" }
-          ./scripts/desktop-install-smoke/windows.ps1 -Installer $setup[0].FullName -Channel $env:CHANNEL -Version $env:VERSION -Out "$env:RUNNER_TEMP\smoke"
+          ./scripts/desktop-install-smoke/windows-shots.ps1 -Installer $setup[0].FullName -Channel $env:CHANNEL -Out "$env:RUNNER_TEMP\shots" -Fixtures "$PWD\apps\desktop-gpui\tests\screens" -Seed "$PWD\scripts\desktop-install-smoke\seed_home.py"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-install-smoke-${{ inputs.channel }}-windows
-          path: ${{ runner.temp }}/smoke
-          retention-days: 14
+          name: shots-${{ inputs.variant }}-windows
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
 
   macos:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       actions: read
       contents: read
@@ -90,7 +81,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: scripts/desktop-install-smoke
+          sparse-checkout: |
+            scripts/desktop-install-smoke
+            apps/desktop-gpui/tests/screens
       - run: printf '0.0.0.0 %s\n' us.i.posthog.com eu.i.posthog.com i.posthog.com app.posthog.com | sudo tee -a /etc/hosts >/dev/null
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -98,27 +91,19 @@ jobs:
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/installer
-      - env:
-          CHANNEL: ${{ inputs.channel }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          dmgs=()
-          while IFS= read -r -d '' dmg; do dmgs+=("$dmg"); done < <(find "$RUNNER_TEMP/installer" -name '*.dmg' -print0)
-          if [[ ${#dmgs[@]} -ne 1 ]]; then
-            echo "::error::Expected one DMG, found ${#dmgs[@]}"
-            exit 1
-          fi
-          scripts/desktop-install-smoke/macos.sh "${dmgs[0]}" "$CHANNEL" "$VERSION" "$RUNNER_TEMP/smoke"
+      - run: |
+          dmg=$(find "$RUNNER_TEMP/installer" -name '*.dmg' -print -quit)
+          scripts/desktop-install-smoke/macos-shots.sh "$dmg" "$RUNNER_TEMP/shots" "$PWD/apps/desktop-gpui/tests/screens" "$PWD/scripts/desktop-install-smoke/seed_home.py"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-install-smoke-${{ inputs.channel }}-macos
-          path: ${{ runner.temp }}/smoke
-          retention-days: 14
+          name: shots-${{ inputs.variant }}-macos
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
 
   linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     permissions:
       actions: read
       contents: read
@@ -129,12 +114,13 @@ jobs:
           sparse-checkout: |
             scripts/desktop-install-smoke
             scripts/desktop-e2e-linux
+            apps/desktop-gpui/tests/screens
       - run: printf '0.0.0.0 %s\n' us.i.posthog.com eu.i.posthog.com i.posthog.com app.posthog.com | sudo tee -a /etc/hosts >/dev/null
       - run: |
           sudo apt-get update
           sudo apt-get install -y xvfb x11-utils fluxbox dbus-daemon at-spi2-core gnome-keyring \
             pulseaudio pulseaudio-utils libasound2-plugins libegl-mesa0 libgl1-mesa-dri \
-            imagemagick python3-venv
+            imagemagick python3-venv xdotool
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r scripts/desktop-e2e-linux/requirements.txt
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -143,19 +129,12 @@ jobs:
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/installer
-      - env:
-          CHANNEL: ${{ inputs.channel }}
-          VERSION: ${{ inputs.version }}
-        run: |
-          mapfile -d '' debs < <(find "$RUNNER_TEMP/installer" -name '*.deb' -print0)
-          if [[ ${#debs[@]} -ne 1 ]]; then
-            echo "::error::Expected one .deb, found ${#debs[@]}"
-            exit 1
-          fi
-          scripts/desktop-install-smoke/linux.sh "${debs[0]}" "$CHANNEL" "$VERSION" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/venv/bin/python"
+      - run: |
+          deb=$(find "$RUNNER_TEMP/installer" -name '*.deb' -print -quit)
+          scripts/desktop-install-smoke/linux-shots.sh "$deb" "$RUNNER_TEMP/shots" apps/desktop-gpui/tests/screens "$RUNNER_TEMP/venv/bin/python"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-install-smoke-${{ inputs.channel }}-linux
-          path: ${{ runner.temp }}/smoke
-          retention-days: 14
+          name: shots-${{ inputs.variant }}-linux
+          path: ${{ runner.temp }}/shots
+          retention-days: 7
