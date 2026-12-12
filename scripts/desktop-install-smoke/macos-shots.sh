@@ -102,4 +102,8 @@ if ! wait_for 'Show sidebar' 5 collapsed; then
 fi
 sleep 2
 shot collapsed
+about=$(se 'click menu item "About Anarlog" of menu 1 of menu bar item 2 of menu bar 1' 2>&1) || true
+echo "About menu: $about"
+sleep 3
+screencapture -x "$out/about-screen.png" || true
 quit
