@@ -270,9 +270,9 @@ impl DetectMeetingApps {
 fn mic_apps() -> Result<Vec<MicApp>, String> {
     anlg_detect::list_mic_using_apps()
         .map(|apps| {
-            apps.into_iter()
-                .map(|app| MicApp::new(app.id, app.name))
-                .collect()
+            crate::meeting::automation::apps::canonical_apps(
+                apps.into_iter().map(|app| MicApp::new(app.id, app.name)),
+            )
         })
         .map_err(|error| error.to_string())
 }
