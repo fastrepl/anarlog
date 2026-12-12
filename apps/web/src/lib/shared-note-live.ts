@@ -19,7 +19,6 @@ export const NOTE_REVISION_MAP_NAME = "shared-note-revisions";
 
 export const LIVE_SOCKET_CONNECTING = 0;
 export const LIVE_SOCKET_OPEN = 1;
-export const LIVE_SOCKET_CLOSING = 2;
 export const LIVE_SOCKET_CLOSED = 3;
 
 const MESSAGE_SYNC = 0;
