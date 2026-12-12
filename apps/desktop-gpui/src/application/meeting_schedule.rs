@@ -3,7 +3,11 @@
 //! while a meeting is listening. Decisions live in `meeting::schedule`; this file only feeds
 //! them the clock, the calendar, the capture phase and the meeting-app adapter.
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use anlg_audio::meeting::{CaptureIdentity, NoticeOutcome};
 use anlg_transcription_core::{
@@ -37,7 +41,7 @@ use crate::{
         schedule::{
             apps::{self, MeetingApps, MicApp},
             auto_start::{self, Live, Meeting, Outcome, Scheduler, Step},
-            auto_stop::{self, MicCheck, Pending, Prompts, Verdict},
+            auto_stop::{self, CallChanges, CallWatch, MicCheck, Pending, Prompts, Verdict},
             brief_schedule::{self, BriefAttemptOutcome, BriefScheduler},
             capture::{self, ChatState, Consent, Delivery},
             records,
@@ -132,6 +136,8 @@ pub(super) struct MeetingSchedule {
     phase: Option<(Phase, Option<SessionId>)>,
     /// Apps found carrying the live call besides detection's own triggers.
     triggers: Vec<String>,
+    /// Apps whose reported call ended and has not started again.
+    ended_calls: Vec<String>,
     pending: Option<Pending>,
     pending_task: Option<Task<()>>,
     prompts: Prompts,
@@ -166,6 +172,35 @@ impl MeetingSchedule {
             .and_then(|snapshot| snapshot.get(key))
             .and_then(|setting| setting.value.as_bool())
             .unwrap_or(default)
+    }
+
+    /// Folds in the calls apps reported starting and ending. An app starting a call becomes a
+    /// trigger, like one starting the microphone: one already on the microphone, as in a lobby,
+    /// starts nothing else. A trigger back on a call invalidates a stop, or a countdown,
+    /// scheduled after its last call ended.
+    fn calls_changed(
+        &mut self,
+        session: &SessionId,
+        triggers: &[String],
+        started: &[String],
+        ended: &[String],
+    ) {
+        self.ended_calls.retain(|id| !started.contains(id));
+        for id in ended {
+            if !self.ended_calls.contains(id) {
+                self.ended_calls.push(id.clone());
+            }
+        }
+        if started.iter().any(|id| triggers.contains(id)) {
+            self.pending = None;
+            self.pending_task = None;
+            self.prompts.cancel(session);
+        }
+        for id in started {
+            if !self.triggers.contains(id) {
+                self.triggers.push(id.clone());
+            }
+        }
     }
 
     fn prompts_enabled(&self) -> bool {
@@ -756,6 +791,7 @@ impl ApplicationView {
             // A new recording invalidates any earlier "Did your meeting end?" countdown.
             self.schedule.prompts.cancel(&session);
             self.schedule.triggers.clear();
+            self.schedule.ended_calls.clear();
             self.start_meeting_capture(session, cx);
         }
         if self.schedule.started {
@@ -971,14 +1007,29 @@ impl ApplicationView {
                 return;
             }
             let mic = apps.mic_apps().await;
+            let calls = calls(&apps, cx).await;
+            if let Err(error) = &calls {
+                tracing::warn!(%error, "failed to read meeting calls");
+            }
             let Ok(check) = this.update(cx, |this, cx| {
-                current(this, cx)
-                    .then(|| pending.check_mic(&this.triggers(cx), mic.as_deref().map_err(|_| ())))
+                current(this, cx).then(|| {
+                    pending.check_mic(
+                        &this.triggers(cx),
+                        mic.as_deref().map_err(|_| ()),
+                        calls.as_deref().map_err(|_| ()),
+                        &this.schedule.ended_calls,
+                    )
+                })
             }) else {
                 return;
             };
             match check {
                 None | Some(MicCheck::StillActive | MicCheck::Unconfirmed) => {}
+                Some(MicCheck::Recheck) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.confirm_auto_stop(auto_stop::CONFIRM_DELAY, pending.clone(), cx)
+                    });
+                }
                 Some(MicCheck::OnCall(on_call)) => {
                     let _ = this.update(cx, |this, cx| {
                         this.schedule.prompts.cancel(&pending.session);
@@ -1081,6 +1132,7 @@ impl ApplicationView {
         let tasks = vec![
             self.capture_chat(session.clone(), apps.clone(), cx),
             self.capture_screens(session.clone(), apps.clone(), cx),
+            self.watch_calls(session.clone(), apps.clone(), cx),
         ];
         self.schedule.capture = Some((session.clone(), tasks));
         if self.schedule.flag("consent_auto_send_chat", false)
@@ -1092,6 +1144,82 @@ impl ApplicationView {
 
     fn listening(&self, session: &SessionId) -> bool {
         self.live_phase() == (Phase::Listening, Some(session.clone()))
+    }
+
+    /// Unlike a microphone start, adding a trigger here leaves a pending stop alone: a start
+    /// snapshot can be older than the event that scheduled it.
+    fn add_triggers(&mut self, ids: &[String]) {
+        for id in ids {
+            if !self.schedule.triggers.contains(id) {
+                self.schedule.triggers.push(id.clone());
+            }
+        }
+    }
+
+    /// Meeting apps already on a call when recording starts become triggers, so auto-stop sees
+    /// them hang up. Afterwards, a call an app reported itself stops the recording once it ends.
+    fn watch_calls(
+        &mut self,
+        session: SessionId,
+        apps: Arc<dyn MeetingApps>,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mut watch = CallWatch::default();
+            let first = calls(&apps, cx).await;
+            if let Ok(reported) = &first {
+                watch.observe(reported, Instant::now());
+            }
+            let reported = first.as_deref().unwrap_or_default();
+            let on_call = on_call_when_recording_starts(&apps, reported, cx).await;
+            let ids: Vec<String> = on_call.into_iter().map(|app| app.id).collect();
+            let _ = this.update(cx, |this, _| {
+                if this.listening(&session) {
+                    this.add_triggers(&ids);
+                }
+            });
+            loop {
+                cx.background_executor().timer(auto_stop::CALL_POLL).await;
+                let listening = this.update(cx, |this, _| this.listening(&session));
+                if !listening.unwrap_or(false) {
+                    return;
+                }
+                let reported = match calls(&apps, cx).await {
+                    Ok(reported) => reported,
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to read meeting calls");
+                        continue;
+                    }
+                };
+                let changes = watch.observe(&reported, Instant::now());
+                if changes == CallChanges::default() {
+                    continue;
+                }
+                let CallChanges {
+                    seed,
+                    started,
+                    ended,
+                } = changes;
+                let Ok(()) = this.update(cx, |this, cx| {
+                    if !this.listening(&session) {
+                        return;
+                    }
+                    // Calls a failed first read missed.
+                    this.add_triggers(&seed);
+                    let triggers = this.triggers(cx);
+                    this.schedule
+                        .calls_changed(&session, &triggers, &started, &ended);
+                    if !this.schedule.flag("auto_stop_meetings", true) {
+                        return;
+                    }
+                    if let Some(pending) = Pending::call_ended(session.clone(), &triggers, &ended) {
+                        this.confirm_auto_stop(auto_stop::CONFIRM_DELAY, pending, cx);
+                    }
+                }) else {
+                    return;
+                };
+            }
+        })
     }
 
     fn capture_chat(
@@ -1558,6 +1686,47 @@ fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
     super::toasts::show(super::toasts::Toast::warning(message).id(id).sticky(), cx);
 }
 
+/// Apps reporting a call in progress themselves, read off the UI thread.
+async fn calls(
+    apps: &Arc<dyn MeetingApps>,
+    cx: &gpui::AsyncApp,
+) -> std::result::Result<Vec<String>, String> {
+    let apps = apps.clone();
+    cx.background_executor()
+        .spawn(async move { apps.calls().await })
+        .await
+}
+
+/// Meeting apps on a call as a recording starts. Only apps holding the microphone without
+/// reporting their call send the meeting window through accessibility.
+async fn on_call_when_recording_starts(
+    apps: &Arc<dyn MeetingApps>,
+    reported: &[String],
+    cx: &gpui::AsyncApp,
+) -> Vec<MicApp> {
+    let mic = match apps.mic_apps().await {
+        Ok(mic) => mic,
+        Err(error) => {
+            tracing::warn!(%error, "failed to read microphone usage");
+            Vec::new()
+        }
+    };
+    let mut inspections = Vec::new();
+    if mic
+        .iter()
+        .any(|app| apps::is_meeting_capable(app) && !reported.contains(&app.id))
+    {
+        let timeout = cx
+            .background_executor()
+            .timer(auto_stop::ACCESSIBILITY_TIMEOUT);
+        let timeout = std::pin::pin!(timeout);
+        if let Either::Left((Ok(found), _)) = select(apps.inspect(), timeout).await {
+            inspections = found;
+        }
+    }
+    auto_stop::on_call_at_start(&mic, &inspections, reported)
+}
+
 async fn transact(
     runtime: &RuntimeHandle,
     statements: Vec<anlg_db_execute::TransactionStatement>,
@@ -1664,6 +1833,37 @@ mod tests {
     use gpui::AppContext as _;
 
     use super::*;
+
+    #[test]
+    fn a_teams_call_starting_again_cancels_the_countdown_from_its_last_call() {
+        let session = SessionId("s-1".into());
+        let teams = vec!["com.microsoft.teams2".to_owned()];
+        let mut schedule = MeetingSchedule::default();
+        let countdown = schedule.prompts.key(&session);
+        schedule.calls_changed(&session, &teams, &["us.zoom.xos".to_owned()], &[]);
+        assert!(
+            schedule.prompts.is_active(&countdown),
+            "with Teams still off its call, the countdown stops the recording"
+        );
+        schedule.calls_changed(&session, &teams, &teams, &[]);
+        assert_eq!(
+            schedule.prompts.consume(&countdown),
+            None,
+            "the old countdown's timeout must not stop the new call"
+        );
+    }
+
+    #[test]
+    fn a_teams_call_joined_from_the_lobby_stops_the_recording_when_it_ends() {
+        let session = SessionId("s-1".into());
+        let teams = vec!["com.microsoft.teams2".to_owned()];
+        let mut schedule = MeetingSchedule::default();
+        schedule.calls_changed(&session, &[], &teams, &[]);
+        assert!(
+            Pending::call_ended(session, &schedule.triggers, &teams).is_some(),
+            "Teams kept the microphone from its lobby, so its reported call is the only trigger"
+        );
+    }
 
     #[gpui::test]
     fn schedule_watch_retries_failed_read_without_new_snapshot(cx: &mut gpui::TestAppContext) {
@@ -1844,6 +2044,10 @@ mod tests {
                 Ok(vec![MicApp::new("us.zoom.xos", "Zoom")])
             };
             futures::future::ready(result).boxed()
+        }
+
+        fn calls(&self) -> apps::Reply<Vec<String>> {
+            futures::future::ready(Ok(Vec::new())).boxed()
         }
 
         fn inspect(&self) -> apps::Reply<Vec<apps::Inspection>> {
