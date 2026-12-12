@@ -17,6 +17,11 @@ def main():
     )
     con.execute(upsert, ("onboarding_needed", "false"))
     con.execute(upsert, ("ai_language", '"en"'))
+    # A returning user's notices: a BYOK transcription provider is set and the sign-in promotion
+    # was dismissed, so no setup toast covers Home.
+    con.execute(upsert, ("current_stt_provider", '"deepgram"'))
+    con.execute(upsert, ("current_stt_model", '"nova-3"'))
+    con.execute(upsert, ("gpui_toast_dismissals", '{"dismissed":["auth-promotion"],"snoozed":{}}'))
     con.commit()
     failed = []
     for path in sorted(fixtures.glob("*.sql")):

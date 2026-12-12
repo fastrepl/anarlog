@@ -26,9 +26,17 @@ on:
         required: false
         type: string
         default: main
+      expect_shas:
+        description: "Space-separated commit prefixes to look for in the installed binary"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
+
+env:
+  EXPECT_SHAS: ${{ inputs.expect_shas }}
 
 jobs:
   windows:

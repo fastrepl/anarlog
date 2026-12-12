@@ -23,6 +23,9 @@ exe="$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable
 identifier=$(defaults read "$app/Contents/Info" CFBundleIdentifier)
 db="$HOME/Library/Application Support/$identifier/app.db"
 echo "identifier=$identifier db=$db"
+"$exe" --print-package >"$out/print-package.json" 2>/dev/null || true
+cat "$out/print-package.json"
+python3 -I "$(dirname "$seed")/build_sha.py" "$exe" $EXPECT_SHAS | tee "$out/build-sha.txt"
 
 pid=
 se() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1" 2>>"$out/osascript.err"; }
@@ -85,7 +88,6 @@ end tell
 return "not found"
 EOF
 }
-echo "Dismiss: $(ax_press Dismiss)"
 sleep 3
 shot expanded
 
