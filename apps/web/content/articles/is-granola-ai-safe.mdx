@@ -26,7 +26,7 @@ The general legal frame (US all-party states, GDPR, privilege) is in [Is AI note
 | Is Granola "safe"? | For a personal notepad on work that is not regulated, many teams use it. For meetings with outsiders, health data, or all-party-consent states, the defaults are the risk. |
 | Is silent capture legal? | Granola puts consent on **you**. The class action says the defaults make that duty a fiction. California and other all-party states are the sharp edge. |
 | Does Granola train on my meetings? | **On by default** for Free and Business. You can opt out per account. Org-wide opt-out is [Enterprise](https://docs.granola.ai/help-center/consent-security-privacy/model-training). Granola says it cannot guarantee anonymized data was unused before you opted out. |
-| HIPAA / BAA? | **No.** Granola [is not HIPAA-compliant and does not sign BAAs](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant). They say they are aiming for support by the end of 2026. |
+| HIPAA / BAA? | **Enterprise, after HIPAA is enabled and a BAA is signed.** Granola documents [HIPAA for Enterprise customers](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant) who ask sales to enable HIPAA and sign a BAA. It is not available on Basic or Business. |
 | FERPA? | **No.** |
 | SOC 2? | Granola publishes [SOC 2 Type II](https://trust.granola.ai/). That is operational security, not consent. |
 | Where does data live? | AWS, United States. |
@@ -83,11 +83,11 @@ There is no user-held audio archive to play back. That is a product complaint ([
 
 **US data residency** means AWS in the United States. Fine for many US companies. Not an answer for GDPR transfer questions, and not an answer for "we need the files in our VPC."
 
-**HIPAA:** Granola's docs say the product is [not HIPAA-compliant and they do not sign BAAs](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant). They are working toward it and aim to have it in place by the end of 2026. If you are a covered entity or a BA, stop here and read [HIPAA-compliant AI notetakers](/blog/hipaa-compliant-ai-notetaker). Do not put PHI in Granola because the notepad is pretty.
+**HIPAA:** Granola documents [HIPAA for Enterprise](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant). Customers need both HIPAA enabled on the plan and a signed BAA. Basic and Business are not covered. If you are a covered entity or a BA, read [HIPAA-compliant AI notetakers](/blog/hipaa-compliant-ai-notetaker) and confirm the current Enterprise contract. Do not put PHI on Basic or Business because the notepad is pretty.
 
 **FERPA:** same shape. Not a student-records product.
 
-**Enterprise controls:** SSO, SCIM, org-wide training opt-out, and org-wide notification that Granola is being used. That is a sales conversation, not a self-serve toggle. It is also not a BAA.
+**Enterprise controls:** SSO, SCIM, org-wide training opt-out, org-wide notification that Granola is being used, and HIPAA workspaces with a BAA. That is a sales conversation, not a self-serve toggle. Source: [Is Granola HIPAA compliant?](https://docs.granola.ai/help-center/consent-security-privacy/is-granola-hipaa-compliant).
 
 ## How this compares to Otter and Fireflies
 
@@ -97,7 +97,7 @@ There is no user-held audio archive to play back. That is a product complaint ([
 | Typical complaint | Other people never saw a recorder | Bot joined from the calendar | Bot joined / stayed |
 | Headline case | Chamberlain (ND Cal, 2026) | In re Otter.AI Privacy Litigation | Cruz (BIPA, N.D. Ill.) |
 | Training default | On (Free/Business) | Long-running plaintiff theory; check current policy | Check current policy; enterprise controls exist |
-| HIPAA / BAA | Not on standard plans | Business+ story; verify | Enterprise story; verify |
+| HIPAA / BAA | Enterprise + BAA | Business+ story; verify | Enterprise story; verify |
 
 None of these vendors is "the safe one" in the abstract. They fail in different rooms. Granola fails in the room where nobody knew a laptop was the recorder.
 
@@ -115,7 +115,7 @@ Skip it, or isolate it, if:
 
 - You are on sales calls with customers who did not sign a recording clause.
 - You work in California or another all-party state and you cannot reliably get yes from everyone.
-- You need a BAA.
+- You need to process PHI and you do not have Granola Enterprise with HIPAA enabled and a signed BAA. All three are required.
 - You need the files on hardware you control.
 
 Anarlog's answer to the last point is boring on purpose. Notes live in a local SQLite database. Models are ones you configure. The app is MIT-licensed, so the capture and storage path is auditable. There is no silent cloud default and no 30-day lock on your own text. That does not erase consent law. You still have to tell the room. It does erase "the vendor has the corpus and the training toggle was on."
