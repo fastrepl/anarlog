@@ -29,6 +29,10 @@ import {
 
 type ErrorContextValue = null | boolean | number | string;
 const capturedErrors = new WeakSet<object>();
+// Poll and retry loops can hit the same failure every few seconds. One report
+// per operation and kind of error in this window is enough to see it.
+const REPEAT_REPORT_INTERVAL_MS = 10 * 60_000;
+const lastReportedAt = new Map<string, number>();
 // Each capture carries the analytics identity generation it was made under in
 // its own hint. A report without one gets no user.
 const IDENTITY_GENERATION = "anarlogIdentityGeneration";
@@ -182,6 +186,12 @@ export function captureOperationalError(
   }
 
   const metadata = operationalErrorMetadata(error);
+  const repeatKey = `${operation}:${metadata.type}:${metadata.code ?? ""}`;
+  const now = Date.now();
+  const lastAt = lastReportedAt.get(repeatKey);
+  if (lastAt !== undefined && now - lastAt < REPEAT_REPORT_INTERVAL_MS) return;
+  lastReportedAt.set(repeatKey, now);
+
   const exception = normalizeOperationalError(error, operation);
   const generation = analyticsIdentityGeneration();
 
