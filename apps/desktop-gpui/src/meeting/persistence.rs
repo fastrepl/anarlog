@@ -281,9 +281,8 @@ impl Persistence {
         self.drain_with_timeout(timeout).await
     }
 
-    /// Returns whether this call closed admission, rather than an earlier retire or drop.
-    pub(crate) fn close_immediately(&self) -> bool {
-        self.admission.advance(Phase::Accepting, Phase::Retired)
+    pub(crate) fn close_immediately(&self) {
+        self.admission.advance(Phase::Accepting, Phase::Retired);
     }
 
     fn is_drained(&self) -> bool {
@@ -437,11 +436,9 @@ impl std::ops::Deref for PersistenceLease {
 
 impl Drop for PersistenceLease {
     fn drop(&mut self) {
-        // Once a retire has closed admission, the retire settles the member instead.
-        if self.persistence.close_immediately() {
-            let keep = self.persistence.needs_drain();
-            self.group.settle(self.id, &self.persistence, keep);
-        }
+        self.persistence.close_immediately();
+        let keep = self.persistence.needs_drain();
+        self.group.settle(self.id, &self.persistence, keep);
     }
 }
 
