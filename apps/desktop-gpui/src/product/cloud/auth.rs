@@ -461,16 +461,17 @@ impl Auth {
                 return Err(ServiceError::Conflict);
             }
             normalize_expiry(&mut renewed);
+            // Kept and marked unsaved before the save, so a lease dropped mid-save still has it.
+            if state.unsaved.is_none() {
+                state.unsaved = Some(Zeroizing::new(refresh_token));
+            }
+            state.session = Some(renewed.clone());
             match self.persist(&renewed).await {
                 Ok(()) => state.unsaved = None,
                 Err(error) => {
                     tracing::warn!(%error, "renewed session not saved; retrying on the next lease");
-                    if state.unsaved.is_none() {
-                        state.unsaved = Some(Zeroizing::new(refresh_token));
-                    }
                 }
             }
-            state.session = Some(renewed);
         }
         let session = state
             .session

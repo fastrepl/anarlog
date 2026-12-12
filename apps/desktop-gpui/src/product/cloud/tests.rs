@@ -1052,6 +1052,89 @@ async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
 }
 
 #[tokio::test]
+async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
+    #[derive(Clone, Default)]
+    struct StalledSession(MemoryStore, Arc<std::sync::atomic::AtomicBool>);
+    impl SecureStore for StalledSession {
+        fn read(
+            &self,
+            key: String,
+        ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+            self.0.read(key)
+        }
+        fn write(
+            &self,
+            key: String,
+            value: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            if key.ends_with(":session") && self.1.load(std::sync::atomic::Ordering::SeqCst) {
+                return Box::pin(std::future::pending());
+            }
+            self.0.write(key, value)
+        }
+        fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.0.remove(key)
+        }
+    }
+
+    let server = MockServer::start().await;
+    let store = Arc::new(StalledSession::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    store.1.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        tokio::time::timeout(
+            std::time::Duration::from_millis(500),
+            auth.lease(ACCOUNT, false)
+        )
+        .await
+        .is_err()
+    );
+
+    store.1.store(false, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+    let restored = Auth::new(Transport::new(config(&server, "test")).unwrap(), store)
+        .await
+        .unwrap();
+    assert_eq!(
+        restored
+            .lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+}
+
+#[tokio::test]
 async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
