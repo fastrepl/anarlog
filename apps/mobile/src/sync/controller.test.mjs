@@ -1140,3 +1140,29 @@ test("approval polling that keeps failing reports once until a poll gets an answ
   ]);
   controller.suspend();
 });
+
+test("expected sync answers such as not_entitled set their phase without an error report", async () => {
+  for (const [code, phase, reported] of [
+    ["not_entitled", "not_entitled", []],
+    ["upgrade_required", "error", []],
+    ["unavailable", "error", ["mobile_sync_start"]],
+  ]) {
+    const operations = [];
+    const controller = new MobileSyncController(
+      dependencies({
+        bootstrap: async () => {
+          throw Object.assign(new Error(code), { code });
+        },
+        reportError: (_error, operation) => operations.push(operation),
+      }),
+      0,
+      0,
+      undefined,
+      instantSettle,
+    );
+    controller.activate(session);
+    await waitFor(() => controller.getSnapshot().phase === phase);
+    assert.deepEqual(operations, reported, code);
+    controller.suspend();
+  }
+});

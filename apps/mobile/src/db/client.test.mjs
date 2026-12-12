@@ -7,8 +7,14 @@ import { fileURLToPath } from "node:url";
 const sourceRoot = new URL("../", import.meta.url);
 const fixture = (globalThis.dbClientFixture = {
   reports: [],
+  credentialsStatus: 200,
   bridge: {
     configureAttachmentStorage() {},
+    inspectE2eeRecoveryKey: () =>
+      JSON.stringify({
+        keyId: "ABCDEFGHIJKLMNOPQRSTUV",
+        memberPublicKey: "A".repeat(43),
+      }),
     cloudsyncStatus: () => {
       throw new Error("status read failed");
     },
@@ -48,10 +54,33 @@ registerHooks({
   },
 });
 
-const { getSyncStatus } = await import("./client.ts");
+globalThis.fetch = async () =>
+  new Response(null, { status: fixture.credentialsStatus });
+
+const { bootstrapE2eeReplica, getSyncStatus } = await import("./client.ts");
 
 beforeEach(() => {
   fixture.reports = [];
+});
+
+test("replica bootstrap reports a failed credential request but not the server's answer about the account", async () => {
+  for (const [status, code, reported] of [
+    [403, "not_entitled", []],
+    [503, "unavailable", ["database_replica_bootstrap"]],
+  ]) {
+    fixture.reports = [];
+    fixture.credentialsStatus = status;
+    await assert.rejects(
+      bootstrapE2eeReplica({
+        apiUrl: "https://api.anarlog.test",
+        accessToken: "access-token",
+        accountUserId: "user-123",
+        recoveryKeyCode: "recovery-key",
+      }),
+      { code },
+    );
+    assert.deepEqual(fixture.reports, reported, code);
+  }
 });
 
 test("a failed status read leaves reporting to the sync poller, which reports once per streak", async () => {

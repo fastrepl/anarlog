@@ -16,6 +16,7 @@ import {
 import { applyPendingLocalDatabaseReset } from "@/db/reset";
 import { captureOperationalError } from "@/lib/error-reporting";
 import {
+  isExpectedReplicaCredentialError,
   requestReplicaCredentials,
   type E2eeRecoveryKeyIdentity,
 } from "@/sync/replica-credentials";
@@ -613,9 +614,11 @@ export async function bootstrapE2eeReplica({
     }
     return result;
   } catch (error) {
-    captureOperationalError(error, {
-      operation: "database_replica_bootstrap",
-    });
+    if (!isExpectedReplicaCredentialError(error)) {
+      captureOperationalError(error, {
+        operation: "database_replica_bootstrap",
+      });
+    }
     throw error;
   }
 }

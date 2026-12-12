@@ -189,6 +189,13 @@ function errorPhase(error: unknown): FailedSyncPhase {
     : "error";
 }
 
+// The server's answers about the account or this build. The phase or message
+// already shows them to the person, so they are not failures to report.
+function isExpectedOutcome(error: unknown): boolean {
+  if (errorPhase(error) !== "error") return true;
+  return (error as { code?: unknown } | null)?.code === "upgrade_required";
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error
     ? error.message
@@ -729,7 +736,9 @@ export class MobileSyncController {
         );
         return;
       }
-      this.dependencies.reportError(error, "mobile_sync_start");
+      if (!isExpectedOutcome(error)) {
+        this.dependencies.reportError(error, "mobile_sync_start");
+      }
       this.lifecycle = {
         state: "failed",
         activationOwner,
