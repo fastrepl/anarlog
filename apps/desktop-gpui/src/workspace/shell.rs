@@ -88,6 +88,9 @@ pub struct WorkspaceView {
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
+    /// A New note waiting for the open note's title to save, with whether it records; newer
+    /// navigation replaces it.
+    pending_create: Option<bool>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -594,6 +597,7 @@ impl WorkspaceView {
             return_focus: None,
             resizing: false,
             pending: None,
+            pending_create: None,
             titles: HashMap::new(),
             title_order: VecDeque::new(),
             dirty: HashSet::new(),
@@ -1094,6 +1098,7 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
+        self.pending_create = None;
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -1526,7 +1531,29 @@ impl WorkspaceView {
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
-        if !self.ready || !self.can_navigate(cx) {
+        if !self.ready {
+            return;
+        }
+        // A title not yet committed is saved first, as leaving the note does.
+        if !self.creating
+            && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
+        {
+            self.pending = None;
+            self.pending_create = Some(listen);
+            cx.spawn(async move |this, cx| {
+                let saved = matches!(saved.await, Ok(Ok(())));
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(listen) = this.pending_create.take()
+                        && saved
+                    {
+                        this.create(listen, cx);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        if !self.can_navigate(cx) {
             return;
         }
         let untitled = crate::i18n::t_resolved("Untitled Note", cx);
