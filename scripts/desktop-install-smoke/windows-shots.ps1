@@ -121,8 +121,17 @@ function Stop-App {
 }
 function Front($main) {
   [W]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero); [void][W]::SetForegroundWindow($main); [W]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)
-  [W]::MoveTo($screen.Width - 2, $screen.Height - 2)
+  # Rest the pointer on the empty middle of the title bar so no hover lingers where a press landed.
+  $r = [W]::Bounds($main)
+  $mid = [int](($r.L + $r.R) / 2)
+  foreach ($x in @(($mid - 60), ($mid - 30), $mid)) { [W]::MoveTo($x, $r.T + 20); Start-Sleep -Milliseconds 200 }
   Start-Sleep -Milliseconds 800
+}
+function Invoke-Named($name) {
+  $e = Find-Named $name
+  if (-not $e) { return $false }
+  $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+  return $true
 }
 
 [Environment]::SetEnvironmentVariable('ANARLOG_DISABLE_SENTRY', '1', 'User')
@@ -151,7 +160,9 @@ $main = Main-Window 90
 if (-not $main) { Shot 'no-window-2' $null; throw 'no app window on second launch' }
 $toggle = Wait-Named 'Hide sidebar' 90
 if (-not $toggle) { Dump-Names 'uia-home-failed.txt'; Shot 'home-failed' $main; throw 'Home with the sidebar did not render' }
-Start-Sleep -Seconds 3
+Start-Sleep -Seconds 2
+try { if (Invoke-Named 'Dismiss') { Write-Host 'dismissed the sign-in notice' } } catch { Write-Host "dismiss failed: $_" }
+Start-Sleep -Seconds 2
 Front $main
 Shot 'expanded' $main
 Dump-Names 'uia-expanded.txt'
