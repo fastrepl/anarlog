@@ -391,11 +391,14 @@ impl Auth {
         if let Some(spent) = state.unsaved.as_ref()
             && let Some(session) = state.session.as_ref()
         {
-            // Another app may have signed in or out since the save failed; its session wins.
-            let stored = self.session.load().await?;
-            if stored.as_ref().and_then(Session::refresh_token) != Some(spent.as_str())
-                || self.persist(session).await.is_ok()
-            {
+            // A session another app saved since the save failed wins. An empty read may be a
+            // sign-out or a store that can't be read yet, so it neither saves nor clears the mark.
+            let settled = match self.session.load().await? {
+                Some(stored) if stored.refresh_token() != Some(spent.as_str()) => true,
+                Some(_) => self.persist(session).await.is_ok(),
+                None => false,
+            };
+            if settled {
                 state.unsaved = None;
             }
         }

@@ -956,23 +956,28 @@ async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_leas
 }
 
 #[tokio::test]
-async fn an_unsaved_renewal_is_not_saved_over_a_sign_out_from_another_app() {
+async fn an_unsaved_renewal_is_not_saved_over_an_empty_store_or_replaced_when_it_reads_again() {
     let server = MockServer::start().await;
     let store = Arc::new(LockedSession::default());
+    let spent = session(1, "expired-token").to_string();
     store
-        .write(
-            "test:session".into(),
-            Zeroizing::new(session(1, "expired-token").to_string()),
-        )
+        .write("test:session".into(), Zeroizing::new(spent.clone()))
         .await
         .unwrap();
-    Mock::given(method("POST"))
-        .and(path("/auth/v1/token"))
-        .and(query_param("grant_type", "refresh_token"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
-        )
-        .expect(1)
+    let rotation = |from: &str, to: &str, token: &str| {
+        let mut renewed = session(now() + 3600, token);
+        renewed["refresh_token"] = json!(to);
+        Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .and(query_param("grant_type", "refresh_token"))
+            .and(body_json(json!({"refresh_token": from})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+            .expect(1)
+    };
+    rotation("fixture-refresh", "rotated-refresh", "renewed-token")
+        .mount(&server)
+        .await;
+    rotation("rotated-refresh", "second-refresh", "second-token")
         .mount(&server)
         .await;
     let auth = Auth::new(
@@ -984,11 +989,25 @@ async fn an_unsaved_renewal_is_not_saved_over_a_sign_out_from_another_app() {
     store.lock(true);
     auth.lease(ACCOUNT, false).await.unwrap();
 
-    // The CLI signs out while the renewal is unsaved.
+    // The store reads empty, as after a sign-out from the CLI or while a keyring can't be read.
     store.remove("test:session".into()).await.unwrap();
     store.lock(false);
     auth.lease(ACCOUNT, false).await.unwrap();
     assert!(store.read("test:session".into()).await.unwrap().is_none());
+
+    // Once the keyring reads again it still holds the spent token, which must not come back.
+    store
+        .write("test:session".into(), Zeroizing::new(spent))
+        .await
+        .unwrap();
+    assert_eq!(
+        auth.lease(ACCOUNT, true)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "second-token"
+    );
 }
 
 #[tokio::test]
