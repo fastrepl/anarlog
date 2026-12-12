@@ -3394,6 +3394,10 @@ msgstr ""
 msgid "Open Anarlog"
 msgstr ""
 
+#: src/sidebar/timeline/index.tsx
+msgid "Open calendar"
+msgstr ""
+
 #: src/calendar/components/calendar-selection.tsx
 #: src/calendar/components/sidebar.tsx
 msgid "Open calendar account actions"
