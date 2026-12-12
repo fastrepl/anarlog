@@ -669,139 +669,6 @@ impl Lifecycle {
                 || active.last_final.elapsed() > Duration::from_secs(90))
     }
 
-    fn on_active_event(
-        &mut self,
-        session_id: &str,
-        capture_id: Option<&str>,
-        requested_transcription_mode: TranscriptionMode,
-        current_transcription_mode: TranscriptionMode,
-        error: Option<DegradedError>,
-    ) -> bool {
-        match self {
-            Self::Starting(active) if active.matches(session_id, capture_id) => {
-                let Self::Starting(mut active) = std::mem::take(self) else {
-                    unreachable!();
-                };
-                active.live_at.get_or_insert_with(Instant::now);
-                active.apply_active_event(
-                    requested_transcription_mode,
-                    current_transcription_mode,
-                    error,
-                    true,
-                );
-                *self = Self::Listening(active);
-                true
-            }
-            Self::Listening(active) if active.matches(session_id, capture_id) => {
-                active.apply_active_event(
-                    requested_transcription_mode,
-                    current_transcription_mode,
-                    error,
-                    true,
-                );
-                true
-            }
-            Self::Finalizing(active) if active.matches(session_id, capture_id) => {
-                active.apply_active_event(
-                    requested_transcription_mode,
-                    current_transcription_mode,
-                    error,
-                    false,
-                );
-                true
-            }
-            _ => false,
-        }
-    }
-
-    fn on_finalizing_event(&mut self, session_id: &str, capture_id: Option<&str>) -> bool {
-        let matches = match self {
-            Self::Starting(active) | Self::Listening(active) => {
-                active.matches(session_id, capture_id)
-            }
-            _ => false,
-        };
-        if !matches {
-            return false;
-        }
-        let active = match std::mem::take(self) {
-            Self::Starting(active) | Self::Listening(active) => active,
-            _ => unreachable!(),
-        };
-        let mut active = active;
-        active.status = "Finalizing transcript…".into();
-        active.stopped_at = Some(Instant::now());
-        *self = Self::Finalizing(active);
-        true
-    }
-
-    fn begin_finish(
-        &mut self,
-        session_id: &str,
-        capture_id: Option<&str>,
-    ) -> Option<FinishSnapshot> {
-        if !self
-            .active()
-            .is_some_and(|active| active.matches(session_id, capture_id))
-        {
-            return None;
-        }
-        if matches!(self, Self::Starting(_) | Self::Listening(_)) {
-            let active = match std::mem::take(self) {
-                Self::Starting(active) | Self::Listening(active) => active,
-                _ => unreachable!(),
-            };
-            *self = Self::Finalizing(active);
-        }
-        let Self::Finalizing(active) = self else {
-            unreachable!();
-        };
-        Some(active.finish_snapshot())
-    }
-
-    fn complete_finish(
-        &mut self,
-        capture_id: &str,
-        status: Arc<str>,
-        audio_stopped_at_ms: Option<u64>,
-    ) -> Option<ActiveCapture> {
-        let matches = matches!(
-            self,
-            Self::Finalizing(active) if active.capture.capture_id == capture_id
-        );
-        if !matches {
-            return None;
-        }
-        let Self::Finalizing(active) = std::mem::take(self) else {
-            unreachable!();
-        };
-        *self = Self::Idle(IdleState::Saved {
-            session: active.session.clone(),
-            status,
-            audio_stopped_at_ms,
-        });
-        Some(active)
-    }
-
-    fn fail_finish(&mut self, capture_id: &str, error: ServiceError) -> Option<ActiveCapture> {
-        if !self
-            .active()
-            .is_some_and(|active| active.capture.capture_id == capture_id)
-        {
-            return None;
-        }
-        let active = match std::mem::take(self) {
-            Self::Starting(active) | Self::Listening(active) | Self::Finalizing(active) => active,
-            _ => unreachable!(),
-        };
-        *self = Self::Idle(IdleState::Failed {
-            session: Some(active.session.clone()),
-            status: active.status.clone(),
-            error,
-        });
-        Some(active)
-    }
-
     fn detach_starting_for_cleanup(&mut self, session: &SessionId) -> Option<ActiveCapture> {
         let matches = matches!(self, Self::Starting(active) if &active.session == session);
         if !matches {
@@ -844,6 +711,7 @@ impl Lifecycle {
 }
 
 /// How a recording that was still saving when a newer one started ended.
+#[derive(Clone)]
 pub struct SavedInBackground {
     pub session: SessionId,
     pub setup: Option<super::config::Setup>,
@@ -851,14 +719,53 @@ pub struct SavedInBackground {
     pub error: Option<ServiceError>,
 }
 
+/// Where one capture is. The slot holds the one in front, from Starting to Finalizing; an earlier
+/// one that keeps saving after a newer recording started sits in `finishing`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    Starting,
+    Listening,
+    Finalizing,
+    SavingInBackground,
+}
+
+/// What happens to one capture: listener events, a newer recording's start, and its save.
+enum Event {
+    Active {
+        requested_transcription_mode: TranscriptionMode,
+        current_transcription_mode: TranscriptionMode,
+        error: Option<DegradedError>,
+    },
+    Finalizing,
+    /// The listener ended, so saving begins.
+    Inactive,
+    NewerStart,
+    /// Saving ended with its status and where the audio stopped, or why it failed.
+    Finished(Result<(Arc<str>, Option<u64>)>),
+    Failed(ServiceError),
+}
+
+/// What the caller does after [`State::on`]. It is moved once, straight out of the lock, so
+/// boxing the capture would only add indirection.
+#[allow(clippy::large_enum_variant)]
+enum Effect {
+    /// The capture still records, so the recorder stops.
+    Stop,
+    /// Saving begins from this snapshot.
+    Finish(FinishSnapshot),
+    /// The capture left the state; its leases go when the caller drops it.
+    Ended(ActiveCapture),
+}
+
 #[derive(Default)]
 struct State {
     lifecycle: Lifecycle,
     /// Earlier recordings that keep saving after a newer one started.
     finishing: Vec<ActiveCapture>,
-    saved_in_background: Vec<SavedInBackground>,
-    /// Recent background save failures, kept for a quit that waited on them.
-    failed_in_background: VecDeque<(SessionId, ServiceError)>,
+    /// How those ended, newest last: the app takes the ones after `reported`, and a quit that
+    /// waited on them looks back over the last few.
+    ended: VecDeque<SavedInBackground>,
+    reported: usize,
     changes: SegmentChanges,
     history: VecDeque<(u64, Arc<SegmentChanges>)>,
     dropped_through: u64,
@@ -903,50 +810,187 @@ impl State {
             .find(|active| active.matches_session(session_id))
     }
 
-    fn begin_finish(
-        &mut self,
-        session_id: &str,
-        capture_id: Option<&str>,
-    ) -> Option<FinishSnapshot> {
-        match self
-            .finishing
-            .iter()
-            .find(|active| active.matches(session_id, capture_id))
-        {
-            Some(active) => Some(active.finish_snapshot()),
-            None => self.lifecycle.begin_finish(session_id, capture_id),
+    fn is_active(&self, session: &SessionId) -> bool {
+        self.lifecycle.is_active_session(session)
+            || self
+                .finishing
+                .iter()
+                .any(|active| &active.session == session)
+    }
+
+    fn stage(&self, capture_id: &str) -> Option<Stage> {
+        let this = |active: &ActiveCapture| active.capture.capture_id == capture_id;
+        match &self.lifecycle {
+            Lifecycle::Starting(active) if this(active) => Some(Stage::Starting),
+            Lifecycle::Listening(active) if this(active) => Some(Stage::Listening),
+            Lifecycle::Finalizing(active) if this(active) => Some(Stage::Finalizing),
+            _ => self
+                .finishing
+                .iter()
+                .any(this)
+                .then_some(Stage::SavingInBackground),
         }
     }
 
-    /// Ends a recording that was still saving when a newer one started, keeping how it ended
-    /// for the app.
-    fn end_finishing(
-        &mut self,
-        capture_id: &str,
-        audio_stopped_at_ms: Option<u64>,
-        error: Option<ServiceError>,
-    ) -> Option<ActiveCapture> {
-        let index = self
-            .finishing
-            .iter()
-            .position(|active| active.capture.capture_id == capture_id)?;
-        let active = self.finishing.remove(index);
-        self.failed_in_background
-            .retain(|(session, _)| *session != active.session);
-        if let Some(error) = &error {
-            if self.failed_in_background.len() == 16 {
-                self.failed_in_background.pop_front();
-            }
-            self.failed_in_background
-                .push_back((active.session.clone(), error.clone()));
+    /// Claims the slot for a recording in `session`. A note that still records or saves is Busy
+    /// before anything moves.
+    fn claim(&mut self, session: &SessionId) -> Result<()> {
+        if self.is_active(session) {
+            return Err(ServiceError::Busy);
         }
-        self.saved_in_background.push(SavedInBackground {
-            session: active.session.clone(),
-            setup: active.setup,
-            audio_stopped_at_ms,
-            error,
-        });
-        Some(active)
+        // Saving the last recording can outlast the gap to the next meeting, so it carries on in
+        // the background instead of holding up the new recording.
+        if let Some(capture_id) = self
+            .lifecycle
+            .active()
+            .map(|active| active.capture.capture_id.clone())
+        {
+            self.on(&capture_id, Event::NewerStart);
+        }
+        if self.lifecycle.is_busy() {
+            return Err(ServiceError::Busy);
+        }
+        self.lifecycle = Lifecycle::Preparing {
+            session: session.clone(),
+            status: "Preparing recording…".into(),
+        };
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// The one place a capture changes stage. An event for a capture that already ended, or one
+    /// its stage doesn't take, is logged and changes nothing.
+    fn on(&mut self, capture_id: &str, event: Event) -> Option<Effect> {
+        let Some(stage) = self.stage(capture_id) else {
+            tracing::debug!(capture_id, "ignored an event for an ended capture");
+            return None;
+        };
+        match (stage, event) {
+            (
+                Stage::Starting | Stage::Listening,
+                Event::Active {
+                    requested_transcription_mode,
+                    current_transcription_mode,
+                    error,
+                },
+            ) => {
+                let mut active = self.take_front();
+                if stage == Stage::Starting {
+                    active.live_at.get_or_insert_with(Instant::now);
+                }
+                active.apply_active_event(
+                    requested_transcription_mode,
+                    current_transcription_mode,
+                    error,
+                    true,
+                );
+                self.lifecycle = Lifecycle::Listening(active);
+                self.revision += 1;
+            }
+            (
+                Stage::Finalizing | Stage::SavingInBackground,
+                Event::Active {
+                    requested_transcription_mode,
+                    current_transcription_mode,
+                    error,
+                },
+            ) => {
+                self.capture_mut(capture_id)?.apply_active_event(
+                    requested_transcription_mode,
+                    current_transcription_mode,
+                    error,
+                    false,
+                );
+                self.revision += u64::from(stage == Stage::Finalizing);
+            }
+            (Stage::Starting | Stage::Listening, Event::Finalizing) => {
+                let mut active = self.take_front();
+                active.status = "Finalizing transcript…".into();
+                active.stopped_at = Some(Instant::now());
+                self.lifecycle = Lifecycle::Finalizing(active);
+                self.revision += 1;
+            }
+            (Stage::Starting | Stage::Listening, Event::Inactive) => {
+                let active = self.take_front();
+                let snapshot = active.finish_snapshot();
+                self.lifecycle = Lifecycle::Finalizing(active);
+                return Some(Effect::Finish(snapshot));
+            }
+            (Stage::Finalizing | Stage::SavingInBackground, Event::Inactive) => {
+                return Some(Effect::Finish(self.capture(capture_id)?.finish_snapshot()));
+            }
+            (Stage::Finalizing, Event::NewerStart) => {
+                let active = self.take_front();
+                self.finishing.push(active);
+            }
+            (Stage::Finalizing, Event::Finished(Ok((status, audio_stopped_at_ms)))) => {
+                let active = self.take_front();
+                self.lifecycle = Lifecycle::Idle(IdleState::Saved {
+                    session: active.session.clone(),
+                    status,
+                    audio_stopped_at_ms,
+                });
+                self.revision += 1;
+                return Some(Effect::Ended(active));
+            }
+            (
+                Stage::Starting | Stage::Listening | Stage::Finalizing,
+                Event::Finished(Err(error)),
+            ) => {
+                let active = self.take_front();
+                self.lifecycle = Lifecycle::Idle(IdleState::Failed {
+                    session: Some(active.session.clone()),
+                    status: active.status.clone(),
+                    error,
+                });
+                self.revision += 1;
+                return Some(Effect::Ended(active));
+            }
+            (Stage::SavingInBackground, Event::Finished(outcome)) => {
+                let index = self
+                    .finishing
+                    .iter()
+                    .position(|active| active.capture.capture_id == capture_id)?;
+                let active = self.finishing.remove(index);
+                let (audio_stopped_at_ms, error) = match outcome {
+                    Ok((_, audio_stopped_at_ms)) => (audio_stopped_at_ms, None),
+                    Err(error) => (None, Some(error)),
+                };
+                self.ended.push_back(SavedInBackground {
+                    session: active.session.clone(),
+                    setup: active.setup,
+                    audio_stopped_at_ms,
+                    error,
+                });
+                self.revision += 1;
+                return Some(Effect::Ended(active));
+            }
+            (stage, Event::Failed(error)) => {
+                let active = self.capture_mut(capture_id)?;
+                active.error = Some(error);
+                active.record_incident(IncidentKind::Transcription);
+                self.revision += 1;
+                return matches!(stage, Stage::Starting | Stage::Listening).then_some(Effect::Stop);
+            }
+            (Stage::Starting | Stage::Listening, Event::NewerStart | Event::Finished(Ok(_)))
+            | (Stage::Finalizing | Stage::SavingInBackground, Event::Finalizing)
+            | (Stage::SavingInBackground, Event::NewerStart) => {
+                tracing::debug!(?stage, "ignored a capture event its stage doesn't take");
+            }
+        }
+        None
+    }
+
+    /// Takes the capture out of the slot, where [`Self::stage`] found it.
+    fn take_front(&mut self) -> ActiveCapture {
+        match std::mem::take(&mut self.lifecycle) {
+            Lifecycle::Starting(active)
+            | Lifecycle::Listening(active)
+            | Lifecycle::Finalizing(active) => active,
+            Lifecycle::Idle(_) | Lifecycle::Preparing { .. } => {
+                unreachable!("the slot holds no capture")
+            }
+        }
     }
 }
 
@@ -1213,25 +1257,12 @@ impl Adapter {
         let Some(capture_id) = capture_id else {
             return self.fail(error);
         };
-        let recording = {
-            let mut state = self
-                .state
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner());
-            let recording = matches!(
-                &state.lifecycle,
-                Lifecycle::Starting(active) | Lifecycle::Listening(active)
-                    if active.capture.capture_id == capture_id
-            );
-            let Some(active) = state.capture_mut(capture_id) else {
-                return;
-            };
-            active.error = Some(error);
-            active.record_incident(IncidentKind::Transcription);
-            state.revision += 1;
-            recording
-        };
-        if recording {
+        let effect = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .on(capture_id, Event::Failed(error));
+        if matches!(effect, Some(Effect::Stop)) {
             self.overload.notify_one();
         }
     }
@@ -1241,13 +1272,12 @@ impl Adapter {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        match &mut state.lifecycle {
+        match &state.lifecycle {
             Lifecycle::Starting(active)
             | Lifecycle::Listening(active)
             | Lifecycle::Finalizing(active) => {
-                active.error = Some(error);
-                active.record_incident(IncidentKind::Transcription);
-                state.revision += 1;
+                let capture_id = active.capture.capture_id.clone();
+                state.on(&capture_id, Event::Failed(error));
             }
             Lifecycle::Preparing { session, .. } => {
                 let session = session.clone();
@@ -1504,6 +1534,237 @@ mod callback_tests {
             "a failure without a capture id stopped the current recording"
         );
         assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Listening);
+    }
+
+    /// Runs one event for the slot's capture through [`State::on`], for the tests that hold only
+    /// the slot.
+    impl Lifecycle {
+        fn on(
+            &mut self,
+            session_id: &str,
+            capture_id: Option<&str>,
+            event: Event,
+        ) -> Option<Option<Effect>> {
+            let capture_id = self
+                .active()
+                .filter(|active| active.matches(session_id, capture_id))?
+                .capture
+                .capture_id
+                .clone();
+            let mut state = State {
+                lifecycle: std::mem::take(self),
+                ..State::default()
+            };
+            let effect = state.on(&capture_id, event);
+            *self = state.lifecycle;
+            Some(effect)
+        }
+
+        fn on_active_event(
+            &mut self,
+            session_id: &str,
+            capture_id: Option<&str>,
+            requested_transcription_mode: TranscriptionMode,
+            current_transcription_mode: TranscriptionMode,
+            error: Option<DegradedError>,
+        ) -> bool {
+            let event = Event::Active {
+                requested_transcription_mode,
+                current_transcription_mode,
+                error,
+            };
+            self.on(session_id, capture_id, event).is_some()
+        }
+
+        fn begin_finish(
+            &mut self,
+            session_id: &str,
+            capture_id: Option<&str>,
+        ) -> Option<FinishSnapshot> {
+            match self.on(session_id, capture_id, Event::Inactive)? {
+                Some(Effect::Finish(snapshot)) => Some(snapshot),
+                _ => None,
+            }
+        }
+    }
+
+    /// A capture "cap" in `stage`; one saving in the background has "cap-newer" recording in front.
+    fn state_in(stage: Stage, activities: &Activities) -> State {
+        let mut state = sync_listening_state(SessionId("note".into()), "cap", activities);
+        let active = state.take_front();
+        state.lifecycle = match stage {
+            Stage::Starting => Lifecycle::Starting(active),
+            Stage::Listening => Lifecycle::Listening(active),
+            Stage::Finalizing => Lifecycle::Finalizing(active),
+            Stage::SavingInBackground => {
+                state.finishing.push(active);
+                sync_listening_state(SessionId("newer".into()), "cap-newer", activities).lifecycle
+            }
+        };
+        state
+    }
+
+    /// Every stage against every event, including the pairs a stage ignores: where the capture
+    /// goes, what the caller must do, and what the slot shows after.
+    #[test]
+    fn capture_stage_transition_table() {
+        let event = |name: &str| match name {
+            "Active" => Event::Active {
+                requested_transcription_mode: TranscriptionMode::Live,
+                current_transcription_mode: TranscriptionMode::Live,
+                error: None,
+            },
+            "Finalizing" => Event::Finalizing,
+            "Inactive" => Event::Inactive,
+            "NewerStart" => Event::NewerStart,
+            "Saved" => Event::Finished(Ok(("Recording saved".into(), None))),
+            "SaveFailed" => Event::Finished(Err(failure("save failed"))),
+            "Failed" => Event::Failed(failure("transcript admission failed")),
+            _ => unreachable!(),
+        };
+        let mut table = Vec::new();
+        for stage in [
+            Stage::Starting,
+            Stage::Listening,
+            Stage::Finalizing,
+            Stage::SavingInBackground,
+        ] {
+            for name in [
+                "Active",
+                "Finalizing",
+                "Inactive",
+                "NewerStart",
+                "Saved",
+                "SaveFailed",
+                "Failed",
+            ] {
+                let activities = Activities::default();
+                let mut state = state_in(stage, &activities);
+                let effect = match state.on("cap", event(name)) {
+                    None => "-",
+                    Some(Effect::Stop) => "stop",
+                    Some(Effect::Finish(_)) => "finish",
+                    Some(Effect::Ended(_)) => "ended",
+                };
+                let after = state
+                    .stage("cap")
+                    .map_or("gone".to_string(), |stage| format!("{stage:?}"));
+                let slot = state.lifecycle.phase();
+                table.push(format!("{stage:?} + {name} -> {after}, {effect}, {slot:?}"));
+            }
+        }
+        // A capture saving in the background leaves the newer recording in front as it was.
+        let expected = "\
+Starting + Active -> Listening, -, Listening
+Starting + Finalizing -> Finalizing, -, Finalizing
+Starting + Inactive -> Finalizing, finish, Finalizing
+Starting + NewerStart -> Starting, -, Loading
+Starting + Saved -> Starting, -, Loading
+Starting + SaveFailed -> gone, ended, Failed
+Starting + Failed -> Starting, stop, Loading
+Listening + Active -> Listening, -, Listening
+Listening + Finalizing -> Finalizing, -, Finalizing
+Listening + Inactive -> Finalizing, finish, Finalizing
+Listening + NewerStart -> Listening, -, Listening
+Listening + Saved -> Listening, -, Listening
+Listening + SaveFailed -> gone, ended, Failed
+Listening + Failed -> Listening, stop, Listening
+Finalizing + Active -> Finalizing, -, Finalizing
+Finalizing + Finalizing -> Finalizing, -, Finalizing
+Finalizing + Inactive -> Finalizing, finish, Finalizing
+Finalizing + NewerStart -> SavingInBackground, -, Idle
+Finalizing + Saved -> gone, ended, Idle
+Finalizing + SaveFailed -> gone, ended, Failed
+Finalizing + Failed -> Finalizing, -, Finalizing
+SavingInBackground + Active -> SavingInBackground, -, Listening
+SavingInBackground + Finalizing -> SavingInBackground, -, Listening
+SavingInBackground + Inactive -> SavingInBackground, finish, Listening
+SavingInBackground + NewerStart -> SavingInBackground, -, Listening
+SavingInBackground + Saved -> gone, ended, Listening
+SavingInBackground + SaveFailed -> gone, ended, Listening
+SavingInBackground + Failed -> SavingInBackground, -, Listening";
+        assert_eq!(table.join("\n"), expected);
+
+        let activities = Activities::default();
+        let mut state = state_in(Stage::Listening, &activities);
+        assert!(state.on("ended-capture", event("Failed")).is_none());
+        assert!(state.lifecycle.active().unwrap().error.is_none());
+    }
+
+    /// An earlier recording that fails while it saves in the background keeps the failure to
+    /// itself: the newer recording neither stops nor shows it.
+    #[test]
+    fn a_background_save_failure_never_stops_the_current_recording() {
+        use futures::FutureExt;
+
+        let (events, _receiver) = mpsc::channel(1);
+        let activities = Activities::default();
+        let state = Arc::new(Mutex::new(state_in(Stage::SavingInBackground, &activities)));
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let adapter = Adapter {
+            runtime: None,
+            storage: Arc::new(Storage),
+            state: state.clone(),
+            meeting_runtime,
+            meeting_router,
+            events,
+            overload: tokio::sync::Notify::new(),
+        };
+        adapter.fail_capture(Some("cap"), failure("Transcript admission failed"));
+        let ended = state
+            .lock()
+            .unwrap()
+            .on("cap", Event::Finished(Err(failure("save failed"))));
+        assert!(matches!(ended, Some(Effect::Ended(_))));
+        assert!(
+            adapter.overload.notified().now_or_never().is_none(),
+            "the earlier recording's failure stopped the newer one"
+        );
+        let state = state.lock().unwrap();
+        let current = state.lifecycle.active().unwrap();
+        assert_eq!(current.capture.capture_id, "cap-newer");
+        assert!(current.error.is_none());
+        assert_eq!(state.lifecycle.phase(), Phase::Listening);
+        assert!(
+            state
+                .ended
+                .back()
+                .is_some_and(|saved| saved.error.is_some())
+        );
+    }
+
+    /// Record for a note that still saves, in front or in the background, is Busy before anything
+    /// moves (#8696): both saving recordings stay where they are.
+    #[test]
+    fn a_same_note_restart_while_saving_is_busy_and_moves_nothing() {
+        let activities = Activities::default();
+        let mut state = state_in(Stage::SavingInBackground, &activities);
+        let newer = state.take_front();
+        state.lifecycle = Lifecycle::Finalizing(newer);
+        let stages = |state: &State| (state.stage("cap"), state.stage("cap-newer"));
+        for note in ["note", "newer"] {
+            assert!(
+                matches!(
+                    state.claim(&SessionId(note.into())),
+                    Err(ServiceError::Busy)
+                ),
+                "{note}"
+            );
+            assert_eq!(
+                stages(&state),
+                (Some(Stage::SavingInBackground), Some(Stage::Finalizing))
+            );
+        }
+
+        state.claim(&SessionId("third".into())).unwrap();
+        assert_eq!(
+            stages(&state),
+            (
+                Some(Stage::SavingInBackground),
+                Some(Stage::SavingInBackground)
+            )
+        );
+        assert_eq!(state.lifecycle.phase(), Phase::Loading);
     }
 
     #[test]
@@ -6259,15 +6520,10 @@ impl CaptureService {
     }
 
     pub fn is_active(&self, session: &SessionId) -> bool {
-        let state = self
-            .state
+        self.state
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        state.lifecycle.is_active_session(session)
-            || state
-                .finishing
-                .iter()
-                .any(|active| &active.session == session)
+            .unwrap_or_else(|poison| poison.into_inner())
+            .is_active(session)
     }
 
     /// Earlier recordings still saving after a newer one started.
@@ -6283,29 +6539,37 @@ impl CaptureService {
             .collect()
     }
 
-    /// Why one of `sessions` failed to save in the background, if one did.
+    /// Why one of `sessions` failed to save in the background, if its last save there did.
     pub fn failed_in_background(&self, sessions: &[SessionId]) -> Option<ServiceError> {
         let state = self
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        state
-            .failed_in_background
+        let ended = &state.ended;
+        ended
             .iter()
+            .enumerate()
             .rev()
-            .find(|(session, _)| sessions.contains(session))
-            .map(|(_, error)| error.clone())
+            .filter(|(index, saved)| {
+                sessions.contains(&saved.session)
+                    && !ended
+                        .range(index + 1..)
+                        .any(|later| later.session == saved.session)
+            })
+            .find_map(|(_, saved)| saved.error.clone())
     }
 
     /// How earlier recordings that saved in the background ended, since the last call.
     pub fn take_saved_in_background(&self) -> Vec<SavedInBackground> {
-        std::mem::take(
-            &mut self
-                .state
-                .lock()
-                .unwrap_or_else(|poison| poison.into_inner())
-                .saved_in_background,
-        )
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let state = &mut *state;
+        let saved = state.ended.range(state.reported..).cloned().collect();
+        state.ended.drain(..state.ended.len().saturating_sub(16));
+        state.reported = state.ended.len();
+        saved
     }
 
     pub fn take_update(&self, after: u64) -> CaptureUpdate {
@@ -6618,32 +6882,10 @@ async fn start(
     extension_start: Option<&str>,
 ) -> Result<()> {
     let requested = Instant::now();
-    {
-        let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        if state
-            .finishing
-            .iter()
-            .any(|active| active.session == session)
-        {
-            return Err(ServiceError::Busy);
-        }
-        // Saving the last recording can outlast the gap to the next meeting, so it carries on in
-        // the background instead of holding up the new recording.
-        if matches!(&state.lifecycle, Lifecycle::Finalizing(active) if active.session != session) {
-            let Lifecycle::Finalizing(active) = std::mem::take(&mut state.lifecycle) else {
-                unreachable!();
-            };
-            state.finishing.push(active);
-        }
-        if state.lifecycle.is_busy() {
-            return Err(ServiceError::Busy);
-        }
-        state.lifecycle = Lifecycle::Preparing {
-            session: session.clone(),
-            status: "Preparing recording…".into(),
-        };
-        state.revision += 1;
-    }
+    shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .claim(&session)?;
     let outcome = async {
         let mut config = match resolver(session.clone()).await {
             Ok(config) => config,
@@ -7550,44 +7792,21 @@ async fn handle_lifecycle(
     event: SessionLifecycleEvent,
     capture_id: Option<String>,
 ) -> Result<()> {
-    match event {
+    let Some(capture_id) = capture_id else {
+        return Ok(());
+    };
+    let event = match event {
         SessionLifecycleEvent::Active {
-            session_id,
-            error,
             requested_transcription_mode,
             current_transcription_mode,
-        } => {
-            let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            if let Some(active) = state
-                .finishing
-                .iter_mut()
-                .find(|active| active.matches(&session_id, capture_id.as_deref()))
-            {
-                active.apply_active_event(
-                    requested_transcription_mode,
-                    current_transcription_mode,
-                    error,
-                    false,
-                );
-            } else if state.lifecycle.on_active_event(
-                &session_id,
-                capture_id.as_deref(),
-                requested_transcription_mode,
-                current_transcription_mode,
-                error,
-            ) {
-                state.revision += 1;
-            }
-        }
-        SessionLifecycleEvent::Finalizing { session_id } => {
-            let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            if state
-                .lifecycle
-                .on_finalizing_event(&session_id, capture_id.as_deref())
-            {
-                state.revision += 1;
-            }
-        }
+            error,
+            ..
+        } => Event::Active {
+            requested_transcription_mode,
+            current_transcription_mode,
+            error,
+        },
+        SessionLifecycleEvent::Finalizing { .. } => Event::Finalizing,
         SessionLifecycleEvent::Inactive {
             session_id,
             audio_path,
@@ -7605,7 +7824,11 @@ async fn handle_lifecycle(
             )
             .await;
         }
-    }
+    };
+    shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .on(&capture_id, event);
     Ok(())
 }
 
@@ -7708,14 +7931,14 @@ async fn finish(
     meeting_router: &Arc<MeetingAudioRouter>,
     storage: &Arc<dyn StorageRuntime>,
     session_id: String,
-    capture_id: Option<String>,
+    capture_id: String,
     audio_path: Option<String>,
     error: Option<String>,
 ) -> Result<()> {
-    let Some(snapshot) = shared
+    let Some(Effect::Finish(snapshot)) = shared
         .lock()
         .unwrap_or_else(|poison| poison.into_inner())
-        .begin_finish(&session_id, capture_id.as_deref())
+        .on(&capture_id, Event::Inactive)
     else {
         return Ok(());
     };
@@ -7742,24 +7965,13 @@ async fn finish(
     .await;
     if let Err(ref error) = result {
         // A capture that fails to finish must not stay busy or retain its activity/persistence leases.
-        let failed_active = {
-            let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            let active = match state.end_finishing(&snapshot.capture_id, None, Some(error.clone()))
-            {
-                Some(active) => Some(active),
-                None => state
-                    .lifecycle
-                    .fail_finish(&snapshot.capture_id, error.clone()),
-            };
-            if active.is_some() {
-                state.revision += 1;
-            }
-            active
-        };
-        if let Some(active) = failed_active {
+        let ended = shared
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .on(&snapshot.capture_id, Event::Finished(Err(error.clone())));
+        if let Some(Effect::Ended(active)) = ended {
             active.repair.inherited_recovery.stop().await;
             active.repair.recovery.stop().await;
-            drop(active);
         }
     }
     result
@@ -7978,22 +8190,14 @@ async fn finish_inner(
     } else {
         "Recording saved".into()
     };
-    let finished_active = {
-        let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-        let active = match state.end_finishing(&snapshot.capture_id, audio_stopped_at_ms, None) {
-            Some(active) => Some(active),
-            None => {
-                state
-                    .lifecycle
-                    .complete_finish(&snapshot.capture_id, status, audio_stopped_at_ms)
-            }
-        };
-        if active.is_some() {
-            state.revision += 1;
-        }
-        active
-    };
-    drop(finished_active);
+    let ended = shared
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .on(
+            &snapshot.capture_id,
+            Event::Finished(Ok((status, audio_stopped_at_ms))),
+        );
+    drop(ended);
     if let Ok(vault_base) = storage.vault_base()
         && let Ok(directory) =
             session_directory(&vault_base, &SessionId(session_id.as_str().into()))
