@@ -10,7 +10,7 @@ use gpui::{
 };
 
 pub(super) use super::timeline::folder_label;
-use super::timeline::{self, EventWindow, Grouping, Row, Source, Timeline, View, local_time};
+use super::timeline::{self, EventWindow, Row, Source, Timeline, local_time};
 use crate::meeting::{
     live::{LiveState, SessionMode},
     widgets::{dancing_sticks, spinner as spinner_icon},
@@ -25,7 +25,6 @@ const BULK_ROWS: usize = 64;
 pub struct LibraryView {
     page: Arc<LibraryPage>,
     events: EventWindow,
-    view: View,
     timeline: Timeline,
     keys: Vec<RowKey>,
     selection: Selection,
@@ -210,7 +209,6 @@ impl LibraryView {
                 has_more: false,
             }),
             events: EventWindow::default(),
-            view: View::default(),
             timeline: Timeline::default(),
             keys: Vec::new(),
             selection: Selection::default(),
@@ -250,18 +248,6 @@ impl LibraryView {
             self.show_tags = show_tags;
             self.scroll.remeasure_items(0..self.keys.len());
             cx.notify();
-        }
-    }
-
-    pub fn view(&self) -> View {
-        self.view
-    }
-
-    pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
-        if self.view != view {
-            self.view = view;
-            self.timeline = Timeline::default();
-            self.rebuild(false, cx);
         }
     }
 
@@ -316,7 +302,6 @@ impl LibraryView {
         let timeline = timeline::build_for_locale(
             &self.page.items,
             &events,
-            self.view,
             Utc::now(),
             self.timezone,
             crate::i18n::current_locale(cx),
@@ -525,7 +510,6 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let colors = theme(window);
-        let date_grouping = self.view.grouping == Grouping::Date;
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
             Some(Row::Section { label, locale }) => div()
@@ -551,7 +535,7 @@ impl LibraryView {
                 .when_some(locale, |heading, locale| heading.a11y_language(locale))
                 .block_mouse_except_scroll()
                 .into_any_element(),
-            Some(Row::Item { item }) => self.render_item(item, date_grouping, colors, cx),
+            Some(Row::Item { item }) => self.render_item(item, colors, cx),
         }
     }
 
@@ -960,7 +944,6 @@ impl LibraryView {
     fn render_item(
         &mut self,
         item: usize,
-        date_grouping: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -988,7 +971,7 @@ impl LibraryView {
                 (
                     gpui::SharedString::from(session.id.0.clone()),
                     session.title.clone(),
-                    if self.show_folder && date_grouping {
+                    if self.show_folder {
                         folder_label(&session.folder_path)
                     } else {
                         String::new()
@@ -1730,30 +1713,6 @@ mod tests {
             ko_tree.find(Role::Heading, "예정").effective_language(),
             Some("ko")
         );
-
-        window.update_view(|host, _, cx| {
-            host.library.update(cx, |library, cx| {
-                library.set_view(
-                    View {
-                        grouping: Grouping::Folder,
-                        ordering: super::timeline::Ordering::Newest,
-                    },
-                    cx,
-                );
-            });
-        });
-        let folder_tree = window.draw_tree();
-        assert_eq!(
-            folder_tree.find(Role::Heading, "Clients").raw().language(),
-            None
-        );
-        let no_folder = crate::i18n::t_resolved_for("ko", "No folder");
-        assert_eq!(
-            folder_tree
-                .find(Role::Heading, no_folder.text)
-                .effective_language(),
-            Some(no_folder.locale)
-        );
     }
 
     fn note(id: &str, at: chrono::DateTime<Utc>) -> desktop_runtime::SessionSummary {
@@ -1819,14 +1778,7 @@ mod tests {
                 "a connected calendar keeps Upcoming, empty or not"
             );
             library.set_events(standup(now + chrono::Duration::days(2), false), cx);
-            library.set_view(
-                View {
-                    grouping: Grouping::Folder,
-                    ordering: super::timeline::Ordering::Newest,
-                },
-                cx,
-            );
-            assert!(!library.is_empty(), "Upcoming ignores the sort");
+            assert!(!library.is_empty());
             library.set_events(EventWindow::default(), cx);
             assert!(library.is_empty());
             library.set_page(

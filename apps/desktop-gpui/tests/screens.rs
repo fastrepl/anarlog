@@ -179,16 +179,7 @@ fn main() {
     type_text(&mut cx, window, &["x"]);
     capture(&mut cx, window, &out, "search-none");
     type_text(&mut cx, window, &["escape"]);
-    // Home's sort menu and its Grouping submenu, which opens to the left, then the sidebar
-    // toggle, by window position.
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    capture(&mut cx, window, &out, "sort-menu");
-    click(&mut cx, window, 603., 108.);
-    capture(&mut cx, window, &out, "folder-grouping");
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    click(&mut cx, window, 603., 76.);
+    // The sidebar toggle, by window position.
     click(&mut cx, window, 90., 23.);
     capture(&mut cx, window, &out, "sidebar-collapsed");
     click(&mut cx, window, 90., 23.);
@@ -382,6 +373,11 @@ fn navigation(
         open(cx, window, route);
         capture(cx, window, out, name);
     }
+    // Home's selected row beside a hovered Calendar row.
+    open(cx, window, Route::Home);
+    pointer(cx, window, 60., 95.);
+    capture(cx, window, out, "nav-home-hover");
+    pointer(cx, window, 600., 30.);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     toggle_sidebar(cx);
     capture(cx, window, out, "nav-note-sidebar-shown");
@@ -393,6 +389,9 @@ fn navigation(
     // Back at the top: Home revealed the note opened last.
     home_top(cx, window);
     capture(cx, window, out, "nav-home-narrow");
+    // The main window's minimum width, where the sidebar gives way to Home.
+    resize(cx, 500.);
+    capture(cx, window, out, "nav-home-min");
     resize(cx, WINDOW.0);
     toggle_sidebar(cx);
     script(
