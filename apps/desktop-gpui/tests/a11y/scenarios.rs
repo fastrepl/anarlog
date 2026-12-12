@@ -112,8 +112,14 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         "a past note stays out of Upcoming"
     );
 
-    // Opening a note from its row shows the note's title in place of Home, with a way back.
-    let row = rows
+    // Opening a note from its row shows the note's title in place of Home, with a way back. The
+    // row starts at the bottom edge of Home's notes, above the chat bar, so it scrolls into view
+    // first: the press lands on its middle.
+    app.scroll(-120.);
+    let row = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .items(Role::Button)
         .iter()
         .find(|row| row.label().contains("Welcome to Anarlog"))
         .unwrap()
