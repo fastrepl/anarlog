@@ -272,8 +272,9 @@ struct State {
     session: Option<Session>,
     cancel: CancellationToken,
     rejected_refresh: Option<(Zeroizing<String>, Instant)>,
-    /// The session was renewed but not saved; Supabase has already spent the stored token.
-    unsaved: bool,
+    /// Set while a renewal is unsaved: the refresh token the store still holds, which Supabase
+    /// has already spent.
+    unsaved: Option<Zeroizing<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -327,7 +328,7 @@ impl Auth {
                 session: None,
                 cancel: CancellationToken::new(),
                 rejected_refresh: None,
-                unsaved: false,
+                unsaved: None,
             }),
         });
         if let Some(session) = this.session.load().await? {
@@ -387,11 +388,16 @@ impl Auth {
         if self.identity.borrow().account_id.as_deref() != Some(account) {
             return Err(ServiceError::Conflict);
         }
-        if state.unsaved
+        if let Some(spent) = state.unsaved.as_ref()
             && let Some(session) = state.session.as_ref()
         {
-            let saved = self.persist(session).await;
-            state.unsaved = saved.is_err();
+            // Another app may have signed in or out since the save failed; its session wins.
+            let stored = self.session.load().await?;
+            if stored.as_ref().and_then(Session::refresh_token) != Some(spent.as_str())
+                || self.persist(session).await.is_ok()
+            {
+                state.unsaved = None;
+            }
         }
         let needs_refresh = |session: &Session| {
             force || session.requires_refresh(SystemTime::now(), Duration::from_secs(90))
@@ -400,7 +406,7 @@ impl Auth {
             .session
             .as_ref()
             .ok_or_else(|| failure(SIGN_IN_TO_CONTINUE))?;
-        if needs_refresh(session) && !state.unsaved {
+        if needs_refresh(session) && state.unsaved.is_none() {
             // Another app sharing the session, such as the CLI, may have rotated it since it
             // was read; refreshing with the old token would fail and sign this app out. An
             // unsaved renewal is newer than anything stored, so it is kept instead.
@@ -441,7 +447,8 @@ impl Auth {
                 )
                 .await?;
             if is_session_expired_response(response.status, &response.body) {
-                state.rejected_refresh = Some((Zeroizing::new(refresh_token), Instant::now()));
+                state.rejected_refresh =
+                    Some((Zeroizing::new(refresh_token.clone()), Instant::now()));
             }
             let mut renewed: Session = serde_json::from_value(Transport::checked(response)?)
                 .map_err(|_| failure("Invalid refreshed session"))?;
@@ -450,11 +457,15 @@ impl Auth {
                 return Err(ServiceError::Conflict);
             }
             normalize_expiry(&mut renewed);
-            let saved = self.persist(&renewed).await;
-            if let Err(error) = &saved {
-                tracing::warn!(%error, "renewed session not saved; retrying on the next lease");
+            match self.persist(&renewed).await {
+                Ok(()) => state.unsaved = None,
+                Err(error) => {
+                    tracing::warn!(%error, "renewed session not saved; retrying on the next lease");
+                    if state.unsaved.is_none() {
+                        state.unsaved = Some(Zeroizing::new(refresh_token));
+                    }
+                }
             }
-            state.unsaved = saved.is_err();
             state.session = Some(renewed);
         }
         let session = state
@@ -611,7 +622,7 @@ impl Auth {
         self.validate_session(&session)?;
         self.persist(&session).await?;
         // The stored sign-in replaces any unsaved renewal, even if the cleanup below fails.
-        state.unsaved = false;
+        state.unsaved = None;
         self.store.remove(self.secrets().pending_sign_in()).await?;
         self.announce(&mut state, Some(&session));
         state.session = Some(session);
@@ -637,7 +648,7 @@ impl Auth {
     pub async fn sign_out(&self) -> Result<()> {
         let mut state = self.state.lock().await;
         let old = state.session.take();
-        state.unsaved = false;
+        state.unsaved = None;
         self.announce(&mut state, None);
         let removed = self.session.clear().await;
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;
