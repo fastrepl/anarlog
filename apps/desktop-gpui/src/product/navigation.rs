@@ -133,6 +133,7 @@ pub const PAGES: &[Page] = &[
         "Notifications",
         "product/BellIcon.svg",
         &[
+            "Allow notifications",
             "Disable all notifications",
             "Summary ready",
             "Summary complete",
@@ -142,6 +143,7 @@ pub const PAGES: &[Page] = &[
             "Event notifications",
             "Recording reminders",
             "Recording status prompts",
+            "Play a sound when a summary or sync finishes",
             "Completion sound",
             "Bounce the app icon",
             "Bounce app icon",
@@ -165,6 +167,7 @@ pub const PAGES: &[Page] = &[
             "Keep recordings",
             "Audio file retention",
             "Choose how long recordings stay on this device.",
+            "Require unlocking to open Anarlog",
             "Lock app",
             "Permissions",
             "Microphone",

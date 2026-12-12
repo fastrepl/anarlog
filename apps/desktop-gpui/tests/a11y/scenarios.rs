@@ -1791,3 +1791,31 @@ fn a_library_that_fails_to_open_says_why() {
             .then_some(())
     });
 }
+
+#[test]
+fn allow_notifications_shows_the_disabled_flag_inverted() {
+    let app = Harness::start();
+    app.open(Route::Settings("notifications".into()));
+    let allow = app.tree().find(Role::Switch, "Allow notifications").id;
+    assert_eq!(
+        app.tree()
+            .find(Role::Switch, "Allow notifications")
+            .toggled(),
+        Some(gpui::Toggled::True)
+    );
+
+    app.press(allow);
+    let preferences =
+        futures::executor::block_on(desktop_gpui::meeting::config::preferences(&app.runtime))
+            .unwrap();
+    assert_eq!(
+        preferences.value("notification_disabled"),
+        &serde_json::Value::Bool(true)
+    );
+    assert_eq!(
+        app.tree()
+            .find(Role::Switch, "Allow notifications")
+            .toggled(),
+        Some(gpui::Toggled::False)
+    );
+}

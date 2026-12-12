@@ -1,5 +1,5 @@
 //! The app lock and the reveal state of locked notes (`lock/{store,gate,screen,auth}.ts(x)`).
-//! With "Lock app" on, the main window shows "Anarlog is Locked" until the device owner
+//! With "Require unlocking to open Anarlog" on, the main window shows "Anarlog is Locked" until the device owner
 //! authenticates, and locks again whenever the main window is hidden. Locking the app also
 //! hides every note that was revealed.
 
