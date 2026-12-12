@@ -4,8 +4,7 @@ description: Run the project-pinned CrabNebula CLI for a release operation
 inputs:
   raw:
     description: "raw"
-    required: false
-    default: ""
+    required: true
   key:
     description: "key"
     required: true
@@ -30,13 +29,13 @@ runs:
     - id: install
       uses: ./.github/actions/cn_install
     - id: raw
-      if: inputs.raw != ''
       shell: bash
       env:
         CLI_PATH: ${{ steps.install.outputs.path }}
         CN_API_KEY: ${{ inputs.key }}
         RAW_COMMAND: ${{ inputs.raw }}
       run: |
+        [[ -n "$RAW_COMMAND" ]] || { echo "::error::cn_release needs a raw command"; exit 1; }
         read -r -a arguments <<< "$RAW_COMMAND"
         stdout=$("$CLI_PATH" "${arguments[@]}")
         printf '%s\n' "$stdout"
