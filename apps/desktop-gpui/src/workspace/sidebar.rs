@@ -408,8 +408,9 @@ impl WorkspaceView {
         })
     }
 
-    /// The navigation that replaces the timeline in the sidebar: destinations and the folders,
-    /// which scroll, then Settings pinned to the bottom.
+    /// The navigation that replaces the timeline in the sidebar: the folders, which scroll, then
+    /// Settings pinned to the bottom. Home, Calendar, Templates and Contacts open from Home, the
+    /// top row and Settings instead.
     pub(super) fn navigation(
         &self,
         route: &Route,
@@ -418,27 +419,6 @@ impl WorkspaceView {
     ) -> gpui::Stateful<gpui::Div> {
         let colors = theme(window);
         let label = crate::i18n::t_resolved("Workspace", cx);
-        let rows = [
-            ("nav-home", Route::Home, "Home", "workspace/Home03Icon.svg"),
-            (
-                "nav-calendar",
-                Route::Calendar,
-                "Calendar",
-                "workspace/Calendar03Icon.svg",
-            ),
-            (
-                "nav-templates",
-                Route::Templates,
-                "Templates",
-                "workspace/FileTextIcon.svg",
-            ),
-            (
-                "nav-contacts",
-                Route::Contacts,
-                "Contacts",
-                "workspace/UsersIcon.svg",
-            ),
-        ];
         let folders = crate::i18n::t_resolved("Folders", cx);
         div()
             .id("navigation")
@@ -459,16 +439,8 @@ impl WorkspaceView {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .children(rows.into_iter().map(|(id, target, label, icon)| {
-                        let active = route.same_resource(&target);
-                        self.nav_row(id, label, icon, active, colors, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.navigate(Navigate::Open(target.clone(), false), cx)
-                            }))
-                    }))
                     .child(
                         div()
-                            .mt_3()
                             .h(px(24.))
                             .flex()
                             .items_center()
@@ -547,8 +519,9 @@ impl WorkspaceView {
             .child(div().flex_1().min_w_0().truncate().child(label.text))
     }
 
-    /// The folder tree under the Folders label. A folder opens its page; one only notes or
-    /// materials reference has no page of its own, so it opens selected on the Folders page.
+    /// The folder tree under the Folders label. A folder opens its page, and clicking the open
+    /// folder again goes back to Home; one only notes or materials reference has no page of its
+    /// own, so it opens selected on the Folders page.
     fn folder_rows(
         &self,
         route: &Route,
@@ -624,6 +597,7 @@ impl WorkspaceView {
                     )
                 })
                 .on_click(cx.listener(move |this, _, _, cx| match &id {
+                    Some(_) if active => this.navigate(Navigate::Open(Route::Home, false), cx),
                     Some(id) => this.navigate(Navigate::Open(Route::Folder(id.clone()), false), cx),
                     None => {
                         this.folders

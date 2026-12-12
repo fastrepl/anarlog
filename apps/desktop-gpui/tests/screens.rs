@@ -342,8 +342,8 @@ fn main() {
 
 /// The navigation sidebar beside Home, a note page with its way back to Home, the custom
 /// sidebars that replace the navigation, a folder's page beside the navigation that lists it,
-/// Home in a window too narrow for the sidebar, and Home without a calendar or anything
-/// upcoming. Only routes, the sidebar toggle, the window size and the library drive it, so it
+/// Settings' sidebar, Home in a window too narrow for the sidebar, and Home without a calendar
+/// or anything upcoming. Only routes, the sidebar toggle, the window size and the library drive it, so it
 /// renders the same under every platform's titlebar.
 fn navigation(
     cx: &mut HeadlessAppContext,
@@ -378,11 +378,12 @@ fn navigation(
         ("nav-templates", Route::Templates),
         ("nav-folders", Route::Folders),
         ("nav-folder", Route::Folder("f-northwind".into())),
+        ("nav-settings", Route::settings("app")),
     ] {
         open(cx, window, route);
         capture(cx, window, out, name);
     }
-    // Home's selected row beside a hovered Calendar row.
+    // Home beside a hovered folder row.
     open(cx, window, Route::Home);
     pointer(cx, window, 60., 95.);
     capture(cx, window, out, "nav-home-hover");

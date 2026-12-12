@@ -66,16 +66,12 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
-    for name in [
-        "Home",
-        "Calendar",
-        "Templates",
-        "Contacts",
-        "Folders",
-        "Settings",
-    ] {
-        let row = navigation.find(Role::Button, name);
-        assert_eq!(row.selected(), Some(name == "Home"), "{name}");
+    for name in ["Folders", "Settings"] {
+        assert_eq!(
+            navigation.find(Role::Button, name).selected(),
+            Some(false),
+            "{name}"
+        );
     }
     let timeline = tree.find(Role::List, "Timeline");
     let rows = timeline.items(Role::Button);
@@ -255,10 +251,6 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
         navigation.find(Role::Button, "Northwind").selected(),
         Some(true)
     );
-    assert_eq!(
-        navigation.find(Role::Button, "Home").selected(),
-        Some(false)
-    );
     assert!(
         tree.root()
             .items(Role::TextInput)
@@ -273,6 +265,85 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     let tree = app.tree();
     assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
     tree.find(Role::List, "Folders");
+}
+
+fn route(app: &Harness) -> Route {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.workspace().read(cx).current_route())
+            .unwrap()
+    })
+}
+
+#[test]
+fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere() {
+    let app = Harness::start();
+    pin_language(&app, "en");
+    let tree = app.tree();
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    for name in ["Home", "Calendar", "Templates", "Contacts"] {
+        assert!(
+            navigation.try_find(Role::Button, name).is_none(),
+            "{name}\n{}",
+            navigation.outline()
+        );
+    }
+
+    // Upcoming's header opens the calendar, whose sidebar leads back to Home.
+    tree.find(Role::List, "Timeline")
+        .find(Role::Heading, "Upcoming");
+    app.press(tree.find(Role::Button, "Open calendar").id);
+    assert_eq!(route(&app), Route::Calendar);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(route(&app), Route::Home);
+
+    // Clicking the open folder again goes back to Home.
+    let northwind = |app: &Harness| {
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Northwind")
+            .id
+    };
+    app.press(northwind(&app));
+    assert_eq!(route(&app), Route::Folder("f-northwind".into()));
+    app.press(northwind(&app));
+    assert_eq!(route(&app), Route::Home);
+
+    // A note offers the way back to Home beside the sidebar toggle while the sidebar shows.
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    if !workspace.sidebar_expanded() {
+                        workspace.toggle_sidebar(cx);
+                    }
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let tree = app.tree();
+    tree.find(Role::Navigation, "Workspace");
+    tree.find(Role::Button, "Hide sidebar");
+    app.press(tree.find(Role::Button, "Home").id);
+    assert_eq!(route(&app), Route::Home);
+
+    // Calendar, Contacts and Templates list under App in Settings and open their pages.
+    for (name, page) in [
+        ("Calendar", Route::Calendar),
+        ("Contacts", Route::Contacts),
+        ("Templates", Route::Templates),
+    ] {
+        app.open(Route::settings("app"));
+        let tree = app.tree();
+        let row = tree
+            .find(Role::Navigation, "Settings")
+            .find(Role::List, "App")
+            .find(Role::Button, name);
+        app.press(row.id);
+        assert_eq!(route(&app), page, "{name}");
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -295,10 +366,6 @@ fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() 
     assert_eq!(
         navigation.find(Role::Button, "Settings").selected(),
         Some(true)
-    );
-    assert_eq!(
-        navigation.find(Role::Button, "Home").selected(),
-        Some(false)
     );
     // Settings keeps its sidebar, so the top row offers no toggle that would do nothing.
     for toggle in ["Hide sidebar", "Show sidebar"] {
