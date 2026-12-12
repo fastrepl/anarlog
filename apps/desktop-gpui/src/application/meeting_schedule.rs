@@ -213,17 +213,15 @@ impl MeetingSchedule {
         let listening = self.recording.as_ref().map(|state| state.session.clone());
         match (event, &mut self.recording) {
             (Event::Listening(session), state) if listening != session => {
+                // Every "Did your meeting end?" countdown and trigger ends with its recording.
                 self.check = None;
-                *state = session.map(|session| {
-                    // A new recording invalidates any earlier "Did your meeting end?" countdown.
-                    self.prompts.cancel(&session);
-                    self.triggers.clear();
-                    auto_stop::Recording {
-                        session,
-                        ended_calls: Vec::new(),
-                        stop: None,
-                        attempt: 0,
-                    }
+                self.prompts = Prompts::default();
+                self.triggers.clear();
+                *state = session.map(|session| auto_stop::Recording {
+                    session,
+                    ended_calls: Vec::new(),
+                    stop: None,
+                    attempt: 0,
                 });
                 None
             }
@@ -2030,6 +2028,31 @@ mod tests {
         step(s, Event::Disabled, None, Some((1, false)));
         let no_call = Event::Inspected(1, Some(vec![zoom_window(false)]));
         step(s, no_call, None, Some((1, false)));
+    }
+
+    #[test]
+    fn prompt_after_recording_end_stops_nothing() {
+        let session = SessionId("s-1".into());
+        let teams = [MicApp::new("com.microsoft.teams2", "Microsoft Teams")];
+        let s = &mut MeetingSchedule::default();
+        step(
+            s,
+            Event::Listening(Some(session.clone())),
+            None,
+            Some((0, false)),
+        );
+        step(s, Event::MicStarted(&teams), None, Some((0, false)));
+        let key = s.prompts.key(&session);
+        step(s, Event::Listening(None), None, None);
+        assert!(
+            s.triggers.is_empty(),
+            "the next recording starts without this one's triggers"
+        );
+        assert!(
+            !s.prompts.is_active(&key),
+            "the countdown ends with its recording"
+        );
+        step(s, Event::Prompt(&key, true), None, None);
     }
 
     #[gpui::test]
