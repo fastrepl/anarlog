@@ -345,7 +345,7 @@ pub struct Recording {
 }
 
 pub enum Event<'a> {
-    Listening(Option<SessionId>),
+    PhaseChanged,
     MicStarted(&'a [MicApp]),
     MicStopped(&'a [MicApp]),
     /// A read of the session's reported calls, and whether automatic stop is on.

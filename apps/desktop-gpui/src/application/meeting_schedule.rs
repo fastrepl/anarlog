@@ -204,31 +204,34 @@ impl MeetingSchedule {
         add(&mut self.triggers, started);
     }
 
-    /// Every auto-stop transition, against detection's triggers plus the ones found since.
-    fn apply_auto_stop(&mut self, event: Event, detection: &[String]) -> Option<Effect> {
+    /// Every auto-stop transition; the recording follows the `live` capture, not the phase tick.
+    fn apply_auto_stop(
+        &mut self,
+        live: Option<SessionId>,
+        event: Event,
+        detection: &[String],
+    ) -> Option<Effect> {
+        if self.recording.as_ref().map(|state| &state.session) != live.as_ref() {
+            // Every "Did your meeting end?" countdown and trigger ends with its recording.
+            self.prompts = Prompts::default();
+            self.triggers.clear();
+            self.recording = live.clone().map(|session| auto_stop::Recording {
+                session,
+                ended_calls: Vec::new(),
+                stop: None,
+                attempt: 0,
+            });
+        }
         let mut triggers = detection.to_vec();
         add(&mut triggers, &self.triggers);
         let current = |pending: &Pending| pending.candidates.iter().any(|id| triggers.contains(id));
-        let listening = self.recording.as_ref().map(|state| state.session.clone());
         let effect = match (event, &mut self.recording) {
-            (Event::Listening(session), state) if listening != session => {
-                // Every "Did your meeting end?" countdown and trigger ends with its recording.
-                self.prompts = Prompts::default();
-                self.triggers.clear();
-                *state = session.map(|session| auto_stop::Recording {
-                    session,
-                    ended_calls: Vec::new(),
-                    stop: None,
-                    attempt: 0,
-                });
-                None
-            }
             (Event::Prompt(key, true), _) => self
                 .prompts
                 .consume(key)
-                .filter(|session| listening.as_ref() == Some(session))
+                .filter(|session| live.as_ref() == Some(session))
                 .map(Effect::Stop),
-            (Event::Calls(session, changes, stops), _) if listening.as_ref() == Some(session) => {
+            (Event::Calls(session, changes, stops), _) if live.as_ref() == Some(session) => {
                 // Calls a failed first read missed.
                 add(&mut self.triggers, &changes.seed);
                 let mut triggers = detection.to_vec();
@@ -245,7 +248,7 @@ impl MeetingSchedule {
                 tracing::debug!(attempt, "dropped a stale auto-stop check");
                 None
             }
-            (Event::Listening(_) | Event::Prompt(..) | Event::Calls(..), _) | (_, None) => None,
+            (Event::PhaseChanged | Event::Prompt(..) | Event::Calls(..), _) | (_, None) => None,
             (Event::MicStarted(apps), Some(recording)) => {
                 if apps.iter().any(|app| triggers.contains(&app.id)) {
                     recording.stop = None;
@@ -873,7 +876,7 @@ impl ApplicationView {
             self.schedule.scheduler.recording_ended(now_ms());
             self.schedule.capture = None;
         }
-        self.auto_stop(Event::Listening(listening.clone()), cx);
+        self.auto_stop(Event::PhaseChanged, cx);
         if let Some(session) = listening.filter(|session| was_listening.as_ref() != Some(session)) {
             self.start_meeting_capture(session, cx);
         }
@@ -1033,11 +1036,11 @@ impl ApplicationView {
         let detection = crate::meeting::schedule::notices(cx)
             .map(|notices| notices.trigger_apps(cx))
             .unwrap_or_default();
-        match self.schedule.apply_auto_stop(event, &detection) {
-            Some(check @ (Effect::Confirm(attempt) | Effect::Inspect(attempt))) => {
-                let Some(apps) = self.meeting_apps(cx) else {
-                    return;
-                };
+        let (phase, session) = self.live_phase();
+        let live = session.filter(|_| phase == Phase::Listening);
+        let effect = self.schedule.apply_auto_stop(live, event, &detection);
+        match (effect, self.meeting_apps(cx)) {
+            (Some(check @ (Effect::Confirm(attempt) | Effect::Inspect(attempt))), Some(apps)) => {
                 self.schedule.check = Some(cx.spawn(async move |this, cx| {
                     let timer = |delay| cx.background_executor().timer(delay);
                     let event = if check == Effect::Inspect(attempt) {
@@ -1055,11 +1058,10 @@ impl ApplicationView {
                     let _ = this.update(cx, |this, cx| this.auto_stop(event, cx));
                 }));
             }
-            Some(Effect::Prompt(pending)) if self.listening(&pending.session) => {
-                self.show_meeting_ended_prompt(&pending, cx)
-            }
-            Some(Effect::Stop(session)) if self.listening(&session) => self.stop_capture(cx),
-            Some(Effect::Prompt(_) | Effect::Stop(_)) | None => {}
+            // Both are for `live`, the session listening now.
+            (Some(Effect::Prompt(pending)), _) => self.show_meeting_ended_prompt(&pending, cx),
+            (Some(Effect::Stop(_)), _) => self.stop_capture(cx),
+            (Some(Effect::Confirm(_) | Effect::Inspect(_)), None) | (None, _) => {}
         }
     }
 
@@ -1840,16 +1842,20 @@ mod tests {
         }
     }
 
-    /// Applies one auto-stop event with Zoom as detection's trigger and checks its effect, then
-    /// the recording's latest attempt and whether a stop is still pending.
+    /// Applies one auto-stop event while `live` listens, with Zoom as detection's trigger, and
+    /// checks its effect, then the recording's latest attempt and whether a stop is pending.
     #[track_caller]
     fn step(
         schedule: &mut MeetingSchedule,
+        live: Option<&SessionId>,
         event: Event,
         effect: Option<Effect>,
         after: Option<(u64, bool)>,
     ) {
-        assert_eq!(schedule.apply_auto_stop(event, &[zoom().id]), effect);
+        assert_eq!(
+            schedule.apply_auto_stop(live.cloned(), event, &[zoom().id]),
+            effect
+        );
         let state = schedule
             .recording
             .as_ref()
@@ -1864,6 +1870,7 @@ mod tests {
     #[test]
     fn auto_stop_transitions_only_for_the_listening_recording() {
         let session = SessionId("s-1".into());
+        let live = Some(&session);
         let quiet = [zoom()];
         let pending = Pending::after_stop(session.clone(), &[zoom().id], &quiet, None).unwrap();
         let window = |active| Some(vec![zoom_window(active)]);
@@ -1873,90 +1880,68 @@ mod tests {
         };
         let s = &mut MeetingSchedule::default();
 
-        step(s, Event::MicStopped(&quiet), None, None);
-        step(
-            s,
-            Event::Listening(Some(session.clone())),
-            None,
-            Some((0, false)),
-        );
+        step(s, None, Event::MicStopped(&quiet), None, None);
+        step(s, live, Event::PhaseChanged, None, Some((0, false)));
         // Zoom left the microphone and is back on it: keep recording.
-        step(
-            s,
-            Event::MicStopped(&quiet),
-            Some(Effect::Confirm(1)),
-            Some((1, true)),
-        );
+        let confirm = Some(Effect::Confirm(1));
+        step(s, live, Event::MicStopped(&quiet), confirm, Some((1, true)));
         let back = Event::Checked(1, Some(quiet.to_vec()), Some(Vec::new()));
-        step(s, back, None, Some((1, true)));
+        step(s, live, back, None, Some((1, true)));
         // The window still shows the call, so confirm again; then it shows none, so stop.
+        let confirm = Some(Effect::Confirm(2));
+        step(s, live, Event::MicStopped(&quiet), confirm, Some((2, true)));
+        let inspect = Some(Effect::Inspect(2));
+        step(s, live, nothing_on_the_mic(2), inspect, Some((2, true)));
+        let confirm = Some(Effect::Confirm(3));
         step(
             s,
-            Event::MicStopped(&quiet),
-            Some(Effect::Confirm(2)),
-            Some((2, true)),
-        );
-        step(
-            s,
-            nothing_on_the_mic(2),
-            Some(Effect::Inspect(2)),
-            Some((2, true)),
-        );
-        step(
-            s,
+            live,
             Event::Inspected(2, window(true)),
-            Some(Effect::Confirm(3)),
+            confirm,
             Some((3, true)),
         );
-        step(
-            s,
-            nothing_on_the_mic(3),
-            Some(Effect::Inspect(3)),
-            Some((3, true)),
-        );
+        let inspect = Some(Effect::Inspect(3));
+        step(s, live, nothing_on_the_mic(3), inspect, Some((3, true)));
         let stop = Some(Effect::Stop(session.clone()));
         step(
             s,
+            live,
             Event::Inspected(3, window(false)),
             stop,
             Some((3, false)),
         );
         // An unreadable window asks first.
+        let confirm = Some(Effect::Confirm(4));
+        step(s, live, Event::MicStopped(&quiet), confirm, Some((4, true)));
+        let unreadable = Event::Checked(4, None, Some(Vec::new()));
         step(
             s,
-            Event::MicStopped(&quiet),
-            Some(Effect::Confirm(4)),
+            live,
+            unreadable,
+            Some(Effect::Inspect(4)),
             Some((4, true)),
         );
-        let unreadable = Event::Checked(4, None, Some(Vec::new()));
-        step(s, unreadable, Some(Effect::Inspect(4)), Some((4, true)));
         let prompt = Some(Effect::Prompt(pending));
-        step(s, Event::Inspected(4, None), prompt, Some((4, false)));
+        step(s, live, Event::Inspected(4, None), prompt, Some((4, false)));
         // Zoom back on the microphone, or automatic stop turned off, withdraws a stop.
-        step(
-            s,
-            Event::MicStopped(&quiet),
-            Some(Effect::Confirm(5)),
-            Some((5, true)),
-        );
-        step(s, Event::MicStarted(&quiet), None, Some((5, false)));
-        step(
-            s,
-            Event::MicStopped(&quiet),
-            Some(Effect::Confirm(6)),
-            Some((6, true)),
-        );
-        step(s, Event::Disabled, None, Some((6, false)));
+        let confirm = Some(Effect::Confirm(5));
+        step(s, live, Event::MicStopped(&quiet), confirm, Some((5, true)));
+        step(s, live, Event::MicStarted(&quiet), None, Some((5, false)));
+        let confirm = Some(Effect::Confirm(6));
+        step(s, live, Event::MicStopped(&quiet), confirm, Some((6, true)));
+        step(s, live, Event::Disabled, None, Some((6, false)));
         // Zoom's reported call ends: confirm while automatic stop is on, for this session only.
         let other = SessionId("s-2".into());
         step(
             s,
+            live,
             Event::Calls(&other, ended(), true),
             None,
             Some((6, false)),
         );
         step(
             s,
+            live,
             Event::Calls(&session, ended(), false),
             None,
             Some((6, false)),
@@ -1964,68 +1949,68 @@ mod tests {
         let confirm = Some(Effect::Confirm(7));
         step(
             s,
+            live,
             Event::Calls(&session, ended(), true),
             confirm,
             Some((7, true)),
         );
         // A prompt stops its listening session when answered with Stop or its countdown.
         let key = s.prompts.key(&session);
-        step(s, Event::Prompt(&key, false), None, Some((7, true)));
+        step(s, live, Event::Prompt(&key, false), None, Some((7, true)));
         let stop = Some(Effect::Stop(session.clone()));
-        step(s, Event::Prompt(&key, true), stop, Some((7, true)));
+        step(s, live, Event::Prompt(&key, true), stop, Some((7, true)));
         // The recording ends, and a check still under way is stale.
-        step(s, Event::Listening(None), None, None);
-        step(s, nothing_on_the_mic(7), None, None);
+        step(s, None, Event::PhaseChanged, None, None);
+        step(s, None, nothing_on_the_mic(7), None, None);
     }
 
     #[test]
     fn stale_confirm_attempt_is_ignored() {
         let session = SessionId("s-1".into());
+        let live = Some(&session);
         let quiet = [zoom()];
         let s = &mut MeetingSchedule::default();
-        step(s, Event::Listening(Some(session)), None, Some((0, false)));
-        step(
-            s,
-            Event::MicStopped(&quiet),
-            Some(Effect::Confirm(1)),
-            Some((1, true)),
-        );
-        step(
-            s,
-            Event::MicStopped(&quiet),
-            Some(Effect::Confirm(2)),
-            Some((2, true)),
-        );
-        step(s, nothing_on_the_mic(1), None, Some((2, true)));
-        step(
-            s,
-            nothing_on_the_mic(2),
-            Some(Effect::Inspect(2)),
-            Some((2, true)),
-        );
+        let confirm = Some(Effect::Confirm(1));
+        step(s, live, Event::MicStopped(&quiet), confirm, Some((1, true)));
+        let confirm = Some(Effect::Confirm(2));
+        step(s, live, Event::MicStopped(&quiet), confirm, Some((2, true)));
+        step(s, live, nothing_on_the_mic(1), None, Some((2, true)));
+        let inspect = Some(Effect::Inspect(2));
+        step(s, live, nothing_on_the_mic(2), inspect, Some((2, true)));
     }
 
     #[test]
     fn disabling_auto_stop_mid_confirm_drops_the_late_result() {
         let session = SessionId("s-1".into());
+        let live = Some(&session);
         let quiet = [zoom()];
         let s = &mut MeetingSchedule::default();
-        step(s, Event::Listening(Some(session)), None, Some((0, false)));
-        step(
-            s,
-            Event::MicStopped(&quiet),
-            Some(Effect::Confirm(1)),
-            Some((1, true)),
-        );
-        step(
-            s,
-            nothing_on_the_mic(1),
-            Some(Effect::Inspect(1)),
-            Some((1, true)),
-        );
-        step(s, Event::Disabled, None, Some((1, false)));
+        let confirm = Some(Effect::Confirm(1));
+        step(s, live, Event::MicStopped(&quiet), confirm, Some((1, true)));
+        let inspect = Some(Effect::Inspect(1));
+        step(s, live, nothing_on_the_mic(1), inspect, Some((1, true)));
+        step(s, live, Event::Disabled, None, Some((1, false)));
         let no_call = Event::Inspected(1, Some(vec![zoom_window(false)]));
-        step(s, no_call, None, Some((1, false)));
+        step(s, live, no_call, None, Some((1, false)));
+    }
+
+    #[test]
+    fn auto_stop_follows_the_capture_before_its_phase_tick() {
+        let session = SessionId("s-1".into());
+        let quiet = [zoom()];
+        let s = &mut MeetingSchedule::default();
+        step(s, None, Event::MicStopped(&quiet), None, None);
+        // Capture listens before the tick registers it: the stop still confirms.
+        let confirm = Some(Effect::Confirm(1));
+        step(
+            s,
+            Some(&session),
+            Event::MicStopped(&quiet),
+            confirm,
+            Some((1, true)),
+        );
+        // The user stopped before the next tick: the late check inspects no window.
+        step(s, None, nothing_on_the_mic(1), None, None);
     }
 
     #[test]
@@ -2035,13 +2020,13 @@ mod tests {
         let s = &mut MeetingSchedule::default();
         step(
             s,
-            Event::Listening(Some(session.clone())),
+            Some(&session),
+            Event::MicStarted(&teams),
             None,
             Some((0, false)),
         );
-        step(s, Event::MicStarted(&teams), None, Some((0, false)));
         let key = s.prompts.key(&session);
-        step(s, Event::Listening(None), None, None);
+        step(s, None, Event::PhaseChanged, None, None);
         assert!(
             s.triggers.is_empty(),
             "the next recording starts without this one's triggers"
@@ -2050,7 +2035,7 @@ mod tests {
             !s.prompts.is_active(&key),
             "the countdown ends with its recording"
         );
-        step(s, Event::Prompt(&key, true), None, None);
+        step(s, None, Event::Prompt(&key, true), None, None);
     }
 
     #[test]
@@ -2059,13 +2044,15 @@ mod tests {
         let recorder = MicApp::new("com.example.recorder", "Recorder");
         let detection = [recorder.id.clone()];
         let mut schedule = MeetingSchedule::default();
-        schedule.apply_auto_stop(Event::Listening(Some(session)), &detection);
         let stopped = Event::MicStopped(std::slice::from_ref(&recorder));
-        let confirm = schedule.apply_auto_stop(stopped, &detection);
+        let confirm = schedule.apply_auto_stop(Some(session.clone()), stopped, &detection);
         assert_eq!(confirm, Some(Effect::Confirm(1)));
         schedule.check = Some(Task::ready(()));
         let zoom_on_call = Event::Checked(1, Some(vec![zoom()]), Some(Vec::new()));
-        assert_eq!(schedule.apply_auto_stop(zoom_on_call, &detection), None);
+        assert_eq!(
+            schedule.apply_auto_stop(Some(session), zoom_on_call, &detection),
+            None
+        );
         assert!(
             schedule.triggers.contains(&zoom().id),
             "Zoom carries the call"
