@@ -1,7 +1,7 @@
 use std::{
     fmt,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anlg_supabase_auth::{Claims, session::Session};
@@ -13,12 +13,16 @@ use serde_json::json;
 use tokio::sync::{Mutex, watch};
 use zeroize::Zeroizing;
 
-use super::transport::{Transport, failure, text};
+use super::transport::{SESSION_EXPIRED, Transport, failure, is_session_expired_response, text};
 
 pub(crate) const SIGN_IN_TO_CONTINUE: &str = "Sign in to continue";
 pub(crate) const SIGN_IN_TO_RENEW: &str = "Sign in again to renew this session";
 pub(crate) const SESSION_EXPIRED_LOCAL: &str = "Session expired";
 pub(crate) const STORED_SESSION_INVALID: &str = "Stored session is invalid. Sign out to clear it";
+/// Supabase never accepts a refresh token it rejected, and every lease caller would otherwise
+/// resend it. A gateway 401 can clear, so the same token is tried again after this long; a
+/// different token, from a new sign-in or another app sharing the session, is sent at once.
+const REJECTED_REFRESH_RETRY: Duration = Duration::from_secs(600);
 
 pub trait SecureStore: Send + Sync {
     fn read(&self, key: String) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>>;
@@ -267,6 +271,7 @@ pub trait SecureAuthProvider: Send + Sync {
 struct State {
     session: Option<Session>,
     cancel: CancellationToken,
+    rejected_refresh: Option<(Zeroizing<String>, Instant)>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -319,6 +324,7 @@ impl Auth {
             state: Mutex::new(State {
                 session: None,
                 cancel: CancellationToken::new(),
+                rejected_refresh: None,
             }),
         });
         if let Some(session) = this.session.load().await? {
@@ -403,6 +409,11 @@ impl Auth {
                 .refresh_token()
                 .ok_or_else(|| failure(SIGN_IN_TO_RENEW))?
                 .to_owned();
+            if state.rejected_refresh.as_ref().is_some_and(|(token, at)| {
+                token.as_str() == refresh_token && at.elapsed() < REJECTED_REFRESH_RETRY
+            }) {
+                return Err(failure(SESSION_EXPIRED));
+            }
             let url = self
                 .transport
                 .config
@@ -419,6 +430,9 @@ impl Auth {
                     &[("apikey", self.transport.config.anon_key.clone())],
                 )
                 .await?;
+            if is_session_expired_response(response.status, &response.body) {
+                state.rejected_refresh = Some((Zeroizing::new(refresh_token), Instant::now()));
+            }
             let mut renewed: Session = serde_json::from_value(Transport::checked(response)?)
                 .map_err(|_| failure("Invalid refreshed session"))?;
             self.validate_session(&renewed)?;
@@ -629,6 +643,15 @@ impl Auth {
         }
         removed?;
         pending_removed
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn expire_refresh_rejection(&self) {
+        if let Some((_, at)) = self.state.lock().await.rejected_refresh.as_mut()
+            && let Some(earlier) = at.checked_sub(REJECTED_REFRESH_RETRY)
+        {
+            *at = earlier;
+        }
     }
 
     pub async fn claims(&self, account: &str) -> Result<Claims> {
