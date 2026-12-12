@@ -48,7 +48,7 @@ pub async fn handler(
         .get_job(&id)
         .await
         .map_err(|_| RouteError::Internal("failed to fetch job".into()))?
-        .filter(|job| job.provider == provider && job.status == PipelineStatus::Processing)
+        .filter(|job| job.provider == provider)
         .ok_or(RouteError::NotFound("job not found"))?;
     let Some(expected_request_id) = job.provider_request_id.as_deref() else {
         return Err(RouteError::Internal("job submission not recorded".into()));
@@ -59,6 +59,10 @@ pub async fn handler(
             "callback does not match the job's provider request"
         );
         return Err(RouteError::NotFound("job not found"));
+    }
+    if job.status != PipelineStatus::Processing {
+        cleanup_audio(&supabase, &job).await;
+        return Ok(StatusCode::OK);
     }
 
     let api_key = state
@@ -230,5 +234,76 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
         assert_eq!(job_writes.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn redelivered_callbacks_for_a_finished_job_only_clean_up() {
+        let job_writes = Arc::new(AtomicUsize::new(0));
+        let audio_deletes = Arc::new(AtomicUsize::new(0));
+        let supabase = Router::new()
+            .route(
+                "/rest/v1/transcription_jobs",
+                get(|| async {
+                    axum::Json(serde_json::json!([{
+                        "id": "job-1",
+                        "user_id": "user-1",
+                        "file_id": "user-1/audio.wav",
+                        "provider": "soniox",
+                        "status": "done",
+                        "provider_request_id": "transcription-1"
+                    }]))
+                })
+                .patch({
+                    let job_writes = job_writes.clone();
+                    move || async move {
+                        job_writes.fetch_add(1, Ordering::SeqCst);
+                        StatusCode::NO_CONTENT
+                    }
+                }),
+            )
+            .fallback({
+                let audio_deletes = audio_deletes.clone();
+                move |request: Request<Body>| async move {
+                    if request.method() == axum::http::Method::DELETE
+                        && request
+                            .uri()
+                            .path()
+                            .ends_with("/audio-files/user-1/audio.wav")
+                    {
+                        audio_deletes.fetch_add(1, Ordering::SeqCst);
+                    }
+                    StatusCode::OK
+                }
+            });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let supabase_url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(axum::serve(listener, supabase).into_future());
+
+        let mut env = Env::default();
+        env.stt.soniox_api_key = Some("soniox-key".to_string());
+        env.callback.callback_secret = Some("callback-secret".to_string());
+        let config = SttProxyConfig::new(
+            &env,
+            &anlg_api_env::SupabaseEnv {
+                supabase_url,
+                supabase_anon_key: String::new(),
+                supabase_service_role_key: "service-role".to_string(),
+            },
+        );
+
+        let response = crate::routes::callback_router(config)
+            .oneshot(
+                Request::post("/callback/soniox/job-1?secret=callback-secret")
+                    .body(Body::from(
+                        r#"{"id":"transcription-1","status":"completed"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(job_writes.load(Ordering::SeqCst), 0);
+        assert_eq!(audio_deletes.load(Ordering::SeqCst), 1);
     }
 }
