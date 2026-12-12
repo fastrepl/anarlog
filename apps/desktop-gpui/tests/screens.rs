@@ -169,6 +169,10 @@ fn main() {
         updates(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
+        language_chips(&mut cx, window, &runtime, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -402,6 +406,35 @@ fn navigation(
     );
     settle(cx);
     capture(cx, window, out, "nav-home-no-upcoming");
+}
+
+/// Settings → General's spoken-languages field: its placeholder, one chip, a chip beside typed
+/// text, and chips wrapping onto a second line.
+fn language_chips(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Settings("app".into()));
+    scroll_content(cx, window, -400.);
+    capture(cx, window, out, "language-chips-empty");
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('spoken_languages', '"[\"ko\"]"')"#,
+    );
+    settle(cx);
+    capture(cx, window, out, "language-chips-one");
+    // The field, under the Language row.
+    click(cx, window, 700., 210.);
+    write(cx, window, "x");
+    capture(cx, window, out, "language-chips-typed");
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('spoken_languages', '"[\"ko\",\"ja\",\"de\",\"fr\",\"es\",\"pt\",\"it\",\"nl\",\"sv\"]"')"#,
+    );
+    settle(cx);
+    capture(cx, window, out, "language-chips-wrapped");
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,
