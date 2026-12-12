@@ -70,20 +70,23 @@ const FINALS: [char; 27] = [
 
 /// Appends `text` with each Hangul syllable spelled as the jamo a two-set keyboard types for it,
 /// so a syllable the input method is still composing (미, 민, 민ㅅ on the way to 민수) is part of
-/// the finished name.
+/// the finished name. Decomposed (conjoining) jamo are spelled the same way.
 fn push_typed(out: &mut String, text: &str) {
     for c in text.chars() {
-        let Some(syllable) = (u32::from(c).checked_sub(0xAC00))
-            .map(|offset| offset as usize)
-            .filter(|offset| *offset < 11172)
-        else {
-            push_jamo(out, c);
-            continue;
-        };
-        out.push(INITIALS[syllable / 588]);
-        push_jamo(out, VOWELS[syllable % 588 / 28]);
-        if syllable % 28 > 0 {
-            push_jamo(out, FINALS[syllable % 28 - 1]);
+        let code = u32::from(c) as usize;
+        match code {
+            0xAC00..=0xD7A3 => {
+                let syllable = code - 0xAC00;
+                out.push(INITIALS[syllable / 588]);
+                push_jamo(out, VOWELS[syllable % 588 / 28]);
+                if syllable % 28 > 0 {
+                    push_jamo(out, FINALS[syllable % 28 - 1]);
+                }
+            }
+            0x1100..=0x1112 => out.push(INITIALS[code - 0x1100]),
+            0x1161..=0x1175 => push_jamo(out, VOWELS[code - 0x1161]),
+            0x11A8..=0x11C2 => push_jamo(out, FINALS[code - 0x11A8]),
+            _ => push_jamo(out, c),
         }
     }
 }
@@ -240,7 +243,8 @@ pub fn rows_for_locale(
             || query_words.iter().all(|(query, hangul)| {
                 note.participants.split(' ').any(|word| {
                     if *hangul {
-                        word.contains(query.as_str())
+                        let local = word.split_once('@').map_or(word, |(local, _)| local);
+                        local.contains(query.as_str())
                     } else {
                         word.starts_with(query.as_str())
                     }
@@ -535,12 +539,19 @@ mod tests {
                 ..note("kim", "Weekly product sync")
             },
             Note {
-                participants: participant_words("정왕범"),
+                participants: participant_words("정왕범 wb@회사.한국"),
                 ..note("jung", "Customer call")
             },
             Note {
                 participants: participant_words("Dana Whitfield"),
                 ..note("dana", "Hiring debrief")
+            },
+            Note {
+                // 한지우 decomposed, as some macOS sources store it.
+                participants: participant_words(
+                    "\u{1112}\u{1161}\u{11ab}\u{110c}\u{1175}\u{110b}\u{116e}",
+                ),
+                ..note("han", "Design review")
             },
         ];
         let titles = |query: &str| {
@@ -552,13 +563,21 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        for query in ["민수", "김민", "미", "민", "민ㅅ"] {
+        for query in [
+            "민수",
+            "김민",
+            "미",
+            "민",
+            "민ㅅ",
+            "\u{1106}\u{1175}\u{11ab}",
+        ] {
             assert_eq!(titles(query), ["Weekly product sync"], "{query}");
         }
         for query in ["왕", "오", "와"] {
             assert_eq!(titles(query), ["Customer call"], "{query}");
         }
-        for query in ["수민", "ana", "itfield"] {
+        assert_eq!(titles("지우"), ["Design review"]);
+        for query in ["수민", "ana", "itfield", "회사", "한국"] {
             assert!(titles(query).is_empty(), "{query}");
         }
     }
