@@ -294,7 +294,6 @@ impl Harness {
 
     /// Settles until `found` sees what it waits for in the tree, failing with the last tree
     /// after a bounded number of tries.
-    #[cfg(debug_assertions)]
     pub fn until<T>(&self, what: &str, found: impl Fn(&Tree) -> Option<T>) -> T {
         for _ in 0..50 {
             if let Some(value) = found(&self.tree()) {
@@ -307,14 +306,33 @@ impl Harness {
 
     /// What VoiceOver does on VO-Space: the node's own Click action, not a pointer event.
     pub fn press(&self, node: accesskit::NodeId) {
+        self.act(node, accesskit::Action::Click, None);
+    }
+
+    /// A field's value set through accessibility, as VoiceOver or automation sets it, without
+    /// focusing the field.
+    pub fn set_value(&self, node: accesskit::NodeId, value: &str) {
+        self.act(
+            node,
+            accesskit::Action::SetValue,
+            Some(accesskit::ActionData::Value(value.into())),
+        );
+    }
+
+    fn act(
+        &self,
+        node: accesskit::NodeId,
+        action: accesskit::Action,
+        data: Option<accesskit::ActionData>,
+    ) {
         let state = self.platform.window(self.window.into());
         let state = state.borrow();
         let callbacks = state.callbacks.as_ref().unwrap();
         (callbacks.action)(accesskit::ActionRequest {
-            action: accesskit::Action::Click,
+            action,
             target_tree: accesskit::TreeId::ROOT,
             target_node: node,
-            data: None,
+            data,
         });
         drop(state);
         self.settle();

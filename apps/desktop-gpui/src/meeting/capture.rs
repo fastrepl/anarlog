@@ -6162,6 +6162,15 @@ impl CaptureService {
         Ok(receive)
     }
 
+    /// Holds the next recording's save until the returned sender fires or drops, as a slow save
+    /// would.
+    #[cfg(test)]
+    pub(crate) fn hold_finish(&self) -> oneshot::Sender<()> {
+        let (release, gate) = oneshot::channel();
+        self.state.lock().unwrap().finish_gate = Some(gate);
+        release
+    }
+
     #[cfg(test)]
     pub(crate) async fn stop_and_wait_settled_for_test(&self) {
         if let Ok(reply) = self.stop() {

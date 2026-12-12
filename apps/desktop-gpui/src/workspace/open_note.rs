@@ -1278,6 +1278,20 @@ impl NoteView {
         self.versions.is_busy()
     }
 
+    /// Starts saving a title that differs from the saved one, resolving once it is saved, or
+    /// `None` when no save started.
+    pub fn save_title(&mut self, cx: &mut Context<Self>) -> Option<Flush> {
+        if !self.has_unsaved_title(cx) {
+            return None;
+        }
+        self.rename(cx);
+        self.rename_state.is_saving().then(|| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            self.rename_waiters.push(tx);
+            rx
+        })
+    }
+
     /// True while a title rename, title reload, or version/conflict mutation is in flight.
     pub fn is_busy(&self) -> bool {
         self.rename_state.is_saving() || self.title_sync.is_reloading() || self.versions.is_busy()
