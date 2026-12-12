@@ -460,7 +460,23 @@ fn settings_navigation_and_controls_are_named() {
     let tree = app.tree();
     let nav = tree.find(Role::Navigation, "Settings");
     let rows = nav.items(Role::Button);
-    assert!(rows.len() > 10, "{}", nav.outline());
+    assert_eq!(
+        rows.iter().map(|row| row.label()).collect::<Vec<_>>(),
+        [
+            "General",
+            "Meetings",
+            "AI",
+            "Dictation, Requires Anarlog Pro",
+            "Notifications",
+            "Privacy and data",
+            "Notes and sync, Requires Anarlog Pro",
+            "Integrations",
+            "Account and billing",
+            "Team, Requires Anarlog Pro",
+        ],
+        "{}",
+        nav.outline()
+    );
     assert_eq!(
         rows.iter()
             .filter(|row| row.selected() == Some(true))
