@@ -449,3 +449,34 @@ async fn live_words_resume_after_stalled_streams_without_restarting_recorder() {
         );
     }
 }
+
+#[tokio::test]
+async fn stop_during_source_restart_backoff_finishes_promptly() {
+    let _writer_slots = crate::actors::recorder::reserve_test_writer_slots(1).await;
+    let vault = tempfile::tempdir().unwrap();
+    let mut ctx = test_ctx();
+    ctx.app_dir = vault.path().to_path_buf();
+    ctx.params.session_id = uuid::Uuid::new_v4().to_string();
+    ctx.requested_transcription_mode = crate::TranscriptionMode::Batch;
+    ctx.params.transcription_mode = crate::TranscriptionMode::Batch;
+    let session_id = ctx.params.session_id.clone();
+    let (supervisor, supervisor_task) = Actor::spawn(None, SessionActor, ctx).await.unwrap();
+    let source = registry::where_is(SourceActor::name(&session_id)).unwrap();
+    source
+        .stop_and_wait(Some("capture_failed".into()), Some(Duration::from_secs(5)))
+        .await
+        .unwrap();
+
+    // The first source restart backs off for a second; Stop must not wait it out.
+    let stop_requested = std::time::Instant::now();
+    supervisor.cast(SessionMsg::Shutdown).unwrap();
+    timeout(Duration::from_secs(10), supervisor_task)
+        .await
+        .unwrap()
+        .unwrap();
+    let stopped_after = stop_requested.elapsed();
+    assert!(
+        stopped_after < Duration::from_millis(800),
+        "{stopped_after:?}"
+    );
+}

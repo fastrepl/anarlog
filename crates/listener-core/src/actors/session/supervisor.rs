@@ -159,6 +159,7 @@ pub enum SessionMsg {
     Shutdown,
     RetryListener(u64),
     RetryRecorder,
+    RestartSource,
     SourceHealthy,
     SourceRoutingChanged,
     UpdateCredentials(String),
@@ -242,6 +243,7 @@ impl Actor for SessionActor {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             SessionMsg::SourceHealthy => state.source_restarts.reset(),
+            SessionMsg::RestartSource => restart_source(&myself, state).await,
             SessionMsg::SourceRoutingChanged => {
                 refresh_listener_on_isolation_change(&myself, state).await;
             }
@@ -320,20 +322,8 @@ impl Actor for SessionActor {
                         }
                         Some(ChildKind::Source) => {
                             tracing::info!(?reason, "source_terminated_attempting_restart");
-                            state.source_cell = None;
                             let is_device_change = reason.as_deref() == Some("device_change");
-                            if !children::try_restart_source(
-                                myself.get_cell(),
-                                state,
-                                !is_device_change,
-                            )
-                            .await
-                            {
-                                tracing::error!("source_restart_limit_exceeded_meltdown");
-                                meltdown(myself, state).await;
-                            } else {
-                                refresh_listener_on_isolation_change(&myself, state).await;
-                            }
+                            schedule_source_restart(&myself, state, !is_device_change).await;
                         }
                         Some(ChildKind::Recorder) => {
                             tracing::info!(?reason, "recorder_terminated_attempting_restart");
@@ -365,13 +355,7 @@ impl Actor for SessionActor {
                         }
                         Some(ChildKind::Source) => {
                             tracing::warn!(?error, "source_failed_attempting_restart");
-                            state.source_cell = None;
-                            if !children::try_restart_source(myself.get_cell(), state, true).await {
-                                tracing::error!("source_restart_limit_exceeded_meltdown");
-                                meltdown(myself, state).await;
-                            } else {
-                                refresh_listener_on_isolation_change(&myself, state).await;
-                            }
+                            schedule_source_restart(&myself, state, true).await;
                         }
                         Some(ChildKind::Recorder) => {
                             tracing::warn!(?error, "recorder_failed_attempting_restart");
@@ -715,7 +699,42 @@ fn uses_local_live_model(state: &SessionState) -> bool {
         || state.ctx.params.uses_local_apple_speech_live_model()
 }
 
+// The backoff runs as a timer rather than inside this handler, so Stop is not queued behind it.
+async fn schedule_source_restart(
+    myself: &ActorRef<SessionMsg>,
+    state: &mut SessionState,
+    count_against_budget: bool,
+) {
+    state.source_cell = None;
+    if !count_against_budget {
+        return restart_source(myself, state).await;
+    }
+    if !state
+        .source_restarts
+        .record_consecutive_restart(&children::SOURCE_RESTART_BUDGET)
+    {
+        return meltdown(myself.clone(), state).await;
+    }
+    let restart_count = state.source_restarts.count();
+    let delay = children::source_restart_delay(restart_count);
+    let delay_ms = delay.as_millis() as u64;
+    tracing::info!(restart_count, delay_ms, "source_restart_backoff");
+    myself.send_after(delay, || SessionMsg::RestartSource);
+}
+
+async fn restart_source(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
+    if state.is_stopping() || state.source_cell.is_some() {
+        return;
+    }
+    if children::try_restart_source(myself.get_cell(), state).await {
+        refresh_listener_on_isolation_change(myself, state).await;
+    } else {
+        meltdown(myself.clone(), state).await;
+    }
+}
+
 async fn meltdown(myself: ActorRef<SessionMsg>, state: &mut SessionState) {
+    tracing::error!("source_restart_limit_exceeded_meltdown");
     state.begin_shutdown();
     children::shutdown_children(state, "meltdown").await;
     myself.stop(Some("restart_limit_exceeded".to_string()));

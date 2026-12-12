@@ -42,7 +42,7 @@ const RETRY_STRATEGY: RetryStrategy = RetryStrategy {
 
 const CHILD_STOP_TIMEOUT: Duration = Duration::from_secs(30);
 
-fn source_restart_delay(restart_count: u32) -> Duration {
+pub(super) fn source_restart_delay(restart_count: u32) -> Duration {
     Duration::from_secs(1 << restart_count.saturating_sub(1).min(2))
 }
 
@@ -167,27 +167,7 @@ pub(super) async fn source_mic_isolated(ctx: &SessionContext) -> bool {
 pub(super) async fn try_restart_source(
     supervisor_cell: ActorCell,
     state: &mut SessionState,
-    count_against_budget: bool,
 ) -> bool {
-    if count_against_budget
-        && !state
-            .source_restarts
-            .record_consecutive_restart(&SOURCE_RESTART_BUDGET)
-    {
-        return false;
-    }
-
-    if count_against_budget {
-        let restart_count = state.source_restarts.count();
-        let delay = source_restart_delay(restart_count);
-        tracing::info!(
-            restart_count,
-            delay_ms = delay.as_millis() as u64,
-            "source_restart_backoff"
-        );
-        tokio::time::sleep(delay).await;
-    }
-
     let sup = supervisor_cell;
     let ctx = state.ctx.clone();
     let recorder_cell = state.recorder_cell().cloned();
