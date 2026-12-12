@@ -242,12 +242,12 @@ pub fn rows_for_locale(
             }
             || query_words.iter().all(|(query, hangul)| {
                 note.participants.split(' ').any(|word| {
-                    if *hangul {
-                        let local = word.split_once('@').map_or(word, |(local, _)| local);
-                        local.contains(query.as_str())
-                    } else {
-                        word.starts_with(query.as_str())
-                    }
+                    word.starts_with(query.as_str())
+                        || (*hangul
+                            && word
+                                .split_once('@')
+                                .map_or(word, |(local, _)| local)
+                                .contains(query.as_str()))
                 })
             })
     };
@@ -573,7 +573,7 @@ mod tests {
         ] {
             assert_eq!(titles(query), ["Weekly product sync"], "{query}");
         }
-        for query in ["왕", "오", "와"] {
+        for query in ["왕", "오", "와", "wb@회", "wb@회사.한국"] {
             assert_eq!(titles(query), ["Customer call"], "{query}");
         }
         assert_eq!(titles("지우"), ["Design review"]);
