@@ -62,7 +62,7 @@ fn note_editor_and_title_expose_their_text_and_caret() {
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Hide sidebar", "Search", "New note", "Sort notes"] {
+    for name in ["Hide sidebar", "Search", "New note"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
@@ -130,7 +130,7 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
 }
 
 #[test]
-fn top_row_ends_with_search_then_new_note_and_sort_sits_beside_folders() {
+fn top_row_ends_with_search_then_new_note() {
     let app = Harness::start();
     let tree = app.tree();
     let bounds = |node: crate::tree::Node| node.raw().bounds().expect("a laid-out control");
@@ -163,25 +163,7 @@ fn top_row_ends_with_search_then_new_note_and_sort_sits_beside_folders() {
         search.x0 > bounds(navigation).x1 && search.x1 <= new_note.x0,
         "search then new note at the top row's end: {search:?} {new_note:?}"
     );
-    // Home's sort button sits on the Folders label's row, after the label.
-    let folders = bounds(navigation.find(Role::Button, "Folders"));
-    let sort = bounds(navigation.find(Role::Button, "Sort notes"));
-    assert!(
-        same_row(folders, sort) && sort.x0 >= folders.x1,
-        "{folders:?} {sort:?}"
-    );
-
-    // With the sidebar hidden, the sort button leads search and new note in the top row.
-    app.press(tree.find(Role::Button, "Hide sidebar").id);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
-    assert_eq!(
-        next_buttons(&tree, "Sort notes", 3),
-        ["Sort notes", "Search", "New note"]
-    );
-    let sort = bounds(tree.find(Role::Button, "Sort notes"));
-    let search = bounds(tree.find(Role::Button, "Search"));
-    assert!(same_row(sort, search) && sort.x1 <= search.x0);
+    assert!(tree.try_find(Role::Button, "Sort notes").is_none());
 }
 
 #[test]
@@ -450,41 +432,6 @@ fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() 
     for toggle in ["Hide sidebar", "Show sidebar"] {
         assert!(tree.try_find(Role::Button, toggle).is_none(), "{toggle}");
     }
-}
-
-#[test]
-fn sort_menu_is_a_menu_with_checked_choices() {
-    let app = Harness::start();
-    let sort = app.tree().find(Role::Button, "Sort notes").id;
-    app.press(sort);
-    let tree = app.tree();
-    assert_eq!(tree.find(Role::Button, "Sort notes").expanded(), Some(true));
-    let menu = tree.find(Role::Menu, "Sort notes");
-    let grouping = menu.find(Role::MenuItem, "Grouping, Date").id;
-    menu.find(Role::MenuItem, "Ordering, Newest");
-    app.press(grouping);
-    let tree = app.tree();
-    let submenu = tree.find(Role::Menu, "Grouping");
-    assert_eq!(
-        submenu.find(Role::MenuItemRadio, "Date").toggled(),
-        Some(gpui::Toggled::True)
-    );
-    let folder = submenu.find(Role::MenuItemRadio, "Folder").id;
-    app.press(folder);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
-    app.press(tree.find(Role::Button, "Sort notes").id);
-    app.tree().find(Role::MenuItem, "Grouping, Folder");
-
-    // Leaving Home takes the button away, so the menu closes instead of capturing keys.
-    app.open(Route::Calendar);
-    app.open(Route::Home);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
-    assert_eq!(
-        tree.find(Role::Button, "Sort notes").expanded(),
-        Some(false)
-    );
 }
 
 #[test]

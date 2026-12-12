@@ -7,17 +7,13 @@ import {
   UsersIcon,
   Folder01Icon,
   Calendar03Icon,
-  Calendar04Icon,
   ZapIcon,
   FileTextIcon,
-  FilterIcon,
   CheckIcon,
   ArrowRight01Icon,
   ArrowUp02Icon,
   ArrowDown02Icon,
   Sun01Icon,
-  SortByUp01Icon,
-  SortDescendingIcon,
   RefreshIcon,
   ArrowLeft01Icon,
   PlusIcon,
@@ -38,7 +34,7 @@ const escape = (value) =>
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;");
 // Variants mirror the shipping props: `fill-current` fills the glyph, `weight="bold"` strokes at 2.
-const variants = { FilterIcon: ["Filled"], ArrowUp02Icon: ["Bold"] };
+const variants = { ArrowUp02Icon: ["Bold"] };
 for (const [name, data] of Object.entries({
   ArrowLeft02Icon,
   ArrowRight02Icon,
@@ -48,17 +44,13 @@ for (const [name, data] of Object.entries({
   UsersIcon,
   Folder01Icon,
   Calendar03Icon,
-  Calendar04Icon,
   ZapIcon,
   FileTextIcon,
-  FilterIcon,
   CheckIcon,
   ArrowRight01Icon,
   ArrowUp02Icon,
   ArrowDown02Icon,
   Sun01Icon,
-  SortByUp01Icon,
-  SortDescendingIcon,
   RefreshIcon,
   ArrowLeft01Icon,
   PlusIcon,
