@@ -1059,3 +1059,84 @@ test("superseded 401 during in-place token rotation does not block the queued la
   assert.equal(reportedErrors[0].operation, "mobile_sync_token_refresh");
   controller.suspend();
 });
+
+test("a status poll that keeps failing reports once until it recovers", async () => {
+  const reported = [];
+  const results = [];
+  let poll;
+  const controller = new MobileSyncController(
+    dependencies({
+      getStatus: async () => {
+        if (results.shift() === "fail") throw new Error("status read failed");
+        return status;
+      },
+      reportError: (_error, operation) => reported.push(operation),
+    }),
+    5_000,
+    0,
+    {
+      setInterval: (callback) => {
+        poll = callback;
+        return 1;
+      },
+      clearInterval: () => {},
+      setTimeout,
+      clearTimeout,
+    },
+    instantSettle,
+  );
+  controller.activate(session);
+  await waitFor(() => poll !== undefined);
+
+  results.push("fail", "fail", "fail", "ok", "fail");
+  while (results.length > 0) {
+    poll();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.deepEqual(reported, ["mobile_sync_status", "mobile_sync_status"]);
+  controller.suspend();
+});
+
+test("approval polling that keeps failing reports once until a poll gets an answer", async () => {
+  const reported = [];
+  const answers = ["pending", "fail", "fail", "fail", "pending", "fail"];
+  let approvalPoll = null;
+  const controller = new MobileSyncController(
+    dependencies({
+      readRecoveryKey: async () => null,
+      enrollDevice: async () => {
+        if (answers.shift() === "fail") {
+          throw new Error("enrollment poll failed");
+        }
+        return { status: "pending", verification: null };
+      },
+      reportError: (_error, operation) => reported.push(operation),
+    }),
+    0,
+    0,
+    {
+      setInterval,
+      clearInterval,
+      setTimeout: (callback) => {
+        approvalPoll = callback;
+        return 1;
+      },
+      clearTimeout: () => {},
+    },
+    instantSettle,
+    3_000,
+  );
+  controller.activate(session);
+  while (answers.length > 0) {
+    await waitFor(() => approvalPoll !== null);
+    const poll = approvalPoll;
+    approvalPoll = null;
+    poll();
+  }
+  await waitFor(() => approvalPoll !== null);
+  assert.deepEqual(reported, [
+    "mobile_sync_enrollment_poll",
+    "mobile_sync_enrollment_poll",
+  ]);
+  controller.suspend();
+});

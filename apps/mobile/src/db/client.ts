@@ -647,15 +647,10 @@ export async function syncNow(): Promise<void> {
   }
 }
 
+// The sync controller polls this every few seconds and reports a failing
+// streak once, so a failed read is not reported here.
 export async function getSyncStatus(): Promise<MobileSyncStatus> {
-  try {
-    return JSON.parse(getBridge().cloudsyncStatus()) as MobileSyncStatus;
-  } catch (error) {
-    captureOperationalError(error, {
-      operation: "database_sync_status",
-    });
-    throw error;
-  }
+  return JSON.parse(getBridge().cloudsyncStatus()) as MobileSyncStatus;
 }
 
 export const mobileLiveQueryClient: LiveQueryClient = {
