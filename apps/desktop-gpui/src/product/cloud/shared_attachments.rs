@@ -113,6 +113,8 @@ struct ReservedSharedAttachment {
 struct SharedAttachmentUploadGrant {
     attachment_id: String,
     object_key: String,
+    #[allow(dead_code)]
+    object_state: String,
     filename: String,
     content_type: String,
     size_bytes: u64,
@@ -126,6 +128,8 @@ struct FinalizedSharedAttachment {
     attachment_id: String,
     object_key: String,
     object_state: String,
+    #[allow(dead_code)]
+    was_finalized: bool,
 }
 
 #[derive(Debug, Clone, FromRow)]
