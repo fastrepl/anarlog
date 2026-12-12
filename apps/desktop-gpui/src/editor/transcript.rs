@@ -331,9 +331,10 @@ impl TranscriptView {
                     WHERE a.id = 'self_human_id' AND instr(a.value_json, h.id) > 0
                   )
                 )) AS humans,
-               (SELECT json_group_array(json_object('id', p.human_id, 'name', COALESCE(NULLIF(trim(h.name), ''), p.display_name)))
+               (SELECT json_group_array(json_object('id', p.human_id, 'name', h.name, 'display_name', p.display_name))
                 FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
-                WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.human_id <> '' AND p.source <> 'excluded') AS participants
+                WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.source <> 'excluded'
+                  AND (p.human_id = '' OR p.human_id IS NOT (SELECT s.owner_user_id FROM sessions s WHERE s.id = p.session_id))) AS participants
              ORDER BY row_kind DESC, started_at_ms, created_at, id"
                 .into(),
             vec![json!(session), json!(session), json!(session), json!(session)],
@@ -1276,13 +1277,17 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
                 .as_str()
                 .and_then(speaker::parse_self_human_id);
             for participant in parse(row, "participants")? {
-                if let Some(id) = participant["id"].as_str().filter(|id| !id.is_empty())
-                    && !participants.iter().any(|known| known.human_id == id)
+                let participant = speaker::render_participant(
+                    participant["id"].as_str().unwrap_or_default(),
+                    participant["name"].as_str(),
+                    participant["display_name"].as_str(),
+                );
+                if participant.human_id.is_empty()
+                    || !participants
+                        .iter()
+                        .any(|known| known.human_id == participant.human_id)
                 {
-                    participants.push(RenderTranscriptHuman {
-                        human_id: id.into(),
-                        name: participant["name"].as_str().unwrap_or_default().into(),
-                    });
+                    participants.push(participant);
                 }
             }
             continue;
@@ -1331,17 +1336,12 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
                 .map(|human| SelfIdentity::from_human(Some(id), Some(&human.name)))
         })
         .unwrap_or_default();
-    let segments = speaker::render_session_transcript_segments(
+    let (segments, sole_remote) = speaker::render_session_transcript(
         transcripts,
         speaker_context,
         &participants,
         self_identity.human_id.clone(),
         humans,
-    );
-    let sole_remote = speaker::sole_remote_participant(
-        &participants,
-        self_identity.human_id.as_deref(),
-        &segments,
     );
     Ok(RenderedTranscripts {
         segments,
@@ -1482,18 +1482,16 @@ fn merge(
             {
                 return SharedString::from(identity.label().to_owned());
             }
+            if let Some(row) = rows.iter().find(|row| row.key == segment.key) {
+                return row.label.clone();
+            }
             if segment.key.channel == ChannelProfile::RemoteParty
                 && segment.key.speaker_human_id.is_none()
                 && let Some(remote) = sole_remote
             {
                 return SharedString::from(remote.name.clone());
             }
-            rows.iter()
-                .find(|row| row.key == segment.key)
-                .map(|row| row.label.clone())
-                .unwrap_or_else(|| {
-                    format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into()
-                })
+            format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into()
         };
         let transcript = row_transcript(&segment.words, word_transcripts, live_transcript);
         if segment.words.is_empty() {
@@ -3919,6 +3917,44 @@ mod tests {
         assert_eq!(text, "Hello there frie");
         assert_eq!(highlights.len(), 1);
         assert_eq!(&text[highlights[0].0.clone()], "frie");
+    }
+
+    #[test]
+    fn a_live_remote_turn_keeps_the_name_its_stored_voice_shows() {
+        let key = SegmentKey {
+            channel: ChannelProfile::RemoteParty,
+            speaker_index: Some(0),
+            speaker_human_id: None,
+        };
+        let stored = vec![RenderedTranscriptSegment {
+            provisional_speaker: None,
+            id: "stored".into(),
+            key: key.clone(),
+            speaker_label: "Ben Ortiz".into(),
+            start_ms: 0,
+            end_ms: 400,
+            text: "Hello".into(),
+            words: vec![word(Some("a"), "Hello", true)],
+        }];
+        let live = vec![Arc::new(LiveTranscriptSegment {
+            id: "live".into(),
+            key,
+            start_ms: 2000,
+            end_ms: 2400,
+            text: String::new(),
+            words: vec![word(Some("b"), "Later", true)],
+        })];
+        let ana = RenderTranscriptHuman {
+            human_id: "h-ana".into(),
+            name: "Ana Lima".into(),
+        };
+        let rows = merge(&stored, &live, &HashMap::new(), None, None, Some(&ana));
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.label.as_ref())
+                .collect::<Vec<_>>(),
+            ["Ben Ortiz"]
+        );
     }
 
     #[test]
