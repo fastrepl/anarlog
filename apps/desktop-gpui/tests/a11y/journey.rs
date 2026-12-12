@@ -12,9 +12,10 @@ use desktop_gpui::{
         account::{self, Account, Claims, User},
         processing::{self, ProcessingRegion},
     },
+    workspace::navigation::Route,
 };
 use desktop_runtime::{RuntimeHandle, ServiceError};
-use futures::{SinkExt as _, StreamExt as _};
+use futures::{FutureExt as _, SinkExt as _, StreamExt as _, channel::oneshot, future::Shared};
 use gpui::Role;
 use serde_json::{Value, json};
 
@@ -29,32 +30,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
     let stt = FakeStt::start();
     let exports = tempfile::tempdir().unwrap();
     let app = Harness::start();
-    // Meeting services start in the background; the fake model replaces theirs once they have.
-    assert!(
-        (0..50).any(|_| {
-            app.settle();
-            app.app.update(|cx| cx.has_global::<MeetingServices>())
-        }),
-        "meeting services never started"
-    );
-    app.app.update(|cx| {
-        let approvals = tools::Approvals::default();
-        cx.set_global(AiViewServices {
-            ai: Arc::new(
-                ai::AiServices::new(
-                    app.runtime.clone(),
-                    Arc::new(|_| {
-                        Box::pin(async { Ok(Arc::new(FakeModel) as Arc<dyn ai::ProviderAdapter>) })
-                    }),
-                    tools::executor(app.runtime.clone(), approvals.clone(), None),
-                    Arc::new(|_| false),
-                )
-                .unwrap(),
-            ),
-            context: context::resolver(app.runtime.clone()),
-            approvals,
-        });
-    });
+    use_model(&app, FakeModel::ready());
 
     // The sign-in page saw an EU country, then the Pro trial starts.
     futures::executor::block_on(processing::pin_sign_in(&app.runtime, ACCOUNT, Some("DE")))
@@ -145,42 +121,11 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
         Some(true)
     );
 
-    // The user's own providers, both on this machine. The library's Markdown auto-export
-    // targets a folder outside the test, so it stays off.
-    save(
-        &app.runtime,
-        &[
-            ("current_stt_provider", json!("custom")),
-            ("current_stt_model", json!("fixture")),
-            ("ai_provider:stt:custom", json!({ "base_url": stt.url })),
-            ("current_llm_provider", json!("custom")),
-            ("current_llm_model", json!("fixture")),
-            (
-                "ai_provider:llm:custom",
-                json!({ "base_url": format!("{}/v1", stt.url) }),
-            ),
-            ("spoken_languages", json!(["en"])),
-            ("export_directory", json!(exports.path())),
-            ("automation_markdown_export_enabled", json!(false)),
-        ],
-    );
+    use_local_providers(&app, &stt, &exports);
 
     app.press(tree.find(Role::Button, "Go home").id);
     app.press(app.tree().find(Role::Button, "New note").id);
-    app.press(app.tree().find(Role::Button, "Record").id);
-    let transcript_tab = app.until("the recording note's Transcript tab", |tree| {
-        tree.try_find(Role::Button, "Stop")?;
-        let views = tree.try_find(Role::TabList, "Session note views")?;
-        views.try_find(Role::Tab, "Transcript").map(|tab| tab.id)
-    });
-    app.press(transcript_tab);
-    app.until("the live transcript", |tree| {
-        tree.try_find(Role::List, "Transcript")?
-            .items(Role::ListItem)
-            .into_iter()
-            .any(|segment| segment.label() == format!("You: {SPOKEN}"))
-            .then_some(())
-    });
+    record_until_transcribed(&app);
 
     // Stopping finishes the note, and the fake model's summary arrives as its own tab.
     app.press(app.tree().find(Role::Button, "Stop").id);
@@ -249,6 +194,163 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
             "bullet {bullet:?} missing from:\n{exported}"
         );
     }
+}
+
+/// A title set through accessibility, then Record, Stop and at once New note: the title was
+/// never committed, and New note refused it as unsaved edits while tabs and Home saved it and
+/// moved on. New note now saves the title, opens the new note while the stopped note's summary
+/// is still being written, and that summary lands in the stopped note.
+#[test]
+fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized() {
+    let stt = FakeStt::start();
+    let exports = tempfile::tempdir().unwrap();
+    let app = Harness::start();
+    let (release, model) = FakeModel::held();
+    use_model(&app, model);
+    use_local_providers(&app, &stt, &exports);
+
+    app.press(app.tree().find(Role::Button, "New note").id);
+    let Route::Session(stopped) = route(&app) else {
+        panic!("New note opened no note");
+    };
+    app.set_value(
+        app.tree().find(Role::TextInput, "Session title").id,
+        "Globex renewal",
+    );
+    record_until_transcribed(&app);
+    app.press(app.tree().find(Role::Button, "Stop").id);
+    app.press(app.tree().find(Role::Button, "New note").id);
+
+    let opened = route(&app);
+    assert!(
+        matches!(&opened, Route::Session(id) if *id != stopped),
+        "New note stayed on {opened:?}:\n{}",
+        app.tree().outline()
+    );
+    let (title, _) = note(&app.runtime, &stopped);
+    assert_eq!(title, "Globex renewal");
+    let summarized = || {
+        note(&app.runtime, &stopped)
+            .1
+            .is_some_and(|summary| summary.contains("Globex offered net-60"))
+    };
+    assert!(!summarized());
+
+    release.send(()).unwrap();
+    assert!(
+        (0..50).any(|_| {
+            app.settle();
+            summarized()
+        }),
+        "the stopped note's summary never landed"
+    );
+    assert_eq!(route(&app), opened);
+}
+
+fn use_model(app: &Harness, model: Arc<FakeModel>) {
+    // Meeting services start in the background; the fake model replaces theirs once they have.
+    assert!(
+        (0..50).any(|_| {
+            app.settle();
+            app.app.update(|cx| cx.has_global::<MeetingServices>())
+        }),
+        "meeting services never started"
+    );
+    app.app.update(|cx| {
+        let approvals = tools::Approvals::default();
+        cx.set_global(AiViewServices {
+            ai: Arc::new(
+                ai::AiServices::new(
+                    app.runtime.clone(),
+                    Arc::new(move |_| {
+                        let model = model.clone();
+                        Box::pin(async move { Ok(model as Arc<dyn ai::ProviderAdapter>) })
+                    }),
+                    tools::executor(app.runtime.clone(), approvals.clone(), None),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            ),
+            context: context::resolver(app.runtime.clone()),
+            approvals,
+        });
+    });
+}
+
+/// The user's own providers, both on this machine. The library's Markdown auto-export targets a
+/// folder outside the test, so it stays off.
+fn use_local_providers(app: &Harness, stt: &FakeStt, exports: &tempfile::TempDir) {
+    save(
+        &app.runtime,
+        &[
+            ("current_stt_provider", json!("custom")),
+            ("current_stt_model", json!("fixture")),
+            ("ai_provider:stt:custom", json!({ "base_url": stt.url })),
+            ("current_llm_provider", json!("custom")),
+            ("current_llm_model", json!("fixture")),
+            (
+                "ai_provider:llm:custom",
+                json!({ "base_url": format!("{}/v1", stt.url) }),
+            ),
+            ("spoken_languages", json!(["en"])),
+            ("export_directory", json!(exports.path())),
+            ("automation_markdown_export_enabled", json!(false)),
+        ],
+    );
+}
+
+/// Records the open note from the mock microphone until its live transcript shows, leaving it
+/// on its Transcript tab.
+fn record_until_transcribed(app: &Harness) {
+    app.press(app.tree().find(Role::Button, "Record").id);
+    let transcript_tab = app.until("the recording note's Transcript tab", |tree| {
+        tree.try_find(Role::Button, "Stop")?;
+        let views = tree.try_find(Role::TabList, "Session note views")?;
+        views.try_find(Role::Tab, "Transcript").map(|tab| tab.id)
+    });
+    app.press(transcript_tab);
+    app.until("the live transcript", |tree| {
+        tree.try_find(Role::List, "Transcript")?
+            .items(Role::ListItem)
+            .into_iter()
+            .any(|segment| segment.label() == format!("You: {SPOKEN}"))
+            .then_some(())
+    });
+}
+
+fn route(app: &Harness) -> Route {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.workspace().read(cx).current_route())
+            .unwrap()
+    })
+}
+
+/// The note's saved title and its summary's body, if it has a summary.
+fn note(runtime: &RuntimeHandle, session: &desktop_runtime::SessionId) -> (String, Option<String>) {
+    let session = session.clone();
+    let reply = runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT s.title, d.body FROM sessions s LEFT JOIN session_documents d
+                     ON d.session_id = s.id AND d.kind IN ('summary', 'template_output')
+                       AND d.deleted_at IS NULL
+                     WHERE s.id = ?"
+                        .into(),
+                    vec![json!(session)],
+                )
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    let rows = futures::executor::block_on(reply.receive()).unwrap();
+    let row = rows.first().expect("the note");
+    (
+        row["title"].as_str().unwrap_or_default().to_owned(),
+        row["body"].as_str().map(str::to_owned),
+    )
 }
 
 fn save(runtime: &RuntimeHandle, settings: &[(&'static str, Value)]) {
@@ -370,8 +472,31 @@ fn results(channel: usize, transcript: &str, from_finalize: bool) -> Value {
     })
 }
 
-/// Like the screens harness's model: every request streams the same summary.
-struct FakeModel;
+/// Like the screens harness's model: every request streams the same summary, once `release`
+/// resolves.
+struct FakeModel {
+    release: Shared<oneshot::Receiver<()>>,
+}
+
+impl FakeModel {
+    fn ready() -> Arc<Self> {
+        let (_, release) = oneshot::channel();
+        Arc::new(Self {
+            release: release.shared(),
+        })
+    }
+
+    /// A model that answers nothing until the sender fires.
+    fn held() -> (oneshot::Sender<()>, Arc<Self>) {
+        let (sender, release) = oneshot::channel();
+        (
+            sender,
+            Arc::new(Self {
+                release: release.shared(),
+            }),
+        )
+    }
+}
 
 impl ai::ProviderAdapter for FakeModel {
     fn stream(
@@ -383,7 +508,9 @@ impl ai::ProviderAdapter for FakeModel {
             futures::stream::BoxStream<'static, desktop_runtime::Result<ai::ProviderEvent>>,
         >,
     > {
-        Box::pin(async {
+        let release = self.release.clone();
+        Box::pin(async move {
+            let _ = release.await;
             Ok(futures::stream::iter([Ok(ai::ProviderEvent::Text(SUMMARY.into()))]).boxed())
         })
     }
