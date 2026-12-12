@@ -342,14 +342,21 @@ pub fn bubbles_for_locale(
             let number = labeler.unknown_speaker_number(&anonymous(&segment.key));
             let is_self = segment.key.channel == ChannelProfile::DirectMic;
             // A bubble takes a hand-assigned name only when the note gives it to all of its
-            // words; a bubble the note splits between speakers names no one.
+            // words, a partial word following the word before it; a bubble the note splits
+            // between speakers names no one.
             let assigned: Vec<Option<&SharedString>> = speakers
                 .map(|speakers| {
+                    let mut previous = None;
                     segment
                         .words
                         .iter()
-                        .filter_map(|word| word.id.as_deref())
-                        .map(|id| speakers.assigned.get(id))
+                        .map(|word| {
+                            previous = match word.id.as_deref() {
+                                Some(id) => speakers.assigned.get(id),
+                                None => previous,
+                            };
+                            previous
+                        })
                         .collect()
                 })
                 .unwrap_or_default();
@@ -1176,8 +1183,8 @@ mod tests {
         sql(
             r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, speaker_hints_json)
             VALUES ('t', 's', 0, 4000,
-              '[{"id":"wa","text":"Hello","start_ms":0,"end_ms":900,"channel":0},{"id":"wb","text":"Hi","start_ms":1000,"end_ms":1900,"channel":1},{"id":"we1","text":"Then","start_ms":4000,"end_ms":4400,"channel":1},{"id":"we2","text":"me","start_ms":4500,"end_ms":4900,"channel":1}]',
-              '[{"id":"wb:user_speaker_assignment:segment","word_id":"wb","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"wb\"]}"},{"id":"we2:user_speaker_assignment:segment","word_id":"we2","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"we2\"]}"}]')"#,
+              '[{"id":"wa","text":"Hello","start_ms":0,"end_ms":900,"channel":0},{"id":"wb","text":"Hi","start_ms":1000,"end_ms":1900,"channel":1},{"id":"we1","text":"Then","start_ms":4000,"end_ms":4400,"channel":1},{"id":"we2","text":"me","start_ms":4500,"end_ms":4900,"channel":1},{"id":"wf","text":"yes","start_ms":5500,"end_ms":5900,"channel":1}]',
+              '[{"id":"wb:user_speaker_assignment:segment","word_id":"wb","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"wb\"]}"},{"id":"we2:user_speaker_assignment:segment","word_id":"we2","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"we2\"]}"},{"id":"wf:user_speaker_assignment:segment","word_id":"wf","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"wf\"]}"}]')"#,
         );
         let follow = runtime.clone();
         let (bar, cx) = cx.add_window_view(|_, cx| {
@@ -1203,6 +1210,14 @@ mod tests {
             let words = &mut Arc::get_mut(&mut split).unwrap().words;
             words[0].id = Some("we1".into());
             words[1].id = Some("we2".into());
+            let mut leading_partial = segment(
+                "f",
+                ChannelProfile::RemoteParty,
+                Some(0),
+                (5000, 5900),
+                &["So", "yes"],
+            );
+            Arc::get_mut(&mut leading_partial).unwrap().words[1].id = Some("wf".into());
             meeting.segments = Arc::from([
                 segment("a", ChannelProfile::DirectMic, None, (0, 900), &["Hello"]),
                 assigned,
@@ -1221,6 +1236,7 @@ mod tests {
                     &["Later"],
                 ),
                 split,
+                leading_partial,
             ]);
             live.update(cx, |state, cx| {
                 state.set(Some(meeting), cx);
@@ -1228,7 +1244,7 @@ mod tests {
             });
             FloatingBar::new(live, cx)
         });
-        let settle = |cx: &mut gpui::VisualTestContext, expected: [&str; 5]| {
+        let settle = |cx: &mut gpui::VisualTestContext, expected: [&str; 6]| {
             for _ in 0..400 {
                 cx.run_until_parked();
                 let speakers = bar.read_with(cx, |bar, _| {
@@ -1247,7 +1263,14 @@ mod tests {
 
         settle(
             cx,
-            ["You", "Ben Ortiz", "Speaker 3", "Ana Lima", "Speaker 2"],
+            [
+                "You",
+                "Ben Ortiz",
+                "Speaker 3",
+                "Ana Lima",
+                "Speaker 2",
+                "Speaker 2",
+            ],
         );
 
         sql(
@@ -1255,7 +1278,14 @@ mod tests {
         );
         settle(
             cx,
-            ["You", "Ben Ortiz", "Speaker 3", "Speaker 4", "Speaker 2"],
+            [
+                "You",
+                "Ben Ortiz",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
         );
 
         sql(
@@ -1263,7 +1293,14 @@ mod tests {
         );
         settle(
             cx,
-            ["You", "Speaker 2", "Speaker 3", "Speaker 4", "Speaker 2"],
+            [
+                "You",
+                "Speaker 2",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
         );
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
