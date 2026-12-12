@@ -1486,7 +1486,7 @@ impl Render for LibraryView {
         let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
         let sticky = self.sticky_heading(colors);
         // Leaving the top some other way, like the keyboard, hides Open calendar too.
-        if self.scroll.scroll_px_offset_for_scrollbar().y < px(0.) {
+        if -self.scroll.scroll_px_offset_for_scrollbar().y > px(0.) {
             self.shows_calendar = false;
         }
         let open_calendar = self
