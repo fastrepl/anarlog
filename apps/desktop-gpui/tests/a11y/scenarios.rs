@@ -62,7 +62,7 @@ fn note_editor_and_title_expose_their_text_and_caret() {
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Hide sidebar", "Search", "New note"] {
+    for name in ["Hide sidebar", "New note"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
@@ -129,41 +129,34 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     app.tree().find(Role::List, "Timeline");
 }
 
+/// New note left the top row for the bottom bar, before Ask anything, and search and the sort
+/// button are gone. It shares the Ask bar's click-blocking margin, which the Ask bar's test
+/// below covers.
 #[test]
-fn top_row_ends_with_search_then_new_note() {
+fn new_note_sits_before_ask_anything_and_makes_a_note() {
     let app = Harness::start();
     let tree = app.tree();
-    let bounds = |node: crate::tree::Node| node.raw().bounds().expect("a laid-out control");
-    let same_row = |a: gpui::accesskit::Rect, b: gpui::accesskit::Rect| {
-        ((a.y0 + a.y1) - (b.y0 + b.y1)).abs() < 2.
+    for name in ["Search", "Sort notes"] {
+        assert!(tree.try_find(Role::Button, name).is_none(), "{name}");
+    }
+    let bounds = |name| {
+        tree.find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
     };
-    let next_buttons = |tree: &crate::tree::Tree, first: &str, count: usize| {
-        let buttons = tree.root().items(Role::Button);
-        let start = buttons
-            .iter()
-            .position(|button| button.label() == first)
-            .unwrap_or_else(|| panic!("no {first:?} button:\n{}", tree.outline()));
-        buttons[start..start + count]
-            .iter()
-            .map(|button| button.label().to_owned())
-            .collect::<Vec<_>>()
-    };
+    let (new_note, ask) = (bounds("New note"), bounds("Ask anything"));
+    assert!(
+        ((new_note.y0 + new_note.y1) - (ask.y0 + ask.y1)).abs() < 2. && new_note.x1 <= ask.x0,
+        "{new_note:?} {ask:?}"
+    );
 
-    assert_eq!(next_buttons(&tree, "Search", 2), ["Search", "New note"]);
-    let toggle = bounds(tree.find(Role::Button, "Hide sidebar"));
-    let search = bounds(tree.find(Role::Button, "Search"));
-    let new_note = bounds(tree.find(Role::Button, "New note"));
-    let navigation = tree.find(Role::Navigation, "Workspace");
-    assert!(same_row(toggle, search) && same_row(search, new_note));
+    app.click(center(new_note));
     assert!(
-        toggle.x1 <= bounds(navigation).x1,
-        "the toggle stays over the sidebar"
+        matches!(current_route(&app), Route::Session(_)),
+        "{:?}",
+        current_route(&app)
     );
-    assert!(
-        search.x0 > bounds(navigation).x1 && search.x1 <= new_note.x0,
-        "search then new note at the top row's end: {search:?} {new_note:?}"
-    );
-    assert!(tree.try_find(Role::Button, "Sort notes").is_none());
 }
 
 #[test]
@@ -209,13 +202,14 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
 #[test]
 fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
     let app = Harness::start();
-    let bar = center(
-        app.tree()
-            .find(Role::Button, "Ask anything")
-            .raw()
-            .bounds()
-            .expect("a laid-out Ask bar"),
-    );
+    let bounds = app
+        .tree()
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out Ask bar");
+    // Near the bar's start, clear of the toast at the window's bottom right.
+    let bar = gpui::point(gpui::px(bounds.x0 as f32 + 40.), center(bounds).y);
     let first = note_at(&app.tree(), bar).expect("a note row under the Ask bar");
     scroll_until(&app, bar, |tree| {
         note_at(tree, bar).is_some_and(|note| note != first)
@@ -1450,7 +1444,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let workspace_tree = app.tree();
     assert_eq!(
         workspace_tree
-            .find(Role::Button, "Search")
+            .find(Role::Button, "Hide sidebar")
             .effective_language(),
         Some("en")
     );

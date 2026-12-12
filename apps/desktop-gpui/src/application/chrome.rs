@@ -271,17 +271,14 @@ impl ApplicationView {
         true
     }
 
-    /// The workspace's top-row controls: the sidebar toggle at the start, search and new note at
-    /// the end. None while another page replaces the workspace or input is blocked.
-    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement)> {
+    /// The workspace's control at the top row's start: the sidebar toggle, or the way back to
+    /// Home. None while another page replaces the workspace or input is blocked.
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.product.is_some() || self.closing || self.writers_paused {
             return None;
         }
         Some(self.workspace.update(cx, |workspace, cx| {
-            (
-                workspace.toolbar_leading(window, cx).into_any_element(),
-                workspace.toolbar_trailing(window, cx).into_any_element(),
-            )
+            workspace.toolbar_leading(window, cx).into_any_element()
         }))
     }
 
@@ -294,7 +291,7 @@ impl ApplicationView {
         {
             return None;
         }
-        let (leading, trailing) = self.toolbar(window, cx).unzip();
+        let leading = self.toolbar(window, cx);
         let colors = theme(window);
         let inset = crate::zoom::window_controls_top(cx);
         Some(
@@ -310,15 +307,13 @@ impl ApplicationView {
                 .border_b_1()
                 .border_color(colors.border)
                 .children(leading)
-                .child(div().flex_1())
-                .children(trailing)
                 .into_any_element(),
         )
     }
 
     pub(super) fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let (leading, trailing) = self.toolbar(window, cx).unzip();
+        let leading = self.toolbar(window, cx);
         let menu_bar = self.chrome.menu_bar.clone();
         div()
             .h(px(40.))
@@ -400,7 +395,6 @@ impl ApplicationView {
                         }
                     }),
             )
-            .children(trailing.map(|trailing| div().mr_1().child(trailing)))
             .children(
                 ["Minimize", "Maximize", "Close"]
                     .into_iter()

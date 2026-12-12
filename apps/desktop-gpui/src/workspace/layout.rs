@@ -326,6 +326,7 @@ impl Render for WorkspaceView {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
         };
+        let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -442,7 +443,13 @@ impl Render for WorkspaceView {
                         ))),
                     }),
             )
-            .children(crate::chat::overlay(&self.chat, &route, window, cx));
+            .children(crate::chat::overlay(
+                &self.chat,
+                &route,
+                Some(new_note),
+                window,
+                cx,
+            ));
         div()
             .id("workspace")
             .size_full()

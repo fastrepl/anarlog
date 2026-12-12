@@ -1,6 +1,5 @@
-//! Sidebar chrome ported from `main/sidebar-timeline-chrome.tsx`: the top row's controls (the
-//! sidebar toggle or the way back to Home at the start, search and new note at the end) and the
-//! navigation sidebar.
+//! Sidebar chrome ported from `main/sidebar-timeline-chrome.tsx`: the top row's control (the
+//! sidebar toggle, or the way back to Home) and the navigation sidebar.
 
 use gpui::{Context, SharedString, Transformation, Window, div, percentage, prelude::*, px, svg};
 
@@ -15,18 +14,7 @@ use crate::ui::theme::{Theme, radius, theme};
 /// Each level of subfolders indents by an icon's width.
 const FOLDER_INDENT: f32 = 16.;
 
-fn chrome_button(
-    id: &'static str,
-    icon: &'static str,
-    icon_size: f32,
-    active: bool,
-    colors: Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let color = if active {
-        colors.foreground
-    } else {
-        colors.muted_foreground
-    };
+fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .group(id)
@@ -41,8 +29,8 @@ fn chrome_button(
         .child(
             svg()
                 .path(icon)
-                .size(px(icon_size))
-                .text_color(color)
+                .size(px(16.))
+                .text_color(colors.muted_foreground)
                 .group_hover(id, |style| style.text_color(colors.foreground)),
         )
 }
@@ -164,7 +152,7 @@ impl WorkspaceView {
             };
             let label = crate::i18n::t_resolved(label, cx);
             Some(
-                chrome_button(id, icon, 16., false, colors)
+                chrome_button(id, icon, colors)
                     .a11y_button(label.text)
                     .a11y_language(label.locale)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
@@ -193,33 +181,6 @@ impl WorkspaceView {
                 )
             })
         }))
-    }
-
-    /// The top row's trailing controls: search, then a new note at the end.
-    pub(crate) fn toolbar_trailing(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
-        let colors = theme(window);
-        let search = crate::i18n::t_resolved("Search", cx);
-        let new_note = crate::i18n::t_resolved("New Note", cx);
-        let new_note_label = if new_note.locale == crate::i18n::SOURCE_LOCALE {
-            "New note"
-        } else {
-            new_note.text
-        };
-        div()
-            .flex()
-            .items_center()
-            .child(
-                chrome_button("open-picker", "Search01Icon.svg", 15., false, colors)
-                    .a11y_button(search.text)
-                    .a11y_language(search.locale)
-                    .on_click(cx.listener(|this, _, window, cx| this.show_picker(window, cx))),
-            )
-            .child(
-                chrome_button("new-note", "PencilEdit01Icon.svg", 15., false, colors)
-                    .a11y_button(new_note_label)
-                    .a11y_language(new_note.locale)
-                    .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
-            )
     }
 
     /// Whether the route keeps the top row, as every route with the navigation sidebar does.
