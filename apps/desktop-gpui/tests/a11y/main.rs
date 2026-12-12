@@ -320,6 +320,44 @@ impl Harness {
         self.settle();
     }
 
+    /// What VoiceOver does when it moves to a control: the node's own Focus action.
+    pub fn focus(&self, node: accesskit::NodeId) {
+        let state = self.platform.window(self.window.into());
+        let state = state.borrow();
+        let callbacks = state.callbacks.as_ref().unwrap();
+        (callbacks.action)(accesskit::ActionRequest {
+            action: accesskit::Action::Focus,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: node,
+            data: None,
+        });
+        drop(state);
+        self.settle();
+    }
+
+    /// A pointer wheel over Home's notes; negative moves the content up.
+    pub fn scroll(&self, y: f32) {
+        let window: AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position: point(px(600.), px(300.)),
+                        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(y))),
+                        modifiers: gpui::Modifiers::default(),
+                        touch_phase: gpui::TouchPhase::Moved,
+                        source: gpui::ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+            })
+            .unwrap()
+        });
+        self.platform.dispatcher.run_until_parked();
+        self.settle();
+    }
+
     pub fn keys(&self, keys: &[&'static str]) {
         let window: AnyWindowHandle = self.window.into();
         for key in keys {

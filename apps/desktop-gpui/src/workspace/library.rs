@@ -23,6 +23,7 @@ const LABEL_TOP: f32 = 4.;
 /// The space above a section label that follows other rows.
 const SECTION_GAP: f32 = 24.;
 const FADE_HEIGHT: f32 = 28.;
+const SCROLL_TOP_DURATION: std::time::Duration = std::time::Duration::from_millis(250);
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
@@ -40,6 +41,10 @@ pub struct LibraryView {
     opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
+    /// Scroll to top's own focus, so the keyboard reaches it from the timeline.
+    top_focus: FocusHandle,
+    /// Scroll to top's animation: when it started and how far it had to go.
+    scrolling_to_top: Option<(std::time::Instant, Pixels)>,
     menu: Option<NoteMenu>,
     menu_index: usize,
     use_24_hour_time: bool,
@@ -202,9 +207,13 @@ impl LibraryView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let scroll = ListState::new(0, ListAlignment::Top, px(256.));
         let entity = cx.entity().downgrade();
-        // The sticky heading and the fades depend on the scroll position.
+        // The sticky heading, the fades and Scroll to top depend on the scroll position. Scrolling
+        // by hand stops a scroll to the top.
         scroll.set_scroll_handler(move |_, _, cx| {
-            let _ = entity.update(cx, |_, cx| cx.notify());
+            let _ = entity.update(cx, |this, cx| {
+                this.scrolling_to_top = None;
+                cx.notify()
+            });
         });
         let locale_subscription =
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| this.rebuild(true, cx));
@@ -224,6 +233,8 @@ impl LibraryView {
             opening: None,
             scroll,
             focus: cx.focus_handle(),
+            top_focus: cx.focus_handle().tab_stop(true),
+            scrolling_to_top: None,
             menu: None,
             menu_index: 0,
             use_24_hour_time: false,
@@ -1277,6 +1288,108 @@ impl LibraryView {
             ),
         )
     }
+
+    /// Scroll to top shows once Home has scrolled more than a screen.
+    fn shows_scroll_top(&self) -> bool {
+        let screen = self.scroll.viewport_bounds().size.height;
+        screen > px(0.) && -self.scroll.scroll_px_offset_for_scrollbar().y > screen
+    }
+
+    /// Back to the top of Home: an eased scroll, or a jump when motion is reduced. The keyboard
+    /// lands back in the timeline.
+    fn scroll_to_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            self.scroll.scroll_to(ListOffset::default());
+        } else {
+            let offset = -self.scroll.scroll_px_offset_for_scrollbar().y;
+            self.scrolling_to_top = Some((cx.background_executor().now(), offset));
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Moves a scroll to the top along by the time since it started, easing out.
+    fn step_scroll_to_top(&mut self, window: &Window, cx: &gpui::App) {
+        let Some((start, distance)) = self.scrolling_to_top else {
+            return;
+        };
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(start);
+        let progress = elapsed.as_secs_f32() / SCROLL_TOP_DURATION.as_secs_f32();
+        if progress >= 1. {
+            self.scrolling_to_top = None;
+            self.scroll.scroll_to(ListOffset::default());
+            return;
+        }
+        let goal = distance * (1. - progress).powi(3);
+        self.scroll
+            .scroll_by(goal + self.scroll.scroll_px_offset_for_scrollbar().y);
+        window.request_animation_frame();
+    }
+
+    fn scroll_top_button(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let label = crate::i18n::t_resolved("Scroll to top", cx);
+        div()
+            .absolute()
+            .top(px(8.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                super::edit_review::button("timeline-scroll-top", label.text, false, true, &colors)
+                    .a11y_language(label.locale)
+                    .track_focus(&self.top_focus)
+                    .when(self.top_focus.is_focused(window), |button| {
+                        button.border_color(colors.ring)
+                    })
+                    .block_mouse_except_scroll()
+                    .child(
+                        svg()
+                            .path("workspace/ArrowUp02Icon.svg")
+                            .size(px(14.))
+                            .text_color(colors.muted_foreground),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.scroll_to_top(window, cx))),
+            )
+    }
+
+    /// Tab moves between the timeline and Scroll to top while it shows.
+    fn tab_to_scroll_top(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.menu.is_some()
+            || !self.shows_scroll_top()
+        {
+            return;
+        }
+        let next = if self.top_focus.is_focused(window) {
+            self.focus.clone()
+        } else if self.focus.is_focused(window) {
+            self.top_focus.clone()
+        } else {
+            return;
+        };
+        next.focus(window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
 }
 
 /// Upcoming's label, and every bucket's in the same style: `top` is the space above it.
@@ -1315,12 +1428,16 @@ fn fade(color: Hsla, top: bool) -> gpui::Div {
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.centre_row(window);
+        self.step_scroll_to_top(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
         let top = self.scroll.logical_scroll_top();
         let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
         let sticky = self.sticky_heading(colors);
-        div()
+        let scroll_top = self
+            .shows_scroll_top()
+            .then(|| self.scroll_top_button(colors, window, cx));
+        let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
             .size_full()
@@ -1471,7 +1588,13 @@ impl Render for LibraryView {
                                 )),
                         ),
                 ))
-            })
+            });
+        div()
+            .size_full()
+            .relative()
+            .on_key_down(cx.listener(Self::tab_to_scroll_top))
+            .child(timeline)
+            .children(scroll_top)
     }
 }
 

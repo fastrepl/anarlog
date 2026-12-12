@@ -131,6 +131,35 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
 }
 
 #[test]
+fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the_top() {
+    let app = Harness::start();
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+
+    app.scroll(-2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
+    let button = tree.find(Role::Button, "Scroll to top").id;
+    // Tab reaches it from the timeline, and Enter takes Home back to the top.
+    app.focus(tree.find(Role::List, "Timeline").id);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.key_press("enter");
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+}
+
+#[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();
     let meeting = app
