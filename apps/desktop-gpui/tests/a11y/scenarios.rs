@@ -271,6 +271,12 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
     });
     app.click(heading);
     assert_eq!(current_route(&app), Route::Home);
+
+    // The fade under the label still lets a click reach the note showing through it.
+    let faded = gpui::point(heading.x, heading.y + gpui::px(32.));
+    assert!(note_at(&app.tree(), faded).is_some());
+    app.click(faded);
+    assert_ne!(current_route(&app), Route::Home);
 }
 
 /// Toasts stacked behind the newest peek out above it; a click there must not reach the note
