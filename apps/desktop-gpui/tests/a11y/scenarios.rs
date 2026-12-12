@@ -142,6 +142,8 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
         tree.outline()
     );
 
+    // The first wheel lays out the rows the second one scrolls through.
+    app.scroll(-2000.);
     app.scroll(-2000.);
     let tree = app.tree();
     assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
@@ -162,6 +164,7 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
     assert_eq!(tree.focus, timeline);
 
     // Scrolling back up by hand hides it without leaving the keyboard on nothing.
+    app.scroll(-2000.);
     app.scroll(-2000.);
     app.keys(&["tab"]);
     assert_eq!(app.tree().focus, button);
