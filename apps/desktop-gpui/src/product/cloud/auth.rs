@@ -486,11 +486,18 @@ impl Auth {
         self.session.save(session).await
     }
 
-    /// While a renewal is unsaved, it is saved only over the session whose token Supabase spent.
-    /// Another app's session, an empty store (a sign-out elsewhere) or a failed read is left as it
-    /// is, and the renewal is served from memory.
+    /// While a renewal is unsaved, it is saved only over the session whose token Supabase spent;
+    /// a save that finished after its lease was dropped already counts. Another app's session, an
+    /// empty store (a sign-out elsewhere) or a failed read is left as it is, and the renewal is
+    /// served from memory.
     async fn save_over_spent(&self, session: &Session, spent: &str) -> bool {
         match self.session.load().await {
+            Ok(Some(stored))
+                if stored.refresh_token().is_some()
+                    && stored.refresh_token() == session.refresh_token() =>
+            {
+                true
+            }
             Ok(Some(stored)) if stored.refresh_token() == Some(spent) => {
                 self.persist(session).await.is_ok()
             }

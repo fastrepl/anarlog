@@ -1050,12 +1050,13 @@ async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
 
 #[tokio::test]
 async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::Notify;
+
+    /// Like the shipping store's blocking save, a stalled save carries on after its caller is
+    /// dropped and lands once released.
     #[derive(Clone, Default)]
-    struct StalledSession(
-        MemoryStore,
-        Arc<std::sync::atomic::AtomicBool>,
-        Arc<tokio::sync::Notify>,
-    );
+    struct StalledSession(MemoryStore, Arc<AtomicBool>, Arc<Notify>, Arc<Notify>);
     impl SecureStore for StalledSession {
         fn read(
             &self,
@@ -1068,68 +1069,85 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
             key: String,
             value: Zeroizing<String>,
         ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
-            if key.ends_with(":session") && self.1.load(std::sync::atomic::Ordering::SeqCst) {
-                self.2.notify_one();
-                return Box::pin(std::future::pending());
+            if !key.ends_with(":session") || !self.1.load(Ordering::SeqCst) {
+                return self.0.write(key, value);
             }
-            self.0.write(key, value)
+            self.2.notify_one();
+            let (store, release) = (self.0.clone(), self.3.clone());
+            let save = tokio::spawn(async move {
+                release.notified().await;
+                store.write(key, value).await
+            });
+            Box::pin(async move { save.await.unwrap() })
         }
         fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
             self.0.remove(key)
         }
     }
 
-    let server = MockServer::start().await;
-    let store = Arc::new(StalledSession::default());
-    store
-        .write(
-            "test:session".into(),
-            Zeroizing::new(session(1, "expired-token").to_string()),
+    // The dropped save either never lands, as when it fails, or lands after the drop.
+    for lands in [false, true] {
+        let server = MockServer::start().await;
+        let store = Arc::new(StalledSession::default());
+        store
+            .write(
+                "test:session".into(),
+                Zeroizing::new(session(1, "expired-token").to_string()),
+            )
+            .await
+            .unwrap();
+        for (from, to, token) in [
+            ("fixture-refresh", "rotated-refresh", "renewed-token"),
+            ("rotated-refresh", "second-refresh", "second-token"),
+        ] {
+            let mut renewed = session(now() + 3600, token);
+            renewed["refresh_token"] = json!(to);
+            Mock::given(method("POST"))
+                .and(path("/auth/v1/token"))
+                .and(query_param("grant_type", "refresh_token"))
+                .and(body_json(json!({"refresh_token": from})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let auth = Auth::new(
+            Transport::new(config(&server, "test")).unwrap(),
+            store.clone(),
         )
         .await
         .unwrap();
-    Mock::given(method("POST"))
-        .and(path("/auth/v1/token"))
-        .and(query_param("grant_type", "refresh_token"))
-        .respond_with(
-            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
-        )
-        .expect(1)
-        .mount(&server)
-        .await;
-    let auth = Auth::new(
-        Transport::new(config(&server, "test")).unwrap(),
-        store.clone(),
-    )
-    .await
-    .unwrap();
-    store.1.store(true, std::sync::atomic::Ordering::SeqCst);
-    tokio::select! {
-        _ = auth.lease(ACCOUNT, false) => panic!("the stalled save never finishes"),
-        _ = store.2.notified() => {}
-    }
+        store.1.store(true, Ordering::SeqCst);
+        tokio::select! {
+            _ = auth.lease(ACCOUNT, false) => panic!("the stalled save never finishes"),
+            _ = store.2.notified() => {}
+        }
+        store.1.store(false, Ordering::SeqCst);
+        if lands {
+            store.3.notify_one();
+            while !store
+                .read("test:session".into())
+                .await
+                .unwrap()
+                .is_some_and(|value| value.contains("rotated-refresh"))
+            {
+                tokio::task::yield_now().await;
+            }
+        }
 
-    store.1.store(false, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(
-        auth.lease(ACCOUNT, false)
-            .await
-            .unwrap()
-            .access_token()
-            .unwrap(),
-        "renewed-token"
-    );
-    let restored = Auth::new(Transport::new(config(&server, "test")).unwrap(), store)
-        .await
-        .unwrap();
-    assert_eq!(
-        restored
-            .lease(ACCOUNT, false)
-            .await
-            .unwrap()
-            .access_token()
-            .unwrap(),
-        "renewed-token"
-    );
+        assert_eq!(
+            auth.lease(ACCOUNT, false)
+                .await
+                .unwrap()
+                .access_token()
+                .unwrap(),
+            "renewed-token",
+            "lands: {lands}"
+        );
+        auth.lease(ACCOUNT, true).await.unwrap();
+        let stored = store.read("test:session".into()).await.unwrap().unwrap();
+        assert!(stored.contains("second-refresh"), "lands: {lands}");
+    }
 }
 
 #[tokio::test]
