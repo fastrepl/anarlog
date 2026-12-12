@@ -50,8 +50,6 @@ pub enum DbOpenError {
     Cloudsync(#[from] anlg_cloudsync::Error),
 }
 
-pub type ManagedDb = std::sync::Arc<Db>;
-
 const SQLITE_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct Db {

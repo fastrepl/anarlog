@@ -468,26 +468,6 @@ impl E2eeWitnessClient {
             .await
     }
 
-    pub async fn publish_and_refresh_notifying_cancellable<F>(
-        &self,
-        pool: &sqlx::SqlitePool,
-        key: &anlg_e2ee::WorkspaceKey,
-        on_events: F,
-        cancellation: &E2eeWitnessCancellation,
-    ) -> io::Result<usize>
-    where
-        F: FnMut(),
-    {
-        let keyring = anlg_e2ee::WorkspaceKeyring::new(key.clone());
-        self.publish_and_refresh_keyring_notifying_cancellable(
-            pool,
-            &keyring,
-            on_events,
-            cancellation,
-        )
-        .await
-    }
-
     pub(crate) async fn publish_accepted_or_refresh_keyring_notifying_cancellable<F>(
         &self,
         pool: &sqlx::SqlitePool,
@@ -511,22 +491,6 @@ impl E2eeWitnessClient {
             }
             return Ok(0);
         }
-        self.refresh_keyring_notifying_cancellable(pool, keyring, on_events, cancellation)
-            .await
-    }
-
-    pub async fn publish_and_refresh_keyring_notifying_cancellable<F>(
-        &self,
-        pool: &sqlx::SqlitePool,
-        keyring: &anlg_e2ee::WorkspaceKeyring,
-        on_events: F,
-        cancellation: &E2eeWitnessCancellation,
-    ) -> io::Result<usize>
-    where
-        F: FnMut(),
-    {
-        self.publish_pending(pool, keyring, false, cancellation)
-            .await?;
         self.refresh_keyring_notifying_cancellable(pool, keyring, on_events, cancellation)
             .await
     }

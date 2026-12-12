@@ -4,14 +4,6 @@ use uuid::Uuid;
 
 use crate::error::Result;
 
-pub fn to_relative_path(path: &Path, base: &Path) -> String {
-    path.strip_prefix(base)
-        .ok()
-        .and_then(|p| p.to_str())
-        .map(|s| s.replace(std::path::MAIN_SEPARATOR, "/"))
-        .unwrap_or_default()
-}
-
 pub fn is_uuid(name: &str) -> bool {
     Uuid::try_parse(name).is_ok()
 }

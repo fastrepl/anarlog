@@ -242,13 +242,6 @@ impl E2eeSyncHook {
             .fetch_max(requested, std::sync::atomic::Ordering::AcqRel);
     }
 
-    pub fn clear_activities(&self) {
-        let mut activities = self.activities.write().unwrap();
-        activities.clear();
-        drop(activities);
-        self.activity_changed.notify_waiters();
-    }
-
     pub fn snapshot(&self) -> HashMap<String, anlg_e2ee::WorkspaceKeyring> {
         self.config.read().unwrap().keys.clone()
     }
@@ -419,15 +412,6 @@ impl E2eeSyncHook {
             .flatten()
     }
 
-    pub fn witness_for_workspace(&self, workspace_id: &str) -> Option<E2eeWitnessClient> {
-        self.config
-            .read()
-            .unwrap()
-            .witnesses
-            .get(workspace_id)
-            .cloned()
-    }
-
     pub fn witnesses(&self) -> HashMap<String, E2eeWitnessClient> {
         self.config.read().unwrap().witnesses.clone()
     }
@@ -458,29 +442,6 @@ impl E2eeSyncHook {
         !self.activities.read().unwrap().is_empty()
     }
 
-    pub fn activity_epoch(&self) -> u64 {
-        self.activity_epoch
-            .load(std::sync::atomic::Ordering::Acquire)
-    }
-
-    pub fn has_activity_lease(&self, activity: &str, key: &str) -> bool {
-        self.activities
-            .read()
-            .unwrap()
-            .contains(&CloudsyncActivity {
-                activity: activity.to_string(),
-                key: key.to_string(),
-            })
-    }
-
-    pub fn has_activity(&self, activity: &str) -> bool {
-        self.activities
-            .read()
-            .unwrap()
-            .iter()
-            .any(|lease| lease.activity == activity)
-    }
-
     pub async fn wait_until_activity_resumed(&self) {
         loop {
             let resumed = self.activity_changed.notified();
@@ -503,10 +464,6 @@ impl E2eeSyncHook {
             }
             paused.await;
         }
-    }
-
-    pub fn notify_activity_changed(&self) {
-        self.activity_changed.notify_waiters();
     }
 
     fn begin_sync(&self) -> ActiveE2eeSync<'_> {

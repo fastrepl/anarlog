@@ -158,19 +158,6 @@ impl Default for IndexState {
 
 pub type SearchEngine = IndexState;
 
-// Registration can fail transiently (e.g. a stale writer lock from a
-// crashed instance); without the collection, search is dead for the whole
-// process lifetime, so retry with capped backoff until it lands. Log the
-// first failure loudly, then keep retries at debug level.
-pub async fn register_with_retry<E, F, Fut>(attempt: F)
-where
-    E: std::fmt::Display,
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = std::result::Result<(), E>>,
-{
-    register_with_retry_delay(attempt, std::time::Duration::from_secs(5)).await
-}
-
 pub async fn register_with_retry_delay<E, F, Fut>(
     mut attempt: F,
     initial_delay: std::time::Duration,

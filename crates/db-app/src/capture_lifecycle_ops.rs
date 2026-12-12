@@ -66,27 +66,6 @@ pub async fn get_capture_lifecycle_marker_json(
         .await
 }
 
-pub async fn list_capture_lifecycle_marker_jsons(
-    pool: &SqlitePool,
-) -> Result<Vec<(String, String)>, sqlx::Error> {
-    let rows = sqlx::query_as::<_, (String, String)>(
-        "SELECT id, value_json
-         FROM app_settings
-         WHERE id GLOB 'capture_lifecycle_pending:*'
-         ORDER BY updated_at, id",
-    )
-    .fetch_all(pool)
-    .await?;
-
-    Ok(rows
-        .into_iter()
-        .filter_map(|(id, value_json)| {
-            id.strip_prefix(CAPTURE_LIFECYCLE_SETTING_PREFIX)
-                .map(|session_id| (session_id.to_string(), value_json))
-        })
-        .collect())
-}
-
 pub async fn mark_capture_audio_saved(
     pool: &SqlitePool,
     session_id: &str,
