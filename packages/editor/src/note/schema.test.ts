@@ -6,7 +6,7 @@ import { schema } from "./schema";
 
 describe("note schema", () => {
   // Saved notes fall back to an empty document when deserialization throws,
-  // so every node and mark the editor writes must keep loading.
+  // so saved rich-text notes must keep loading.
   const fixture: JSONContent = {
     type: "doc",
     content: [
@@ -118,7 +118,7 @@ describe("note schema", () => {
     ],
   };
 
-  test("loads a document using every node and mark", () => {
+  test("loads a saved rich-text note", () => {
     expect(() => PMNode.fromJSON(schema, fixture)).not.toThrow();
   });
 });
