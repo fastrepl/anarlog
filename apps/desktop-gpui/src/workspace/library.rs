@@ -39,7 +39,7 @@ pub struct LibraryView {
     focus: FocusHandle,
     /// Open calendar shows above Home after a scroll on past its top, until a scroll down.
     shows_calendar: bool,
-    /// How far scrolls have gone on past the top, and where the last one left the top.
+    /// How far scrolls have gone on past the top, and where the list's top was last seen.
     pulled: Pixels,
     scroll_top: Pixels,
     menu: Option<NoteMenu>,
@@ -1313,8 +1313,7 @@ impl LibraryView {
         }
         row.with_animation(
             "open-calendar-reveal",
-            gpui::Animation::new(std::time::Duration::from_millis(150))
-                .with_easing(gpui::ease_out_quint()),
+            gpui::Animation::new(std::time::Duration::from_millis(70)),
             |row, delta| row.h(px(CALENDAR_ROW_HEIGHT * delta)),
         )
         .into_any_element()
@@ -1355,8 +1354,10 @@ impl Render for LibraryView {
         let colors = theme(window);
         let remaining = self.remaining_scroll();
         let sticky = self.sticky_heading(colors);
-        // Leaving the top some other way, like the keyboard, hides Open calendar too.
-        if -self.scroll.scroll_px_offset_for_scrollbar().y > px(0.) {
+        // The keyboard and other scrolls move the list too: the next wheel starts from here, and
+        // leaving the top hides Open calendar.
+        self.scroll_top = -self.scroll.scroll_px_offset_for_scrollbar().y;
+        if self.scroll_top > px(0.) {
             self.shows_calendar = false;
         }
         let open_calendar = self
