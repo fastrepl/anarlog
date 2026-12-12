@@ -610,10 +610,11 @@ impl Auth {
         normalize_expiry(&mut session);
         self.validate_session(&session)?;
         self.persist(&session).await?;
+        // The stored sign-in replaces any unsaved renewal, even if the cleanup below fails.
+        state.unsaved = false;
         self.store.remove(self.secrets().pending_sign_in()).await?;
         self.announce(&mut state, Some(&session));
         state.session = Some(session);
-        state.unsaved = false;
         Ok(self.identity())
     }
 
