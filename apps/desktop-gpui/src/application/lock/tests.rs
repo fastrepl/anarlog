@@ -1653,6 +1653,8 @@ fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut Tes
         "a locked note whose capture ended must close to meeting writes"
     );
 
+    // The capture worker must stop before the next capture test takes the lock.
+    drop(cx.update(|cx| cx.remove_global::<MeetingServices>()));
     drop(capture);
     block_on(runtime.shutdown()).unwrap();
     access::close(&earlier.0);
