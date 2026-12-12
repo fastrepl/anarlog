@@ -144,9 +144,10 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
     app.scroll(-2000.);
     let tree = app.tree();
     assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
+    let timeline = tree.find(Role::List, "Timeline").id;
     let button = tree.find(Role::Button, "Scroll to top").id;
     // Tab reaches it from the timeline, and Enter takes Home back to the top.
-    app.focus(tree.find(Role::List, "Timeline").id);
+    app.focus(timeline);
     app.keys(&["tab"]);
     assert_eq!(app.tree().focus, button);
     app.key_press("enter");
@@ -157,6 +158,16 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
         "{}",
         tree.outline()
     );
+    assert_eq!(tree.focus, timeline);
+
+    // Scrolling back up by hand hides it without leaving the keyboard on nothing.
+    app.scroll(-2000.);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.scroll(2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
+    assert_eq!(tree.focus, timeline, "{}", tree.outline());
 }
 
 #[test]

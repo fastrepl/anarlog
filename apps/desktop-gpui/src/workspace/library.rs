@@ -1434,9 +1434,12 @@ impl Render for LibraryView {
         let top = self.scroll.logical_scroll_top();
         let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
         let sticky = self.sticky_heading(colors);
-        let scroll_top = self
-            .shows_scroll_top()
-            .then(|| self.scroll_top_button(colors, window, cx));
+        let shows_scroll_top = self.shows_scroll_top();
+        // Hiding a focused Scroll to top hands the keyboard back to the timeline.
+        if !shows_scroll_top && self.top_focus.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        let scroll_top = shows_scroll_top.then(|| self.scroll_top_button(colors, window, cx));
         let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
