@@ -397,7 +397,7 @@ pub struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
-    /// A section's label: Upcoming or Past notes.
+    /// A section's label: Upcoming.
     Section {
         label: Arc<str>,
         locale: &'static str,
@@ -738,9 +738,6 @@ pub fn build_for_locale(
     if upcoming.is_some() {
         rows.extend([section("Upcoming"), Row::Upcoming]);
     }
-    if !past.is_empty() {
-        rows.push(section("Past notes"));
-    }
     for bucket in buckets {
         rows.push(Row::Heading {
             label: bucket.label,
@@ -918,7 +915,6 @@ mod tests {
                 "11-17 Prep notes",
                 "11-17 Standup",
                 "11-19 Planning",
-                "## Past notes",
                 "# Today",
                 "Morning notes",
                 "# a week ago",
@@ -1053,7 +1049,6 @@ mod tests {
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "## Past notes",
                 "# 2 days ago",
                 "Morning",
                 "Holiday",
@@ -1266,7 +1261,7 @@ mod tests {
         assert_eq!(notes_only.upcoming, None);
         assert_eq!(
             labels(&notes_only, &past, &nothing),
-            ["## Past notes", "# Today", "Morning notes"]
+            ["# Today", "Morning notes"]
         );
 
         let quiet_calendar = build(&[], &connected, now, UTC);
@@ -1295,12 +1290,16 @@ mod tests {
             session("a", "Yesterday note", "2026-11-15T09:00:00Z", ""),
             session("b", "Older", "2026-11-12T09:00:00Z", ""),
         ];
-        let events = EventWindow::default();
+        let events = EventWindow {
+            connected: true,
+            ..EventWindow::default()
+        };
         let timeline = build(&sessions, &events, now, UTC);
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "## Past notes",
+                "## Upcoming",
+                "(nothing upcoming)",
                 "# Yesterday",
                 "Yesterday note",
                 "# 4 days ago",
@@ -1312,9 +1311,9 @@ mod tests {
                 .sticky(row)
                 .map(|(index, label, end)| (index, label.to_string(), end))
         };
-        assert_eq!(sticky(0), None);
-        assert_eq!(sticky(2), Some((1, "Yesterday".into(), Some(3))));
-        assert_eq!(sticky(4), Some((3, "4 days ago".into(), None)));
+        assert_eq!(sticky(1), None);
+        assert_eq!(sticky(3), Some((2, "Yesterday".into(), Some(4))));
+        assert_eq!(sticky(5), Some((4, "4 days ago".into(), None)));
     }
 
     #[test]
@@ -1413,10 +1412,9 @@ mod tests {
             event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
             event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
         ]);
-        for (locale, upcoming, past, today) in [
-            ("ko", "## 예정", "## 지난 노트", "# 오늘"),
-            ("es", "## Próximos", "## Notas anteriores", "# Hoy"),
-        ] {
+        for (locale, upcoming, today) in
+            [("ko", "## 예정", "# 오늘"), ("es", "## Próximos", "# Hoy")]
+        {
             let timeline = build_for_locale(&sessions, &events, now, UTC, locale, |_| false);
             assert_eq!(
                 labels(&timeline, &sessions, &events),
@@ -1424,7 +1422,6 @@ mod tests {
                     upcoming,
                     "11-16 Review",
                     "11-17 Standup",
-                    past,
                     today,
                     "Morning notes",
                     "# a week ago",
@@ -1474,7 +1471,6 @@ mod tests {
             [
                 "## Upcoming",
                 "11-16 DEFCON 1",
-                "## Past notes",
                 "# Today",
                 "1:1 Sync",
                 "# Yesterday",

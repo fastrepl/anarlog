@@ -140,6 +140,9 @@ impl WorkspaceView {
                 .pt_2()
                 // Keeps the Upcoming card off the surface's edges in a narrow window.
                 .px_2()
+                // The notes end above the floating chat bar, fading out there instead of
+                // running under it.
+                .pb(px(crate::chat::home_inset(&self.chat, cx)))
                 .child(
                     div()
                         .flex_1()

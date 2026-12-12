@@ -79,9 +79,11 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         timeline.outline()
     );
     assert!(timeline.items(Role::Heading).len() > 1);
-    // Upcoming lists the meeting in progress first, then the next days', above Past notes.
+    // Upcoming lists the meeting in progress first, then the next days', above the past notes'
+    // buckets, which have no section heading of their own.
     timeline.find(Role::Heading, "Upcoming");
-    timeline.find(Role::Heading, "Past notes");
+    timeline.find(Role::Heading, "Today");
+    assert!(timeline.try_find(Role::Heading, "Past notes").is_none());
     let upcoming = timeline.find(Role::List, "Upcoming");
     let meetings = upcoming.items(Role::Button);
     assert!(
@@ -153,6 +155,49 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
 }
 
 #[test]
+fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the_top() {
+    let app = Harness::start();
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+
+    // The first wheel lays out the rows the second one scrolls through.
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
+    let timeline = tree.find(Role::List, "Timeline").id;
+    let button = tree.find(Role::Button, "Scroll to top").id;
+    // Tab reaches it from the timeline, and Enter takes Home back to the top.
+    app.focus(timeline);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.key_press("enter");
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+    assert_eq!(tree.focus, timeline);
+
+    // Scrolling back up by hand hides it without leaving the keyboard on nothing.
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.scroll(2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
+    assert_eq!(tree.focus, timeline, "{}", tree.outline());
+}
+
+#[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();
     let meeting = app
@@ -190,25 +235,31 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     );
 }
 
-/// The floating Ask bar sits over Home's timeline: a click on it opens the chat and never the
-/// note beneath, while the wheel over it still scrolls the timeline.
+/// Home's notes end above the floating Ask bar, whose margin still overlaps them: a click there
+/// never opens the note beneath and the wheel still scrolls the notes. A click on the bar opens
+/// the chat.
 #[test]
 fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
     let app = Harness::start();
-    let bounds = app
+    let bar = app
         .tree()
         .find(Role::Button, "Ask anything")
         .raw()
         .bounds()
         .expect("a laid-out Ask bar");
-    // Near the bar's start, clear of the toast at the window's bottom right.
-    let bar = gpui::point(gpui::px(bounds.x0 as f32 + 40.), center(bounds).y);
-    let first = note_at(&app.tree(), bar).expect("a note row under the Ask bar");
-    scroll_until(&app, bar, |tree| {
-        note_at(tree, bar).is_some_and(|note| note != first)
+    // Home's notes end above the bar, but the margin over its top edge still covers them. Near the
+    // bar's start, clear of the toast at the window's bottom right.
+    let x = gpui::px(bar.x0 as f32 + 40.);
+    let margin = gpui::point(x, gpui::px(bar.y0 as f32 - 4.));
+    scroll_until(&app, margin, |tree| note_at(tree, margin).is_some());
+    let first = note_at(&app.tree(), margin).unwrap();
+    scroll_until(&app, margin, |tree| {
+        note_at(tree, margin).is_some_and(|note| note != first)
     });
 
-    app.click(bar);
+    app.click(margin);
+    assert_eq!(current_route(&app), Route::Home);
+    app.click(gpui::point(x, center(bar).y));
     app.tree().find(Role::Complementary, "Chat");
     assert_eq!(current_route(&app), Route::Home);
 }
@@ -242,6 +293,12 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
     });
     app.click(heading);
     assert_eq!(current_route(&app), Route::Home);
+
+    // The fade under the label still lets a click reach the note showing through it.
+    let faded = gpui::point(heading.x, heading.y + gpui::px(32.));
+    assert!(note_at(&app.tree(), faded).is_some());
+    app.click(faded);
+    assert_ne!(current_route(&app), Route::Home);
 }
 
 /// Toasts stacked behind the newest peek out above it; a click there must not reach the note
@@ -249,6 +306,11 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
 #[test]
 fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     let app = Harness::start();
+    // The startup notice has to be up first to be the older toast; a busy machine can show it late.
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
     // Sticky, so a slow runner can't see it time out before the click.
     app.app.update(|cx| {
         use desktop_gpui::application::toasts;

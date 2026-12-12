@@ -17,10 +17,16 @@ use crate::meeting::{
 };
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
+/// A pinned section label's height: the label `LABEL_TOP` below its top, then 8px under it.
 const HEADING_HEIGHT: f32 = 28.;
 /// How far a scroll has to go on past Home's top before Open calendar shows.
 const CALENDAR_PULL: f32 = 32.;
 const CALENDAR_ROW_HEIGHT: f32 = 40.;
+const LABEL_TOP: f32 = 4.;
+/// The space above a section label that follows other rows.
+const SECTION_GAP: f32 = 24.;
+const FADE_HEIGHT: f32 = 28.;
+const SCROLL_TOP_DURATION: std::time::Duration = std::time::Duration::from_millis(250);
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
@@ -42,6 +48,10 @@ pub struct LibraryView {
     /// How far scrolls have gone on past the top, and where the list's top was last seen.
     pulled: Pixels,
     scroll_top: Pixels,
+    /// Scroll to top's own focus, so the keyboard reaches it from the timeline.
+    top_focus: FocusHandle,
+    /// Scroll to top's animation: when it started and how far it had to go.
+    scrolling_to_top: Option<(std::time::Instant, Pixels)>,
     menu: Option<NoteMenu>,
     menu_index: usize,
     use_24_hour_time: bool,
@@ -205,9 +215,13 @@ impl LibraryView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let scroll = ListState::new(0, ListAlignment::Top, px(256.));
         let entity = cx.entity().downgrade();
-        // The sticky heading and the fade depend on the scroll position.
+        // The sticky heading, the fades and Scroll to top depend on the scroll position. Scrolling
+        // by hand stops a scroll to the top.
         scroll.set_scroll_handler(move |_, _, cx| {
-            let _ = entity.update(cx, |_, cx| cx.notify());
+            let _ = entity.update(cx, |this, cx| {
+                this.scrolling_to_top = None;
+                cx.notify()
+            });
         });
         let locale_subscription =
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| this.rebuild(true, cx));
@@ -229,6 +243,8 @@ impl LibraryView {
             shows_calendar: false,
             pulled: px(0.),
             scroll_top: px(0.),
+            top_focus: cx.focus_handle().tab_stop(true),
+            scrolling_to_top: None,
             menu: None,
             menu_index: 0,
             use_24_hour_time: false,
@@ -524,29 +540,25 @@ impl LibraryView {
         let colors = theme(window);
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
-            Some(Row::Section { label, locale }) => div()
-                .id(("timeline-section", row))
-                .a11y_heading(gpui::SharedString::from(label.clone()), 2)
-                .a11y_language(locale)
-                .pl_3()
-                .pt(px(if row == 0 { 4. } else { 24. }))
-                .pb_2()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(gpui::SharedString::from(label))
-                .block_mouse_except_scroll()
-                .into_any_element(),
+            Some(Row::Section { label, locale }) => {
+                section_label(label.clone(), label_top(row), colors)
+                    .id(("timeline-section", row))
+                    .a11y_heading(gpui::SharedString::from(label), 2)
+                    .a11y_language(locale)
+                    .block_mouse_except_scroll()
+                    .into_any_element()
+            }
             Some(Row::Upcoming) => {
                 self.upcoming_card(colors, crate::ui::theme::is_dark(window), cx)
             }
-            Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
-                .id(("timeline-heading", row))
-                .a11y_heading(gpui::SharedString::from(label), 3)
-                .when_some(locale, |heading, locale| heading.a11y_language(locale))
-                .block_mouse_except_scroll()
-                .into_any_element(),
+            Some(Row::Heading { label, locale }) => {
+                section_label(label.clone(), label_top(row), colors)
+                    .id(("timeline-heading", row))
+                    .a11y_heading(gpui::SharedString::from(label), 2)
+                    .when_some(locale, |heading, locale| heading.a11y_language(locale))
+                    .block_mouse_except_scroll()
+                    .into_any_element()
+            }
             Some(Row::Item { item }) => self.render_item(item, colors, cx),
         }
     }
@@ -1236,16 +1248,23 @@ impl LibraryView {
     }
 
     /// Shipping's `sticky` bucket heading: one pins at a time, and the next bucket pushes it up
-    /// and out of the timeline, which clips it like the scroll container clips CSS sticky.
+    /// and out of the timeline, which clips it like the scroll container clips CSS sticky. Rows
+    /// scrolling up under it fade out instead of being cut.
     fn sticky_heading(&self, colors: Theme) -> Option<gpui::Div> {
         let top = self.scroll.logical_scroll_top();
         if top.item_ix == 0 && top.offset_in_item <= px(0.) {
             return None;
         }
         let (index, label, end) = self.timeline.sticky(top.item_ix)?;
-        if index == top.item_ix && top.offset_in_item <= px(0.) {
-            return None;
-        }
+        // While its own row is the top one, the label covers that row's label until the gap above
+        // it scrolls away, and the fade under it comes in as it does.
+        let gap = px(label_top(index) - LABEL_TOP);
+        let (below, fade_in) = if index == top.item_ix && gap > px(0.) {
+            let below = (gap - top.offset_in_item).max(px(0.));
+            (below, 1. - below / gap)
+        } else {
+            (px(0.), 1.)
+        };
         let viewport = self.scroll.viewport_bounds();
         let shift = end
             .and_then(|end| self.scroll.bounds_for_item(end))
@@ -1256,12 +1275,17 @@ impl LibraryView {
             div().absolute().inset_0().overflow_hidden().child(
                 div()
                     .absolute()
-                    .top(shift)
+                    .top(below + shift)
                     .left_0()
                     .right_0()
-                    // A click on the pinned heading must not open the note scrolled under it.
-                    .block_mouse_except_scroll()
-                    .child(heading(label.clone(), colors)),
+                    .child(
+                        section_label(label.clone(), LABEL_TOP, colors)
+                            .bg(colors.card)
+                            // A click on the pinned heading must not open the note scrolled
+                            // under it; the notes showing through the fade stay clickable.
+                            .block_mouse_except_scroll(),
+                    )
+                    .child(fade(colors.card, true).opacity(fade_in)),
             ),
         )
     }
@@ -1318,41 +1342,151 @@ impl LibraryView {
         )
         .into_any_element()
     }
+
+    /// Scroll to top shows once Home has scrolled more than a screen.
+    fn shows_scroll_top(&self) -> bool {
+        let screen = self.scroll.viewport_bounds().size.height;
+        screen > px(0.) && -self.scroll.scroll_px_offset_for_scrollbar().y > screen
+    }
+
+    /// Back to the top of Home: an eased scroll, or a jump when motion is reduced. The keyboard
+    /// lands back in the timeline.
+    fn scroll_to_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            self.scroll.scroll_to(ListOffset::default());
+        } else {
+            let offset = -self.scroll.scroll_px_offset_for_scrollbar().y;
+            self.scrolling_to_top = Some((cx.background_executor().now(), offset));
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Moves a scroll to the top along by the time since it started, easing out.
+    fn step_scroll_to_top(&mut self, window: &Window, cx: &gpui::App) {
+        let Some((start, distance)) = self.scrolling_to_top else {
+            return;
+        };
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(start);
+        let progress = elapsed.as_secs_f32() / SCROLL_TOP_DURATION.as_secs_f32();
+        if progress >= 1. {
+            self.scrolling_to_top = None;
+            self.scroll.scroll_to(ListOffset::default());
+            return;
+        }
+        let goal = distance * (1. - progress).powi(3);
+        self.scroll
+            .scroll_by(goal + self.scroll.scroll_px_offset_for_scrollbar().y);
+        window.request_animation_frame();
+    }
+
+    fn scroll_top_button(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let label = crate::i18n::t_resolved("Scroll to top", cx);
+        div()
+            .absolute()
+            .top(px(8.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                super::edit_review::button("timeline-scroll-top", label.text, false, true, &colors)
+                    .a11y_language(label.locale)
+                    .track_focus(&self.top_focus)
+                    .when(self.top_focus.is_focused(window), |button| {
+                        button.border_color(colors.ring)
+                    })
+                    .block_mouse_except_scroll()
+                    .child(
+                        svg()
+                            .path("workspace/ArrowUp02Icon.svg")
+                            .size(px(14.))
+                            .text_color(colors.muted_foreground),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.scroll_to_top(window, cx))),
+            )
+    }
+
+    /// Tab moves between the timeline and Scroll to top while it shows.
+    fn tab_to_scroll_top(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.menu.is_some()
+            || !self.shows_scroll_top()
+        {
+            return;
+        }
+        let next = if self.top_focus.is_focused(window) {
+            self.focus.clone()
+        } else if self.focus.is_focused(window) {
+            self.top_focus.clone()
+        } else {
+            return;
+        };
+        next.focus(window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
 }
 
-fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
+/// Upcoming's label, and every bucket's in the same style: `top` is the space above it.
+fn section_label(label: Arc<str>, top: f32, colors: Theme) -> gpui::Div {
     div()
-        .h(px(HEADING_HEIGHT))
-        .pr_1()
-        .pb_1()
         .pl_3()
-        .bg(colors.card)
-        .text_color(colors.foreground)
-        .text_base()
-        .line_height(px(24.))
-        .font_weight(gpui::FontWeight::BOLD)
+        .pt(px(top))
+        .pb_2()
+        .text_xs()
+        .line_height(px(16.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(colors.muted_foreground)
         .child(gpui::SharedString::from(label))
 }
 
-fn fade(color: Hsla) -> gpui::Div {
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .h(px(28.))
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(color.opacity(0.), 0.),
-            linear_color_stop(color, 1.),
-        ))
+/// The space above a section label: a gap from the rows before it, unless it starts Home.
+fn label_top(row: usize) -> f32 {
+    if row == 0 { LABEL_TOP } else { SECTION_GAP }
+}
+
+/// Rows fading into the canvas at an edge instead of being cut: downwards from the top edge or a
+/// pinned label, or upwards to the bottom edge.
+fn fade(color: Hsla, top: bool) -> gpui::Div {
+    let (from, to) = if top {
+        (color, color.opacity(0.))
+    } else {
+        (color.opacity(0.), color)
+    };
+    div().h(px(FADE_HEIGHT)).bg(linear_gradient(
+        180.,
+        linear_color_stop(from, 0.),
+        linear_color_stop(to, 1.),
+    ))
 }
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.centre_row(window);
+        self.step_scroll_to_top(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
+        let top = self.scroll.logical_scroll_top();
+        let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
         let sticky = self.sticky_heading(colors);
         // The keyboard and other scrolls move the list too: the next wheel starts from here, and
         // leaving the top hides Open calendar.
@@ -1363,6 +1497,12 @@ impl Render for LibraryView {
         let open_calendar = self
             .shows_calendar
             .then(|| self.open_calendar_button(colors, cx));
+        let shows_scroll_top = self.shows_scroll_top();
+        // Hiding a focused Scroll to top hands the keyboard back to the timeline.
+        if !shows_scroll_top && self.top_focus.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        let scroll_top = shows_scroll_top.then(|| self.scroll_top_button(colors, window, cx));
         let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
@@ -1446,8 +1586,27 @@ impl Render for LibraryView {
                 )
                 .size_full(),
             )
-            .when(remaining > px(12.), |view| view.child(fade(colors.card)))
-            .when_some(sticky, |view, sticky| view.child(sticky))
+            .when(remaining > px(12.), |view| {
+                view.child(
+                    fade(colors.card, false)
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0(),
+                )
+            })
+            .map(|view| match sticky {
+                Some(sticky) => view.child(sticky),
+                None => view.when(scrolled, |view| {
+                    view.child(
+                        fade(colors.card, true)
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top_0(),
+                    )
+                }),
+            })
             .when_some(self.menu.clone(), |view, menu| {
                 view.child(gpui::deferred(
                     gpui::anchored()
@@ -1500,11 +1659,14 @@ impl Render for LibraryView {
             });
         div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
+            .on_key_down(cx.listener(Self::tab_to_scroll_top))
             .on_scroll(cx.listener(Self::pull_past_top))
             .children(open_calendar)
             .child(timeline)
+            .children(scroll_top)
     }
 }
 
@@ -1774,11 +1936,6 @@ mod tests {
         );
         assert_eq!(
             tree.find(Role::Heading, "Próximos").effective_language(),
-            Some("es")
-        );
-        assert_eq!(
-            tree.find(Role::Heading, "Notas anteriores")
-                .effective_language(),
             Some("es")
         );
         assert_eq!(
