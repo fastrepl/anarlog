@@ -110,10 +110,11 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         "a past note stays out of Upcoming"
     );
 
-    // Opening a note from its row shows the note's title in place of Home, with a way back.
+    // Opening a note from its row shows the note's title in place of Home, with a way back. The
+    // newest note's row is clear of the Ask bar, which keeps clicks on it for itself.
     let row = rows
         .iter()
-        .find(|row| row.label().contains("Welcome to Anarlog"))
+        .find(|row| row.label().starts_with("Design standup, "))
         .unwrap()
         .id;
     app.press(row);
@@ -122,7 +123,7 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
     assert_eq!(
         tree.root().items(Role::TextInput)[0].value(),
-        Some("Welcome to Anarlog")
+        Some("Design standup")
     );
     app.press(tree.find(Role::Button, "Home").id);
     app.tree().find(Role::List, "Timeline");
@@ -163,6 +164,137 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
         1,
         "{}",
         upcoming.outline()
+    );
+}
+
+/// The floating Ask bar sits over Home's timeline: a click on it opens the chat and never the
+/// note beneath, while the wheel over it still scrolls the timeline.
+#[test]
+fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
+    let app = Harness::start();
+    let bar = center(
+        app.tree()
+            .find(Role::Button, "Ask anything")
+            .raw()
+            .bounds()
+            .expect("a laid-out Ask bar"),
+    );
+    let first = note_at(&app.tree(), bar).expect("a note row under the Ask bar");
+    scroll_until(&app, bar, |tree| {
+        note_at(tree, bar).is_some_and(|note| note != first)
+    });
+
+    app.click(bar);
+    app.tree().find(Role::Complementary, "Chat");
+    assert_eq!(current_route(&app), Route::Home);
+}
+
+/// The pinned bucket heading covers the note scrolling under it, so a click on the heading
+/// must not open that note.
+#[test]
+fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
+    let app = Harness::start();
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .expect("a laid-out timeline");
+    let heading = gpui::point(
+        gpui::px(((timeline.x0 + timeline.x1) / 2.) as f32),
+        gpui::px(timeline.y0 as f32 + 10.),
+    );
+    // Upcoming pins no heading; a past note does, once it scrolls under the timeline's top.
+    scroll_until(&app, heading, |tree| {
+        note_at(tree, heading).is_some_and(|note| {
+            tree.try_find(Role::List, "Upcoming")
+                .is_none_or(|upcoming| {
+                    upcoming
+                        .items(Role::Button)
+                        .iter()
+                        .all(|meeting| meeting.label() != note)
+                })
+        })
+    });
+    app.click(heading);
+    assert_eq!(current_route(&app), Route::Home);
+}
+
+/// Toasts stacked behind the newest peek out above it; a click there must not reach the note
+/// beneath.
+#[test]
+fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
+    let app = Harness::start();
+    app.app
+        .update(|cx| desktop_gpui::application::toasts::info("Saved to Clients", cx));
+    app.settle();
+    let tree = app.tree();
+    let behind = tree
+        .find(Role::Status, "Transcription provider needed")
+        .raw()
+        .bounds()
+        .expect("a laid-out toast");
+    let front = tree
+        .find(Role::Status, "Saved to Clients")
+        .raw()
+        .bounds()
+        .expect("a laid-out toast");
+    assert!(
+        behind.y0 < front.y0,
+        "the older toast peeks above the newer one"
+    );
+    let peek = gpui::point(
+        gpui::px(((front.x0 + front.x1) / 2.) as f32),
+        gpui::px(((behind.y0 + front.y0) / 2.) as f32),
+    );
+    let timeline = center(tree.find(Role::List, "Timeline").raw().bounds().unwrap());
+    let left = gpui::point(timeline.x - gpui::px(200.), timeline.y);
+    scroll_until(&app, left, |tree| note_at(tree, peek).is_some());
+    app.click(peek);
+    assert_eq!(current_route(&app), Route::Home);
+}
+
+fn current_route(app: &Harness) -> Route {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.workspace().read(cx).current_route())
+            .unwrap()
+    })
+}
+
+fn center(bounds: gpui::accesskit::Rect) -> gpui::Point<gpui::Pixels> {
+    gpui::point(
+        gpui::px(((bounds.x0 + bounds.x1) / 2.) as f32),
+        gpui::px(((bounds.y0 + bounds.y1) / 2.) as f32),
+    )
+}
+
+/// The timeline's note row under `position`, by label.
+fn note_at(tree: &crate::tree::Tree, position: gpui::Point<gpui::Pixels>) -> Option<String> {
+    let point =
+        gpui::accesskit::Point::new(f32::from(position.x).into(), f32::from(position.y).into());
+    tree.find(Role::List, "Timeline")
+        .items(Role::Button)
+        .into_iter()
+        .find(|row| row.raw().bounds().is_some_and(|row| row.contains(point)))
+        .map(|row| row.label().to_owned())
+}
+
+/// Wheels the timeline down from over `position` until `done`, failing if it never gets there.
+fn scroll_until(
+    app: &Harness,
+    position: gpui::Point<gpui::Pixels>,
+    done: impl Fn(&crate::tree::Tree) -> bool,
+) {
+    for _ in 0..60 {
+        if done(&app.tree()) {
+            return;
+        }
+        app.wheel(position, -10.);
+    }
+    panic!(
+        "the timeline never scrolled there:\n{}",
+        app.tree().outline()
     );
 }
 

@@ -684,6 +684,9 @@ impl Toasts {
         let width = (window.viewport_size().width - px(32.)).min(px(WIDTH));
         let card = div()
             .id(SharedString::from(format!("toast-{id}")))
+            // Cards stacked behind peek out above the stack, so each keeps clicks from what lies
+            // beneath it.
+            .occlude()
             // Sonner's toasts are live regions; errors interrupt.
             .a11y_status_language(
                 toast.message.clone(),
