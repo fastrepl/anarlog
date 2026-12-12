@@ -431,7 +431,11 @@ test("a stream that stops delivering buffers while recording shows stalled until
 
   const recorder = useSessionRecorder("stalled-stream", false);
   await recorder.start();
+  t.mock.timers.tick(5_000);
+  assert.equal(fixture.lastMachineState.phase, "stalled");
+
   fixture.send();
+  assert.equal(fixture.lastMachineState.phase, "recording");
   t.mock.timers.tick(30_000);
   assert.equal(fixture.lastMachineState.phase, "stalled");
   assert.equal(getMobileCaptureActive(), true);

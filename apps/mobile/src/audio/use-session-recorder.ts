@@ -431,14 +431,13 @@ export function useSessionRecorder(
         return await abandonStart(true);
       }
 
-      let checkedMs = -1;
+      let checkedMs = prepared.writer.durationMs;
       const watchdog = setInterval(() => {
-        const current = stateRef.current;
-        if (current.phase !== "recording") return;
-        if (current.run.writer.durationMs === checkedMs) {
+        if (stateRef.current.phase !== "recording") return;
+        if (prepared.writer.durationMs === checkedMs) {
           dispatch({ type: "stream_stalled", runId });
         }
-        checkedMs = current.run.writer.durationMs;
+        checkedMs = prepared.writer.durationMs;
       }, STALL_CHECK_MS);
       const recordingState = dispatch({
         type: "start_completed",
