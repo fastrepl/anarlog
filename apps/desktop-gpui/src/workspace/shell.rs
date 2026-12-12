@@ -744,12 +744,23 @@ impl WorkspaceView {
         create: bool,
         cx: &mut Context<Self>,
     ) {
-        // Filing moves the note's folder on disk, which a live recording is writing into.
+        // Filing moves the note's folder on disk, which a live recording is writing into, as is
+        // a recording still saving after a newer one started and left `recording`.
         if !self.can_navigate(cx) {
             return;
         }
         if ids.iter().any(|id| self.recording.contains(id)) {
             self.set_status("Stop the recording before moving this note.".into(), cx);
+            return;
+        }
+        let saving = cx
+            .try_global::<crate::meeting::MeetingServices>()
+            .is_some_and(|services| ids.iter().any(|id| services.capture.is_active(id)));
+        if saving {
+            self.set_status(
+                "Wait for the recording to finish saving before moving this note.".into(),
+                cx,
+            );
             return;
         }
         let runtime = self.runtime.clone();

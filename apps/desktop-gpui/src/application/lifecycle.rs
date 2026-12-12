@@ -6141,6 +6141,153 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    /// Filing a note moves its folder on disk. A recording still saving after a newer one
+    /// started is no longer marked as recording, so filing it moved the folder under its save.
+    #[gpui::test]
+    fn moving_a_note_that_still_saves_in_the_background_is_refused(cx: &mut gpui::TestAppContext) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let saving = fixture.session_id.clone();
+        let next = futures::executor::block_on(
+            fixture
+                .runtime
+                .create_note("Next meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let provider_services = crate::meeting::config::ProviderServices {
+            runtime: fixture.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| {
+                Box::pin(async {
+                    Err(ServiceError::Failed(
+                        crate::meeting::config::SIGN_IN_FOR_AI.into(),
+                    ))
+                })
+            }),
+            local: Arc::new(|_| {
+                Box::pin(async { Err(ServiceError::Unsupported("No on-device engine.".into())) })
+            }),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let storage = Arc::new(super::super::ProfileStorage {
+            root: fixture._profile.path().to_path_buf(),
+            vault: fixture._profile.path().to_path_buf(),
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            storage,
+            provider_services.start_resolver(),
+        )
+        .unwrap();
+        let mut ready_rx = capture.devices().unwrap();
+        wait_until(cx, |_| ready_rx.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+        let record = |session: &SessionId, cx: &mut gpui::TestAppContext| {
+            let mut started = capture.start(session.clone()).unwrap();
+            wait_until(cx, |cx| {
+                fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+                matches!(started.try_recv(), Ok(Ok(())))
+            });
+            wait_until(cx, |cx| {
+                fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+                cx.read(|cx| {
+                    crate::meeting::live::LiveState::global(cx)
+                        .unwrap()
+                        .read(cx)
+                        .session(session)
+                        .is_some_and(|live| live.live())
+                })
+            });
+        };
+
+        // Record, Stop with the save held, then Record the next meeting.
+        record(&saving, cx);
+        let release = capture.hold_finish();
+        let mut stopped = capture.stop().unwrap();
+        wait_until(cx, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+        record(&next, cx);
+        assert_eq!(capture.saving_in_background(), vec![saving.clone()]);
+
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |workspace, cx| {
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Move {
+                            ids: Arc::from([saving.clone()]),
+                            folder: "Clients".into(),
+                            create: true,
+                        },
+                        cx,
+                    )
+                })
+            })
+        });
+        cx.run_until_parked();
+        futures::executor::block_on(fixture.runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        let folder = |session: &SessionId| {
+            let session = session.clone();
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT folder_path FROM sessions WHERE id = ?".into(),
+                                vec![serde_json::json!(session)],
+                            )
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()[0]["folder_path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(folder(&saving), "", "a note still saving was filed");
+
+        // The held save then completes where it started.
+        drop(release);
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            !capture.is_active(&saving)
+        });
+        let audio = capture.audio_path(saving.clone()).unwrap();
+        let audio = futures::executor::block_on(audio).unwrap().unwrap();
+        assert!(audio.exists(), "{audio:?}");
+
+        let mut stopped = capture.stop().unwrap();
+        wait_until(cx, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            !capture.is_active(&next)
+        });
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
     #[gpui::test]
     fn a_locked_app_replaces_the_detached_note_window_title(cx: &mut gpui::TestAppContext) {
         let fixture = open_app_with_detached_note(cx);
