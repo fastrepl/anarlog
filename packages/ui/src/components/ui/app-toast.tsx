@@ -403,14 +403,6 @@ export function showAppToast({
   };
 }
 
-export function showErrorToast(message: string): AppToastHandle {
-  return showAppToast({ message, tone: "error" });
-}
-
-export function showSuccessToast(message: string): AppToastHandle {
-  return showAppToast({ message, tone: "success" });
-}
-
 export function dismissAppToasts(): void {
   const leaving = appToastSnapshot.filter((toast) => toast.phase === "visible");
   appToastTimers.forEach((_, id) => clearAppToastTimer(id));
