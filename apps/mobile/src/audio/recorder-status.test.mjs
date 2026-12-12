@@ -114,7 +114,7 @@ test("recorder transitions keep each run with its state and ignore stale or out-
     [saveError, ev("save_started", { runId: 2 }), saveError],
   ]) {
     const next = transitionRecorderState(from, event);
-    const label = `${from.phase} + ${event.type}`;
+    const label = `${from.phase} + ${event.type} (run ${event.run?.id ?? event.runId})`;
     if (expected === from) assert.equal(next, from, label);
     else assert.deepEqual(next, expected, label);
   }
