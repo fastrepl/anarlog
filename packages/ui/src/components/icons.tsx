@@ -3,7 +3,6 @@ import {
   ArrowDown01Icon,
   ArrowExpandIcon,
   ArrowLeft02Icon,
-  ArrowRight01Icon,
   ArrowRight02Icon,
   ArrowUp02Icon,
   ArrowUpRight02Icon,
@@ -32,7 +31,6 @@ import {
   Heading03Icon,
   HighlighterIcon,
   Image01Icon,
-  InfoIcon,
   Key01Icon,
   LaptopPhoneSyncIcon,
   LayoutGridIcon,
@@ -221,10 +219,6 @@ export const CaretDown = /* @__PURE__ */ createIcon(
   ArrowDown01Icon,
   "CaretDown",
 );
-export const CaretRight = /* @__PURE__ */ createIcon(
-  ArrowRight01Icon,
-  "CaretRight",
-);
 export const Chat = /* @__PURE__ */ createIcon(Message01Icon, "Chat");
 export const ChatCenteredDots = /* @__PURE__ */ createIcon(
   MessageSquareMoreIcon,
@@ -282,7 +276,6 @@ export const Highlighter = /* @__PURE__ */ createIcon(
   "Highlighter",
 );
 export const Image = /* @__PURE__ */ createIcon(Image01Icon, "Image");
-export const Info = /* @__PURE__ */ createIcon(InfoIcon, "Info");
 export const Key = /* @__PURE__ */ createIcon(Key01Icon, "Key");
 export const ListBullets = /* @__PURE__ */ createIcon(
   LeftToRightListBulletIcon,
