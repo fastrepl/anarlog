@@ -2202,7 +2202,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         crate::product::account::set(downgraded_account(), cx);
     });
     editor.update(cx, |editor, cx| {
-        editor.set_read_only(true, cx);
+        editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     frame(cx);
     assert!(!editor.read_with(cx, |editor, cx| editor.can_disable_cloud_backup(cx)));
@@ -2216,7 +2216,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     // existing backup, wakes the watcher in DeleteOnly mode, transitions `Removing` -> `LocalOnly`,
     // and then cannot re-enable backup.
     editor.update(cx, |editor, cx| {
-        editor.set_read_only(false, cx);
+        editor.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     frame(cx);
     assert!(!editor.read_with(cx, |editor, cx| editor.can_enable_cloud_backup(cx)));
@@ -2359,7 +2359,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         crate::product::account::set(pro_account(), cx);
     });
     editor.update(cx, |editor, cx| {
-        editor.set_read_only(true, cx);
+        editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
     });
     frame(cx);
@@ -2770,7 +2770,7 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
 
     // Read-only mode hides interactive backup controls on both files and images.
     editor.update(cx, |editor, cx| {
-        editor.set_read_only(true, cx);
+        editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     frame(cx);
     assert!(
@@ -3681,7 +3681,7 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
 
     // 2. Spurious IME unmark_text on a read-only editor must never publish/write to SQLite.
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
     });
     cx.run_until_parked();
@@ -3693,7 +3693,7 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
 
     // 3. Real IME composition on a writable editor stays unpublished until unmark_text commits.
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         let start = e.model.as_ref().unwrap().document.edge_caret(true);
         e.model
             .as_mut()
@@ -3786,7 +3786,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
             .unwrap()
             .select(super::model::Selection::caret(end));
         EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::SharedReadOnly, cx);
         EntityInputHandler::unmark_text(e, window, cx);
     });
     frame(vcx);
@@ -3802,7 +3802,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
 
     // Unlocking alone publishes the retained composed revision without requiring another edit.
     ext_editor.update(vcx, |e, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::SharedReadOnly, cx);
     });
     assert_eq!(
         emitted.borrow().len(),
@@ -3850,7 +3850,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
             .unwrap()
             .select(super::model::Selection::caret(end));
         EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
     });
     cx.run_until_parked();
@@ -3866,7 +3866,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     let before_unlock_save_seq =
         editor.read_with(cx, |e, _| e.saved_snapshot().map_or(0, |(seq, _)| seq));
     editor.update(cx, |e, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     settle(cx, |cx| {
         editor.read_with(cx, |e, _| {
@@ -3895,7 +3895,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
             .unwrap()
             .select(super::model::Selection::caret(end));
         EntityInputHandler::replace_and_mark_text_in_range(e, None, " end", None, window, cx);
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
     });
     assert!(editor.read_with(cx, |e, _| e.journal.as_ref().unwrap().is_clean()));
@@ -3907,14 +3907,14 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     // Deleted note with an unpublished IME edit: compose -> unlock -> compose -> lock -> unmark ->
     // remote delete watch arrives -> flush returns Conflict immediately instead of hanging.
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         let end = e.model.as_ref().unwrap().document.edge_caret(true);
         e.model
             .as_mut()
             .unwrap()
             .select(super::model::Selection::caret(end));
         EntityInputHandler::replace_and_mark_text_in_range(e, None, " gone", None, window, cx);
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
         e.handle_watch_result(
             Ok(desktop_runtime::DocumentWatchEvent::Absent { observed_seq: None }),
@@ -3979,7 +3979,7 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
     let dropped_png = fixture.directory.path().join("blocked.png");
     std::fs::write(&dropped_png, ONE_PX_PNG).unwrap();
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         e.paste_image(
             gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
             cx,
@@ -4016,7 +4016,9 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
             })
             .unwrap_or(0)
     };
-    editor.update(cx, |e, cx| e.set_read_only(false, cx));
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx)
+    });
     let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
     let gate = runtime
         .submit(move |_| async move {
@@ -4080,7 +4082,7 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
             gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
             cx,
         );
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     assert!(editor.read_with(cx, |e, _| e.is_attachment_importing()));
     lock_gate_tx.send(()).unwrap();
@@ -4105,7 +4107,7 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
     // Cancelling a subsequent picker or failing a subsequent drop must preserve the pending preview.
     let missing_file = fixture.directory.path().join("does-not-exist.pdf");
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         let epoch = e.attachment_epoch;
         let doc_id = e.init.document.id.clone();
         e.begin_attachment_import(epoch);
@@ -4261,18 +4263,14 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
     block_on(flushed).unwrap().unwrap();
     settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
 
-    // Acquire multiple independent lock reasons; legacy set_read_only(false) clears only
-    // ExternalReadOnly and never strips sibling owners.
+    // Acquire multiple independent lock reasons.
     editor.update(cx, |e, cx| {
         e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         e.lock_read_only(super::EditorReadOnlyReason::WindowClosing, cx);
         e.lock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
-        e.set_read_only(true, cx);
-        e.set_read_only(false, cx);
     });
     editor.read_with(cx, |e, _| {
         assert!(e.is_read_only());
-        assert!(!e.has_read_only_reason(super::EditorReadOnlyReason::ExternalReadOnly));
         assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WritersPaused));
         assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WindowClosing));
         assert!(e.has_read_only_reason(super::EditorReadOnlyReason::BriefGenerating));
@@ -4348,7 +4346,7 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
         })
     });
 
-    // Remote deletion locks the editor against any sibling unlock or set_read_only(false).
+    // Remote deletion locks the editor against any sibling unlock.
     let delete_id = doc_id.clone();
     block_on(
         runtime
@@ -4374,7 +4372,6 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
     editor.update(cx, |e, cx| {
         e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
-        e.set_read_only(false, cx);
         e.unlock_read_only(super::EditorReadOnlyReason::RemotelyDeleted, cx);
     });
     editor.read_with(cx, |e, _| {

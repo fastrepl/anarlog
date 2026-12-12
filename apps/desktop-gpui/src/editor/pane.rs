@@ -83,19 +83,16 @@ pub enum EditorReadOnlyReason {
     SharedReadOnly = 1 << 4,
     /// Document was deleted remotely; local content is retained read-only.
     RemotelyDeleted = 1 << 5,
-    /// Legacy/external caller toggling read-only via `set_read_only(bool)`.
-    ExternalReadOnly = 1 << 6,
 }
 
 impl EditorReadOnlyReason {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 6] = [
         Self::WritersPaused,
         Self::WindowClosing,
         Self::SummaryGenerating,
         Self::BriefGenerating,
         Self::SharedReadOnly,
         Self::RemotelyDeleted,
-        Self::ExternalReadOnly,
     ];
 }
 
@@ -2651,17 +2648,6 @@ impl EditorPane {
             }
         }
         ids
-    }
-
-    /// Legacy read-only toggle mapped to an owner-specific reason so it never clears
-    /// unrelated lock owners (such as `BriefGenerating`, `WritersPaused`, `WindowClosing`,
-    /// or `RemotelyDeleted`).
-    pub fn set_read_only(&mut self, read_only: bool, cx: &mut Context<Self>) {
-        let reason = match self.backend {
-            EditorBackend::LocalJournal => EditorReadOnlyReason::ExternalReadOnly,
-            EditorBackend::External => EditorReadOnlyReason::SharedReadOnly,
-        };
-        self.set_read_only_reason(reason, read_only, cx);
     }
 
     pub fn lock_read_only(&mut self, reason: EditorReadOnlyReason, cx: &mut Context<Self>) {
