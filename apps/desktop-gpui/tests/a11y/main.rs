@@ -359,6 +359,66 @@ impl Harness {
         self.platform.dispatcher.run_until_parked();
         self.settle();
     }
+
+    /// The pointer moving to `position` and clicking there, hit-tested like a real click.
+    pub fn click(&self, position: gpui::Point<gpui::Pixels>) {
+        let modifiers = gpui::Modifiers::default();
+        self.pointer([
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers,
+            }),
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+            }),
+        ]);
+    }
+
+    /// The pointer moving to `position` without pressing.
+    pub fn hover(&self, position: gpui::Point<gpui::Pixels>) {
+        self.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: gpui::Modifiers::default(),
+        })]);
+    }
+
+    /// A pointer wheel at `position`; negative `y` moves the content up.
+    pub fn wheel(&self, position: gpui::Point<gpui::Pixels>, y: f32) {
+        self.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(y))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        })]);
+    }
+
+    fn pointer(&self, events: impl IntoIterator<Item = gpui::PlatformInput>) {
+        let window: AnyWindowHandle = self.window.into();
+        for event in events {
+            self.app.update(|cx| {
+                cx.update_window(window, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.dispatch_event(event, cx);
+                })
+                .unwrap()
+            });
+            self.platform.dispatcher.run_until_parked();
+        }
+        self.settle();
+    }
 }
 
 /// Onboarding done and the screens library seeded, before any window exists.
