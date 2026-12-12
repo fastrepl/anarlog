@@ -705,17 +705,6 @@ impl Auth {
         state.unsaved.clear();
         self.announce(&mut state, None);
         let removed = self.session.clear().await;
-        // A save still in flight, such as one a dropped lease left, would put the session back,
-        // so the store is cleared again once it lands.
-        if self.writing.try_lock().is_err() {
-            let (writing, clear) = (self.writing.clone(), self.session.clear());
-            tokio::spawn(async move {
-                let _turn = writing.lock_owned().await;
-                if let Err(error) = clear.await {
-                    tracing::warn!(%error, "session not cleared after a late save");
-                }
-            });
-        }
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;
         if let Some(session) = old {
             // Local erasure must not depend on reachability of the logout endpoint.
