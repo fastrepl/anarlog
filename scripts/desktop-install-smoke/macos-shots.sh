@@ -70,14 +70,12 @@ if ! wait_for 'Hide sidebar' 45 home; then
   echo "::error::Home with the sidebar did not render"
   exit 1
 fi
-sleep 3
-shot expanded
-
-pressed=$(osascript <<EOF 2>>"$out/osascript.err"
+ax_press() {
+  osascript <<EOF 2>>"$out/osascript.err"
 tell application "System Events" to tell (first process whose unix id is $pid)
   repeat with e in (entire contents of window 1)
     try
-      if (description of e) is "Hide sidebar" or (name of e) is "Hide sidebar" or (title of e) is "Hide sidebar" then
+      if (description of e) is "$1" or (name of e) is "$1" or (title of e) is "$1" then
         perform action "AXPress" of e
         return "pressed"
       end if
@@ -86,7 +84,12 @@ tell application "System Events" to tell (first process whose unix id is $pid)
 end tell
 return "not found"
 EOF
-)
+}
+echo "Dismiss: $(ax_press Dismiss)"
+sleep 3
+shot expanded
+
+pressed=$(ax_press "Hide sidebar")
 echo "AX press: $pressed"
 if ! wait_for 'Show sidebar' 5 collapsed; then
   echo "AX press did not collapse; trying Cmd+\\"

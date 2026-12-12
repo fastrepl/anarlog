@@ -34,19 +34,56 @@ def wait_for(app, selector, timeout=90):
             time.sleep(1)
 
 
-def shot(out, name, driver=None):
+def app_window(pid):
+    """The app's largest visible X window, without the window manager's frame."""
+    found = subprocess.run(
+        ["xdotool", "search", "--onlyvisible", "--pid", str(pid)],
+        capture_output=True, text=True,
+    ).stdout.split()
+    if not found:
+        found = subprocess.run(
+            ["xdotool", "search", "--onlyvisible", "--class", "anarlog"],
+            capture_output=True, text=True,
+        ).stdout.split()
+    best = None
+    for window in found:
+        geometry = subprocess.run(
+            ["xdotool", "getwindowgeometry", "--shell", window],
+            capture_output=True, text=True,
+        ).stdout
+        values = dict(line.split("=", 1) for line in geometry.split() if "=" in line)
+        area = int(values.get("WIDTH", 0)) * int(values.get("HEIGHT", 0))
+        if best is None or area > best[0]:
+            best = (area, window, values)
+    return best
+
+
+def shot(out, name, pid=None):
     path = os.path.join(out, f"{name}-screen.png")
     subprocess.run(["import", "-window", "root", path], check=False)
-    if driver is None:
+    if pid is None:
         return
-    bounds = driver.window()
+    window = app_window(pid)
     with open(os.path.join(out, "windows.txt"), "a") as log:
-        log.write(f"{name}: {bounds}\n")
-    crop = f"{bounds.width}x{bounds.height}+{bounds.x}+{bounds.y}"
-    subprocess.run(
-        ["convert", path, "-crop", crop, "+repage", os.path.join(out, f"{name}.png")],
-        check=False,
-    )
+        log.write(f"{name}: {window}\n")
+    if window:
+        subprocess.run(
+            ["import", "-window", window[1], os.path.join(out, f"{name}.png")], check=False
+        )
+
+
+def rest_pointer(pid):
+    """Moves the real pointer onto the empty middle of the title bar, so no hover lingers where
+    an accessibility press clicked."""
+    window = app_window(pid)
+    if window:
+        width = int(window[2].get("WIDTH", 900))
+        for x in (width // 2 - 40, width // 2):
+            subprocess.run(
+                ["xdotool", "mousemove", "--window", window[1], str(x), "20"], check=False
+            )
+            time.sleep(0.3)
+    time.sleep(1)
 
 
 def launch(app_path, out, name):
@@ -95,16 +132,19 @@ def main():
     app = launch(args.app, args.out, "second")
     try:
         driver = wait_for(app, "button[name='Hide sidebar']")
-        time.sleep(3)
-        subprocess.run(["xdotool", "mousemove", "0", "0"], check=False)
-        time.sleep(1)
-        shot(args.out, "expanded", driver)
+        time.sleep(2)
+        if driver.exists("button[name='Dismiss']"):
+            driver.locator("button[name='Dismiss']").first().press()
+            driver.wait_gone("button[name='Dismiss']", timeout=10)
+        time.sleep(2)
+        rest_pointer(app.pid)
+        shot(args.out, "expanded", app.pid)
         driver.locator("button[name='Hide sidebar']").first().press()
         driver.wait("button[name='Show sidebar']", timeout=20)
         time.sleep(1)
-        subprocess.run(["xdotool", "mousemove", "0", "0"], check=False)
-        time.sleep(2)
-        shot(args.out, "collapsed", driver)
+        rest_pointer(app.pid)
+        time.sleep(1)
+        shot(args.out, "collapsed", app.pid)
     except BaseException:
         shot(args.out, "failed")
         try:
