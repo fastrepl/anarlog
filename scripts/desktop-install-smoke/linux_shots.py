@@ -7,6 +7,7 @@ Run it inside scripts/desktop-e2e-linux/session.sh, which gives it a fresh home 
 import argparse
 import glob
 import os
+import re
 import subprocess
 import sys
 import time
@@ -58,7 +59,42 @@ def app_window(pid):
     return best
 
 
+def run(*command):
+    return subprocess.run(list(command), capture_output=True, text=True).stdout
+
+
+def frame(window):
+    """The window manager's frame around an app window: its ancestor just below the root."""
+    current = window
+    while True:
+        line = next(
+            (line for line in run("xwininfo", "-tree", "-id", current).splitlines()
+             if "Parent window id:" in line),
+            "",
+        )
+        parent = re.search(r"Parent window id: (0x[0-9a-fA-F]+)", line)
+        if parent is None or "(the root window)" in line:
+            return current
+        current = parent.group(1)
+
+
+def geometry(window):
+    info = run("xwininfo", "-id", window)
+
+    def value(key):
+        return int(re.search(rf"{key}:\s+(-?\d+)", info).group(1))
+
+    return (
+        value("Absolute upper-left X"),
+        value("Absolute upper-left Y"),
+        value("Width") + 2 * value("Border width"),
+        value("Height") + 2 * value("Border width"),
+    )
+
+
 def shot(out, name, pid=None):
+    """The whole screen, the app window with the window manager's frame around it, and the
+    app's own window inside the frame."""
     path = os.path.join(out, f"{name}-screen.png")
     subprocess.run(["import", "-window", "root", path], check=False)
     if pid is None:
@@ -66,10 +102,21 @@ def shot(out, name, pid=None):
     window = app_window(pid)
     with open(os.path.join(out, "windows.txt"), "a") as log:
         log.write(f"{name}: {window}\n")
-    if window:
-        subprocess.run(
-            ["import", "-window", window[1], os.path.join(out, f"{name}.png")], check=False
-        )
+        if not window:
+            return
+        top = frame(window[1])
+        x, y, width, height = geometry(top)
+        log.write(f"{name} frame: {top} {width}x{height}+{x}+{y}\n")
+        log.write(run("xprop", "-id", window[1], "WM_NAME", "_NET_WM_NAME", "_MOTIF_WM_HINTS"))
+        log.write(run("xwininfo", "-tree", "-id", top))
+    subprocess.run(
+        ["convert", path, "-crop", f"{width}x{height}+{x}+{y}", "+repage",
+         os.path.join(out, f"{name}.png")],
+        check=False,
+    )
+    subprocess.run(
+        ["import", "-window", window[1], os.path.join(out, f"{name}-client.png")], check=False
+    )
 
 
 def rest_pointer(pid):
@@ -110,6 +157,8 @@ def main():
     parser.add_argument("--seed", required=True)
     args = parser.parse_args()
     subprocess.run(["xdpyinfo"], stdout=open(os.path.join(args.out, "xdpyinfo.txt"), "w"))
+    with open(os.path.join(args.out, "wm.txt"), "w") as log:
+        log.write(run("xprop", "-root", "_NET_SUPPORTING_WM_CHECK", "_NET_SUPPORTED"))
 
     app = launch(args.app, args.out, "first")
     try:
