@@ -1,4 +1,6 @@
+import { PGlite } from "@electric-sql/pglite";
 import { describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
 import type Stripe from "stripe";
 
 import { withDatabaseRetry } from "../database-retry";
@@ -68,5 +70,108 @@ describe("createStripeSync", () => {
     expect(new Date(upserts[0]?.syncTimestamp ?? 0).getTime()).toBeGreaterThan(
       eventCreated * 1_000,
     );
+  });
+
+  it("does not restore a revoked entitlement when a stale entitlement summary is redelivered", async () => {
+    const db = new PGlite();
+    await db.exec(`CREATE SCHEMA stripe;
+CREATE FUNCTION set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN NEW.updated_at = now(); RETURN NEW; END; $$;`);
+    for (const migration of [
+      "20241201000037_stripe_add_features.sql",
+      "20241201000038_stripe_active_entitlement.sql",
+      "20250101000005_stripe_fix_entitlement_unique.sql",
+    ]) {
+      await db.exec(
+        readFileSync(
+          new URL(
+            `../../../../supabase/migrations/${migration}`,
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      );
+    }
+    await db.exec(
+      "INSERT INTO stripe.features (id, lookup_key) VALUES ('feat_pro', 'hyprnote_pro')",
+    );
+
+    const sync = createStripeSync({
+      databaseUrl: "postgres://localhost/stripe_sync_test",
+      stripeApiVersion: "2026-02-25.clover",
+      stripeSecretKey: "test-secret",
+      stripeWebhookSecret: "test-webhook-secret",
+    });
+    sync.postgresClient.pool.query = ((text: string, params?: unknown[]) =>
+      db.query(
+        text,
+        params,
+      )) as unknown as typeof sync.postgresClient.pool.query;
+
+    const pro = {
+      id: "ent_pro",
+      object: "entitlements.active_entitlement",
+      feature: "feat_pro",
+      livemode: false,
+      lookup_key: "hyprnote_pro",
+    } as Stripe.Entitlements.ActiveEntitlement;
+    const list = (data: Stripe.Entitlements.ActiveEntitlement[]) => ({
+      object: "list" as const,
+      data,
+      has_more: false,
+      url: "/v1/entitlements/active_entitlements",
+    });
+    const currentEntitlements = new Map<
+      string,
+      Stripe.Entitlements.ActiveEntitlement[]
+    >();
+    sync.stripe.entitlements.activeEntitlements.list = (async (
+      params: Stripe.Entitlements.ActiveEntitlementListParams,
+    ) =>
+      list(
+        currentEntitlements.get(params.customer) ?? [],
+      )) as unknown as typeof sync.stripe.entitlements.activeEntitlements.list;
+
+    const summaryEvent = (
+      id: string,
+      created: number,
+      entitlements: Stripe.Entitlements.ActiveEntitlement[],
+    ) =>
+      ({
+        id,
+        type: "entitlements.active_entitlement_summary.updated",
+        created,
+        data: {
+          object: {
+            object: "entitlements.active_entitlement_summary",
+            customer: "cus_test",
+            livemode: false,
+            entitlements: list(entitlements),
+          },
+        },
+      }) as unknown as Stripe.Event;
+    const grant = summaryEvent("evt_grant", 1_700_000_000, [pro]);
+    const revoke = summaryEvent("evt_revoke", 1_700_000_060, []);
+    const activeLookupKeys = async () =>
+      (
+        await db.query<{ lookup_key: string }>(
+          "SELECT lookup_key FROM stripe.active_entitlements WHERE customer = 'cus_test'",
+        )
+      ).rows.map((row) => row.lookup_key);
+
+    try {
+      currentEntitlements.set("cus_test", [pro]);
+      await sync.processEvent(grant);
+      expect(await activeLookupKeys()).toEqual(["hyprnote_pro"]);
+
+      currentEntitlements.set("cus_test", []);
+      await sync.processEvent(revoke);
+      expect(await activeLookupKeys()).toEqual([]);
+
+      await sync.processEvent(grant);
+      expect(await activeLookupKeys()).toEqual([]);
+    } finally {
+      await sync.postgresClient.pool.end();
+      await db.close();
+    }
   });
 });
