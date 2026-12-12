@@ -91,6 +91,21 @@ EOF
 sleep 3
 shot expanded
 
+# Home pulled on past its top, which shows Open calendar; scrolling down hides it again.
+wheel="$(dirname "$seed")/wheel.swift"
+read -r wx wy ww wh < <(se 'get {position, size} of window 1' | tr -d ' ' | tr ',' ' ')
+if [[ -n "${wh:-}" ]]; then
+  px=$((wx + ww * 6 / 10)); py=$((wy + wh * 4 / 10))
+  swift "$wheel" "$px" "$py" 30 4 2>>"$out/wheel.err" || echo "::warning::wheel failed"
+  sleep 1
+  wait_for 'Open calendar' 5 pulled || echo "::warning::Open calendar not in the AX tree after the pull"
+  swift "$wheel" 5 5 0 0 2>>"$out/wheel.err" || true
+  shot pulled
+  swift "$wheel" "$px" "$py" -30 1 2>>"$out/wheel.err" || true
+  swift "$wheel" 5 5 0 0 2>>"$out/wheel.err" || true
+  sleep 1
+fi
+
 pressed=$(ax_press "Hide sidebar")
 echo "AX press: $pressed"
 if ! wait_for 'Show sidebar' 5 collapsed; then
