@@ -17,7 +17,11 @@ use crate::meeting::{
 };
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
+/// A pinned section label's height: the label `LABEL_TOP` below its top, then 8px under it.
 const HEADING_HEIGHT: f32 = 28.;
+const LABEL_TOP: f32 = 4.;
+/// The space above a section label that follows other rows.
+const SECTION_GAP: f32 = 24.;
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
@@ -528,29 +532,25 @@ impl LibraryView {
         let date_grouping = self.view.grouping == Grouping::Date;
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
-            Some(Row::Section { label, locale }) => div()
-                .id(("timeline-section", row))
-                .a11y_heading(gpui::SharedString::from(label.clone()), 2)
-                .a11y_language(locale)
-                .pl_3()
-                .pt(px(if row == 0 { 4. } else { 24. }))
-                .pb_2()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(gpui::SharedString::from(label))
-                .block_mouse_except_scroll()
-                .into_any_element(),
+            Some(Row::Section { label, locale }) => {
+                section_label(label.clone(), label_top(row), colors)
+                    .id(("timeline-section", row))
+                    .a11y_heading(gpui::SharedString::from(label), 2)
+                    .a11y_language(locale)
+                    .block_mouse_except_scroll()
+                    .into_any_element()
+            }
             Some(Row::Upcoming) => {
                 self.upcoming_card(colors, crate::ui::theme::is_dark(window), cx)
             }
-            Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
-                .id(("timeline-heading", row))
-                .a11y_heading(gpui::SharedString::from(label), 3)
-                .when_some(locale, |heading, locale| heading.a11y_language(locale))
-                .block_mouse_except_scroll()
-                .into_any_element(),
+            Some(Row::Heading { label, locale }) => {
+                section_label(label.clone(), label_top(row), colors)
+                    .id(("timeline-heading", row))
+                    .a11y_heading(gpui::SharedString::from(label), 2)
+                    .when_some(locale, |heading, locale| heading.a11y_language(locale))
+                    .block_mouse_except_scroll()
+                    .into_any_element()
+            }
             Some(Row::Item { item }) => self.render_item(item, date_grouping, colors, cx),
         }
     }
@@ -1248,9 +1248,13 @@ impl LibraryView {
             return None;
         }
         let (index, label, end) = self.timeline.sticky(top.item_ix)?;
-        if index == top.item_ix && top.offset_in_item <= px(0.) {
-            return None;
-        }
+        // While its own row is the top one, the label covers that row's label until the gap above
+        // it scrolls away.
+        let below = if index == top.item_ix {
+            (px(label_top(index) - LABEL_TOP) - top.offset_in_item).max(px(0.))
+        } else {
+            px(0.)
+        };
         let viewport = self.scroll.viewport_bounds();
         let shift = end
             .and_then(|end| self.scroll.bounds_for_item(end))
@@ -1261,27 +1265,31 @@ impl LibraryView {
             div().absolute().inset_0().overflow_hidden().child(
                 div()
                     .absolute()
-                    .top(shift)
+                    .top(below + shift)
                     .left_0()
                     .right_0()
-                    .child(heading(label.clone(), colors)),
+                    .child(section_label(label.clone(), LABEL_TOP, colors).bg(colors.card)),
             ),
         )
     }
 }
 
-fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
+/// Upcoming's label, and every bucket's in the same style: `top` is the space above it.
+fn section_label(label: Arc<str>, top: f32, colors: Theme) -> gpui::Div {
     div()
-        .h(px(HEADING_HEIGHT))
-        .pr_1()
-        .pb_1()
         .pl_3()
-        .bg(colors.card)
-        .text_color(colors.foreground)
-        .text_base()
-        .line_height(px(24.))
-        .font_weight(gpui::FontWeight::BOLD)
+        .pt(px(top))
+        .pb_2()
+        .text_xs()
+        .line_height(px(16.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(colors.muted_foreground)
         .child(gpui::SharedString::from(label))
+}
+
+/// The space above a section label: a gap from the rows before it, unless it starts Home.
+fn label_top(row: usize) -> f32 {
+    if row == 0 { LABEL_TOP } else { SECTION_GAP }
 }
 
 fn fade(color: Hsla) -> gpui::Div {
@@ -1706,11 +1714,6 @@ mod tests {
         );
         assert_eq!(
             tree.find(Role::Heading, "Próximos").effective_language(),
-            Some("es")
-        );
-        assert_eq!(
-            tree.find(Role::Heading, "Notas anteriores")
-                .effective_language(),
             Some("es")
         );
         assert_eq!(

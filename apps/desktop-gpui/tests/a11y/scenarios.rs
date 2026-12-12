@@ -86,9 +86,11 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         timeline.outline()
     );
     assert!(timeline.items(Role::Heading).len() > 1);
-    // Upcoming lists the meeting in progress first, then the next days', above Past notes.
+    // Upcoming lists the meeting in progress first, then the next days', above the past notes'
+    // buckets, which have no section heading of their own.
     timeline.find(Role::Heading, "Upcoming");
-    timeline.find(Role::Heading, "Past notes");
+    timeline.find(Role::Heading, "Today");
+    assert!(timeline.try_find(Role::Heading, "Past notes").is_none());
     let upcoming = timeline.find(Role::List, "Upcoming");
     let meetings = upcoming.items(Role::Button);
     assert!(
