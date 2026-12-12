@@ -146,6 +146,7 @@ $print = Start-Process $exe -ArgumentList '--print-package' -Wait -PassThru -NoN
 Get-Content (Join-Path $Out 'print-package.json')
 python -I (Join-Path (Split-Path $Seed) 'build_sha.py') $exe @($env:EXPECT_SHAS -split ' ' | Where-Object { $_ }) 2>&1 | Tee-Object (Join-Path $Out 'build-sha.txt')
 
+[W]::MoveTo($screen.Width - 1, $screen.Height - 1)
 Start-Process explorer.exe -ArgumentList "`"$shortcut`""
 $main = Main-Window 90
 if (-not $main) { Shot 'no-window' $null; throw 'no app window on first launch' }
@@ -159,6 +160,7 @@ if ($dbs.Count -ne 1) { throw "expected one app.db, found $($dbs.Count)" }
 python -I $Seed $dbs[0].FullName $Fixtures 2>&1 | Tee-Object (Join-Path $Out 'seed.txt')
 if ($LASTEXITCODE -ne 0) { throw 'seeding failed' }
 
+[W]::MoveTo($screen.Width - 1, $screen.Height - 1)
 Start-Process explorer.exe -ArgumentList "`"$shortcut`""
 $main = Main-Window 90
 if (-not $main) { Shot 'no-window-2' $null; throw 'no app window on second launch' }
