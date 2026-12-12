@@ -89,6 +89,14 @@ pub struct HeldStartup(
 #[cfg(any(test, debug_assertions))]
 impl gpui::Global for HeldStartup {}
 
+/// The screens harness draws the title row as a Linux desktop with these decorations and button
+/// layout would; GPUI's headless platform reports neither.
+#[cfg(debug_assertions)]
+pub struct DesktopDecorations(pub gpui::Decorations, pub gpui::WindowButtonLayout);
+
+#[cfg(debug_assertions)]
+impl gpui::Global for DesktopDecorations {}
+
 struct PendingProduct {
     route: ProductRoute,
     workspace_route: Route,

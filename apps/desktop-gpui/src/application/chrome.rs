@@ -624,10 +624,17 @@ fn window_buttons(window: &Window, cx: &App) -> Option<[Vec<WindowButton>; 2]> {
     if !cfg!(target_os = "linux") {
         return Some([Vec::new(), min_max_close.to_vec()]);
     }
-    if matches!(window.window_decorations(), Decorations::Server) {
+    let (decorations, layout) = (window.window_decorations(), cx.button_layout());
+    #[cfg(debug_assertions)]
+    let (decorations, layout) = cx
+        .try_global::<super::DesktopDecorations>()
+        .map_or((decorations, layout), |desktop| {
+            (desktop.0, Some(desktop.1))
+        });
+    if matches!(decorations, Decorations::Server) {
         return None;
     }
-    let layout = cx.button_layout().unwrap_or(WindowButtonLayout {
+    let layout = layout.unwrap_or(WindowButtonLayout {
         left: [None; 3],
         right: min_max_close.map(Some),
     });
