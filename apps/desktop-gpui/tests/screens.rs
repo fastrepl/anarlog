@@ -362,6 +362,41 @@ fn navigation(
         .unwrap();
         settle(cx);
     };
+    // Linux first renders its title row under three desktops' decorations: GNOME's default
+    // close-only layout, one with the buttons on the left, and a title bar the desktop draws.
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    {
+        use desktop_gpui::application::DesktopDecorations;
+        use gpui::{Decorations, WindowButtonLayout};
+        open(cx, window, Route::Home);
+        let client = Decorations::Client {
+            tiling: Default::default(),
+        };
+        for (name, decorations, layout) in [
+            ("title-bar-gnome", client, "appmenu:close"),
+            ("title-bar-left", client, "close,minimize,maximize:"),
+            ("title-bar-server", Decorations::Server, "appmenu:close"),
+        ] {
+            cx.update(|cx| {
+                cx.set_global(DesktopDecorations(
+                    decorations,
+                    WindowButtonLayout::parse(layout).unwrap(),
+                ));
+                cx.refresh_windows();
+            });
+            capture(cx, window, out, name);
+        }
+        cx.update(|cx| {
+            cx.set_global(DesktopDecorations(
+                client,
+                WindowButtonLayout::parse("appmenu:close").unwrap(),
+            ))
+        });
+        pointer(cx, window, WINDOW.0 - 20., 20.);
+        capture(cx, window, out, "title-bar-gnome-hover");
+        pointer(cx, window, 600., 30.);
+        cx.update(|cx| cx.remove_global::<DesktopDecorations>());
+    }
     for (name, route) in [
         ("nav-home", Route::Home),
         ("nav-note", Route::Session(SessionId("s-sync".into()))),
