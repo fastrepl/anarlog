@@ -112,6 +112,7 @@ pub enum OpenNote {
     Event(Arc<str>),
     /// Hide a calendar event or its recurring series.
     Ignore(anlg_db_app::IgnoredCalendarItemKind, Arc<str>),
+    Calendar,
     /// The live item's stop control.
     StopListening,
 }
@@ -528,20 +529,69 @@ impl LibraryView {
         let date_grouping = self.view.grouping == Grouping::Date;
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
-            Some(Row::Section { label, locale }) => div()
-                .id(("timeline-section", row))
-                .a11y_heading(gpui::SharedString::from(label.clone()), 2)
-                .a11y_language(locale)
-                .pl_3()
-                .pt(px(if row == 0 { 4. } else { 24. }))
-                .pb_2()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(gpui::SharedString::from(label))
-                .block_mouse_except_scroll()
-                .into_any_element(),
+            Some(Row::Section { label, locale }) => {
+                let top = if row == 0 { 4. } else { 24. };
+                let section = div()
+                    .id(("timeline-section", row))
+                    .a11y_heading(gpui::SharedString::from(label.clone()), 2)
+                    .a11y_language(locale)
+                    .pl_3()
+                    .pt(px(top))
+                    .pb_2()
+                    .text_xs()
+                    .line_height(px(16.))
+                    .font_weight(crate::ui::theme::MEDIUM)
+                    .text_color(colors.muted_foreground)
+                    .child(gpui::SharedString::from(label))
+                    .block_mouse_except_scroll();
+                if !matches!(self.timeline.rows.get(row + 1), Some(Row::Upcoming)) {
+                    return section.into_any_element();
+                }
+                // Upcoming's header is where Home opens the calendar.
+                let open_calendar = crate::i18n::t_resolved("Open calendar", cx);
+                div()
+                    .relative()
+                    .child(section)
+                    .child(
+                        div()
+                            .id("open-calendar")
+                            .group("open-calendar")
+                            .absolute()
+                            .top(px(top - 4.))
+                            .right_1()
+                            .h_6()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px(px(10.))
+                            .rounded(radius::FULL)
+                            .border_1()
+                            .border_color(colors.border)
+                            .bg(colors.card)
+                            .text_xs()
+                            .line_height(px(16.))
+                            .text_color(colors.muted_foreground)
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .shadow_xs()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
+                            .child(
+                                svg()
+                                    .path("workspace/Calendar03Icon.svg")
+                                    .size(px(12.))
+                                    .flex_shrink_0()
+                                    .text_color(colors.muted_foreground)
+                                    .group_hover("open-calendar", |style| {
+                                        style.text_color(colors.foreground)
+                                    }),
+                            )
+                            .child(open_calendar.text)
+                            .a11y_button(open_calendar.text)
+                            .a11y_language(open_calendar.locale)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(OpenNote::Calendar))),
+                    )
+                    .into_any_element()
+            }
             Some(Row::Upcoming) => {
                 self.upcoming_card(colors, crate::ui::theme::is_dark(window), cx)
             }
