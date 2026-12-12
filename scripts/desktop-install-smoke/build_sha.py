@@ -13,7 +13,7 @@ def main():
         hits = []
         start = data.find(needle)
         while start != -1 and len(hits) < 3:
-            hits.append(data[start : start + 12].decode("ascii", "replace"))
+            hits.append(ascii(data[start : start + 12]))
             start = data.find(needle, start + 1)
         print(f"{prefix}: {len(hits)} hit(s) {hits}")
 
