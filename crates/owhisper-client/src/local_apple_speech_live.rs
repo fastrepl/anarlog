@@ -124,11 +124,9 @@ async fn run_single(
 
     loop {
         tokio::select! {
-            _ = finalize_rx.recv() => {
-                let result = finalize_single(session, source, &mut buffer, &response_tx).await;
-                stop_after_finalize(result).await;
-                return;
-            }
+            // Audio queued before Stop is transcribed before finalize.
+            biased;
+
             maybe_msg = stream.next() => {
                 let Some(msg) = maybe_msg else {
                     stop_session(session).await;
@@ -146,6 +144,11 @@ async fn run_single(
                     }
                     MixedMessage::Control(ControlMessage::KeepAlive) => {}
                 }
+            }
+            _ = finalize_rx.recv() => {
+                let result = finalize_single(session, source, &mut buffer, &response_tx).await;
+                stop_after_finalize(result).await;
+                return;
             }
             _ = interval.tick() => {
                 match flush_buffer(session, source, &mut buffer, &response_tx).await {
@@ -174,11 +177,9 @@ async fn run_dual(
 
     loop {
         tokio::select! {
-            _ = finalize_rx.recv() => {
-                let result = finalize_dual(session, &mut mic_buffer, &mut spk_buffer, &response_tx).await;
-                stop_after_finalize(result).await;
-                return;
-            }
+            // Audio queued before Stop is transcribed before finalize.
+            biased;
+
             maybe_msg = stream.next() => {
                 let Some(msg) = maybe_msg else {
                     stop_session(session).await;
@@ -202,6 +203,11 @@ async fn run_dual(
                     }
                     MixedMessage::Control(ControlMessage::KeepAlive) => {}
                 }
+            }
+            _ = finalize_rx.recv() => {
+                let result = finalize_dual(session, &mut mic_buffer, &mut spk_buffer, &response_tx).await;
+                stop_after_finalize(result).await;
+                return;
             }
             _ = interval.tick() => {
                 match flush_buffer(session, Source::Microphone, &mut mic_buffer, &response_tx).await {
