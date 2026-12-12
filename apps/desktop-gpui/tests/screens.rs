@@ -382,6 +382,11 @@ fn navigation(
         open(cx, window, route);
         capture(cx, window, out, name);
     }
+    // Home's selected row beside a hovered Calendar row.
+    open(cx, window, Route::Home);
+    pointer(cx, window, 60., 95.);
+    capture(cx, window, out, "nav-home-hover");
+    pointer(cx, window, 600., 30.);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     toggle_sidebar(cx);
     capture(cx, window, out, "nav-note-sidebar-shown");

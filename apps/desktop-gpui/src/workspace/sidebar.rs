@@ -149,7 +149,7 @@ fn nav_item(
         .flex()
         .items_center()
         .gap_2()
-        .rounded(radius::MD)
+        .rounded(radius::FULL)
         .text_size(px(13.))
         .line_height(px(20.))
         .text_color(if active {
@@ -597,7 +597,7 @@ impl WorkspaceView {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded(radius::SM)
+                            .rounded(radius::FULL)
                             .hover(|style| style.bg(colors.sidebar_accent))
                             .child(
                                 svg()
