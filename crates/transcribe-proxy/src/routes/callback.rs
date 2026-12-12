@@ -6,7 +6,9 @@ use owhisper_client::{CallbackResult, CallbackSttAdapter};
 use serde::Deserialize;
 
 use super::{AppState, RouteError, parse_async_provider};
-use crate::supabase::{JobUpdate, PipelineStatus, SupabaseClient, user_owns_object_path};
+use crate::supabase::{
+    JobUpdate, PipelineStatus, SupabaseClient, TranscriptionJob, user_owns_object_path,
+};
 
 #[derive(Deserialize)]
 pub(crate) struct CallbackQuery {
@@ -27,9 +29,12 @@ pub async fn handler(
         .as_deref()
         .ok_or(RouteError::MissingConfig("callback_secret not configured"))?;
 
-    match query.secret.as_deref() {
-        Some(s) if s == expected_secret => {}
-        _ => return Err(RouteError::Unauthorized("invalid callback secret")),
+    if !query
+        .secret
+        .as_deref()
+        .is_some_and(|secret| constant_time_eq(secret.as_bytes(), expected_secret.as_bytes()))
+    {
+        return Err(RouteError::Unauthorized("invalid callback secret"));
     }
 
     let payload: serde_json::Value = serde_json::from_slice(&body).map_err(|_| {
@@ -38,6 +43,23 @@ pub async fn handler(
     })?;
 
     let owhisper_provider = parse_async_provider(&provider)?;
+
+    let job = supabase
+        .get_job(&id)
+        .await
+        .map_err(|_| RouteError::Internal("failed to fetch job".into()))?
+        .filter(|job| job.provider == provider && job.status == PipelineStatus::Processing)
+        .ok_or(RouteError::NotFound("job not found"))?;
+    let Some(expected_request_id) = job.provider_request_id.as_deref() else {
+        return Err(RouteError::Internal("job submission not recorded".into()));
+    };
+    if provider_request_id(owhisper_provider, &payload) != Some(expected_request_id) {
+        tracing::warn!(
+            error.type = "callback_job_mismatch",
+            "callback does not match the job's provider request"
+        );
+        return Err(RouteError::NotFound("job not found"));
+    }
 
     let api_key = state
         .config
@@ -95,25 +117,28 @@ pub async fn handler(
         .await
         .map_err(|_| RouteError::Internal("failed to update job".into()))?;
 
-    cleanup_audio(&supabase, &id).await;
+    cleanup_audio(&supabase, &job).await;
 
     Ok(StatusCode::OK)
 }
 
-async fn cleanup_audio(supabase: &SupabaseClient, job_id: &str) {
-    let job = match supabase.get_job(job_id).await {
-        Ok(Some(j)) => j,
-        Ok(None) => return,
-        Err(e) => {
-            tracing::warn!(
-                error.type = "job_cleanup_lookup_failed",
-                "failed to fetch job for cleanup"
-            );
-            let _ = e;
-            return;
-        }
-    };
+fn provider_request_id(
+    provider: owhisper_client::Provider,
+    payload: &serde_json::Value,
+) -> Option<&str> {
+    match provider {
+        owhisper_client::Provider::Soniox => payload.get("id"),
+        owhisper_client::Provider::Deepgram => payload.pointer("/metadata/request_id"),
+        _ => None,
+    }
+    .and_then(serde_json::Value::as_str)
+}
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+async fn cleanup_audio(supabase: &SupabaseClient, job: &TranscriptionJob) {
     if !user_owns_object_path(&job.user_id, &job.file_id) {
         tracing::error!(
             error.type = "job_audio_owner_mismatch",
@@ -132,5 +157,78 @@ async fn cleanup_audio(supabase: &SupabaseClient, job_id: &str) {
             "failed to delete audio file"
         );
         let _ = e;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use axum::{
+        Router,
+        body::Body,
+        http::{Request, StatusCode},
+        routing::get,
+    };
+    use tower::ServiceExt;
+
+    use crate::config::SttProxyConfig;
+    use crate::env::Env;
+
+    #[tokio::test]
+    async fn callbacks_for_a_different_provider_request_are_rejected() {
+        let job_writes = Arc::new(AtomicUsize::new(0));
+        let supabase = Router::new().route(
+            "/rest/v1/transcription_jobs",
+            get(|| async {
+                axum::Json(serde_json::json!([{
+                    "id": "job-1",
+                    "user_id": "user-1",
+                    "file_id": "user-1/audio.wav",
+                    "provider": "soniox",
+                    "status": "processing",
+                    "provider_request_id": "transcription-1"
+                }]))
+            })
+            .patch({
+                let job_writes = job_writes.clone();
+                move || async move {
+                    job_writes.fetch_add(1, Ordering::SeqCst);
+                    StatusCode::NO_CONTENT
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let supabase_url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(axum::serve(listener, supabase).into_future());
+
+        let mut env = Env::default();
+        env.stt.soniox_api_key = Some("soniox-key".to_string());
+        env.callback.callback_secret = Some("callback-secret".to_string());
+        let config = SttProxyConfig::new(
+            &env,
+            &anlg_api_env::SupabaseEnv {
+                supabase_url,
+                supabase_anon_key: String::new(),
+                supabase_service_role_key: "service-role".to_string(),
+            },
+        );
+
+        let response = crate::routes::callback_router(config)
+            .oneshot(
+                Request::post("/callback/soniox/job-1?secret=callback-secret")
+                    .body(Body::from(
+                        r#"{"id":"../transcriptions?limit=1000#","status":"completed"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(job_writes.load(Ordering::SeqCst), 0);
     }
 }
