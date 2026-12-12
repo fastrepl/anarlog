@@ -1,5 +1,5 @@
 begin;
-select plan(5);
+select plan(6);
 
 select is(
   (
@@ -34,6 +34,11 @@ select is(
   (select setconfig from pg_db_role_setting where setrole = 'analytics_reader'::regrole and setdatabase = 0),
   array['default_transaction_read_only=on'],
   'analytics_reader sessions are read-only by default'
+);
+
+select ok(
+  not (select rolcanlogin from pg_roles where rolname = 'analytics_reader'),
+  'analytics_reader has no direct login'
 );
 
 insert into auth.users (id, email, created_at, updated_at)
