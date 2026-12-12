@@ -216,17 +216,14 @@ pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
 }
 
 impl WorkspaceView {
-    /// The top row's leading control: the sidebar toggle, or on a note page with the sidebar
-    /// hidden the way back to Home. It carries the shipping red dot while the sidebar is hidden
-    /// and a meeting is about to start.
+    /// The top row's leading controls: the sidebar toggle, then on a note page the way back to
+    /// Home, which stands alone while the sidebar is hidden. Whichever shows while the sidebar is
+    /// hidden carries the shipping red dot when a meeting is about to start.
     pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let expanded = self.sidebar.expanded;
         let route = self.current_route();
-        // A custom sidebar can't be hidden, so its routes get no toggle.
-        let control = if route.custom_sidebar() {
-            None
-        } else if !expanded && route.note() {
+        let back_home = route.note().then(|| {
             let home = crate::i18n::t_resolved("Home", cx);
             let icon = |path| {
                 svg()
@@ -235,29 +232,31 @@ impl WorkspaceView {
                     .text_color(colors.muted_foreground)
                     .group_hover("back-home", |style| style.text_color(colors.foreground))
             };
-            Some(
-                div()
-                    .id("back-home")
-                    .group("back-home")
-                    .relative()
-                    .h(px(28.))
-                    .px_2()
-                    .rounded(radius::FULL)
-                    .border_1()
-                    .border_color(colors.border)
-                    .flex()
-                    .items_center()
-                    .gap(px(2.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.accent))
-                    .a11y_button(home.text)
-                    .a11y_language(home.locale)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.navigate(Navigate::Open(Route::Home, false), cx)
-                    }))
-                    .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
-                    .child(icon("workspace/Home03Icon.svg").size(px(16.))),
-            )
+            div()
+                .id("back-home")
+                .group("back-home")
+                .relative()
+                .h(px(28.))
+                .px_2()
+                .rounded(radius::FULL)
+                .border_1()
+                .border_color(colors.border)
+                .flex()
+                .items_center()
+                .gap(px(2.))
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.accent))
+                .a11y_button(home.text)
+                .a11y_language(home.locale)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.navigate(Navigate::Open(Route::Home, false), cx)
+                }))
+                .child(icon("workspace/ArrowLeft01Icon.svg").size(px(14.)))
+                .child(icon("workspace/Home03Icon.svg").size(px(16.)))
+        });
+        // A custom sidebar can't be hidden, so its routes get no toggle.
+        let toggle = if route.custom_sidebar() || !expanded && route.note() {
+            None
         } else {
             let (id, icon, label) = if expanded {
                 (
@@ -281,28 +280,33 @@ impl WorkspaceView {
             )
         };
         let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
-        div().flex().items_center().children(control.map(|control| {
-            control.when(upcoming, |control| {
-                control.child(
-                    div()
-                        .absolute()
-                        .top(px(2.))
-                        .right(px(2.))
-                        .size(px(10.))
-                        .rounded(radius::FULL)
-                        .bg(colors.background)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .size(px(6.))
-                                .rounded(radius::FULL)
-                                .bg(gpui::rgb(0xfb2c36)),
-                        ),
-                )
-            })
-        }))
+        let controls = toggle.into_iter().chain(back_home);
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .children(controls.map(|control| {
+                control.when(upcoming, |control| {
+                    control.child(
+                        div()
+                            .absolute()
+                            .top(px(2.))
+                            .right(px(2.))
+                            .size(px(10.))
+                            .rounded(radius::FULL)
+                            .bg(colors.background)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(
+                                div()
+                                    .size(px(6.))
+                                    .rounded(radius::FULL)
+                                    .bg(gpui::rgb(0xfb2c36)),
+                            ),
+                    )
+                })
+            }))
     }
 
     /// The top row's trailing controls: search, then a new note at the end. While the sidebar
