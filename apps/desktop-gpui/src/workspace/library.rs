@@ -5,8 +5,8 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
-    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
+    AnimationExt, Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState,
+    Pixels, Render, Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
 pub(super) use super::timeline::folder_label;
@@ -18,6 +18,9 @@ use crate::meeting::{
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
 const HEADING_HEIGHT: f32 = 28.;
+/// How far a scroll has to go on past Home's top before Open calendar shows.
+const CALENDAR_PULL: f32 = 32.;
+const CALENDAR_ROW_HEIGHT: f32 = 40.;
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
@@ -34,6 +37,11 @@ pub struct LibraryView {
     opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
+    /// Open calendar shows above Home after a scroll on past its top, until a scroll down.
+    shows_calendar: bool,
+    /// How far scrolls have gone on past the top, and where the list's top was last seen.
+    pulled: Pixels,
+    scroll_top: Pixels,
     menu: Option<NoteMenu>,
     menu_index: usize,
     use_24_hour_time: bool,
@@ -111,6 +119,7 @@ pub enum OpenNote {
     Event(Arc<str>),
     /// Hide a calendar event or its recurring series.
     Ignore(anlg_db_app::IgnoredCalendarItemKind, Arc<str>),
+    Calendar,
     /// The live item's stop control.
     StopListening,
 }
@@ -217,6 +226,9 @@ impl LibraryView {
             opening: None,
             scroll,
             focus: cx.focus_handle(),
+            shows_calendar: false,
+            pulled: px(0.),
+            scroll_top: px(0.),
             menu: None,
             menu_index: 0,
             use_24_hour_time: false,
@@ -1253,6 +1265,59 @@ impl LibraryView {
             ),
         )
     }
+
+    /// Scrolling on up past Home's top shows Open calendar, and scrolling down hides it again.
+    fn pull_past_top(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(20.)).y;
+        let top = -self.scroll.scroll_px_offset_for_scrollbar().y;
+        let before = std::mem::replace(&mut self.scroll_top, top);
+        let shows = if delta < px(0.) || top > px(0.) {
+            self.pulled = px(0.);
+            false
+        } else {
+            self.pulled += (delta - before).max(px(0.));
+            self.shows_calendar || self.pulled >= px(CALENDAR_PULL)
+        };
+        if shows != self.shows_calendar {
+            self.shows_calendar = shows;
+            cx.notify();
+        }
+    }
+
+    /// Open calendar, easing in above the timeline as if Home were pulled down.
+    fn open_calendar_button(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let label = crate::i18n::t_resolved("Open calendar", cx);
+        let row = div()
+            .id("open-calendar-row")
+            .flex_shrink_0()
+            .overflow_hidden()
+            .flex()
+            .justify_center()
+            .pt_2()
+            .child(
+                super::edit_review::button("open-calendar", label.text, false, true, &colors)
+                    .a11y_language(label.locale)
+                    .child(
+                        svg()
+                            .path("workspace/Calendar03Icon.svg")
+                            .size(px(14.))
+                            .text_color(colors.muted_foreground),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shows_calendar = false;
+                        cx.emit(OpenNote::Calendar);
+                    })),
+            );
+        if cx.reduce_motion() {
+            return row.h(px(CALENDAR_ROW_HEIGHT)).into_any_element();
+        }
+        row.with_animation(
+            "open-calendar-reveal",
+            gpui::Animation::new(std::time::Duration::from_millis(70)),
+            |row, delta| row.h(px(CALENDAR_ROW_HEIGHT * delta)),
+        )
+        .into_any_element()
+    }
 }
 
 fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
@@ -1289,10 +1354,21 @@ impl Render for LibraryView {
         let colors = theme(window);
         let remaining = self.remaining_scroll();
         let sticky = self.sticky_heading(colors);
-        div()
+        // The keyboard and other scrolls move the list too: the next wheel starts from here, and
+        // leaving the top hides Open calendar.
+        self.scroll_top = -self.scroll.scroll_px_offset_for_scrollbar().y;
+        if self.scroll_top > px(0.) {
+            self.shows_calendar = false;
+        }
+        let open_calendar = self
+            .shows_calendar
+            .then(|| self.open_calendar_button(colors, cx));
+        let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -1421,7 +1497,14 @@ impl Render for LibraryView {
                                 )),
                         ),
                 ))
-            })
+            });
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .on_scroll(cx.listener(Self::pull_past_top))
+            .children(open_calendar)
+            .child(timeline)
     }
 }
 
