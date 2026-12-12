@@ -763,7 +763,7 @@ struct State {
     /// Earlier recordings that keep saving after a newer one started.
     finishing: Vec<ActiveCapture>,
     /// How those ended, newest last: the app takes the ones after `reported`, and a quit that
-    /// waited on them looks back over the last few.
+    /// waited on them looks up each note's last failure.
     ended: VecDeque<SavedInBackground>,
     reported: usize,
     changes: SegmentChanges,
@@ -816,6 +816,22 @@ impl State {
                 .finishing
                 .iter()
                 .any(|active| &active.session == session)
+    }
+
+    /// Each note's last background save that failed, oldest first; a later save of the note
+    /// clears it.
+    fn failures(&self) -> impl DoubleEndedIterator<Item = &SavedInBackground> {
+        self.ended
+            .iter()
+            .enumerate()
+            .filter(|(index, saved)| {
+                saved.error.is_some()
+                    && !self
+                        .ended
+                        .range(index + 1..)
+                        .any(|later| later.session == saved.session)
+            })
+            .map(|(_, saved)| saved)
     }
 
     fn stage(&self, capture_id: &str) -> Option<Stage> {
@@ -1765,6 +1781,46 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
             )
         );
         assert_eq!(state.lifecycle.phase(), Phase::Loading);
+    }
+
+    /// A quit that waited on a failed background save still sees the failure after the app took
+    /// it and other notes saved since; only a later save of the same note clears it.
+    #[test]
+    fn a_background_failure_outlives_later_saves_of_other_notes() {
+        let (sender, _commands) = mpsc::channel(1);
+        let (urgent_stops, _urgent) = mpsc::unbounded_channel();
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let capture = CaptureService {
+            sender,
+            urgent_stops,
+            state: Arc::new(Mutex::new(State::default())),
+            selected_microphone: Arc::new(Mutex::new(None)),
+            activities: Activities::default(),
+            meeting_runtime,
+            meeting_router,
+        };
+        let end = |session: &str, error: Option<ServiceError>| {
+            capture
+                .state
+                .lock()
+                .unwrap()
+                .ended
+                .push_back(SavedInBackground {
+                    session: SessionId(session.into()),
+                    setup: None,
+                    audio_stopped_at_ms: None,
+                    error,
+                });
+            assert_eq!(capture.take_saved_in_background().len(), 1);
+        };
+        let failed = [SessionId("failed".into())];
+        end("failed", Some(failure("save failed")));
+        for index in 0..20 {
+            end(&format!("saved-{index}"), None);
+        }
+        assert!(capture.failed_in_background(&failed).is_some());
+        end("failed", None);
+        assert!(capture.failed_in_background(&failed).is_none());
     }
 
     #[test]
@@ -6554,18 +6610,11 @@ impl CaptureService {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let ended = &state.ended;
-        ended
-            .iter()
-            .enumerate()
+        state
+            .failures()
             .rev()
-            .filter(|(index, saved)| {
-                sessions.contains(&saved.session)
-                    && !ended
-                        .range(index + 1..)
-                        .any(|later| later.session == saved.session)
-            })
-            .find_map(|(_, saved)| saved.error.clone())
+            .find(|saved| sessions.contains(&saved.session))
+            .and_then(|saved| saved.error.clone())
     }
 
     /// How earlier recordings that saved in the background ended, since the last call.
@@ -6576,7 +6625,10 @@ impl CaptureService {
             .unwrap_or_else(|poison| poison.into_inner());
         let state = &mut *state;
         let saved = state.ended.range(state.reported..).cloned().collect();
-        state.ended.drain(..state.ended.len().saturating_sub(16));
+        // Once the app has them, only each note's last failure stays, for a quit that waited on it.
+        let failures: Vec<_> = state.failures().cloned().collect();
+        let skip = failures.len().saturating_sub(16);
+        state.ended = failures.into_iter().skip(skip).collect();
         state.reported = state.ended.len();
         saved
     }
