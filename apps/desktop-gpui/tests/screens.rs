@@ -342,8 +342,8 @@ fn main() {
 
 /// The navigation sidebar beside Home, a note page with its way back to Home, the custom
 /// sidebars that replace the navigation, a folder's page beside the navigation that lists it,
-/// Settings' sidebar, Home in a window too narrow for the sidebar, and Home without a calendar
-/// or anything upcoming. Only routes, the sidebar toggle, the window size and the library drive it, so it
+/// Home in a window too narrow for the sidebar, Home without a calendar or anything upcoming,
+/// and Settings' sidebar. Only routes, the sidebar toggle, the window size and the library drive it, so it
 /// renders the same under every platform's titlebar.
 fn navigation(
     cx: &mut HeadlessAppContext,
@@ -378,7 +378,6 @@ fn navigation(
         ("nav-templates", Route::Templates),
         ("nav-folders", Route::Folders),
         ("nav-folder", Route::Folder("f-northwind".into())),
-        ("nav-settings", Route::settings("app")),
     ] {
         open(cx, window, route);
         capture(cx, window, out, name);
@@ -412,6 +411,8 @@ fn navigation(
     );
     settle(cx);
     capture(cx, window, out, "nav-home-no-upcoming");
+    open(cx, window, Route::settings("app"));
+    capture(cx, window, out, "nav-settings");
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,
