@@ -1641,7 +1641,8 @@ impl Render for CalendarSidebar {
                                         style.text_color(colors.foreground)
                                     }),
                             )
-                    }),
+                    })
+                    .child(crate::platform::windows::title_area()),
             )
             .child(
                 div()

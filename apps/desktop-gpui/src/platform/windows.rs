@@ -503,6 +503,31 @@ pub fn attach_parent_console() {
     }
 }
 
+/// On macOS the app draws in place of the title bar, and AppKit moves the window from there but
+/// leaves double-clicks to the app. A double-click on empty space does what "Double-click a
+/// window's title bar to" says; returns whether it was one. Windows and Linux title rows handle
+/// their own.
+pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> bool {
+    #[cfg(target_os = "macos")]
+    if event.click_count == 2 {
+        window.titlebar_double_click();
+        return true;
+    }
+    let _ = (event, window);
+    false
+}
+
+/// Empty space in a row that stands in for the macOS title bar.
+pub fn title_area() -> gpui::Div {
+    use gpui::prelude::*;
+    gpui::div().flex_1().min_w_0().h_full().on_mouse_down(
+        gpui::MouseButton::Left,
+        |event, window, _| {
+            title_bar_double_click(event, window);
+        },
+    )
+}
+
 /// GPUI's pinned Windows backend only maximizes; the titlebar must also restore.
 pub fn toggle_maximize(window: &Window) {
     #[cfg(target_os = "windows")]

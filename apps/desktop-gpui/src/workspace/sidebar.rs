@@ -214,7 +214,8 @@ impl WorkspaceView {
                 .items_center()
                 .when(with_control, |row| {
                     row.child(self.toolbar_leading(window, cx))
-                }),
+                })
+                .child(crate::platform::windows::title_area()),
         )
     }
 
