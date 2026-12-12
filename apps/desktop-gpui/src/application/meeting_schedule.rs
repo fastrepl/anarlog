@@ -199,7 +199,6 @@ impl MeetingSchedule {
             recording.stop.take_if(|_| restarted);
         }
         if restarted {
-            self.check = None;
             self.prompts.cancel(session);
         }
         add(&mut self.triggers, started);
@@ -211,10 +210,9 @@ impl MeetingSchedule {
         add(&mut triggers, &self.triggers);
         let current = |pending: &Pending| pending.candidates.iter().any(|id| triggers.contains(id));
         let listening = self.recording.as_ref().map(|state| state.session.clone());
-        match (event, &mut self.recording) {
+        let effect = match (event, &mut self.recording) {
             (Event::Listening(session), state) if listening != session => {
                 // Every "Did your meeting end?" countdown and trigger ends with its recording.
-                self.check = None;
                 self.prompts = Prompts::default();
                 self.triggers.clear();
                 *state = session.map(|session| auto_stop::Recording {
@@ -251,7 +249,6 @@ impl MeetingSchedule {
             (Event::MicStarted(apps), Some(recording)) => {
                 if apps.iter().any(|app| triggers.contains(&app.id)) {
                     recording.stop = None;
-                    self.check = None;
                     self.prompts.cancel(&recording.session);
                 }
                 add(&mut self.triggers, apps.iter().map(|app| &app.id));
@@ -262,6 +259,7 @@ impl MeetingSchedule {
                 Pending::after_stop(recording.session.clone(), &triggers, apps, current)
                     .and_then(|pending| recording.confirm(pending))
             }
+            // The arm above answers a check without a stop pending.
             (Event::Checked(_, mic, calls), Some(recording)) => {
                 let pending = recording.stop.clone()?;
                 let (mic, calls) = (mic.as_deref().ok_or(()), calls.as_deref().ok_or(()));
@@ -272,9 +270,6 @@ impl MeetingSchedule {
                     MicCheck::OnCall(on_call) => {
                         recording.stop = None;
                         self.prompts.cancel(&recording.session);
-                        if on_call.iter().any(|app| triggers.contains(&app.id)) {
-                            self.check = None;
-                        }
                         add(&mut self.triggers, on_call.iter().map(|app| &app.id));
                         None
                     }
@@ -290,11 +285,14 @@ impl MeetingSchedule {
             }
             (Event::Disabled, Some(recording)) => {
                 recording.stop = None;
-                self.check = None;
                 self.prompts.cancel(&recording.session);
                 None
             }
+        };
+        if let None | Some(auto_stop::Recording { stop: None, .. }) = self.recording {
+            self.check = None;
         }
+        effect
     }
 
     fn prompts_enabled(&self) -> bool {
@@ -2053,6 +2051,29 @@ mod tests {
             "the countdown ends with its recording"
         );
         step(s, Event::Prompt(&key, true), None, None);
+    }
+
+    #[test]
+    fn a_check_that_finds_the_call_elsewhere_leaves_no_check_running() {
+        let session = SessionId("s-1".into());
+        let recorder = MicApp::new("com.example.recorder", "Recorder");
+        let detection = [recorder.id.clone()];
+        let mut schedule = MeetingSchedule::default();
+        schedule.apply_auto_stop(Event::Listening(Some(session)), &detection);
+        let stopped = Event::MicStopped(std::slice::from_ref(&recorder));
+        let confirm = schedule.apply_auto_stop(stopped, &detection);
+        assert_eq!(confirm, Some(Effect::Confirm(1)));
+        schedule.check = Some(Task::ready(()));
+        let zoom_on_call = Event::Checked(1, Some(vec![zoom()]), Some(Vec::new()));
+        assert_eq!(schedule.apply_auto_stop(zoom_on_call, &detection), None);
+        assert!(
+            schedule.triggers.contains(&zoom().id),
+            "Zoom carries the call"
+        );
+        assert!(
+            schedule.check.is_none(),
+            "no stop is pending, so no check runs"
+        );
     }
 
     #[gpui::test]
