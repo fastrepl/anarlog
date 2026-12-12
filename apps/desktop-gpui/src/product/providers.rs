@@ -4359,6 +4359,8 @@ impl ProviderView {
                             .min_w_0()
                             .h(px(20.))
                             .line_height(px(20.))
+                            .flex()
+                            .items_center()
                             .child(self.model.clone()),
                     )
                     .when(!models.is_empty(), |view| {
@@ -4904,6 +4906,8 @@ impl Render for ProviderView {
                                             .min_w_0()
                                             .h(px(20.))
                                             .line_height(px(20.))
+                                            .flex()
+                                            .items_center()
                                             .child(self.search.clone()),
                                     ),
                             ),

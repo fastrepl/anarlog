@@ -89,6 +89,14 @@ pub struct HeldStartup(
 #[cfg(any(test, debug_assertions))]
 impl gpui::Global for HeldStartup {}
 
+/// The screens harness draws the title row as a Linux desktop with these decorations and button
+/// layout would; GPUI's headless platform reports neither.
+#[cfg(debug_assertions)]
+pub struct DesktopDecorations(pub gpui::Decorations, pub gpui::WindowButtonLayout);
+
+#[cfg(debug_assertions)]
+impl gpui::Global for DesktopDecorations {}
+
 struct PendingProduct {
     route: ProductRoute,
     workspace_route: Route,
@@ -342,6 +350,13 @@ impl ApplicationView {
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
         subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
+        // The title row follows the desktop's button layout, and GPUI reports a change between
+        // client and server decorations as an appearance change.
+        #[cfg(target_os = "linux")]
+        subscriptions.extend([
+            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+        ]);
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {

@@ -88,6 +88,9 @@ pub struct WorkspaceView {
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
+    /// A New note waiting for the open note's title to save, with whether it records; newer
+    /// navigation replaces it.
+    pending_create: Option<bool>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -594,6 +597,7 @@ impl WorkspaceView {
             return_focus: None,
             resizing: false,
             pending: None,
+            pending_create: None,
             titles: HashMap::new(),
             title_order: VecDeque::new(),
             dirty: HashSet::new(),
@@ -648,6 +652,7 @@ impl WorkspaceView {
     fn handle_unlocked_note(&mut self, event: &OpenNote, cx: &mut Context<Self>) {
         match event {
             OpenNote::Current(id) => self.open_session(id.clone(), cx),
+            OpenNote::Calendar => self.navigate(Navigate::Open(Route::Calendar, true), cx),
             OpenNote::StopListening => cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop)),
             OpenNote::Event(event) => {
                 if !self.can_navigate(cx) || self.library.read(cx).opening() {
@@ -744,12 +749,23 @@ impl WorkspaceView {
         create: bool,
         cx: &mut Context<Self>,
     ) {
-        // Filing moves the note's folder on disk, which a live recording is writing into.
+        // Filing moves the note's folder on disk, which a live recording is writing into, as is
+        // a recording still saving after a newer one started and left `recording`.
         if !self.can_navigate(cx) {
             return;
         }
         if ids.iter().any(|id| self.recording.contains(id)) {
             self.set_status("Stop the recording before moving this note.".into(), cx);
+            return;
+        }
+        let saving = cx
+            .try_global::<crate::meeting::MeetingServices>()
+            .is_some_and(|services| ids.iter().any(|id| services.capture.is_active(id)));
+        if saving {
+            self.set_status(
+                "Wait for the recording to finish saving before moving this note.".into(),
+                cx,
+            );
             return;
         }
         let runtime = self.runtime.clone();
@@ -1094,6 +1110,7 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
+        self.pending_create = None;
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -1526,7 +1543,29 @@ impl WorkspaceView {
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
-        if !self.ready || !self.can_navigate(cx) {
+        if !self.ready {
+            return;
+        }
+        // A title not yet committed is saved first, as leaving the note does.
+        if !self.creating
+            && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
+        {
+            self.pending = None;
+            self.pending_create = Some(listen);
+            cx.spawn(async move |this, cx| {
+                let saved = matches!(saved.await, Ok(Ok(())));
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(listen) = this.pending_create.take()
+                        && saved
+                    {
+                        this.create(listen, cx);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        if !self.can_navigate(cx) {
             return;
         }
         let untitled = crate::i18n::t_resolved("Untitled Note", cx);
