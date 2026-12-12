@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
-    Anchor, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
     PathPromptOptions, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
@@ -19,6 +19,7 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 use crate::{
+    meeting::capture::CaptureService,
     product::{
         cloud::resources::ResourceKind,
         sharing::{
@@ -39,6 +40,12 @@ pub enum FoldersEvent {
 }
 
 impl EventEmitter<FoldersEvent> for FoldersView {}
+
+/// Lets a folder rename or delete refuse while one of its notes is recording or still saving.
+fn capture(cx: &App) -> Option<CaptureService> {
+    cx.try_global::<crate::meeting::MeetingServices>()
+        .map(|services| services.capture.clone())
+}
 
 /// A confirmation dialog over the route.
 enum Dialog {
@@ -494,7 +501,7 @@ impl FoldersView {
         }
         self.commit_instructions(cx);
         self.busy = true;
-        let reply = folders::rename(&self.runtime, path, renamed.into());
+        let reply = folders::rename(&self.runtime, path, renamed.into(), capture(cx));
         cx.spawn(async move |this, cx| {
             let result = async { reply?.receive().await }.await;
             let _ = this.update(cx, |this, cx| {
@@ -506,7 +513,8 @@ impl FoldersView {
                             this.select(path, cx);
                         }
                     }
-                    Err(_) => {
+                    Err(error) => {
+                        this.message = error.to_string();
                         if let Some(editor) = this.editor_at(generation) {
                             editor
                                 .name
@@ -675,22 +683,29 @@ impl FoldersView {
             .filter(|editor| editor.path == path)
             .map(|editor| editor.generation);
         self.busy = true;
-        let reply = folders::delete(&self.runtime, path.clone());
-        self.run(
-            reply,
-            move |this, (), cx| {
+        let reply = folders::delete(&self.runtime, path.clone(), capture(cx));
+        cx.spawn(async move |this, cx| {
+            let result = async { reply?.receive().await }.await;
+            let _ = this.update(cx, |this, cx| {
                 this.busy = false;
                 this.dialog = None;
-                if this.selected.as_ref() == Some(&path) {
-                    this.selected = None;
+                match result {
+                    Ok(()) => {
+                        if this.selected.as_ref() == Some(&path) {
+                            this.selected = None;
+                        }
+                        if generation.is_some_and(|generation| this.editor_at(generation).is_some())
+                        {
+                            this.editor = None;
+                        }
+                        this.sync_editor(cx);
+                    }
+                    Err(error) => this.message = error.to_string(),
                 }
-                if generation.is_some_and(|generation| this.editor_at(generation).is_some()) {
-                    this.editor = None;
-                }
-                this.sync_editor(cx);
-            },
-            cx,
-        );
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn close_dialog(&mut self, cx: &mut Context<Self>) {
@@ -1403,7 +1418,7 @@ mod tests {
         });
 
         block_on(
-            folders::rename(&runtime, "Clients".into(), "Customers".into())
+            folders::rename(&runtime, "Clients".into(), "Customers".into(), None)
                 .unwrap()
                 .receive(),
         )
@@ -1423,7 +1438,7 @@ mod tests {
                 .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
         });
         block_on(
-            folders::delete(&runtime, "Customers".into())
+            folders::delete(&runtime, "Customers".into(), None)
                 .unwrap()
                 .receive(),
         )
@@ -1567,7 +1582,7 @@ mod tests {
         });
 
         block_on(
-            folders::rename(&runtime, "Clients".into(), "Customers".into())
+            folders::rename(&runtime, "Clients".into(), "Customers".into(), None)
                 .unwrap()
                 .receive(),
         )
@@ -1655,7 +1670,7 @@ mod tests {
         });
         // The rename arrives before the editor's first reads are delivered.
         block_on(
-            folders::rename(&runtime, "Clients".into(), "Customers".into())
+            folders::rename(&runtime, "Clients".into(), "Customers".into(), None)
                 .unwrap()
                 .receive(),
         )
