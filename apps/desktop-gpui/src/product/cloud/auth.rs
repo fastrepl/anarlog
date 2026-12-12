@@ -272,6 +272,8 @@ struct State {
     session: Option<Session>,
     cancel: CancellationToken,
     rejected_refresh: Option<(Zeroizing<String>, Instant)>,
+    /// The session was renewed but not saved; Supabase has already spent the stored token.
+    unsaved: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -325,6 +327,7 @@ impl Auth {
                 session: None,
                 cancel: CancellationToken::new(),
                 rejected_refresh: None,
+                unsaved: false,
             }),
         });
         if let Some(session) = this.session.load().await? {
@@ -384,6 +387,12 @@ impl Auth {
         if self.identity.borrow().account_id.as_deref() != Some(account) {
             return Err(ServiceError::Conflict);
         }
+        if state.unsaved
+            && let Some(session) = state.session.as_ref()
+        {
+            let saved = self.persist(session).await;
+            state.unsaved = saved.is_err();
+        }
         let needs_refresh = |session: &Session| {
             force || session.requires_refresh(SystemTime::now(), Duration::from_secs(90))
         };
@@ -391,9 +400,10 @@ impl Auth {
             .session
             .as_ref()
             .ok_or_else(|| failure(SIGN_IN_TO_CONTINUE))?;
-        if needs_refresh(session) {
+        if needs_refresh(session) && !state.unsaved {
             // Another app sharing the session, such as the CLI, may have rotated it since it
-            // was read; refreshing with the old token would fail and sign this app out.
+            // was read; refreshing with the old token would fail and sign this app out. An
+            // unsaved renewal is newer than anything stored, so it is kept instead.
             if let Some(stored) = self.session.load().await?
                 && stored.user.as_ref().map(|user| user.id.as_str()) == Some(account)
             {
@@ -440,7 +450,11 @@ impl Auth {
                 return Err(ServiceError::Conflict);
             }
             normalize_expiry(&mut renewed);
-            self.persist(&renewed).await?;
+            let saved = self.persist(&renewed).await;
+            if let Err(error) = &saved {
+                tracing::warn!(%error, "renewed session not saved; retrying on the next lease");
+            }
+            state.unsaved = saved.is_err();
             state.session = Some(renewed);
         }
         let session = state
@@ -599,6 +613,7 @@ impl Auth {
         self.store.remove(self.secrets().pending_sign_in()).await?;
         self.announce(&mut state, Some(&session));
         state.session = Some(session);
+        state.unsaved = false;
         Ok(self.identity())
     }
 
@@ -621,6 +636,7 @@ impl Auth {
     pub async fn sign_out(&self) -> Result<()> {
         let mut state = self.state.lock().await;
         let old = state.session.take();
+        state.unsaved = false;
         self.announce(&mut state, None);
         let removed = self.session.clear().await;
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;

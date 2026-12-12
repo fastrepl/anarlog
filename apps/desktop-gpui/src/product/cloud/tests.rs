@@ -854,6 +854,102 @@ async fn concurrent_expired_leases_refresh_once_and_persist_rotation() {
 }
 
 #[tokio::test]
+async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_lease() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[derive(Clone, Default)]
+    struct LockedSession(MemoryStore, Arc<AtomicBool>);
+    impl SecureStore for LockedSession {
+        fn read(
+            &self,
+            key: String,
+        ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+            self.0.read(key)
+        }
+        fn write(
+            &self,
+            key: String,
+            value: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            if key.ends_with(":session") && self.1.load(Ordering::SeqCst) {
+                return Box::pin(async { Err(ServiceError::Failed("Keychain is locked".into())) });
+            }
+            self.0.write(key, value)
+        }
+        fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.0.remove(key)
+        }
+    }
+
+    let server = MockServer::start().await;
+    let store = Arc::new(LockedSession::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let rotation = |from: &str, to: &str, token: &str| {
+        let mut renewed = session(now() + 3600, token);
+        renewed["refresh_token"] = json!(to);
+        Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .and(query_param("grant_type", "refresh_token"))
+            .and(body_json(json!({"refresh_token": from})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+            .expect(1)
+    };
+    rotation("fixture-refresh", "rotated-refresh", "renewed-token")
+        .mount(&server)
+        .await;
+    rotation("rotated-refresh", "second-refresh", "second-token")
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+
+    // Supabase has rotated the token by the time the save fails, so the old one is spent.
+    store.1.store(true, Ordering::SeqCst);
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+    // A refresh while the store still holds the spent token sends the rotated one.
+    assert_eq!(
+        auth.lease(ACCOUNT, true)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "second-token"
+    );
+
+    store.1.store(false, Ordering::SeqCst);
+    auth.lease(ACCOUNT, false).await.unwrap();
+    let restored = Auth::new(Transport::new(config(&server, "test")).unwrap(), store)
+        .await
+        .unwrap();
+    assert_eq!(
+        restored
+            .lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "second-token"
+    );
+}
+
+#[tokio::test]
 async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
