@@ -28,6 +28,30 @@ pub struct Note {
     /// A local session or a shared note.
     pub route: Route,
     pub title: Arc<str>,
+    /// What its participants are found by, from `participant_words`.
+    pub participants: Arc<str>,
+}
+
+/// The lowercase words, space-separated, that a query's words must prefix to find a note by its
+/// participants' names and emails: each name word and its parts, and each email whole and by the
+/// parts of its local part. "jane", "doe" and "jane.d" find jane.doe@example.com; "example" doesn't.
+pub fn participant_words(people: &str) -> Arc<str> {
+    let people = people.to_lowercase();
+    let mut words = String::with_capacity(people.len() * 2);
+    let separator = |c: char| !c.is_alphanumeric();
+    for word in people.split_whitespace() {
+        words.push_str(word);
+        words.push(' ');
+        let local = word.split_once('@').map_or(word, |(local, _)| local);
+        if local.contains(separator) {
+            for part in local.split(separator).filter(|part| !part.is_empty()) {
+                words.push_str(part);
+                words.push(' ');
+            }
+        }
+    }
+    words.pop();
+    words.into()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +156,7 @@ pub fn rows_for_locale(
         .collect::<Vec<_>>();
     // Shipping matches note titles against the untrimmed query.
     let lower = query.to_lowercase();
+    let query_words = lower.split_whitespace().collect::<Vec<_>>();
     let untitled = crate::i18n::t_static(locale, "Untitled").to_lowercase();
     let matches = |note: &&Note| {
         empty
@@ -140,6 +165,11 @@ pub fn rows_for_locale(
             } else {
                 note.title.to_lowercase().contains(&lower)
             }
+            || query_words.iter().all(|query| {
+                note.participants
+                    .split(' ')
+                    .any(|word| word.starts_with(query))
+            })
     };
     let recent = recent
         .iter()
@@ -260,6 +290,7 @@ mod tests {
         Note {
             route: Route::Session(SessionId(id.into())),
             title: title.into(),
+            participants: "".into(),
         }
     }
 
@@ -269,6 +300,7 @@ mod tests {
             Note {
                 route: Route::SharedSession("share".into()),
                 title: "Shared roadmap".into(),
+                participants: "".into(),
             },
             note("b", "Customer call"),
             note("c", "Hiring debrief"),
@@ -381,6 +413,40 @@ mod tests {
             Some((Route::Changelog, true))
         );
         assert!(rows(&library(), &recent, "nothing like this").is_empty());
+    }
+
+    /// Cmd-K matched titles only, so part of a participant's name or email listed nothing.
+    #[test]
+    fn notes_are_found_by_a_word_prefix_of_a_participant_name_or_email_local_part() {
+        let notes = [
+            Note {
+                participants: participant_words("danak.whitfield@example.com"),
+                ..note("email", "Weekly product sync")
+            },
+            Note {
+                participants: participant_words("Priya Raman-Lowe priya@example.org"),
+                ..note("named", "Customer call")
+            },
+            note("other", "Hiring debrief"),
+        ];
+        let titles = |query: &str| {
+            rows(&notes, &[], query)
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Note { note, .. } => Some(note.title.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for query in ["dana", "Whit", "danak.whitfield@ex"] {
+            assert_eq!(titles(query), ["Weekly product sync"], "{query}");
+        }
+        for query in ["priya", "Priya R", "lowe", "raman-l"] {
+            assert_eq!(titles(query), ["Customer call"], "{query}");
+        }
+        for query in ["ana", "example", "dana priya"] {
+            assert!(titles(query).is_empty(), "{query}");
+        }
     }
 
     #[test]

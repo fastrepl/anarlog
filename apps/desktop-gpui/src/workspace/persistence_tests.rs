@@ -16,8 +16,8 @@ use super::{
     folders,
     navigation::Route,
     notes::{self, NoteCommand},
-    picker::{NOTES_QUERY, load_recent, save_recent},
-    pins,
+    picker::{self, NOTES_QUERY, load_recent, save_recent},
+    pins, search,
     shell::StartupNoteList,
     templates, undo_delete,
 };
@@ -172,6 +172,40 @@ fn picker_scopes_shared_cache_to_viewer_and_deduplicates_managed_local_notes() {
             ids(execute(&runtime, NOTES_QUERY, vec![json!("viewer")]).await),
             ["duplicate", "shared", "older"]
         );
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// Cmd-K found notes by title only, so a participant's name or email typed into it listed nothing.
+#[test]
+fn picker_finds_notes_by_their_participants_names_and_emails() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(&runtime, "INSERT INTO sessions(id,title,created_at) VALUES ('call','Weekly sync','2024-01-03'),('guest','Planning','2024-01-02'),('left','Retro','2024-01-01')", vec![]).await;
+        execute(&runtime, "INSERT INTO humans(id,name,email) VALUES ('dana','','danak.whitfield@example.com'),('omar','Omar Lindqvist','omar@example.com')", vec![]).await;
+        execute(&runtime, "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source,deleted_at) VALUES
+            ('p1','call','dana','','','',NULL),
+            ('p2','guest','','Mina Castell','mina.castell@example.net','auto',NULL),
+            ('p3','left','omar','','','excluded',NULL),
+            ('p4','left','','Sam Ortiz','','','deleted')", vec![]).await;
+        let notes = execute(&runtime, NOTES_QUERY, vec![Value::Null])
+            .await
+            .iter()
+            .map(picker::note)
+            .collect::<Vec<_>>();
+        let titles = |query: &str| {
+            search::rows(&notes, &[], query)
+                .into_iter()
+                .filter_map(|row| match row {
+                    search::Row::Note { note, .. } => Some(note.title.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles("dana"), ["Weekly sync"]);
+        assert_eq!(titles("castell"), ["Planning"]);
+        assert!(titles("omar").is_empty());
+        assert!(titles("sam").is_empty());
         runtime.shutdown().await.unwrap();
     });
 }
