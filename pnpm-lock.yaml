@@ -632,9 +632,6 @@ importers:
 
   packages/editor:
     dependencies:
-      '@anlg/store':
-        specifier: workspace:*
-        version: link:../store
       '@anlg/ui':
         specifier: workspace:^
         version: link:../ui
@@ -773,16 +770,6 @@ importers:
       js-sha256:
         specifier: 0.10.1
         version: 0.10.1
-
-  packages/store:
-    dependencies:
-      zod:
-        specifier: ^4.6.7
-        version: 4.6.7
-    devDependencies:
-      typescript:
-        specifier: ~5.8.3
-        version: 5.8.3
 
   packages/supabase:
     dependencies:

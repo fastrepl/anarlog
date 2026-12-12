@@ -1,5 +1,3 @@
-import type { TaskStatus } from "@anlg/store";
-
 import type { JSONContent } from "./note";
 
 const id = () => crypto.randomUUID() as string;
@@ -9,7 +7,7 @@ export interface TaskSource {
   id: string;
 }
 
-export type { TaskStatus } from "@anlg/store";
+export type TaskStatus = "todo" | "in_progress" | "done";
 
 export interface TaskRecord {
   taskId: string;

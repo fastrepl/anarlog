@@ -13,7 +13,6 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@anlg/store": "workspace:*",
     "@anlg/ui": "workspace:^",
     "@anlg/utils": "workspace:^",
     "@floating-ui/dom": "^1.7.6",
