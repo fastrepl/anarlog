@@ -336,6 +336,7 @@ fn authenticate_then(
                 lock.authenticating = false;
                 apply(lock, authenticated)
             });
+            sync_access(&[], cx);
             prompt_if_due(cx);
             result
         })
@@ -457,10 +458,7 @@ pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
     cx.spawn(async move |cx| {
         let revealed = auth.await;
         if revealed {
-            cx.update(|cx| {
-                sync_access(&[], cx);
-                resume_deferred_recovery(session, cx)
-            });
+            cx.update(|cx| resume_deferred_recovery(session, cx));
         }
         revealed
     })
