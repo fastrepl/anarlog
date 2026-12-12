@@ -251,7 +251,7 @@ fn main() {
     type_text(&mut cx, window, &["down", "down"]);
     capture(&mut cx, window, &out, "search-keyboard");
     type_text(&mut cx, window, &["escape"]);
-    meeting(&mut cx, window, profile.path(), &out);
+    meeting(&mut cx, window, &runtime, profile.path(), &out);
     transcript_files(&mut cx, window, profile.path(), &out);
     dictation(&mut cx, &out);
     contacts(&mut cx, window, &out);
@@ -2286,6 +2286,7 @@ fn developers(
 fn meeting(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
     profile: &std::path::Path,
     out: &std::path::Path,
 ) {
@@ -2311,6 +2312,23 @@ fn meeting(
     floating(cx, out, "floating-compact", false, false);
     floating(cx, out, "floating-hover", false, true);
     floating(cx, out, "floating-expanded", true, false);
+    // With one other participant on the note, its remote voices take their name live too.
+    sql(
+        runtime,
+        "INSERT INTO humans (id, name) VALUES ('h-standup-ana', 'Ana Lima')",
+    );
+    sql(
+        runtime,
+        "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-standup-ana', 's-standup', 'h-standup-ana', 'auto')",
+    );
+    settle(cx);
+    capture(cx, window, out, "meeting-live-transcript-participant");
+    floating(cx, out, "floating-expanded-participant", true, false);
+    sql(
+        runtime,
+        "UPDATE session_participants SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = 'p-standup-ana'",
+    );
+    settle(cx);
 
     let mut paused = live.clone();
     paused.capture = CaptureMode::FallbackRecordOnly;

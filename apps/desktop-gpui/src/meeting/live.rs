@@ -5,10 +5,28 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anlg_listener_core::{DegradedError, LiveTranscriptSegment};
-use desktop_runtime::SessionId;
-use gpui::{App, AppContext, Context, Entity, Global, SharedString};
+use desktop_runtime::{CancellationToken, RuntimeHandle, SessionId};
+use gpui::{App, AppContext, Context, Entity, Global, SharedString, Task};
+use serde_json::json;
 
 use super::capture::{CaptureService, CaptureUpdate, Health, Phase};
+use super::store::TranscriptStore;
+
+/// What the recording note's remote-voice name depends on, apart from the words themselves:
+/// participants, speaker assignments, microphone identities and the "This is me" contact.
+const REMOTE_NAME_INPUTS_SQL: &str = "SELECT
+    (SELECT json_group_array(json_array(p.human_id, p.display_name, p.source, h.name))
+       FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
+      WHERE p.session_id = ?1 AND p.deleted_at IS NULL) AS participants,
+    (SELECT json_group_array(json_array(t.id, t.source, t.metadata_json))
+       FROM transcripts t WHERE t.session_id = ?1 AND t.deleted_at IS NULL) AS transcripts,
+    (SELECT json_group_array(j.value)
+       FROM transcripts t,
+            json_each(CASE WHEN json_valid(t.speaker_hints_json) THEN t.speaker_hints_json ELSE '[]' END) j
+      WHERE t.session_id = ?1 AND t.deleted_at IS NULL
+        AND json_extract(j.value, '$.type') <> 'provider_speaker_index') AS assignments,
+    (SELECT value_json FROM app_settings WHERE id = 'self_human_id') AS self_human,
+    (SELECT json_array(owner_user_id, metadata_json) FROM sessions WHERE id = ?1) AS session";
 
 /// Shipping's `SessionMode` for one session. Starting a capture stays `Inactive` until the
 /// recorder reports it active, like shipping's `loading` flag.
@@ -73,6 +91,9 @@ pub struct LiveState {
     saving: Vec<SessionId>,
     segments: BTreeMap<String, Arc<LiveTranscriptSegment>>,
     revision: u64,
+    /// The recording note's only other participant, who names its remote voices.
+    remote_name: Option<(SessionId, SharedString)>,
+    remote_name_watch: Option<(SessionId, Task<()>)>,
 }
 
 struct LiveGlobal(Entity<LiveState>);
@@ -97,6 +118,65 @@ impl LiveState {
         self.current
             .as_ref()
             .filter(|live| &live.session == session)
+    }
+
+    /// The name `session`'s unassigned remote voices show, as its note names them.
+    pub fn remote_name(&self, session: &SessionId) -> Option<&SharedString> {
+        self.remote_name
+            .as_ref()
+            .filter(|(id, _)| id == session)
+            .map(|(_, name)| name)
+    }
+
+    /// Keeps [`Self::remote_name`] current for the recording `session`, re-deriving it the way
+    /// the note does whenever its inputs change; `None` stops following.
+    pub fn follow_remote_name(
+        &mut self,
+        runtime: &RuntimeHandle,
+        session: Option<SessionId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.remote_name_watch.as_ref().map(|(id, _)| id) == session.as_ref() {
+            return;
+        }
+        self.remote_name_watch = None;
+        if self.remote_name.take().is_some() {
+            cx.notify();
+        }
+        let Some(session) = session else {
+            return;
+        };
+        let reply = runtime.watch_query(REMOTE_NAME_INPUTS_SQL.into(), vec![json!(session)]);
+        let store = TranscriptStore(runtime.clone());
+        let followed = session.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let Ok(mut watch) = async { reply?.receive().await }.await else {
+                return;
+            };
+            loop {
+                watch.snapshots.borrow_and_update();
+                let name = match store.load(followed.clone(), CancellationToken::new()) {
+                    Ok(reply) => reply.receive().await.ok(),
+                    Err(_) => None,
+                }
+                .and_then(|transcript| transcript.sole_remote)
+                .map(|remote| (followed.clone(), SharedString::from(remote.name)));
+                if this
+                    .update(cx, |this, cx| {
+                        if this.remote_name != name {
+                            this.remote_name = name;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                    || watch.terminal_error().is_some()
+                    || watch.snapshots.changed().await.is_err()
+                {
+                    break;
+                }
+            }
+        });
+        self.remote_name_watch = Some((session, task));
     }
 
     /// The session's mode: `Finalizing` while it still saves after a newer recording started,

@@ -318,13 +318,15 @@ pub fn bubbles(
     segments: &[Arc<LiveTranscriptSegment>],
     labeler: &mut SpeakerLabeler,
 ) -> Vec<Bubble> {
-    bubbles_for_locale(segments, labeler, crate::i18n::SOURCE_LOCALE)
+    bubbles_for_locale(segments, labeler, crate::i18n::SOURCE_LOCALE, None)
 }
 
+/// [`bubbles`] in `locale`, with unassigned remote voices named `remote` as the note names them.
 pub fn bubbles_for_locale(
     segments: &[Arc<LiveTranscriptSegment>],
     labeler: &mut SpeakerLabeler,
     locale: &str,
+    remote: Option<&str>,
 ) -> Vec<Bubble> {
     let start = segments.len().saturating_sub(BUBBLE_LIMIT);
     let self_label = crate::i18n::t_static(locale, "You");
@@ -341,6 +343,11 @@ pub fn bubbles_for_locale(
             let is_self = segment.key.channel == ChannelProfile::DirectMic;
             let speaker = if is_self {
                 self_label.to_owned()
+            } else if segment.key.channel == ChannelProfile::RemoteParty
+                && segment.key.speaker_human_id.is_none()
+                && let Some(remote) = remote
+            {
+                remote.to_owned()
             } else {
                 format!("Speaker {number}")
             };
@@ -425,6 +432,7 @@ pub struct FloatingBar {
     labeler: SpeakerLabeler,
     bubbles: Vec<Bubble>,
     segments: Option<Arc<[Arc<LiveTranscriptSegment>]>>,
+    remote_name: Option<SharedString>,
     locale: &'static str,
     scroll: BottomAnchor,
     drag: Rc<RefCell<FloatingDrag>>,
@@ -448,6 +456,7 @@ impl FloatingBar {
             labeler: SpeakerLabeler::new(),
             bubbles: Vec::new(),
             segments: None,
+            remote_name: None,
             locale: crate::i18n::current_locale(cx),
             scroll: BottomAnchor::new(true),
             drag: Rc::new(RefCell::new(FloatingDrag::default())),
@@ -489,14 +498,22 @@ impl FloatingBar {
             self.set_expanded(false, cx);
         }
         let locale = crate::i18n::current_locale(cx);
+        let remote_name = self.live.read(cx).remote_name(&live.session).cloned();
         let changed = self
             .segments
             .as_ref()
             .is_none_or(|segments| !Arc::ptr_eq(segments, &live.segments))
-            || self.locale != locale;
+            || self.locale != locale
+            || self.remote_name != remote_name;
         if changed {
-            self.bubbles = bubbles_for_locale(&live.segments, &mut self.labeler, locale);
+            self.bubbles = bubbles_for_locale(
+                &live.segments,
+                &mut self.labeler,
+                locale,
+                remote_name.as_deref(),
+            );
             self.segments = Some(live.segments.clone());
+            self.remote_name = remote_name;
             self.locale = locale;
         }
         cx.notify();
@@ -1101,6 +1118,94 @@ mod tests {
         // Numbering is first-heard for the meeting, so later windows keep each voice's number.
         let later = super::bubbles(&segments[2..3], &mut labeler);
         assert_eq!(later[0].speaker.as_ref(), "Speaker 3");
+    }
+
+    #[gpui::test]
+    fn live_captions_name_remote_voices_after_the_recording_notes_only_other_participant(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |sql: &'static str| {
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(|error| {
+                            desktop_runtime::ServiceError::Failed(error.to_string().into())
+                        })
+                })
+                .unwrap();
+            futures::executor::block_on(reply.receive()).unwrap();
+        };
+        sql("INSERT INTO sessions (id, title) VALUES ('s', 'Weekly sync')");
+        sql("INSERT INTO humans (id, name) VALUES ('h-ana', 'Ana Lima'), ('h-ben', 'Ben Ortiz')");
+        sql(
+            "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-ana', 's', 'h-ana', 'auto')",
+        );
+        let follow = runtime.clone();
+        let (bar, cx) = cx.add_window_view(|_, cx| {
+            let session = SessionId("s".into());
+            let live = LiveState::install(cx);
+            let mut meeting =
+                LiveMeeting::new(session.clone(), super::super::live::SessionMode::Active);
+            meeting.segments = Arc::from([
+                segment("a", ChannelProfile::DirectMic, None, (0, 1000), &["Hello"]),
+                segment(
+                    "b",
+                    ChannelProfile::RemoteParty,
+                    Some(0),
+                    (1000, 2000),
+                    &["Hi"],
+                ),
+                segment(
+                    "c",
+                    ChannelProfile::MixedCapture,
+                    None,
+                    (2000, 3000),
+                    &["Room"],
+                ),
+            ]);
+            live.update(cx, |state, cx| {
+                state.set(Some(meeting), cx);
+                state.follow_remote_name(&follow, Some(session), cx);
+            });
+            FloatingBar::new(live, cx)
+        });
+        let settle = |cx: &mut gpui::VisualTestContext, expected: [&str; 3]| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                let speakers = bar.read_with(cx, |bar, _| {
+                    bar.bubbles
+                        .iter()
+                        .map(|bubble| bubble.speaker.to_string())
+                        .collect::<Vec<_>>()
+                });
+                if speakers == expected {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("captions never showed {expected:?}");
+        };
+
+        settle(cx, ["You", "Ana Lima", "Speaker 3"]);
+
+        sql(
+            "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-ben', 's', 'h-ben', 'manual')",
+        );
+        settle(cx, ["You", "Speaker 2", "Speaker 3"]);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[test]
