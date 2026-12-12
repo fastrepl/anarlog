@@ -684,9 +684,6 @@ impl Toasts {
         let width = (window.viewport_size().width - px(32.)).min(px(WIDTH));
         let card = div()
             .id(SharedString::from(format!("toast-{id}")))
-            // Cards stacked behind peek out above the stack, so each keeps clicks from what lies
-            // beneath it.
-            .occlude()
             // Sonner's toasts are live regions; errors interrupt.
             .a11y_status_language(
                 toast.message.clone(),
@@ -709,6 +706,20 @@ impl Toasts {
             .text_color(colors.popover_foreground)
             .shadow_md()
             .when(!behind, |card| card.on_click(toggle))
+            // A card stacked behind shows only its top edge, above the stack's occluded bounds.
+            // The edge keeps clicks from what lies beneath, and covers nothing the stack's hover
+            // needs.
+            .when(behind, |card| {
+                card.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(STACK_OFFSET))
+                        .occlude(),
+                )
+            })
             .child(
                 div()
                     .flex()

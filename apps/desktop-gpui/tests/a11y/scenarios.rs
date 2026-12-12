@@ -221,7 +221,7 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
 }
 
 /// Toasts stacked behind the newest peek out above it; a click there must not reach the note
-/// beneath.
+/// beneath, and the stack still fans out under the pointer.
 #[test]
 fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     let app = Harness::start();
@@ -252,6 +252,20 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     scroll_until(&app, left, |tree| note_at(tree, peek).is_some());
     app.click(peek);
     assert_eq!(current_route(&app), Route::Home);
+
+    app.hover(center(front));
+    let tree = app.tree();
+    let behind = tree
+        .find(Role::Status, "Transcription provider needed")
+        .raw()
+        .bounds()
+        .unwrap();
+    let front = tree
+        .find(Role::Status, "Saved to Clients")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(behind.y1 <= front.y0, "the hovered stack fans out");
 }
 
 fn current_route(app: &Harness) -> Route {

@@ -385,6 +385,15 @@ impl Harness {
         ]);
     }
 
+    /// The pointer moving to `position` without pressing.
+    pub fn hover(&self, position: gpui::Point<gpui::Pixels>) {
+        self.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: gpui::Modifiers::default(),
+        })]);
+    }
+
     /// A pointer wheel at `position`; negative `y` moves the content up.
     pub fn wheel(&self, position: gpui::Point<gpui::Pixels>, y: f32) {
         self.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
