@@ -723,18 +723,6 @@ impl StarterId {
             ],
         })
     }
-
-    pub fn readiness_hint(self) -> &'static str {
-        match self {
-            Self::GoogleDrive => "Choose a Google Drive folder first.",
-            Self::PreMeetingBrief => "Choose when briefs run before a meeting.",
-            Self::CrmUpdate => "Choose a CRM first.",
-            Self::MarkdownExport => "Choose an export folder first.",
-            Self::SlackRecap => "Choose a Slack channel first.",
-            Self::LinearActionItems => "Choose a Linear team first.",
-            Self::NotionProjectNotes => "Choose a Notion page first.",
-        }
-    }
 }
 
 pub struct Starter {

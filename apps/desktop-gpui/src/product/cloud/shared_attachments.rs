@@ -113,8 +113,6 @@ struct ReservedSharedAttachment {
 struct SharedAttachmentUploadGrant {
     attachment_id: String,
     object_key: String,
-    #[allow(dead_code)]
-    object_state: String,
     filename: String,
     content_type: String,
     size_bytes: u64,
@@ -128,8 +126,6 @@ struct FinalizedSharedAttachment {
     attachment_id: String,
     object_key: String,
     object_state: String,
-    #[allow(dead_code)]
-    was_finalized: bool,
 }
 
 #[derive(Debug, Clone, FromRow)]
@@ -315,10 +311,6 @@ impl SharedAttachmentCacheRunner {
             purged_viewer: Arc::new(Mutex::new(None)),
             job_locks: Arc::new(Mutex::new(HashMap::new())),
         }
-    }
-
-    pub fn paths(&self) -> &TransferPaths {
-        &self.paths
     }
 
     pub async fn run_pass(&self, cancel: &CancellationToken) -> Result<SharedCachePassReport> {
@@ -843,20 +835,6 @@ impl SharedAttachmentResolver {
                     sha256: cached.sha256,
                     path: PathBuf::from(cached.local_path),
                 })
-            })?
-            .receive()
-            .await
-    }
-
-    pub async fn clear_preview(&self, lease_id: &str) -> Result<u64> {
-        let this = self.clone();
-        let lease_id = lease_id.to_owned();
-        self.cloud
-            .runtime()
-            .service(move |_| async move {
-                clear_preview_scope(this.cloud.download_control(), &this.paths, &lease_id)
-                    .await
-                    .map_err(|error| failure(&error.to_string()))
             })?
             .receive()
             .await

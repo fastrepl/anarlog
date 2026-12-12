@@ -78,10 +78,6 @@ impl NativeHost {
         host
     }
 
-    pub fn channel() -> (Arc<Self>, mpsc::Receiver<HostCommand>) {
-        Self::channel_with_revisions(EditorRevisions::default())
-    }
-
     fn channel_with_revisions(
         editor_revisions: EditorRevisions,
     ) -> (Arc<Self>, mpsc::Receiver<HostCommand>) {

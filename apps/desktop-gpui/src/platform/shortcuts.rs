@@ -1803,14 +1803,6 @@ impl<A: ShortcutAdapter> Shortcuts<A> {
     }
 }
 
-pub struct UnavailableShortcuts;
-
-impl ShortcutAdapter for UnavailableShortcuts {
-    fn replace(&mut self, _: &[Shortcut]) -> Result<()> {
-        Err(ServiceError::Unsupported("Native global shortcuts require registration and a Wayland portal adapter where applicable".into()))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::{
