@@ -159,6 +159,55 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
     );
 }
 
+/// New note on a note whose title is still being saved waits for the save; leaving for Home
+/// before it lands cancels it, so no note is created and Home stays open.
+#[test]
+fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New note").id);
+    let notes = note_count(&app);
+    app.set_value(
+        app.tree().find(Role::TextInput, "Session title").id,
+        "Vendor sync",
+    );
+    // The database runs one job at a time, so this holds the title save behind it.
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    app.press(app.tree().find(Role::Button, "New note").id);
+    app.open(Route::Home);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+    app.settle();
+
+    assert_eq!(current_route(&app), Route::Home);
+    assert_eq!(note_count(&app), notes);
+}
+
+fn note_count(app: &Harness) -> i64 {
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT COUNT(*) AS notes FROM sessions WHERE deleted_at IS NULL".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap()[0]["notes"]
+        .as_i64()
+        .unwrap()
+}
+
 #[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();

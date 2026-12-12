@@ -312,7 +312,6 @@ impl Harness {
 
     /// A field's value set through accessibility, as VoiceOver or automation sets it, without
     /// focusing the field.
-    #[cfg(debug_assertions)]
     pub fn set_value(&self, node: accesskit::NodeId, value: &str) {
         self.act(
             node,
