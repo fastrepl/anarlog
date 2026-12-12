@@ -423,6 +423,30 @@ test("local-only recording saves audio without starting live transcription, batc
   assert.equal(fixture.summaries.length, summariesBefore + 1);
 });
 
+test("a stream that stops delivering buffers while recording shows stalled until audio resumes, and Stop saves every captured buffer (FAS-138)", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  fixture.cleanups = [];
+  fixture.duration = 0;
+  const publishedBefore = fixture.published.length;
+
+  const recorder = useSessionRecorder("stalled-stream", false);
+  await recorder.start();
+  fixture.send();
+  t.mock.timers.tick(30_000);
+  assert.equal(fixture.lastMachineState.phase, "stalled");
+  assert.equal(getMobileCaptureActive(), true);
+
+  fixture.send();
+  assert.equal(fixture.lastMachineState.phase, "recording");
+  t.mock.timers.tick(30_000);
+
+  assert.equal(await recorder.stop(), "saved");
+  assert.equal(fixture.lastMachineState.phase, "saved");
+  assert.equal(fixture.published.length, publishedBefore + 1);
+  assert.equal(fixture.published.at(-1).duration, 200);
+  assert.equal(getMobileCaptureActive(), false);
+});
+
 test("unmounting in save_error keeps the WAV and its pending capture for launch recovery when the save fails again", async () => {
   fixture.cleanups = [];
   fixture.throwOnOperationalError = false;

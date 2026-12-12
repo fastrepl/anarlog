@@ -30,6 +30,7 @@ test("recorder transitions keep each run with its state and ignore stale or out-
   t.mock.method(console, "warn", () => {});
   const run = { id: 1, live: null };
   const live = { stop() {} };
+  const watchdog = 7;
   const idle = { phase: "idle", failure: null };
   const saved = { phase: "saved", failure: null };
   const unavailable = { phase: "unavailable", failure: "permission_denied" };
@@ -42,7 +43,8 @@ test("recorder transitions keep each run with its state and ignore stale or out-
     failure: null,
   };
   const prepared = { ...starting, run };
-  const recording = { phase: "recording", run, failure: null };
+  const recording = { phase: "recording", run, watchdog, failure: null };
+  const stalled = { ...recording, phase: "stalled" };
   const saving = { phase: "saving", run, failure: null };
   const saveError = { phase: "save_error", run, failure: "save_failed" };
   const ev = (type, extra = {}) => ({ type, runId: 1, ...extra });
@@ -66,6 +68,11 @@ test("recorder transitions keep each run with its state and ignore stale or out-
       { ...prepared, run: { ...run, live } },
     ],
     [
+      stalled,
+      ev("live_opened", { live }),
+      { ...stalled, run: { ...run, live } },
+    ],
+    [
       recording,
       ev("live_opened", { live }),
       { ...recording, run: { ...run, live } },
@@ -80,21 +87,29 @@ test("recorder transitions keep each run with its state and ignore stale or out-
     ],
     [starting, ev("start_failed"), error],
     [recording, ev("start_cancelled"), recording],
-    [starting, ev("start_completed"), starting],
-    [prepared, ev("start_completed"), recording],
+    [starting, ev("start_completed", { watchdog }), starting],
+    [prepared, ev("start_completed", { watchdog }), recording],
+    [recording, ev("stream_stalled"), stalled],
+    [stalled, ev("stream_stalled"), stalled],
+    [saving, ev("stream_stalled"), saving],
+    [stalled, ev("stream_resumed"), recording],
+    [recording, ev("stream_resumed"), recording],
     [prepared, ev("stream_write_failed"), saveError],
     [recording, ev("stream_write_failed"), saveError],
+    [stalled, ev("stream_write_failed"), saveError],
     [starting, ev("stream_write_failed"), starting],
     [prepared, ev("save_started"), saving],
     [recording, ev("save_started"), saving],
+    [stalled, ev("save_started"), saving],
     [saveError, ev("save_started"), saving],
     [starting, ev("save_started"), starting],
     [saving, ev("save_started"), saving],
     [saving, ev("save_succeeded"), saved],
     [saving, ev("save_failed"), saveError],
     [recording, ev("save_succeeded"), recording],
-    [prepared, ev("start_completed", { runId: 2 }), prepared],
+    [prepared, ev("start_completed", { runId: 2, watchdog }), prepared],
     [recording, ev("stream_write_failed", { runId: 2 }), recording],
+    [recording, ev("stream_stalled", { runId: 2 }), recording],
     [saving, ev("save_failed", { runId: 2 }), saving],
     [saveError, ev("save_started", { runId: 2 }), saveError],
   ]) {

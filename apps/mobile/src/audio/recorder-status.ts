@@ -32,7 +32,13 @@ export type RecorderMachineState =
       readonly failure: null;
     }
   | {
-      readonly phase: "recording" | "saving";
+      readonly phase: "recording" | "stalled";
+      readonly run: RecorderRun;
+      readonly watchdog: ReturnType<typeof setInterval>;
+      readonly failure: null;
+    }
+  | {
+      readonly phase: "saving";
       readonly run: RecorderRun;
       readonly failure: null;
     }
@@ -67,7 +73,13 @@ export type RecorderMachineEvent =
       readonly failure: RecorderPermissionFailure;
     }
   | { readonly type: "start_failed"; readonly runId: number }
-  | { readonly type: "start_completed"; readonly runId: number }
+  | {
+      readonly type: "start_completed";
+      readonly runId: number;
+      readonly watchdog: ReturnType<typeof setInterval>;
+    }
+  | { readonly type: "stream_stalled"; readonly runId: number }
+  | { readonly type: "stream_resumed"; readonly runId: number }
   | { readonly type: "stream_write_failed"; readonly runId: number }
   | { readonly type: "save_started"; readonly runId: number }
   | { readonly type: "save_succeeded"; readonly runId: number }
@@ -82,6 +94,7 @@ export function isCaptureLifecycleActive(state: RecorderMachineState): boolean {
   return (
     state.phase === "starting" ||
     state.phase === "recording" ||
+    state.phase === "stalled" ||
     state.phase === "saving"
   );
 }
@@ -107,7 +120,10 @@ export function transitionRecorderState(
         : null;
   const sameRun = ("run" in event ? event.run.id : event.runId) === runId;
   const starting = state.phase === "starting" && sameRun ? state : null;
-  const capturing = state.phase === "recording" && sameRun ? state : null;
+  const capturing =
+    (state.phase === "recording" || state.phase === "stalled") && sameRun
+      ? state
+      : null;
   const ignore = () => {
     console.warn(`[recorder] ignored ${event.type} in ${state.phase}`);
     return state;
@@ -150,7 +166,20 @@ export function transitionRecorderState(
       return starting ? { phase: "error", failure: "start_failed" } : ignore();
     case "start_completed":
       return starting?.run
-        ? { phase: "recording", run: starting.run, failure: null }
+        ? {
+            phase: "recording",
+            run: starting.run,
+            watchdog: event.watchdog,
+            failure: null,
+          }
+        : ignore();
+    case "stream_stalled":
+      return capturing?.phase === "recording"
+        ? { ...capturing, phase: "stalled" }
+        : ignore();
+    case "stream_resumed":
+      return capturing?.phase === "stalled"
+        ? { ...capturing, phase: "recording" }
         : ignore();
     case "stream_write_failed": {
       const run = starting?.run ?? capturing?.run;

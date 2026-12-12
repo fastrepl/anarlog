@@ -53,6 +53,10 @@ import {
 
 const STREAM_SAMPLE_RATE = 16_000;
 const STREAM_CHANNELS = 1;
+// expo-audio can stop delivering buffers after an audio interruption without
+// reporting isStreaming=false (FAS-138); a check without writer progress
+// marks the run stalled.
+const STALL_CHECK_MS = 5_000;
 
 const capturedMs = (writer: SessionWavWriter) =>
   Math.round(writer.durationMs - writer.previousDurationMs);
@@ -112,9 +116,13 @@ export function useSessionRecorder(
 
   const dispatch = useCallback(
     (event: RecorderMachineEvent): RecorderMachineState => {
-      const next = transitionRecorderState(stateRef.current, event);
+      const previous = stateRef.current;
+      const next = transitionRecorderState(previous, event);
       stateRef.current = next;
       if (activeRef.current) setMachineState(next);
+      if ("watchdog" in previous && !("watchdog" in next)) {
+        clearInterval(previous.watchdog);
+      }
       if (isCaptureLifecycleActive(next)) {
         registerCapture();
       } else {
@@ -184,7 +192,9 @@ export function useSessionRecorder(
     (buffer: AudioStreamBuffer) => {
       const current = stateRef.current;
       const run =
-        current.phase === "starting" || current.phase === "recording"
+        current.phase === "starting" ||
+        current.phase === "recording" ||
+        current.phase === "stalled"
           ? current.run
           : null;
       if (!run) return;
@@ -198,6 +208,9 @@ export function useSessionRecorder(
         void endActivity();
         reportFailure("save_failed", error, "recording_stream_write");
         return;
+      }
+      if (current.phase === "stalled") {
+        dispatch({ type: "stream_resumed", runId: run.id });
       }
       if (!run.localOnly) {
         const live =
@@ -418,8 +431,24 @@ export function useSessionRecorder(
         return await abandonStart(true);
       }
 
-      const recordingState = dispatch({ type: "start_completed", runId });
-      if (recordingState.phase !== "recording") return;
+      let checkedMs = -1;
+      const watchdog = setInterval(() => {
+        const current = stateRef.current;
+        if (current.phase !== "recording") return;
+        if (current.run.writer.durationMs === checkedMs) {
+          dispatch({ type: "stream_stalled", runId });
+        }
+        checkedMs = current.run.writer.durationMs;
+      }, STALL_CHECK_MS);
+      const recordingState = dispatch({
+        type: "start_completed",
+        runId,
+        watchdog,
+      });
+      if (recordingState.phase !== "recording") {
+        clearInterval(watchdog);
+        return;
+      }
       const startMode = localOnlyRef.current
         ? "local_only"
         : "live_with_batch_fallback";
@@ -497,7 +526,9 @@ export function useSessionRecorder(
         const current = stateRef.current;
         if (
           !isStreaming &&
-          (current.phase === "starting" || current.phase === "recording")
+          (current.phase === "starting" ||
+            current.phase === "recording" ||
+            current.phase === "stalled")
         ) {
           void stopRef.current();
         }
@@ -529,6 +560,7 @@ export function useSessionRecorder(
     if (
       current.phase !== "starting" &&
       current.phase !== "recording" &&
+      current.phase !== "stalled" &&
       current.phase !== "save_error"
     ) {
       if (!isCaptureLifecycleActive(current)) unregisterCapture();
