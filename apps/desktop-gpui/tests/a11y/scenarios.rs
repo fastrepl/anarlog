@@ -154,6 +154,55 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
     );
 }
 
+/// New note on a note whose title is still being saved waits for the save; leaving for Home
+/// before it lands cancels it, so no note is created and Home stays open.
+#[test]
+fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New note").id);
+    let notes = note_count(&app);
+    app.set_value(
+        app.tree().find(Role::TextInput, "Session title").id,
+        "Vendor sync",
+    );
+    // The database runs one job at a time, so this holds the title save behind it.
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    app.press(app.tree().find(Role::Button, "New note").id);
+    app.open(Route::Home);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+    app.settle();
+
+    assert_eq!(current_route(&app), Route::Home);
+    assert_eq!(note_count(&app), notes);
+}
+
+fn note_count(app: &Harness) -> i64 {
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT COUNT(*) AS notes FROM sessions WHERE deleted_at IS NULL".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap()[0]["notes"]
+        .as_i64()
+        .unwrap()
+}
+
 #[test]
 fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the_top() {
     let app = Harness::start();
@@ -2120,4 +2169,130 @@ fn allow_notifications_shows_the_disabled_flag_inverted() {
             .toggled(),
         Some(gpui::Toggled::False)
     );
+}
+
+/// Decorates the main window as a Linux desktop would, with its button layout and controls.
+#[cfg(target_os = "linux")]
+fn decorate(
+    app: &Harness,
+    decorations: gpui::Decorations,
+    layout: gpui::WindowButtonLayout,
+    controls: gpui::WindowControls,
+) {
+    app.platform.button_layout.set(Some(layout));
+    let state = app.platform.window(app.window.into());
+    let mut state = state.borrow_mut();
+    state.decorations = decorations;
+    state.controls = controls;
+}
+
+/// The title row's window buttons around its first and last menus, left to right.
+#[cfg(target_os = "linux")]
+fn title_row(app: &Harness) -> Vec<String> {
+    app.tree()
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|button| button.raw().bounds().is_some_and(|bounds| bounds.y1 <= 40.))
+        .map(|button| button.label().to_owned())
+        .filter(|label| ["Minimize", "Maximize", "Close", "File", "Help"].contains(&label.as_str()))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls() {
+    use gpui::{Decorations, WindowButtonLayout, WindowControls};
+
+    let app = Harness::start();
+    let client = Decorations::Client {
+        tiling: Default::default(),
+    };
+    let all = WindowControls::default();
+    let cases = [
+        // GNOME's default.
+        (
+            WindowButtonLayout::parse("appmenu:close").unwrap(),
+            all,
+            vec!["File", "Help", "Close"],
+        ),
+        (
+            WindowButtonLayout::parse("close,minimize,maximize:").unwrap(),
+            all,
+            vec!["Close", "Minimize", "Maximize", "File", "Help"],
+        ),
+        (
+            WindowButtonLayout::linux_default(),
+            all,
+            vec!["File", "Help", "Minimize", "Maximize", "Close"],
+        ),
+        (
+            WindowButtonLayout::linux_default(),
+            WindowControls {
+                minimize: false,
+                maximize: false,
+                ..all
+            },
+            vec!["File", "Help", "Close"],
+        ),
+    ];
+    for (layout, controls, expected) in cases {
+        decorate(&app, client, layout, controls);
+        assert_eq!(title_row(&app), expected, "{layout:?} with {controls:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop() {
+    use gpui::{Decorations, MouseButton, WindowButtonLayout, WindowControls};
+
+    let app = Harness::start();
+    let gnome = WindowButtonLayout::parse("appmenu:close").unwrap();
+    let press = |position, button| {
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+        ])
+    };
+    let window = app.platform.window(app.window.into());
+
+    decorate(&app, Decorations::Server, gnome, WindowControls::default());
+    assert_eq!(title_row(&app), ["File", "Help"]);
+    let help = app
+        .tree()
+        .find(Role::Button, "Help")
+        .raw()
+        .bounds()
+        .unwrap();
+    let beside_menus = gpui::point(gpui::px(help.x1 as f32 + 24.), gpui::px(20.));
+    press(beside_menus, MouseButton::Left);
+    press(beside_menus, MouseButton::Right);
+    assert_eq!(window.borrow().moves, 0);
+    assert_eq!(window.borrow().window_menu, None);
+
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        gnome,
+        WindowControls::default(),
+    );
+    assert_eq!(title_row(&app), ["File", "Help", "Close"]);
+    press(beside_menus, MouseButton::Left);
+    assert_eq!(window.borrow().moves, 1);
+    press(beside_menus, MouseButton::Right);
+    assert_eq!(window.borrow().window_menu, Some(beside_menus));
 }
