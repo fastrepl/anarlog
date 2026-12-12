@@ -978,7 +978,7 @@ async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_leas
 }
 
 #[tokio::test]
-async fn an_unsaved_renewal_is_not_saved_over_an_empty_store_or_replaced_when_it_reads_again() {
+async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
     let server = MockServer::start().await;
     let store = Arc::new(LockedSession::default());
     let spent = session(1, "expired-token").to_string();
@@ -1030,6 +1030,25 @@ async fn an_unsaved_renewal_is_not_saved_over_an_empty_store_or_replaced_when_it
             .unwrap(),
         "second-token"
     );
+
+    // A session another app saves while a renewal is unsaved is kept.
+    rotation("second-refresh", "third-refresh", "third-token")
+        .mount(&server)
+        .await;
+    store.lock(true);
+    auth.lease(ACCOUNT, true).await.unwrap();
+    let mut other = session(now() + 3600, "other-token");
+    other["refresh_token"] = json!("other-refresh");
+    store
+        .0
+        .write("test:session".into(), Zeroizing::new(other.to_string()))
+        .await
+        .unwrap();
+    store.lock(false);
+    auth.lease(ACCOUNT, false).await.unwrap();
+    let stored: Value =
+        serde_json::from_str(&store.read("test:session".into()).await.unwrap().unwrap()).unwrap();
+    assert_eq!(stored["refresh_token"], "other-refresh");
 }
 
 #[tokio::test]
