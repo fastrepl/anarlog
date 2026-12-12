@@ -390,18 +390,9 @@ impl Auth {
         }
         if let Some(spent) = state.unsaved.as_ref()
             && let Some(session) = state.session.as_ref()
+            && self.save_over_spent(session, spent).await
         {
-            // A session another app saved since the save failed wins. An empty or failed read may
-            // be a sign-out or a store that can't be read yet, so it neither saves nor clears the
-            // mark, and the renewal keeps being served.
-            let settled = match self.session.load().await {
-                Ok(Some(stored)) if stored.refresh_token() != Some(spent.as_str()) => true,
-                Ok(Some(_)) => self.persist(session).await.is_ok(),
-                Ok(None) | Err(_) => false,
-            };
-            if settled {
-                state.unsaved = None;
-            }
+            state.unsaved = None;
         }
         let needs_refresh = |session: &Session| {
             force || session.requires_refresh(SystemTime::now(), Duration::from_secs(90))
@@ -462,15 +453,18 @@ impl Auth {
             }
             normalize_expiry(&mut renewed);
             // Kept and marked unsaved before the save, so a lease dropped mid-save still has it.
-            if state.unsaved.is_none() {
-                state.unsaved = Some(Zeroizing::new(refresh_token));
-            }
             state.session = Some(renewed.clone());
-            match self.persist(&renewed).await {
-                Ok(()) => state.unsaved = None,
-                Err(error) => {
-                    tracing::warn!(%error, "renewed session not saved; retrying on the next lease");
-                }
+            let saved = if let Some(spent) = state.unsaved.as_ref() {
+                self.save_over_spent(&renewed, spent).await
+            } else {
+                state.unsaved = Some(Zeroizing::new(refresh_token));
+                self.persist(&renewed)
+                    .await
+                    .inspect_err(|error| tracing::warn!(%error, "renewed session not saved"))
+                    .is_ok()
+            };
+            if saved {
+                state.unsaved = None;
             }
         }
         let session = state
@@ -490,6 +484,18 @@ impl Auth {
 
     async fn persist(&self, session: &Session) -> Result<()> {
         self.session.save(session).await
+    }
+
+    /// While a renewal is unsaved, it is saved only over the session whose token Supabase spent.
+    /// Another app's session, an empty store (a sign-out elsewhere) or a failed read is left as it
+    /// is, and the renewal is served from memory.
+    async fn save_over_spent(&self, session: &Session, spent: &str) -> bool {
+        match self.session.load().await {
+            Ok(Some(stored)) if stored.refresh_token() == Some(spent) => {
+                self.persist(session).await.is_ok()
+            }
+            _ => false,
+        }
     }
 
     /// Shipping's browser hand-off: the web `/auth` page signs in and returns to the app with
