@@ -272,9 +272,9 @@ struct State {
     session: Option<Session>,
     cancel: CancellationToken,
     rejected_refresh: Option<(Zeroizing<String>, Instant)>,
-    /// Set while a renewal is unsaved: the refresh token the store still holds, which Supabase
-    /// has already spent.
-    unsaved: Option<Zeroizing<String>>,
+    /// The refresh tokens Supabase spent since the store last saved a renewal; the store may
+    /// still hold any of them. Empty when nothing is unsaved.
+    unsaved: Vec<Zeroizing<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -299,6 +299,7 @@ pub(crate) struct Auth {
     pub transport: Transport,
     session: Arc<dyn SessionStore>,
     state: Mutex<State>,
+    writing: Arc<Mutex<()>>,
     identity: watch::Sender<Identity>,
 }
 
@@ -328,8 +329,9 @@ impl Auth {
                 session: None,
                 cancel: CancellationToken::new(),
                 rejected_refresh: None,
-                unsaved: None,
+                unsaved: Vec::new(),
             }),
+            writing: Arc::default(),
         });
         if let Some(session) = this.session.load().await? {
             this.validate_session(&session)?;
@@ -388,11 +390,8 @@ impl Auth {
         if self.identity.borrow().account_id.as_deref() != Some(account) {
             return Err(ServiceError::Conflict);
         }
-        if let Some(spent) = state.unsaved.as_ref()
-            && let Some(session) = state.session.as_ref()
-            && self.save_over_spent(session, spent).await
-        {
-            state.unsaved = None;
+        if !state.unsaved.is_empty() {
+            self.settle_unsaved(&mut state, account, true).await;
         }
         let needs_refresh = |session: &Session| {
             force || session.requires_refresh(SystemTime::now(), Duration::from_secs(90))
@@ -401,10 +400,10 @@ impl Auth {
             .session
             .as_ref()
             .ok_or_else(|| failure(SIGN_IN_TO_CONTINUE))?;
-        if needs_refresh(session) && state.unsaved.is_none() {
+        if needs_refresh(session) && state.unsaved.is_empty() {
             // Another app sharing the session, such as the CLI, may have rotated it since it
-            // was read; refreshing with the old token would fail and sign this app out. An
-            // unsaved renewal is newer than anything stored, so it is kept instead.
+            // was read; refreshing with the old token would fail and sign this app out. With a
+            // renewal still unsaved, the store was read above and holds nothing newer.
             if let Some(stored) = self.session.load().await?
                 && stored.user.as_ref().map(|user| user.id.as_str()) == Some(account)
             {
@@ -454,17 +453,17 @@ impl Auth {
             normalize_expiry(&mut renewed);
             // Kept and marked unsaved before the save, so a lease dropped mid-save still has it.
             state.session = Some(renewed.clone());
-            let saved = if let Some(spent) = state.unsaved.as_ref() {
-                self.save_over_spent(&renewed, spent).await
-            } else {
-                state.unsaved = Some(Zeroizing::new(refresh_token));
-                self.persist(&renewed)
-                    .await
-                    .inspect_err(|error| tracing::warn!(%error, "renewed session not saved"))
-                    .is_ok()
-            };
-            if saved {
-                state.unsaved = None;
+            let first = state.unsaved.is_empty();
+            state.unsaved.push(Zeroizing::new(refresh_token));
+            if !first {
+                self.settle_unsaved(&mut state, account, false).await;
+            } else if self
+                .persist(&renewed)
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "renewed session not saved"))
+                .is_ok()
+            {
+                state.unsaved.clear();
             }
         }
         let session = state
@@ -483,26 +482,48 @@ impl Auth {
     }
 
     async fn persist(&self, session: &Session) -> Result<()> {
-        self.session.save(session).await
+        self.write_session(self.session.save(session)).await
     }
 
-    /// While a renewal is unsaved, it is saved only over the session whose token Supabase spent;
-    /// a save that finished after its lease was dropped already counts. Another app's session, an
-    /// empty store (a sign-out elsewhere) or a failed read is left as it is, and the renewal is
-    /// served from memory.
-    async fn save_over_spent(&self, session: &Session, spent: &str) -> bool {
-        match self.session.load().await {
-            Ok(Some(stored))
-                if stored.refresh_token().is_some()
-                    && stored.refresh_token() == session.refresh_token() =>
-            {
-                true
-            }
-            Ok(Some(stored)) if stored.refresh_token() == Some(spent) => {
-                self.persist(session).await.is_ok()
-            }
-            _ => false,
+    /// Session writes run one at a time and to completion even when their caller is dropped, so
+    /// a save that outlives a dropped lease can't land over a later one.
+    async fn write_session(&self, write: BoxFuture<'static, Result<()>>) -> Result<()> {
+        let turn = self.writing.clone().lock_owned().await;
+        tokio::spawn(async move {
+            let _turn = turn;
+            write.await
+        })
+        .await
+        .map_err(|_| storage_error())?
+    }
+
+    /// Settles an unsaved renewal with the store, which may still hold a token Supabase spent:
+    /// the renewal is saved over one, and a store already holding it counts as saved. With
+    /// `adopt`, a newer session of this account that another app such as the CLI saved is
+    /// taken up, as it is before any refresh. Anything else (an empty or unreadable store, or
+    /// another account's session) is left as it is, and the renewal is served from memory.
+    async fn settle_unsaved(&self, state: &mut State, account: &str, adopt: bool) {
+        let Some(session) = state.session.as_ref() else {
+            return;
+        };
+        let Ok(Some(stored)) = self.session.load().await else {
+            return;
+        };
+        if stored.user.as_ref().map(|user| user.id.as_str()) != Some(account) {
+            return;
         }
+        let token = stored.refresh_token();
+        if token.is_some_and(|token| state.unsaved.iter().any(|spent| spent.as_str() == token)) {
+            if self.persist(session).await.is_err() {
+                return;
+            }
+        } else if token != session.refresh_token() {
+            if !adopt {
+                return;
+            }
+            state.session = Some(stored);
+        }
+        state.unsaved.clear();
     }
 
     /// Shipping's browser hand-off: the web `/auth` page signs in and returns to the app with
@@ -640,7 +661,7 @@ impl Auth {
         self.validate_session(&session)?;
         self.persist(&session).await?;
         // The stored sign-in replaces any unsaved renewal, even if the cleanup below fails.
-        state.unsaved = None;
+        state.unsaved.clear();
         self.store.remove(self.secrets().pending_sign_in()).await?;
         self.announce(&mut state, Some(&session));
         state.session = Some(session);
@@ -666,9 +687,9 @@ impl Auth {
     pub async fn sign_out(&self) -> Result<()> {
         let mut state = self.state.lock().await;
         let old = state.session.take();
-        state.unsaved = None;
+        state.unsaved.clear();
         self.announce(&mut state, None);
-        let removed = self.session.clear().await;
+        let removed = self.write_session(self.session.clear()).await;
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;
         if let Some(session) = old {
             // Local erasure must not depend on reachability of the logout endpoint.

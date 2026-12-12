@@ -986,14 +986,20 @@ async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
         .write("test:session".into(), Zeroizing::new(spent.clone()))
         .await
         .unwrap();
-    let chain = ["fixture-refresh", "r1", "r2", "r3", "r4", "r5"];
-    for (index, pair) in chain.windows(2).enumerate() {
+    let rotations = [
+        ("fixture-refresh", "r1"),
+        ("r1", "r2"),
+        ("r2", "r3"),
+        ("r3", "r4"),
+        ("cli-refresh", "cli-next"),
+    ];
+    for (index, (from, to)) in rotations.into_iter().enumerate() {
         let mut renewed = session(now() + 3600, &format!("token-{}", index + 1));
-        renewed["refresh_token"] = json!(pair[1]);
+        renewed["refresh_token"] = json!(to);
         Mock::given(method("POST"))
             .and(path("/auth/v1/token"))
             .and(query_param("grant_type", "refresh_token"))
-            .and(body_json(json!({"refresh_token": pair[0]})))
+            .and(body_json(json!({"refresh_token": from})))
             .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
             .expect(1)
             .mount(&server)
@@ -1032,20 +1038,28 @@ async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
     auth.lease(ACCOUNT, true).await.unwrap();
     assert_eq!(stored_refresh().await, Some(json!("r3")));
 
-    // A session another app saves while a renewal is unsaved is kept, refreshes included.
+    // A newer session of this account that another app saves, as when the CLI rotates the
+    // unsaved renewal, is taken up instead of refreshing the renewal again.
     store.lock(true);
     auth.lease(ACCOUNT, true).await.unwrap();
-    let mut other = session(now() + 3600, "other-token");
-    other["refresh_token"] = json!("other-refresh");
+    let mut cli = session(now() + 3600, "cli-token");
+    cli["refresh_token"] = json!("cli-refresh");
     store
         .0
-        .write("test:session".into(), Zeroizing::new(other.to_string()))
+        .write("test:session".into(), Zeroizing::new(cli.to_string()))
         .await
         .unwrap();
     store.lock(false);
-    auth.lease(ACCOUNT, false).await.unwrap();
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "cli-token"
+    );
     auth.lease(ACCOUNT, true).await.unwrap();
-    assert_eq!(stored_refresh().await, Some(json!("other-refresh")));
+    assert_eq!(stored_refresh().await, Some(json!("cli-next")));
 }
 
 #[tokio::test]
@@ -1056,7 +1070,13 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
     /// Like the shipping store's blocking save, a stalled save carries on after its caller is
     /// dropped and lands once released.
     #[derive(Clone, Default)]
-    struct StalledSession(MemoryStore, Arc<AtomicBool>, Arc<Notify>, Arc<Notify>);
+    struct StalledSession(
+        MemoryStore,
+        Arc<AtomicBool>,
+        Arc<Notify>,
+        Arc<Notify>,
+        Arc<AtomicBool>,
+    );
     impl SecureStore for StalledSession {
         fn read(
             &self,
@@ -1073,10 +1093,12 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
                 return self.0.write(key, value);
             }
             self.2.notify_one();
-            let (store, release) = (self.0.clone(), self.3.clone());
+            let (store, release, landed) = (self.0.clone(), self.3.clone(), self.4.clone());
             let save = tokio::spawn(async move {
                 release.notified().await;
-                store.write(key, value).await
+                let saved = store.write(key, value).await;
+                landed.store(true, Ordering::SeqCst);
+                saved
             });
             Box::pin(async move { save.await.unwrap() })
         }
@@ -1085,8 +1107,8 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
         }
     }
 
-    // The dropped save either never lands, as when it fails, or lands after the drop.
-    for lands in [false, true] {
+    // The dropped save lands before the next lease, or only once the next lease is underway.
+    for late in [false, true] {
         let server = MockServer::start().await;
         let store = Arc::new(StalledSession::default());
         store
@@ -1123,30 +1145,46 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
             _ = store.2.notified() => {}
         }
         store.1.store(false, Ordering::SeqCst);
-        if lands {
+        if !late {
             store.3.notify_one();
-            while !store
-                .read("test:session".into())
-                .await
-                .unwrap()
-                .is_some_and(|value| value.contains("rotated-refresh"))
-            {
+            while !store.4.load(Ordering::SeqCst) {
                 tokio::task::yield_now().await;
             }
+            assert_eq!(
+                auth.lease(ACCOUNT, false)
+                    .await
+                    .unwrap()
+                    .access_token()
+                    .unwrap(),
+                "renewed-token"
+            );
         }
 
-        assert_eq!(
-            auth.lease(ACCOUNT, false)
+        let mut next = tokio::spawn({
+            let auth = auth.clone();
+            async move { auth.lease(ACCOUNT, true).await }
+        });
+        let mut finished = None;
+        if late {
+            finished = tokio::time::timeout(std::time::Duration::from_millis(200), &mut next)
                 .await
-                .unwrap()
-                .access_token()
-                .unwrap(),
-            "renewed-token",
-            "lands: {lands}"
+                .ok();
+            store.3.notify_one();
+        }
+        let lease = match finished {
+            Some(lease) => lease,
+            None => next.await,
+        };
+        assert_eq!(
+            lease.unwrap().unwrap().access_token().unwrap(),
+            "second-token",
+            "late: {late}"
         );
-        auth.lease(ACCOUNT, true).await.unwrap();
+        while !store.4.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
         let stored = store.read("test:session".into()).await.unwrap().unwrap();
-        assert!(stored.contains("second-refresh"), "lands: {lands}");
+        assert!(stored.contains("second-refresh"), "late: {late}");
     }
 }
 
