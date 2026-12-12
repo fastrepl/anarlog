@@ -244,13 +244,6 @@ struct InputAudioBufferAppend {
 }
 
 #[derive(Debug, Serialize)]
-#[allow(dead_code)]
-struct InputAudioBufferCommit {
-    #[serde(rename = "type")]
-    event_type: String,
-}
-
-#[derive(Debug, Serialize)]
 struct SessionFinish {
     #[serde(rename = "type")]
     event_type: String,

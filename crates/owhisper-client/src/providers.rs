@@ -41,13 +41,6 @@ impl Auth {
         }
     }
 
-    pub fn build_session_init_header(&self, api_key: &str) -> Option<(&'static str, String)> {
-        match self {
-            Auth::SessionInit { header_name } => Some((header_name, api_key.to_string())),
-            _ => None,
-        }
-    }
-
     pub fn transform_first_message(&self, payload: String, api_key: &str) -> String {
         match self {
             Auth::FirstMessage { field_name } => {
@@ -579,30 +572,6 @@ impl Provider {
             Self::Xai => "xai-stt",
             Self::Nari => crate::adapter::nari::DEFAULT_MODEL,
             Self::SmallestAI => crate::adapter::smallestai::DEFAULT_MODEL,
-        }
-    }
-
-    pub fn default_query_params(&self) -> &'static [(&'static str, &'static str)] {
-        match self {
-            Self::Deepgram => &[("model", "nova-3-general"), ("mip_opt_out", "false")],
-            Self::OpenAI | Self::Nari => &[("intent", "transcription")],
-            Self::AquaVoice
-            | Self::DashScope
-            | Self::Mistral
-            | Self::Meta
-            | Self::Pyannote
-            | Self::Cohere
-            | Self::FishAudio
-            | Self::AwsTranscribe
-            | Self::AzureSpeech
-            | Self::GoogleCloud
-            | Self::Groq
-            | Self::RevAi
-            | Self::Speechmatics
-            | Self::Together
-            | Self::Xai
-            | Self::SmallestAI => &[],
-            _ => &[],
         }
     }
 

@@ -79,15 +79,6 @@ common_derives! {
 }
 
 common_derives! {
-    #[derive(Default)]
-    pub struct ListenOutputChunk {
-        #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-        pub meta: Option<serde_json::Value>,
-        pub words: Vec<Word2>,
-    }
-}
-
-common_derives! {
     #[serde(tag = "type", content = "value")]
     pub enum ListenInputChunk {
         #[serde(rename = "audio")]

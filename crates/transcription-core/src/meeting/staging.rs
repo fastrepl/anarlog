@@ -84,17 +84,6 @@ pub fn sweep_staging(
     Ok(removed)
 }
 
-pub fn list_staging(root: &Path) -> Vec<StagedCapture> {
-    let Ok(entries) = fs::read_dir(root) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .filter_map(|entry| fs::read(entry.path().join(MANIFEST)).ok())
-        .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
-        .collect()
-}
-
 fn capture_dir(root: &Path, capture_id: &str) -> io::Result<PathBuf> {
     let valid = !capture_id.is_empty()
         && capture_id
