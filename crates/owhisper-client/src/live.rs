@@ -250,11 +250,10 @@ pub enum DualHandle {
         inner: WebSocketHandle,
         finalize_message: FinalizeMessage,
     },
+    // Split audio reaches each socket through `forward_dual_to_single`, so finalize goes the same
+    // way and cannot overtake audio still waiting to be split.
     Split {
-        mic: WebSocketHandle,
-        spk: WebSocketHandle,
-        mic_finalize: FinalizeMessage,
-        spk_finalize: FinalizeMessage,
+        finalize_tx: tokio::sync::mpsc::Sender<()>,
     },
 }
 
@@ -284,18 +283,8 @@ impl FinalizeHandle for DualHandle {
                 let message = finalize_message.clone();
                 inner.finalize_with_messages(move || message()).await
             }
-            DualHandle::Split {
-                mic,
-                spk,
-                mic_finalize,
-                spk_finalize,
-            } => {
-                let mic_message = mic_finalize.clone();
-                let spk_message = spk_finalize.clone();
-                tokio::join!(
-                    mic.finalize_with_messages(move || mic_message()),
-                    spk.finalize_with_messages(move || spk_message())
-                );
+            DualHandle::Split { finalize_tx } => {
+                let _ = finalize_tx.try_send(());
             }
         }
     }
@@ -531,6 +520,7 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
         let spk_finalize = finalize_message_factory(&spk_adapter);
         let (mic_tx, mic_rx) = tokio::sync::mpsc::channel::<TransformedInput>(32);
         let (spk_tx, spk_rx) = tokio::sync::mpsc::channel::<TransformedInput>(32);
+        let (finalize_tx, finalize_rx) = tokio::sync::mpsc::channel(1);
 
         let mic_ws = websocket_client_with_keep_alive(
             self.mic_request.as_ref().unwrap_or(&self.request),
@@ -558,13 +548,27 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
         let ((mic_raw, mic_handle), (spk_raw, spk_handle)) =
             tokio::try_join!(mic_connect, spk_connect)?;
 
-        tokio::spawn(forward_dual_to_single(
-            stream,
-            mic_tx,
-            spk_tx,
-            mic_adapter.clone(),
-            spk_adapter.clone(),
-        ));
+        tokio::spawn({
+            let mic_adapter = mic_adapter.clone();
+            let spk_adapter = spk_adapter.clone();
+            async move {
+                if forward_dual_to_single(
+                    stream,
+                    finalize_rx,
+                    mic_tx,
+                    spk_tx,
+                    mic_adapter,
+                    spk_adapter,
+                )
+                .await
+                {
+                    tokio::join!(
+                        mic_handle.finalize_with_messages(move || mic_finalize()),
+                        spk_handle.finalize_with_messages(move || spk_finalize())
+                    );
+                }
+            }
+        });
 
         let mic_stream = mic_raw.flat_map({
             let adapter = mic_adapter;
@@ -592,26 +596,28 @@ impl<A: RealtimeSttAdapter> ListenClientDual<A> {
 
         let merged_stream = merge_streams_with_channel_remap(mic_stream, spk_stream);
 
-        Ok((
-            Box::pin(merged_stream),
-            DualHandle::Split {
-                mic: mic_handle,
-                spk: spk_handle,
-                mic_finalize,
-                spk_finalize,
-            },
-        ))
+        Ok((Box::pin(merged_stream), DualHandle::Split { finalize_tx }))
     }
 }
 
+/// Returns true once finalize is requested, after forwarding all audio queued ahead of the request.
 async fn forward_dual_to_single<A: RealtimeSttAdapter>(
     mut stream: impl Stream<Item = ListenClientDualInput> + Send + Unpin + 'static,
+    mut finalize_rx: tokio::sync::mpsc::Receiver<()>,
     mic_tx: tokio::sync::mpsc::Sender<TransformedInput>,
     spk_tx: tokio::sync::mpsc::Sender<TransformedInput>,
     mic_adapter: A,
     spk_adapter: A,
-) {
-    while let Some(msg) = stream.next().await {
+) -> bool {
+    loop {
+        let msg = tokio::select! {
+            biased;
+            msg = stream.next() => msg,
+            Some(()) = finalize_rx.recv() => return true,
+        };
+        let Some(msg) = msg else {
+            break;
+        };
         match msg {
             MixedMessage::Audio((mic, spk)) => {
                 let mic_msg = mic_adapter.audio_to_message(mic);
@@ -637,6 +643,11 @@ async fn forward_dual_to_single<A: RealtimeSttAdapter>(
             }
         }
     }
+
+    // The input ended or a socket closed. The caller and both sockets see the end, and a
+    // finalize that follows still reaches the socket that is left.
+    drop((stream, mic_tx, spk_tx));
+    finalize_rx.recv().await.is_some()
 }
 
 // The mic stream of a split session may know its speaker count (an isolated microphone
