@@ -191,6 +191,33 @@ impl WorkspaceView {
         matches!(route, Route::Settings(_)) || !route.custom_sidebar()
     }
 
+    /// macOS draws no title bar, so the top row sits beside the traffic lights at the top of the
+    /// sidebar, and the surface keeps an empty row of the same height where the window drags,
+    /// which takes the control while the sidebar is hidden. None on other platforms and routes.
+    pub(super) fn top_row(
+        &self,
+        with_control: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::Div> {
+        if !cfg!(target_os = "macos") || !self.has_toolbar() {
+            return None;
+        }
+        let inset = crate::zoom::window_controls_top(cx);
+        let gutter = crate::zoom::window_controls_gutter(cx);
+        Some(
+            div()
+                .h(inset + inset + px(28.))
+                .flex_shrink_0()
+                .pl(gutter)
+                .flex()
+                .items_center()
+                .when(with_control, |row| {
+                    row.child(self.toolbar_leading(window, cx))
+                }),
+        )
+    }
+
     /// The navigation that replaces the timeline in the sidebar: destinations and the folders,
     /// which scroll, then Settings pinned to the bottom.
     pub(super) fn navigation(

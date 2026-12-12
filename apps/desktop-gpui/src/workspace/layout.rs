@@ -322,10 +322,12 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
+                .children(self.top_row(true, window, cx))
                 .when(self.sidebar.expanded, |sidebar| {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
         };
+        let top_row = self.top_row(!self.sidebar.expanded, window, cx);
         let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
         let surface = div()
             .flex_1()
@@ -346,6 +348,7 @@ impl Render for WorkspaceView {
             .when(self.sidebar.expanded, |surface| {
                 surface.border_l_1().border_color(colors.border)
             })
+            .children(top_row)
             .child(
                 div()
                     .flex()
