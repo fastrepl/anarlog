@@ -234,20 +234,29 @@ impl WindowIdentity {
         Ok(WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(minimum.0), px(minimum.1))),
-            window_decorations: matches!(self, Self::Main).then_some(WindowDecorations::Client),
+            // Linux asks for the desktop's own title bar and draws one only where the desktop
+            // declines (GNOME on Wayland).
+            window_decorations: matches!(self, Self::Main).then_some(
+                if cfg!(target_os = "linux") {
+                    WindowDecorations::Server
+                } else {
+                    WindowDecorations::Client
+                },
+            ),
             kind,
             focus: !matches!(self, Self::FloatingBar | Self::LiveCaption),
             is_resizable: !matches!(self, Self::FloatingBar),
             is_minimizable: matches!(self, Self::Main | Self::Note(_)),
-            titlebar: if matches!(self, Self::Main) && !cfg!(target_os = "macos") {
+            titlebar: if matches!(self, Self::Main) && cfg!(target_os = "windows") {
                 None
             } else {
                 Some(TitlebarOptions {
+                    title: (matches!(self, Self::Main) && cfg!(target_os = "linux"))
+                        .then(|| "Anarlog".into()),
                     appears_transparent: cfg!(target_os = "macos"),
                     // Matches the shipping window's traffic lights (Tauri offset 12, 25).
                     traffic_light_position: matches!(self, Self::Main | Self::Note(_))
                         .then(|| point(px(12.), px(16.))),
-                    ..Default::default()
                 })
             },
             app_id: crate::platform::package::window_app_id(),

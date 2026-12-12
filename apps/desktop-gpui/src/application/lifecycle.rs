@@ -5556,6 +5556,13 @@ mod tests {
                 cx.notify();
             });
         });
+        // Linux draws the title row's drag area only where the desktop draws no title bar.
+        cx.simulate_window_decorations_change(
+            fixture.main_window,
+            gpui::Decorations::Client {
+                tiling: gpui::Tiling::default(),
+            },
+        );
 
         let main_summary_focus = cx.read(|cx| fixture.main_summary.focus_handle(cx));
         let detached_summary_focus = cx.read(|cx| fixture.detached_summary.focus_handle(cx));

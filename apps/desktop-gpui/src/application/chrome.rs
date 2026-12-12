@@ -1,8 +1,9 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, Bounds, Context, FocusHandle, KeyDownEvent, Keystroke, MouseButton, Pixels, Window,
-    anchored, canvas, deferred, div, point, prelude::*, px,
+    AnyElement, App, Bounds, Context, Decorations, FocusHandle, Hsla, KeyDownEvent, Keystroke,
+    MouseButton, PathBuilder, Pixels, Window, WindowButton, WindowButtonLayout, anchored, canvas,
+    deferred, div, point, prelude::*, px,
 };
 
 use super::ApplicationView;
@@ -326,6 +327,9 @@ impl ApplicationView {
         let colors = theme(window);
         let (leading, trailing) = self.toolbar(window, cx).unzip();
         let menu_bar = self.chrome.menu_bar.clone();
+        let buttons = window_buttons(window, cx);
+        let draws_title_bar = buttons.is_some();
+        let [start, end] = buttons.unwrap_or_default();
         div()
             .h(px(40.))
             .flex_shrink_0()
@@ -337,6 +341,9 @@ impl ApplicationView {
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.muted_foreground)
+            .when(!start.is_empty(), |bar| {
+                bar.child(self.window_button_group(start, window, cx))
+            })
             .when_some(leading, |bar, leading| {
                 bar.child(div().ml_2().child(leading))
             })
@@ -388,7 +395,7 @@ impl ApplicationView {
                             .child(label.text)
                     })),
             )
-            .child(
+            .child(if draws_title_bar {
                 div()
                     .flex_1()
                     .h_full()
@@ -404,63 +411,106 @@ impl ApplicationView {
                             #[cfg(test)]
                             let _ = window;
                         }
-                    }),
-            )
+                    })
+                    .when(
+                        cfg!(target_os = "linux") && window.window_controls().window_menu,
+                        |area| {
+                            area.on_mouse_down(MouseButton::Right, |event, window, _| {
+                                window.show_window_menu(event.position)
+                            })
+                        },
+                    )
+                    .into_any_element()
+            } else {
+                div().flex_1().min_w(px(16.)).into_any_element()
+            })
             .children(
                 trailing
                     .flatten()
                     .map(|trailing| div().mr_1().child(trailing)),
             )
-            .children(
-                ["Minimize", "Maximize", "Close"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, id)| {
-                        let label = crate::i18n::t_resolved(id, cx);
-                        div()
-                            .id(id)
-                            .a11y_button(label.text)
-                            .a11y_language(label.locale)
-                            .w(px(46.))
-                            .h_full()
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(colors.foreground)
-                            .hover(move |style| {
-                                if index == 2 {
-                                    style
-                                        .bg(gpui::rgb(0xc42b1c))
-                                        .text_color(gpui::rgb(0xffffff))
-                                } else {
-                                    style.bg(colors.accent)
-                                }
-                            })
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| match index {
-                                0 => window.minimize_window(),
-                                1 => crate::platform::windows::toggle_maximize(window),
-                                _ => this.close_main(window, cx),
-                            }))
-                            .child(match index {
-                                0 => div()
-                                    .w(px(10.))
-                                    .h(px(1.))
-                                    .bg(colors.foreground)
-                                    .into_any_element(),
-                                1 => div()
-                                    .size(px(10.))
-                                    .border_1()
-                                    .border_color(colors.foreground)
-                                    .when(window.is_maximized(), |view| view.shadow_sm())
-                                    .into_any_element(),
-                                _ => div().text_lg().child("×").into_any_element(),
-                            })
-                    }),
-            )
+            .map(|bar| {
+                if end.is_empty() {
+                    bar.pr_1()
+                } else {
+                    bar.child(self.window_button_group(end, window, cx))
+                }
+            })
+    }
+
+    fn window_button_group(
+        &self,
+        buttons: Vec<WindowButton>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let colors = theme(window);
+        let maximized = window.is_maximized();
+        let linux = cfg!(target_os = "linux");
+        div()
+            .h_full()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .when(linux, |group| group.px_2().gap(px(6.)))
+            .children(buttons.into_iter().map(|button| {
+                let id = match button {
+                    WindowButton::Minimize => "Minimize",
+                    WindowButton::Maximize => "Maximize",
+                    WindowButton::Close => "Close",
+                };
+                let restores = linux && maximized && button == WindowButton::Maximize;
+                let label = crate::i18n::t_resolved(if restores { "Restore" } else { id }, cx);
+                let control = div()
+                    .id(id)
+                    .a11y_button(label.text)
+                    .a11y_language(label.locale)
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(colors.foreground)
+                    .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                    .on_click(cx.listener(move |this, _, window, cx| match button {
+                        WindowButton::Minimize => window.minimize_window(),
+                        WindowButton::Maximize => crate::platform::windows::toggle_maximize(window),
+                        WindowButton::Close => this.close_main(window, cx),
+                    }));
+                if linux {
+                    control
+                        .size(px(24.))
+                        .rounded(radius::FULL)
+                        .hover(|style| style.bg(colors.accent))
+                        .child(symbolic_glyph(button, maximized, colors.muted_foreground))
+                } else {
+                    control
+                        .w(px(46.))
+                        .h_full()
+                        .hover(move |style| {
+                            if button == WindowButton::Close {
+                                style
+                                    .bg(gpui::rgb(0xc42b1c))
+                                    .text_color(gpui::rgb(0xffffff))
+                            } else {
+                                style.bg(colors.accent)
+                            }
+                        })
+                        .child(match button {
+                            WindowButton::Minimize => div()
+                                .w(px(10.))
+                                .h(px(1.))
+                                .bg(colors.foreground)
+                                .into_any_element(),
+                            WindowButton::Maximize => div()
+                                .size(px(10.))
+                                .border_1()
+                                .border_color(colors.foreground)
+                                .when(maximized, |view| view.shadow_sm())
+                                .into_any_element(),
+                            WindowButton::Close => div().text_lg().child("×").into_any_element(),
+                        })
+                }
+            }))
     }
 
     pub(super) fn title_menu(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -561,4 +611,76 @@ impl ApplicationView {
             .into_any_element(),
         )
     }
+}
+
+/// The window buttons the title row draws before and after its menus, or None when the desktop
+/// draws the title bar. Linux follows the desktop's button layout and supported controls.
+fn window_buttons(window: &Window, cx: &App) -> Option<[Vec<WindowButton>; 2]> {
+    let min_max_close = [
+        WindowButton::Minimize,
+        WindowButton::Maximize,
+        WindowButton::Close,
+    ];
+    if !cfg!(target_os = "linux") {
+        return Some([Vec::new(), min_max_close.to_vec()]);
+    }
+    if matches!(window.window_decorations(), Decorations::Server) {
+        return None;
+    }
+    let layout = cx.button_layout().unwrap_or(WindowButtonLayout {
+        left: [None; 3],
+        right: min_max_close.map(Some),
+    });
+    let controls = window.window_controls();
+    Some([layout.left, layout.right].map(|side| {
+        side.into_iter()
+            .flatten()
+            .filter(|button| match button {
+                WindowButton::Minimize => controls.minimize,
+                WindowButton::Maximize => controls.maximize,
+                WindowButton::Close => true,
+            })
+            .collect()
+    }))
+}
+
+/// GNOME's symbolic window-control glyphs on its 16px icon grid.
+fn symbolic_glyph(button: WindowButton, maximized: bool, color: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let strokes: &[(&[(f32, f32)], bool)] = match button {
+                WindowButton::Minimize => &[(&[(4.5, 11.5), (11.5, 11.5)], false)],
+                WindowButton::Maximize if maximized => &[
+                    (&[(4.5, 6.5), (9.5, 6.5), (9.5, 11.5), (4.5, 11.5)], true),
+                    (
+                        &[(6.5, 6.5), (6.5, 4.5), (11.5, 4.5), (11.5, 9.5), (9.5, 9.5)],
+                        false,
+                    ),
+                ],
+                WindowButton::Maximize => {
+                    &[(&[(4.5, 4.5), (11.5, 4.5), (11.5, 11.5), (4.5, 11.5)], true)]
+                }
+                WindowButton::Close => &[
+                    (&[(4.5, 4.5), (11.5, 11.5)], false),
+                    (&[(11.5, 4.5), (4.5, 11.5)], false),
+                ],
+            };
+            let at = |(x, y): (f32, f32)| bounds.origin + point(px(x), px(y));
+            let mut path = PathBuilder::stroke(px(1.5));
+            for (points, closed) in strokes {
+                path.move_to(at(points[0]));
+                for &next in &points[1..] {
+                    path.line_to(at(next));
+                }
+                if *closed {
+                    path.close();
+                }
+            }
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .size(px(16.))
 }
