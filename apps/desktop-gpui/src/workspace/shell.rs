@@ -1526,7 +1526,20 @@ impl WorkspaceView {
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
-        if !self.ready || !self.can_navigate(cx) {
+        if !self.ready {
+            return;
+        }
+        // A title not yet committed is saved first, as leaving the note does.
+        if let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx)) {
+            cx.spawn(async move |this, cx| {
+                if let Ok(Ok(())) = saved.await {
+                    let _ = this.update(cx, |this, cx| this.create(listen, cx));
+                }
+            })
+            .detach();
+            return;
+        }
+        if !self.can_navigate(cx) {
             return;
         }
         let untitled = crate::i18n::t_resolved("Untitled Note", cx);
