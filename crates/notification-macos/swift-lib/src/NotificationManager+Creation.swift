@@ -9,20 +9,21 @@ extension NotificationManager {
     Layout.buttonOverhang
   }
 
-  func notificationCornerRadius() -> CGFloat {
-    isMacOS26() ? Layout.liquidGlassCornerRadius : Layout.cornerRadius
+  func notificationCornerRadius(isPrompt: Bool = false) -> CGFloat {
+    if isPrompt { return PromptLayout.cornerRadius }
+    return isMacOS26() ? Layout.liquidGlassCornerRadius : Layout.cornerRadius
   }
 
-  func createPanel(screen: NSScreen? = nil, yPosition: CGFloat, hasFooter: Bool = false) -> NSPanel
-  {
+  func createPanel(
+    screen: NSScreen? = nil, yPosition: CGFloat, size: NSSize, isPrompt: Bool = false
+  ) -> NSPanel {
     let targetScreen = screen ?? getTargetScreen() ?? NSScreen.main!
     let screenRect = targetScreen.visibleFrame
     let startXPos = screenRect.maxX + Layout.slideInOffset
 
     let panel = NSPanel(
       contentRect: NSRect(
-        x: startXPos, y: yPosition, width: panelWidth(),
-        height: panelHeight(hasFooter: hasFooter)),
+        x: startXPos, y: yPosition, width: size.width, height: size.height),
       styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered,
       defer: false,
@@ -34,7 +35,8 @@ extension NotificationManager {
     panel.hidesOnDeactivate = false
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = false
+    // The prompt is an opaque card, so the window server's shadow follows its rounded shape.
+    panel.hasShadow = isPrompt
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
     panel.isMovableByWindowBackground = false
     panel.alphaValue = 0
@@ -44,13 +46,12 @@ extension NotificationManager {
     return panel
   }
 
-  func createClickableView(hasFooter: Bool = false) -> ClickableView {
-    let v = ClickableView(
-      frame: NSRect(x: 0, y: 0, width: panelWidth(), height: panelHeight(hasFooter: hasFooter)))
+  func createClickableView(size: NSSize, isPrompt: Bool = false) -> ClickableView {
+    let v = ClickableView(frame: NSRect(origin: .zero, size: size))
     v.wantsLayer = true
     v.layer?.backgroundColor = NSColor.clear.cgColor
     v.layer?.isOpaque = false
-    if isMacOS26() {
+    if isMacOS26() && !isPrompt {
       v.layer?.cornerRadius = notificationCornerRadius()
       v.layer?.masksToBounds = false
       if #available(macOS 11.0, *) {
@@ -61,7 +62,7 @@ extension NotificationManager {
     return v
   }
 
-  func createContainer(clickableView: ClickableView) -> NSView {
+  func createContainer(clickableView: ClickableView, isPrompt: Bool = false) -> NSView {
     let overhang = buttonOverhang()
     let container = ShadowContainerView(
       frame: NSRect(
@@ -72,7 +73,7 @@ extension NotificationManager {
       )
     )
     container.wantsLayer = true
-    let cornerRadius = notificationCornerRadius()
+    let cornerRadius = notificationCornerRadius(isPrompt: isPrompt)
     container.cornerRadius = cornerRadius
     container.layer?.cornerRadius = cornerRadius
     container.layer?.masksToBounds = false
@@ -83,7 +84,9 @@ extension NotificationManager {
     return container
   }
 
-  func createEffectView(container: NSView) -> (NSVisualEffectView, NotificationBackgroundView) {
+  func createEffectView(container: NSView, isPrompt: Bool = false) -> (
+    NSVisualEffectView, NotificationBackgroundView
+  ) {
     let isMacOS26 = isMacOS26()
 
     let effectView = NSVisualEffectView(frame: container.bounds)
@@ -91,7 +94,7 @@ extension NotificationManager {
     effectView.state = .active
     effectView.blendingMode = .behindWindow
     effectView.wantsLayer = true
-    let cornerRadius = notificationCornerRadius()
+    let cornerRadius = notificationCornerRadius(isPrompt: isPrompt)
     effectView.layer?.cornerRadius = cornerRadius
     effectView.layer?.masksToBounds = true
     if #available(macOS 11.0, *) {
@@ -102,7 +105,9 @@ extension NotificationManager {
     let backgroundView = NotificationBackgroundView(frame: effectView.bounds)
     backgroundView.cornerRadius = cornerRadius
     backgroundView.autoresizingMask = [.width, .height]
-    if isMacOS26 {
+    if isPrompt {
+      backgroundView.makeBackgroundPrompt()
+    } else if isMacOS26 {
       backgroundView.makeBackgroundLiquidGlass()
     }
     effectView.addSubview(backgroundView, positioned: .below, relativeTo: nil)

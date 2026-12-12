@@ -531,7 +531,7 @@
       "notification",
       "mic_active_threshold"
     ],
-    "default": 15
+    "default": 5
   },
   "current_llm_provider": {
     "type": "string",

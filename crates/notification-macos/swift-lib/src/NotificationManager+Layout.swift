@@ -134,7 +134,6 @@ extension NotificationManager {
   func repositionNotifications(animated: Bool = true) {
     guard let screen = getTargetScreen() else { return }
     let screenRect = screen.visibleFrame
-    let rightPosition = screenRect.maxX - panelWidth() - Layout.rightMargin + buttonOverhang()
     let nativeOffset = nativeNotificationOccupiedHeight(on: screen)
 
     let sorted = activeNotifications.values.sorted { $0.creationIndex < $1.creationIndex }
@@ -143,11 +142,12 @@ extension NotificationManager {
 
     for notification in sorted {
       let height = notification.panel.frame.height
+      let width = notification.panel.frame.width
       currentY -= height
       let newFrame = NSRect(
-        x: rightPosition,
+        x: screenRect.maxX - width - Layout.rightMargin + buttonOverhang(),
         y: currentY,
-        width: panelWidth(),
+        width: width,
         height: height
       )
       currentY -= notificationSpacing
@@ -171,7 +171,7 @@ extension NotificationManager {
     }
   }
 
-  func calculateYPosition(screen: NSScreen? = nil, hasFooter: Bool = false) -> CGFloat {
+  func calculateYPosition(screen: NSScreen? = nil, panelHeight height: CGFloat) -> CGFloat {
     guard let targetScreen = screen ?? getTargetScreen() else { return 0 }
     let screenRect = targetScreen.visibleFrame
     let nativeOffset = nativeNotificationOccupiedHeight(on: targetScreen)
@@ -182,13 +182,60 @@ extension NotificationManager {
     }
 
     let baseY =
-      screenRect.maxY - panelHeight(hasFooter: hasFooter) - Layout.topMargin + buttonOverhang()
+      screenRect.maxY - height - Layout.topMargin + buttonOverhang()
       - nativeOffset
     return baseY - occupiedHeight
   }
 
   func panelWidth() -> CGFloat {
     Layout.notificationWidth + buttonOverhang()
+  }
+
+  /// The panel's collapsed size for a payload: the prompt card is wider and taller.
+  func panelSize(for payload: NotificationPayload) -> NSSize {
+    guard payload.isPrompt else {
+      return NSSize(width: panelWidth(), height: panelHeight(hasFooter: payload.footer != nil))
+    }
+    return NSSize(
+      width: PromptLayout.width + buttonOverhang(),
+      height: promptContentHeight(for: payload) + buttonOverhang()
+    )
+  }
+
+  func promptTitleFont() -> NSFont {
+    NSFont.systemFont(ofSize: PromptFonts.titleSize, weight: PromptFonts.titleWeight)
+  }
+
+  /// The title's height at the card's text width, wrapped to at most two lines.
+  func promptTitleHeight(_ title: String) -> CGFloat {
+    let font = promptTitleFont()
+    let textWidth = PromptLayout.width - PromptLayout.padding * 2
+    let lineHeight = ceil(NSLayoutManager().defaultLineHeight(for: font))
+    let measured = (title as NSString).boundingRect(
+      with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+      options: [.usesLineFragmentOrigin, .usesFontLeading],
+      attributes: [.font: font]
+    ).height
+    let lines = min(
+      CGFloat(PromptLayout.titleMaxLines), max(1, (ceil(measured) / lineHeight).rounded()))
+    return lineHeight * lines
+  }
+
+  func promptContentHeight(for payload: NotificationPayload) -> CGFloat {
+    var height = PromptLayout.padding + PromptLayout.headerHeight + PromptLayout.headerToTitle
+    height += promptTitleHeight(payload.title)
+    if !payload.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      height += PromptLayout.titleToSubtitle + PromptLayout.subtitleHeight
+    }
+    height += PromptLayout.textToButtons + PromptLayout.buttonHeight
+    if payload.footer != nil {
+      height +=
+        PromptLayout.footerTopSpacing + 1 + PromptLayout.footerTopSpacing / 2
+        + PromptLayout.footerHeight + PromptLayout.footerBottomPadding
+    } else {
+      height += PromptLayout.padding
+    }
+    return ceil(height)
   }
 
   func panelHeight(expanded: Bool = false, hasFooter: Bool = false) -> CGFloat {
