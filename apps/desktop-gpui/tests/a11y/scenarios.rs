@@ -278,6 +278,11 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
 #[test]
 fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     let app = Harness::start();
+    // The startup notice has to be up first to be the older toast; a busy machine can show it late.
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
     // Sticky, so a slow runner can't see it time out before the click.
     app.app.update(|cx| {
         use desktop_gpui::application::toasts;
