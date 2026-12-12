@@ -73,8 +73,11 @@ async fn next_recorder_runs_while_previous_listener_finalizes() {
             .await
             .unwrap();
     let mut previous = test_state(previous_ctx);
-    previous.recorder_cell = Some(recorder.clone());
-    previous.listener_cell = Some(listener.get_cell());
+    previous.recorder = super::RecorderSlot::Running(recorder.clone());
+    previous.listener = super::ListenerSlot::Attached {
+        cell: listener.get_cell(),
+        mic_isolated: false,
+    };
     let shutdown =
         tokio::spawn(
             async move { children::shutdown_children(&mut previous, "session_stop").await },

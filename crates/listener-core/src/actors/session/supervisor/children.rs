@@ -8,7 +8,7 @@ use crate::actors::{
     SourceArgs, SourceMsg,
 };
 
-use super::SessionState;
+use super::{RecorderSlot, SessionState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChildKind {
@@ -47,28 +47,14 @@ fn source_restart_delay(restart_count: u32) -> Duration {
 }
 
 pub(super) fn identify_child(state: &SessionState, cell: &ActorCell) -> Option<ChildKind> {
-    if state
-        .source_cell
-        .as_ref()
-        .is_some_and(|c| c.get_id() == cell.get_id())
-    {
-        return Some(ChildKind::Source);
-    }
-    if state
-        .listener_cell
-        .as_ref()
-        .is_some_and(|c| c.get_id() == cell.get_id())
-    {
-        return Some(ChildKind::Listener);
-    }
-    if state
-        .recorder_cell
-        .as_ref()
-        .is_some_and(|c| c.get_id() == cell.get_id())
-    {
-        return Some(ChildKind::Recorder);
-    }
-    None
+    [
+        (state.source_cell.as_ref(), ChildKind::Source),
+        (state.listener_cell(), ChildKind::Listener),
+        (state.recorder_cell(), ChildKind::Recorder),
+    ]
+    .into_iter()
+    .find(|(child, _)| child.is_some_and(|child| child.get_id() == cell.get_id()))
+    .map(|(_, kind)| kind)
 }
 
 pub(super) async fn spawn_source(
@@ -204,8 +190,8 @@ pub(super) async fn try_restart_source(
 
     let sup = supervisor_cell;
     let ctx = state.ctx.clone();
-    let recorder_cell = state.recorder_cell.as_ref().cloned();
-    let listener_routing = state.mode.listener_routing(state.listener_cell.as_ref());
+    let recorder_cell = state.recorder_cell().cloned();
+    let listener_routing = state.listener_routing();
 
     let cell = spawn_with_retry(&RETRY_STRATEGY, || {
         let sup = sup.clone();
@@ -251,7 +237,7 @@ pub(super) async fn try_restart_recorder(
 
     match cell {
         Some(c) => {
-            state.recorder_cell = Some(c);
+            state.recorder = RecorderSlot::Running(c);
             sync_source_recorder(state).await;
             true
         }
@@ -262,16 +248,15 @@ pub(super) async fn try_restart_recorder(
 pub(super) async fn attach_listener_to_source(state: &SessionState) {
     if let Some(source_cell) = &state.source_cell {
         let source_ref: ActorRef<SourceMsg> = source_cell.clone().into();
-        if let Err(error) = source_ref.cast(SourceMsg::SetListenerRouting(
-            state.mode.listener_routing(state.listener_cell.as_ref()),
-        )) {
+        if let Err(error) = source_ref.cast(SourceMsg::SetListenerRouting(state.listener_routing()))
+        {
             tracing::warn!(?error, "failed_to_attach_listener_to_source");
         }
     }
 }
 
 pub(super) async fn stop_listener(state: &mut SessionState, reason: &str) -> f64 {
-    if let Some(cell) = state.listener_cell.take() {
+    if let Some(cell) = state.take_listener() {
         let replay_duration_secs = prepare_listener_refresh(state).await;
         stop_child(&cell, reason, "listener").await;
         return replay_duration_secs;
@@ -290,12 +275,7 @@ pub(super) async fn prepare_listener_refresh(state: &SessionState) -> f64 {
         Ok(replay) => replay.duration_secs,
         Err(error) => {
             tracing::warn!(?error, "failed_to_prepare_listener_refresh");
-            if let Some(source_cell) = &state.source_cell {
-                let source_ref: ActorRef<SourceMsg> = source_cell.clone().into();
-                let _ = source_ref.cast(SourceMsg::SetListenerRouting(
-                    state.mode.listener_routing(state.listener_cell.as_ref()),
-                ));
-            }
+            let _ = source_ref.cast(SourceMsg::SetListenerRouting(state.listener_routing()));
             0.0
         }
     }
@@ -304,7 +284,7 @@ pub(super) async fn prepare_listener_refresh(state: &SessionState) -> f64 {
 pub(super) async fn sync_source_recorder(state: &SessionState) {
     if let Some(source_cell) = &state.source_cell {
         let source_ref: ActorRef<SourceMsg> = source_cell.clone().into();
-        let recorder = state.recorder_cell.as_ref().map(|cell| cell.clone().into());
+        let recorder = state.recorder_cell().map(|cell| cell.clone().into());
         if let Err(error) = source_ref.cast(SourceMsg::SetRecorder(recorder)) {
             tracing::warn!(?error, "failed_to_update_source_recorder");
         }
@@ -315,10 +295,11 @@ pub(super) async fn shutdown_children(state: &mut SessionState, reason: &str) {
     if let Some(cell) = state.source_cell.take() {
         stop_child(&cell, reason, "source").await;
     }
-    if let Some(cell) = state.listener_cell.take() {
+    if let Some(cell) = state.take_listener() {
         stop_child(&cell, reason, "listener").await;
     }
-    if let Some(cell) = state.recorder_cell.take()
+    if let RecorderSlot::Running(cell) =
+        std::mem::replace(&mut state.recorder, RecorderSlot::Stopped)
         && let Err(error) = cell.stop_and_wait(Some(reason.to_string()), None).await
     {
         tracing::warn!(?error, "recorder_stop_failed");
