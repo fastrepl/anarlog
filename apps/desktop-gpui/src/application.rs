@@ -2798,7 +2798,6 @@ impl Render for ApplicationView {
                 .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
-                .children(self.top_row(window, cx))
                 .child(
                     div()
                         .id("application-content-scope")

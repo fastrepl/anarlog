@@ -272,60 +272,20 @@ impl ApplicationView {
         true
     }
 
-    /// The workspace's top-row controls: the sidebar toggle, search and new note, and Home's sort
-    /// button. None while another page replaces the workspace or input is blocked.
-    fn toolbar(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Option<AnyElement>)> {
+    /// The workspace's control at the title bar's start: the sidebar toggle, or the way back to
+    /// Home. None while another page replaces the workspace or input is blocked.
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.product.is_some() || self.closing || self.writers_paused {
             return None;
         }
         Some(self.workspace.update(cx, |workspace, cx| {
-            (
-                workspace.toolbar_leading(window, cx).into_any_element(),
-                workspace
-                    .toolbar_trailing(window, cx)
-                    .map(IntoElement::into_any_element),
-            )
+            workspace.toolbar_leading(window, cx).into_any_element()
         }))
-    }
-
-    /// Without a title bar (macOS), the workspace's top row sits beside the traffic lights on
-    /// the routes whose sidebar is the navigation; custom sidebars keep their own header there.
-    pub(super) fn top_row(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.has_window_chrome()
-            || self.product.is_some()
-            || !self.workspace.read(cx).has_toolbar()
-        {
-            return None;
-        }
-        let (leading, trailing) = self.toolbar(window, cx).unzip();
-        let colors = theme(window);
-        let inset = crate::zoom::window_controls_top(cx);
-        Some(
-            div()
-                .min_h(inset + inset + px(29.))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .pt(inset)
-                .pb(inset)
-                .pl(crate::zoom::window_controls_gutter(cx))
-                .pr_1()
-                .border_b_1()
-                .border_color(colors.border)
-                .children(leading)
-                .child(div().flex_1())
-                .children(trailing.flatten())
-                .into_any_element(),
-        )
     }
 
     pub(super) fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let (leading, trailing) = self.toolbar(window, cx).unzip();
+        let leading = self.toolbar(window, cx);
         let menu_bar = self.chrome.menu_bar.clone();
         let buttons = window_buttons(window, cx);
         let draws_title_bar = buttons.is_some();
@@ -424,11 +384,6 @@ impl ApplicationView {
             } else {
                 div().flex_1().min_w(px(16.)).into_any_element()
             })
-            .children(
-                trailing
-                    .flatten()
-                    .map(|trailing| div().mr_1().child(trailing)),
-            )
             .map(|bar| {
                 if end.is_empty() {
                     bar.pr_1()
