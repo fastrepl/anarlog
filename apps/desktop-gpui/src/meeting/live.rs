@@ -14,7 +14,7 @@ use super::store::{SessionTranscript, TranscriptStore};
 
 /// What the recording note's speaker names depend on: participants, the transcripts' words and
 /// speaker assignments (each change bumps `content_revision` or `updated_at`, while live words
-/// stay in the journal), microphone identities and the "This is me" contact.
+/// stay in the journal), microphone identities, contact names and the "This is me" contact.
 const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
     (SELECT json_group_array(json_array(p.human_id, p.display_name, p.source, h.name))
        FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
@@ -22,6 +22,7 @@ const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
     (SELECT json_group_array(json_array(t.id, t.source, t.metadata_json, t.content_revision, t.updated_at))
        FROM transcripts t WHERE t.session_id = ?1 AND t.deleted_at IS NULL) AS transcripts,
     (SELECT value_json FROM app_settings WHERE id = 'self_human_id') AS self_human,
+    (SELECT max(updated_at) FROM humans) AS contacts,
     (SELECT json_array(owner_user_id, metadata_json) FROM sessions WHERE id = ?1) AS session";
 
 /// How the recording note names the voices live captions show.
