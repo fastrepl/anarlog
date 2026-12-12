@@ -299,7 +299,7 @@ pub struct EditorPane {
     hovered_image: Option<u64>,
     pub(super) selected_image: Option<(usize, u64)>,
     /// Each painted image's rendered width, outer container width, and outer bounds.
-    image_widths: HashMap<u64, Pixels>,
+    pub(super) image_widths: HashMap<u64, Pixels>,
     pub(super) image_container_widths: HashMap<u64, Pixels>,
     pub(super) image_bounds: HashMap<u64, (usize, gpui::Bounds<Pixels>)>,
     pub(super) resize: Option<ImageResize>,
@@ -4265,6 +4265,18 @@ impl EditorPane {
             })
         });
         let percent = image_width(node);
+        // `img` with a relative width takes the bitmap's pixel height, which centres a large
+        // screenshot in a box that tall, so the box takes the bitmap's aspect ratio instead.
+        let aspect_ratio = match &source {
+            gpui::ImageSource::Resource(resource) => {
+                window.use_asset::<gpui::ImgResourceLoader>(resource, cx)
+            }
+            _ => None,
+        }
+        .and_then(Result::ok)
+        .map(|image| image.size(0))
+        .filter(|size| size.width.0 > 0 && size.height.0 > 0)
+        .map(|size| size.width.0 as f32 / size.height.0 as f32);
         let a11y_label = image_accessible_label(node);
         let drag_label: SharedString = a11y_label.clone().into();
         let inset = if place == RowPlace::Cell { 0. } else { 12. };
@@ -4373,6 +4385,7 @@ impl EditorPane {
                         Some(width) => view.w(width),
                         None => view.w(gpui::relative((percent / 100.) as f32)),
                     })
+                    .when_some(aspect_ratio, |view, ratio| view.aspect_ratio(ratio))
                     .when(reorderable, |view| {
                         view.on_drag(
                             super::drop::BlockDrag {
@@ -4408,7 +4421,7 @@ impl EditorPane {
                     )
                     .child(
                         gpui::img(source)
-                            .w_full()
+                            .size_full()
                             .rounded(crate::ui::theme::radius::MD)
                             .bg(colors.card)
                             .object_fit(gpui::ObjectFit::Contain),
