@@ -62,21 +62,14 @@ fn note_editor_and_title_expose_their_text_and_caret() {
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Hide sidebar", "Search", "New note", "Sort notes"] {
+    for name in ["Hide sidebar", "New note"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
-    for name in [
-        "Home",
-        "Calendar",
-        "Templates",
-        "Contacts",
-        "Folders",
-        "Settings",
-    ] {
-        let row = navigation.find(Role::Button, name);
-        assert_eq!(row.selected(), Some(name == "Home"), "{name}");
-    }
+    assert_eq!(
+        navigation.find(Role::Button, "Settings").selected(),
+        Some(false)
+    );
     let timeline = tree.find(Role::List, "Timeline");
     let rows = timeline.items(Role::Button);
     assert!(
@@ -129,6 +122,36 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     );
     app.press(tree.find(Role::Button, "Home").id);
     app.tree().find(Role::List, "Timeline");
+}
+
+/// New note left the top row for the bottom bar, before Ask anything, and search and the sort
+/// button are gone. It shares the Ask bar's click-blocking margin, which the Ask bar's test
+/// below covers.
+#[test]
+fn new_note_sits_before_ask_anything_and_makes_a_note() {
+    let app = Harness::start();
+    let tree = app.tree();
+    for name in ["Search", "Sort notes"] {
+        assert!(tree.try_find(Role::Button, name).is_none(), "{name}");
+    }
+    let bounds = |name| {
+        tree.find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let (new_note, ask) = (bounds("New note"), bounds("Ask anything"));
+    assert!(
+        ((new_note.y0 + new_note.y1) - (ask.y0 + ask.y1)).abs() < 2. && new_note.x1 <= ask.x0,
+        "{new_note:?} {ask:?}"
+    );
+
+    app.click(center(new_note));
+    assert!(
+        matches!(current_route(&app), Route::Session(_)),
+        "{:?}",
+        current_route(&app)
+    );
 }
 
 #[test]
@@ -224,11 +247,10 @@ fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
         .raw()
         .bounds()
         .expect("a laid-out Ask bar");
-    // Home's notes end above the bar, but the margin over its top edge still covers them.
-    let margin = gpui::point(
-        gpui::px(((bar.x0 + bar.x1) / 2.) as f32),
-        gpui::px(bar.y0 as f32 - 4.),
-    );
+    // Home's notes end above the bar, but the margin over its top edge still covers them. Near the
+    // bar's start, clear of the toast at the window's bottom right.
+    let x = gpui::px(bar.x0 as f32 + 40.);
+    let margin = gpui::point(x, gpui::px(bar.y0 as f32 - 4.));
     scroll_until(&app, margin, |tree| note_at(tree, margin).is_some());
     let first = note_at(&app.tree(), margin).unwrap();
     scroll_until(&app, margin, |tree| {
@@ -237,7 +259,7 @@ fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
 
     app.click(margin);
     assert_eq!(current_route(&app), Route::Home);
-    app.click(center(bar));
+    app.click(gpui::point(x, center(bar).y));
     app.tree().find(Role::Complementary, "Chat");
     assert_eq!(current_route(&app), Route::Home);
 }
@@ -384,7 +406,14 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     let app = Harness::start();
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
-    let clients = navigation.find(Role::Button, "Clients");
+    // The tree shows no Folders heading but keeps the name for screen readers.
+    assert!(
+        navigation.try_find(Role::Button, "Folders").is_none(),
+        "{}",
+        navigation.outline()
+    );
+    let folders = navigation.find(Role::List, "Folders");
+    let clients = folders.find(Role::Button, "Clients");
     assert_eq!(
         (clients.raw().level(), clients.expanded()),
         (Some(1), Some(true))
@@ -413,10 +442,6 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
         navigation.find(Role::Button, "Northwind").selected(),
         Some(true)
     );
-    assert_eq!(
-        navigation.find(Role::Button, "Home").selected(),
-        Some(false)
-    );
     assert!(
         tree.root()
             .items(Role::TextInput)
@@ -425,12 +450,95 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
         "{}",
         tree.outline()
     );
+}
 
-    // The Folders label opens the Folders page, with its own sidebar.
-    app.press(navigation.find(Role::Button, "Folders").id);
+#[test]
+fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere() {
+    let app = Harness::start();
+    pin_language(&app, "en");
     let tree = app.tree();
-    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
-    tree.find(Role::List, "Folders");
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    for name in ["Home", "Calendar", "Templates", "Contacts"] {
+        assert!(
+            navigation.try_find(Role::Button, name).is_none(),
+            "{name}\n{}",
+            navigation.outline()
+        );
+    }
+
+    // Open calendar hides until Home scrolls on past its top, then opens the calendar, whose
+    // sidebar leads back to Home. Scrolling down hides it again.
+    let notes = center(tree.find(Role::List, "Timeline").raw().bounds().unwrap());
+    let open_calendar = |app: &Harness| {
+        app.tree()
+            .try_find(Role::Button, "Open calendar")
+            .map(|node| node.id)
+    };
+    assert!(open_calendar(&app).is_none());
+    app.wheel(notes, 20.);
+    assert!(
+        open_calendar(&app).is_none(),
+        "a nudge past the top isn't enough"
+    );
+    app.wheel(notes, 20.);
+    app.press(open_calendar(&app).expect("Open calendar after a pull past the top"));
+    assert_eq!(current_route(&app), Route::Calendar);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(current_route(&app), Route::Home);
+    assert!(open_calendar(&app).is_none());
+    app.wheel(notes, 60.);
+    assert!(open_calendar(&app).is_some());
+    app.wheel(notes, -20.);
+    assert!(open_calendar(&app).is_none(), "scrolling down hides it");
+
+    // Clicking the open folder again goes back to Home.
+    let northwind = |app: &Harness| {
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Northwind")
+            .id
+    };
+    app.press(northwind(&app));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    app.press(northwind(&app));
+    assert_eq!(current_route(&app), Route::Home);
+
+    // A note offers the way back to Home beside the sidebar toggle while the sidebar shows.
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    if !workspace.sidebar_expanded() {
+                        workspace.toggle_sidebar(cx);
+                    }
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let tree = app.tree();
+    tree.find(Role::Navigation, "Workspace");
+    tree.find(Role::Button, "Hide sidebar");
+    app.press(tree.find(Role::Button, "Home").id);
+    assert_eq!(current_route(&app), Route::Home);
+
+    // Folders, Calendar, Contacts and Templates list under App in Settings and open their pages.
+    for (name, page) in [
+        ("Folders", Route::Folders),
+        ("Calendar", Route::Calendar),
+        ("Contacts", Route::Contacts),
+        ("Templates", Route::Templates),
+    ] {
+        app.open(Route::settings("app"));
+        let tree = app.tree();
+        let row = tree
+            .find(Role::Navigation, "Settings")
+            .find(Role::List, "App")
+            .find(Role::Button, name);
+        app.press(row.id);
+        assert_eq!(current_route(&app), page, "{name}");
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -454,49 +562,10 @@ fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() 
         navigation.find(Role::Button, "Settings").selected(),
         Some(true)
     );
-    assert_eq!(
-        navigation.find(Role::Button, "Home").selected(),
-        Some(false)
-    );
     // Settings keeps its sidebar, so the top row offers no toggle that would do nothing.
     for toggle in ["Hide sidebar", "Show sidebar"] {
         assert!(tree.try_find(Role::Button, toggle).is_none(), "{toggle}");
     }
-}
-
-#[test]
-fn sort_menu_is_a_menu_with_checked_choices() {
-    let app = Harness::start();
-    let sort = app.tree().find(Role::Button, "Sort notes").id;
-    app.press(sort);
-    let tree = app.tree();
-    assert_eq!(tree.find(Role::Button, "Sort notes").expanded(), Some(true));
-    let menu = tree.find(Role::Menu, "Sort notes");
-    let grouping = menu.find(Role::MenuItem, "Grouping, Date").id;
-    menu.find(Role::MenuItem, "Ordering, Newest");
-    app.press(grouping);
-    let tree = app.tree();
-    let submenu = tree.find(Role::Menu, "Grouping");
-    assert_eq!(
-        submenu.find(Role::MenuItemRadio, "Date").toggled(),
-        Some(gpui::Toggled::True)
-    );
-    let folder = submenu.find(Role::MenuItemRadio, "Folder").id;
-    app.press(folder);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
-    app.press(tree.find(Role::Button, "Sort notes").id);
-    app.tree().find(Role::MenuItem, "Grouping, Folder");
-
-    // Leaving Home takes the button away, so the menu closes instead of capturing keys.
-    app.open(Route::Calendar);
-    app.open(Route::Home);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
-    assert_eq!(
-        tree.find(Role::Button, "Sort notes").expanded(),
-        Some(false)
-    );
 }
 
 #[test]
@@ -684,6 +753,10 @@ fn settings_navigation_and_controls_are_named() {
             "Privacy and data",
             "Notes and sync, Requires Anarlog Pro",
             "Integrations",
+            "Folders",
+            "Calendar",
+            "Contacts",
+            "Templates",
             "Account and billing",
             "Team, Requires Anarlog Pro",
         ],
@@ -1512,7 +1585,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let workspace_tree = app.tree();
     assert_eq!(
         workspace_tree
-            .find(Role::Button, "Search")
+            .find(Role::Button, "Hide sidebar")
             .effective_language(),
         Some("en")
     );

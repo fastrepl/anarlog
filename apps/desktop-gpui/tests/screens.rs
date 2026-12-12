@@ -179,16 +179,7 @@ fn main() {
     type_text(&mut cx, window, &["x"]);
     capture(&mut cx, window, &out, "search-none");
     type_text(&mut cx, window, &["escape"]);
-    // Home's sort menu and its Grouping submenu, which opens to the left, then the sidebar
-    // toggle, by window position.
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    capture(&mut cx, window, &out, "sort-menu");
-    click(&mut cx, window, 603., 108.);
-    capture(&mut cx, window, &out, "folder-grouping");
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    click(&mut cx, window, 603., 76.);
+    // The sidebar toggle, by window position.
     click(&mut cx, window, 90., 23.);
     capture(&mut cx, window, &out, "sidebar-collapsed");
     click(&mut cx, window, 90., 23.);
@@ -342,8 +333,8 @@ fn main() {
 
 /// The navigation sidebar beside Home, a note page with its way back to Home, the custom
 /// sidebars that replace the navigation, a folder's page beside the navigation that lists it,
-/// Home in a window too narrow for the sidebar, and Home without a calendar or anything
-/// upcoming. Only routes, the sidebar toggle, the window size and the library drive it, so it
+/// Home in a window too narrow for the sidebar, Home without a calendar or anything upcoming,
+/// and Settings' sidebar. Only routes, the sidebar toggle, the window size and the library drive it, so it
 /// renders the same under every platform's titlebar.
 fn navigation(
     cx: &mut HeadlessAppContext,
@@ -382,6 +373,11 @@ fn navigation(
         open(cx, window, route);
         capture(cx, window, out, name);
     }
+    // Home beside a hovered folder row.
+    open(cx, window, Route::Home);
+    pointer(cx, window, 60., 95.);
+    capture(cx, window, out, "nav-home-hover");
+    pointer(cx, window, 600., 30.);
     // Past a screen of notes, with a bucket's label pinned over its rows. The first wheel step
     // lays out the rows the second one scrolls through.
     open(cx, window, Route::Home);
@@ -400,6 +396,9 @@ fn navigation(
     // Back at the top: Home revealed the note opened last.
     home_top(cx, window);
     capture(cx, window, out, "nav-home-narrow");
+    // The main window's minimum width, where the sidebar gives way to Home.
+    resize(cx, 500.);
+    capture(cx, window, out, "nav-home-min");
     resize(cx, WINDOW.0);
     toggle_sidebar(cx);
     script(
@@ -410,6 +409,8 @@ fn navigation(
     );
     settle(cx);
     capture(cx, window, out, "nav-home-no-upcoming");
+    open(cx, window, Route::settings("app"));
+    capture(cx, window, out, "nav-settings");
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,

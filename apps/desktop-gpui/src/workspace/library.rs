@@ -5,12 +5,12 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
-    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
+    AnimationExt, Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState,
+    Pixels, Render, Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
 pub(super) use super::timeline::folder_label;
-use super::timeline::{self, EventWindow, Grouping, Row, Source, Timeline, View, local_time};
+use super::timeline::{self, EventWindow, Row, Source, Timeline, local_time};
 use crate::meeting::{
     live::{LiveState, SessionMode},
     widgets::{dancing_sticks, spinner as spinner_icon},
@@ -19,6 +19,9 @@ use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
 /// A pinned section label's height: the label `LABEL_TOP` below its top, then 8px under it.
 const HEADING_HEIGHT: f32 = 28.;
+/// How far a scroll has to go on past Home's top before Open calendar shows.
+const CALENDAR_PULL: f32 = 32.;
+const CALENDAR_ROW_HEIGHT: f32 = 40.;
 const LABEL_TOP: f32 = 4.;
 /// The space above a section label that follows other rows.
 const SECTION_GAP: f32 = 24.;
@@ -31,7 +34,6 @@ const BULK_ROWS: usize = 64;
 pub struct LibraryView {
     page: Arc<LibraryPage>,
     events: EventWindow,
-    view: View,
     timeline: Timeline,
     keys: Vec<RowKey>,
     selection: Selection,
@@ -41,6 +43,11 @@ pub struct LibraryView {
     opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
+    /// Open calendar shows above Home after a scroll on past its top, until a scroll down.
+    shows_calendar: bool,
+    /// How far scrolls have gone on past the top, and where the list's top was last seen.
+    pulled: Pixels,
+    scroll_top: Pixels,
     /// Scroll to top's own focus, so the keyboard reaches it from the timeline.
     top_focus: FocusHandle,
     /// Scroll to top's animation: when it started and how far it had to go.
@@ -122,6 +129,7 @@ pub enum OpenNote {
     Event(Arc<str>),
     /// Hide a calendar event or its recurring series.
     Ignore(anlg_db_app::IgnoredCalendarItemKind, Arc<str>),
+    Calendar,
     /// The live item's stop control.
     StopListening,
 }
@@ -224,7 +232,6 @@ impl LibraryView {
                 has_more: false,
             }),
             events: EventWindow::default(),
-            view: View::default(),
             timeline: Timeline::default(),
             keys: Vec::new(),
             selection: Selection::default(),
@@ -233,6 +240,9 @@ impl LibraryView {
             opening: None,
             scroll,
             focus: cx.focus_handle(),
+            shows_calendar: false,
+            pulled: px(0.),
+            scroll_top: px(0.),
             top_focus: cx.focus_handle().tab_stop(true),
             scrolling_to_top: None,
             menu: None,
@@ -266,18 +276,6 @@ impl LibraryView {
             self.show_tags = show_tags;
             self.scroll.remeasure_items(0..self.keys.len());
             cx.notify();
-        }
-    }
-
-    pub fn view(&self) -> View {
-        self.view
-    }
-
-    pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
-        if self.view != view {
-            self.view = view;
-            self.timeline = Timeline::default();
-            self.rebuild(false, cx);
         }
     }
 
@@ -332,7 +330,6 @@ impl LibraryView {
         let timeline = timeline::build_for_locale(
             &self.page.items,
             &events,
-            self.view,
             Utc::now(),
             self.timezone,
             crate::i18n::current_locale(cx),
@@ -541,7 +538,6 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let colors = theme(window);
-        let date_grouping = self.view.grouping == Grouping::Date;
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
             Some(Row::Section { label, locale }) => {
@@ -563,7 +559,7 @@ impl LibraryView {
                     .block_mouse_except_scroll()
                     .into_any_element()
             }
-            Some(Row::Item { item }) => self.render_item(item, date_grouping, colors, cx),
+            Some(Row::Item { item }) => self.render_item(item, colors, cx),
         }
     }
 
@@ -972,7 +968,6 @@ impl LibraryView {
     fn render_item(
         &mut self,
         item: usize,
-        date_grouping: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -1000,7 +995,7 @@ impl LibraryView {
                 (
                     gpui::SharedString::from(session.id.0.clone()),
                     session.title.clone(),
-                    if self.show_folder && date_grouping {
+                    if self.show_folder {
                         folder_label(&session.folder_path)
                     } else {
                         String::new()
@@ -1295,6 +1290,59 @@ impl LibraryView {
         )
     }
 
+    /// Scrolling on up past Home's top shows Open calendar, and scrolling down hides it again.
+    fn pull_past_top(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(20.)).y;
+        let top = -self.scroll.scroll_px_offset_for_scrollbar().y;
+        let before = std::mem::replace(&mut self.scroll_top, top);
+        let shows = if delta < px(0.) || top > px(0.) {
+            self.pulled = px(0.);
+            false
+        } else {
+            self.pulled += (delta - before).max(px(0.));
+            self.shows_calendar || self.pulled >= px(CALENDAR_PULL)
+        };
+        if shows != self.shows_calendar {
+            self.shows_calendar = shows;
+            cx.notify();
+        }
+    }
+
+    /// Open calendar, easing in above the timeline as if Home were pulled down.
+    fn open_calendar_button(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let label = crate::i18n::t_resolved("Open calendar", cx);
+        let row = div()
+            .id("open-calendar-row")
+            .flex_shrink_0()
+            .overflow_hidden()
+            .flex()
+            .justify_center()
+            .pt_2()
+            .child(
+                super::edit_review::button("open-calendar", label.text, false, true, &colors)
+                    .a11y_language(label.locale)
+                    .child(
+                        svg()
+                            .path("workspace/Calendar03Icon.svg")
+                            .size(px(14.))
+                            .text_color(colors.muted_foreground),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shows_calendar = false;
+                        cx.emit(OpenNote::Calendar);
+                    })),
+            );
+        if cx.reduce_motion() {
+            return row.h(px(CALENDAR_ROW_HEIGHT)).into_any_element();
+        }
+        row.with_animation(
+            "open-calendar-reveal",
+            gpui::Animation::new(std::time::Duration::from_millis(70)),
+            |row, delta| row.h(px(CALENDAR_ROW_HEIGHT * delta)),
+        )
+        .into_any_element()
+    }
+
     /// Scroll to top shows once Home has scrolled more than a screen.
     fn shows_scroll_top(&self) -> bool {
         let screen = self.scroll.viewport_bounds().size.height;
@@ -1440,6 +1488,15 @@ impl Render for LibraryView {
         let top = self.scroll.logical_scroll_top();
         let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
         let sticky = self.sticky_heading(colors);
+        // The keyboard and other scrolls move the list too: the next wheel starts from here, and
+        // leaving the top hides Open calendar.
+        self.scroll_top = -self.scroll.scroll_px_offset_for_scrollbar().y;
+        if self.scroll_top > px(0.) {
+            self.shows_calendar = false;
+        }
+        let open_calendar = self
+            .shows_calendar
+            .then(|| self.open_calendar_button(colors, cx));
         let shows_scroll_top = self.shows_scroll_top();
         // Hiding a focused Scroll to top hands the keyboard back to the timeline.
         if !shows_scroll_top && self.top_focus.is_focused(window) {
@@ -1449,7 +1506,9 @@ impl Render for LibraryView {
         let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -1601,7 +1660,11 @@ impl Render for LibraryView {
         div()
             .size_full()
             .relative()
+            .flex()
+            .flex_col()
             .on_key_down(cx.listener(Self::tab_to_scroll_top))
+            .on_scroll(cx.listener(Self::pull_past_top))
+            .children(open_calendar)
             .child(timeline)
             .children(scroll_top)
     }
@@ -1890,30 +1953,6 @@ mod tests {
             ko_tree.find(Role::Heading, "예정").effective_language(),
             Some("ko")
         );
-
-        window.update_view(|host, _, cx| {
-            host.library.update(cx, |library, cx| {
-                library.set_view(
-                    View {
-                        grouping: Grouping::Folder,
-                        ordering: super::timeline::Ordering::Newest,
-                    },
-                    cx,
-                );
-            });
-        });
-        let folder_tree = window.draw_tree();
-        assert_eq!(
-            folder_tree.find(Role::Heading, "Clients").raw().language(),
-            None
-        );
-        let no_folder = crate::i18n::t_resolved_for("ko", "No folder");
-        assert_eq!(
-            folder_tree
-                .find(Role::Heading, no_folder.text)
-                .effective_language(),
-            Some(no_folder.locale)
-        );
     }
 
     fn note(id: &str, at: chrono::DateTime<Utc>) -> desktop_runtime::SessionSummary {
@@ -1979,14 +2018,7 @@ mod tests {
                 "a connected calendar keeps Upcoming, empty or not"
             );
             library.set_events(standup(now + chrono::Duration::days(2), false), cx);
-            library.set_view(
-                View {
-                    grouping: Grouping::Folder,
-                    ordering: super::timeline::Ordering::Newest,
-                },
-                cx,
-            );
-            assert!(!library.is_empty(), "Upcoming ignores the sort");
+            assert!(!library.is_empty());
             library.set_events(EventWindow::default(), cx);
             assert!(library.is_empty());
             library.set_page(
