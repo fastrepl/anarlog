@@ -273,7 +273,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "folders",
-        "Workspace",
+        "App",
         "Folders",
         "workspace/Folder01Icon.svg",
         &[],
@@ -386,12 +386,12 @@ const ADVANCED: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// These open from General's About section, Account and billing, Integrations or the main
-/// sidebar rather than the settings sidebar; Cmd-K still lists them.
+/// These open from General's About section, Account and billing or Integrations rather than the
+/// settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
     !matches!(
         page.id,
-        "changelog" | "referrals" | "insights" | "imports" | "crm" | "automations" | "folders"
+        "changelog" | "referrals" | "insights" | "imports" | "crm" | "automations"
     )
 }
 

@@ -66,13 +66,10 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
-    for name in ["Folders", "Settings"] {
-        assert_eq!(
-            navigation.find(Role::Button, name).selected(),
-            Some(false),
-            "{name}"
-        );
-    }
+    assert_eq!(
+        navigation.find(Role::Button, "Settings").selected(),
+        Some(false)
+    );
     let timeline = tree.find(Role::List, "Timeline");
     let rows = timeline.items(Role::Button);
     assert!(
@@ -347,7 +344,14 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     let app = Harness::start();
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
-    let clients = navigation.find(Role::Button, "Clients");
+    // The tree shows no Folders heading but keeps the name for screen readers.
+    assert!(
+        navigation.try_find(Role::Button, "Folders").is_none(),
+        "{}",
+        navigation.outline()
+    );
+    let folders = navigation.find(Role::List, "Folders");
+    let clients = folders.find(Role::Button, "Clients");
     assert_eq!(
         (clients.raw().level(), clients.expanded()),
         (Some(1), Some(true))
@@ -384,12 +388,6 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
         "{}",
         tree.outline()
     );
-
-    // The Folders label opens the Folders page, with its own sidebar.
-    app.press(navigation.find(Role::Button, "Folders").id);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
-    tree.find(Role::List, "Folders");
 }
 
 #[test]
@@ -463,8 +461,9 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     app.press(tree.find(Role::Button, "Home").id);
     assert_eq!(current_route(&app), Route::Home);
 
-    // Calendar, Contacts and Templates list under App in Settings and open their pages.
+    // Folders, Calendar, Contacts and Templates list under App in Settings and open their pages.
     for (name, page) in [
+        ("Folders", Route::Folders),
         ("Calendar", Route::Calendar),
         ("Contacts", Route::Contacts),
         ("Templates", Route::Templates),
@@ -692,6 +691,7 @@ fn settings_navigation_and_controls_are_named() {
             "Privacy and data",
             "Notes and sync, Requires Anarlog Pro",
             "Integrations",
+            "Folders",
             "Calendar",
             "Contacts",
             "Templates",

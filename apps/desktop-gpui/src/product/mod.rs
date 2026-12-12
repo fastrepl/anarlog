@@ -658,8 +658,8 @@ impl ProductPane {
             .filter(|page| navigation::in_sidebar(*page))
             .filter(|page| navigation::matches(*page, &query, locale))
         {
-            // Calendar, Contacts and Templates list under App while keeping their place in Cmd-K's
-            // page order, so a page joins its group wherever PAGES lists it.
+            // Folders, Calendar, Contacts and Templates list under App while keeping their place in
+            // Cmd-K's page order, so a page joins its group wherever PAGES lists it.
             match groups.iter_mut().find(|(group, _)| *group == page.group) {
                 Some((_, pages)) => pages.push(page),
                 None => groups.push((page.group, vec![page])),

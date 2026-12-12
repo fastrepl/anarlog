@@ -223,8 +223,8 @@ impl WorkspaceView {
     }
 
     /// The navigation that replaces the timeline in the sidebar: the folders, which scroll, then
-    /// Settings pinned to the bottom. Home, Calendar, Templates and Contacts open from Home, the
-    /// top row and Settings instead.
+    /// Settings pinned to the bottom. Home, Calendar, Templates, Contacts and the Folders page open
+    /// from Home, the top row and Settings instead.
     pub(super) fn navigation(
         &self,
         route: &Route,
@@ -252,31 +252,9 @@ impl WorkspaceView {
                     .py_2()
                     .flex()
                     .flex_col()
+                    .a11y_group(gpui::Role::List, folders.text)
+                    .a11y_language(folders.locale)
                     .gap(px(2.))
-                    .child(
-                        div().h(px(24.)).flex().items_center().child(
-                            div()
-                                .id("nav-folders")
-                                .a11y_row(folders.text, *route == Route::Folders)
-                                .a11y_language(folders.locale)
-                                .flex_1()
-                                .min_w_0()
-                                .h_full()
-                                .px_2()
-                                .flex()
-                                .items_center()
-                                .text_xs()
-                                .line_height(px(16.))
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.muted_foreground)
-                                .cursor_pointer()
-                                .hover(|style| style.text_color(colors.foreground))
-                                .child(folders.text)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.navigate(Navigate::Open(Route::Folders, false), cx)
-                                })),
-                        ),
-                    )
                     .children(self.folder_rows(route, colors, cx)),
             )
             .child(
@@ -326,9 +304,9 @@ impl WorkspaceView {
             .child(div().flex_1().min_w_0().truncate().child(label.text))
     }
 
-    /// The folder tree under the Folders label. A folder opens its page, and clicking the open
-    /// folder again goes back to Home; one only notes or materials reference has no page of its
-    /// own, so it opens selected on the Folders page.
+    /// The folder tree, which needs no visible heading. A folder opens its page, and clicking the
+    /// open folder again goes back to Home; one only notes or materials reference has no page of
+    /// its own, so it opens selected on the Folders page.
     fn folder_rows(
         &self,
         route: &Route,
