@@ -166,20 +166,31 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
     }
     let speaker_context =
         crate::meeting::speaker::parse_speaker_context(meeting.session["metadata_json"].as_str());
-    let participant_human_ids = meeting
+    let participants: Vec<RenderTranscriptHuman> = meeting
         .participants
         .iter()
+        .filter(|participant| participant["source"] != "excluded")
         .filter_map(|participant| {
-            participant["human_id"]
+            let human_id = participant["human_id"]
                 .as_str()
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
+                .filter(|id| !id.is_empty())?;
+            let name = humans
+                .iter()
+                .find(|human| human.human_id == human_id)
+                .map(|human| human.name.trim())
+                .filter(|name| !name.is_empty())
+                .or_else(|| participant["display_name"].as_str())
+                .unwrap_or_default();
+            Some(RenderTranscriptHuman {
+                human_id: human_id.into(),
+                name: name.into(),
+            })
         })
         .collect();
     Ok(crate::meeting::speaker::render_session_transcript_segments(
         transcripts,
         speaker_context,
-        participant_human_ids,
+        &participants,
         meeting.self_human_id.clone(),
         humans,
     )

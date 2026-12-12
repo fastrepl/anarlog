@@ -338,6 +338,65 @@ fn renumber_unknown_speakers(segments: &mut [RenderedTranscriptSegment]) {
     }
 }
 
+/// The note's one participant besides the local side: the "This is me" contact and anyone named
+/// on a microphone in `segments`. Remote voices nobody assigned default to them; no other
+/// participant, several, or a nameless one name nobody.
+pub fn sole_remote_participant(
+    participants: &[RenderTranscriptHuman],
+    self_human_id: Option<&str>,
+    segments: &[RenderedTranscriptSegment],
+) -> Option<RenderTranscriptHuman> {
+    let self_human_id = self_human_id.map(str::trim);
+    let is_local = |id: &str| {
+        self_human_id == Some(id)
+            || segments.iter().any(|segment| {
+                segment.key.channel == ChannelProfile::DirectMic
+                    && (segment.key.speaker_human_id.as_deref() == Some(id)
+                        || segment
+                            .provisional_speaker
+                            .as_ref()
+                            .and_then(|speaker| speaker.human_id.as_deref())
+                            == Some(id))
+            })
+    };
+    let mut others = participants
+        .iter()
+        .filter(|participant| !participant.human_id.is_empty() && !is_local(&participant.human_id));
+    let remote = others.next()?;
+    if others.any(|other| other.human_id != remote.human_id) {
+        return None;
+    }
+    let name = remote.name.trim();
+    (!name.is_empty()).then(|| RenderTranscriptHuman {
+        human_id: remote.human_id.clone(),
+        name: name.to_owned(),
+    })
+}
+
+/// Labels unassigned remote voices with `remote` without storing an assignment, so a speaker
+/// assigned by hand keeps their person and another participant removes the default.
+fn name_remote_voices<'a>(
+    segments: impl IntoIterator<Item = &'a mut RenderedTranscriptSegment>,
+    remote: &RenderTranscriptHuman,
+) -> bool {
+    let mut labeled_any = false;
+    for segment in segments {
+        if segment.key.channel == ChannelProfile::RemoteParty
+            && segment.key.speaker_human_id.is_none()
+            && segment.provisional_speaker.is_none()
+        {
+            segment.speaker_label = remote.name.clone();
+            segment.provisional_speaker = Some(ProvisionalSpeakerLabel {
+                name: remote.name.clone(),
+                human_id: Some(remote.human_id.clone()),
+                reason: SpeakerResolutionReason::SoleRemoteParticipant,
+            });
+            labeled_any = true;
+        }
+    }
+    labeled_any
+}
+
 fn format_unnamed_explicit_self_assignments(
     segments: &mut [RenderedTranscriptSegment],
     unnamed_self_id: Option<&str>,
@@ -444,10 +503,12 @@ fn render_group_segments(
 
 /// Renders transcript segments across a session whose transcripts may carry distinct per-transcript
 /// microphone identities (for example, an imported recording followed by a resumed local recording).
+/// In the user's own recordings, remote voices nobody assigned show as the
+/// [`sole_remote_participant`].
 pub fn render_session_transcript_segments(
     entries: Vec<RenderTranscriptEntry>,
     speaker_context: Option<SpeakerContext>,
-    participant_human_ids: Vec<String>,
+    participants: &[RenderTranscriptHuman],
     default_self_human_id: Option<String>,
     humans: Vec<RenderTranscriptHuman>,
 ) -> Vec<RenderedTranscriptSegment> {
@@ -459,6 +520,10 @@ pub fn render_session_transcript_segments(
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_owned);
+    let participant_human_ids: Vec<String> = participants
+        .iter()
+        .map(|participant| participant.human_id.clone())
+        .collect();
     let effective_groups: Vec<(Option<String>, bool)> = entries
         .iter()
         .map(|entry| {
@@ -486,8 +551,9 @@ pub fn render_session_transcript_segments(
 
     if distinct_groups.len() == 1 {
         let (group_self, default_direct_mic_self) = distinct_groups.into_iter().next().unwrap();
+        let own_recording = default_direct_mic_self && group_self == default_self;
         let transcripts = entries.into_iter().map(|entry| entry.input).collect();
-        let (mut segments, labeled_any) = render_group_segments(
+        let (mut segments, labeled_self) = render_group_segments(
             RenderTranscriptRequest {
                 speaker_context,
                 preview: None,
@@ -499,13 +565,17 @@ pub fn render_session_transcript_segments(
             default_direct_mic_self,
             default_self.as_deref(),
         );
-        if labeled_any {
+        let labeled_remote = own_recording
+            && sole_remote_participant(participants, default_self.as_deref(), &segments)
+                .is_some_and(|remote| name_remote_voices(&mut segments, &remote));
+        if labeled_self || labeled_remote {
             renumber_unknown_speakers(&mut segments);
         }
         return segments;
     }
 
     let mut combined = Vec::new();
+    let mut own_recordings = Vec::new();
     for group in distinct_groups {
         let mut group_transcripts = Vec::with_capacity(entries.len());
         for (entry, effective) in entries.iter().zip(&effective_groups) {
@@ -522,6 +592,7 @@ pub fn render_session_transcript_segments(
             }
         }
         let (group_self, default_direct_mic_self) = group;
+        let own_recording = default_direct_mic_self && group_self == default_self;
         let (segments, _) = render_group_segments(
             RenderTranscriptRequest {
                 speaker_context: speaker_context.clone(),
@@ -534,11 +605,22 @@ pub fn render_session_transcript_segments(
             default_direct_mic_self,
             default_self.as_deref(),
         );
+        own_recordings.extend(std::iter::repeat_n(own_recording, segments.len()));
         combined.extend(segments);
     }
 
     let all_transcripts: Vec<RenderTranscriptInput> =
         entries.into_iter().map(|entry| entry.input).collect();
+    if let Some(remote) = sole_remote_participant(participants, default_self.as_deref(), &combined)
+    {
+        name_remote_voices(
+            combined
+                .iter_mut()
+                .zip(&own_recordings)
+                .filter_map(|(segment, own)| own.then_some(segment)),
+            &remote,
+        );
+    }
     anlg_transcript::sort_rendered_transcript_segments(&all_transcripts, &mut combined);
     renumber_unknown_speakers(&mut combined);
     combined
@@ -784,7 +866,7 @@ mod tests {
         let named = render_session_transcript_segments(
             entries(),
             None,
-            vec![],
+            &[],
             Some("h-bob".into()),
             humans.clone(),
         );
@@ -796,7 +878,7 @@ mod tests {
         );
         assert_eq!(named_starts, [0, 200, 2_000, 4_000, 4_200]);
 
-        let unnamed = render_session_transcript_segments(entries(), None, vec![], None, humans);
+        let unnamed = render_session_transcript_segments(entries(), None, &[], None, humans);
         let unnamed_labels: Vec<&str> = unnamed.iter().map(|s| s.speaker_label.as_str()).collect();
         assert_eq!(
             unnamed_labels,
@@ -864,7 +946,7 @@ mod tests {
                 },
             ],
             None,
-            vec![],
+            &[],
             Some("h-bob".into()),
             vec![
                 RenderTranscriptHuman {
@@ -924,7 +1006,7 @@ mod tests {
                 },
             ],
             None,
-            vec![],
+            &[],
             Some("h-bob".into()),
             vec![RenderTranscriptHuman {
                 human_id: "h-jane".into(),
@@ -1069,7 +1151,7 @@ mod tests {
                 default_direct_mic_self: false,
             }],
             Some(context.clone()),
-            vec![],
+            &[],
             Some("h-me".into()),
             humans.clone(),
         );
@@ -1113,7 +1195,7 @@ mod tests {
                 },
             ],
             Some(context),
-            vec![],
+            &[],
             Some("h-me".into()),
             humans,
         );
@@ -1184,7 +1266,7 @@ mod tests {
                 default_direct_mic_self: false,
             }],
             Some(context.clone()),
-            vec![],
+            &[],
             Some("h-me".into()),
             humans.clone(),
         );
