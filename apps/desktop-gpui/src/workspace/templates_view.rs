@@ -743,7 +743,7 @@ impl TemplatesView {
             tag.focus_handle(cx).focus(window, cx);
             return;
         }
-        let tag = cx.new(|cx| TextInput::new("", cx).inline().muted());
+        let tag = cx.new(|cx| TextInput::new("", cx).inline().muted().text_size(px(12.)));
         let subscription = cx.subscribe(&tag, |this, input, event, cx| match event {
             InputEvent::Submitted => this.submit_tag(cx),
             InputEvent::Changed if input.read(cx).buffer.text.contains(',') => this.submit_tag(cx),

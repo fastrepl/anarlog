@@ -169,6 +169,10 @@ fn main() {
         updates(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
+        language_chips(&mut cx, window, &runtime, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -333,8 +337,8 @@ fn main() {
 
 /// The navigation sidebar beside Home, a note page with its way back to Home, the custom
 /// sidebars that replace the navigation, a folder's page beside the navigation that lists it,
-/// Home in a window too narrow for the sidebar, and Home without a calendar or anything
-/// upcoming. Only routes, the sidebar toggle, the window size and the library drive it, so it
+/// Home in a window too narrow for the sidebar, Home without a calendar or anything upcoming,
+/// and Settings' sidebar. Only routes, the sidebar toggle, the window size and the library drive it, so it
 /// renders the same under every platform's titlebar.
 fn navigation(
     cx: &mut HeadlessAppContext,
@@ -362,6 +366,41 @@ fn navigation(
         .unwrap();
         settle(cx);
     };
+    // Linux first renders its title row under three desktops' decorations: GNOME's default
+    // close-only layout, one with the buttons on the left, and a title bar the desktop draws.
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    {
+        use desktop_gpui::application::DesktopDecorations;
+        use gpui::{Decorations, WindowButtonLayout};
+        open(cx, window, Route::Home);
+        let client = Decorations::Client {
+            tiling: Default::default(),
+        };
+        for (name, decorations, layout) in [
+            ("title-bar-gnome", client, "appmenu:close"),
+            ("title-bar-left", client, "close,minimize,maximize:"),
+            ("title-bar-server", Decorations::Server, "appmenu:close"),
+        ] {
+            cx.update(|cx| {
+                cx.set_global(DesktopDecorations(
+                    decorations,
+                    WindowButtonLayout::parse(layout).unwrap(),
+                ));
+                cx.refresh_windows();
+            });
+            capture(cx, window, out, name);
+        }
+        cx.update(|cx| {
+            cx.set_global(DesktopDecorations(
+                client,
+                WindowButtonLayout::parse("appmenu:close").unwrap(),
+            ))
+        });
+        pointer(cx, window, WINDOW.0 - 20., 20.);
+        capture(cx, window, out, "title-bar-gnome-hover");
+        pointer(cx, window, 600., 30.);
+        cx.update(|cx| cx.remove_global::<DesktopDecorations>());
+    }
     for (name, route) in [
         ("nav-home", Route::Home),
         ("nav-note", Route::Session(SessionId("s-sync".into()))),
@@ -373,7 +412,7 @@ fn navigation(
         open(cx, window, route);
         capture(cx, window, out, name);
     }
-    // Home's selected row beside a hovered Calendar row.
+    // Home beside a hovered folder row.
     open(cx, window, Route::Home);
     pointer(cx, window, 60., 95.);
     capture(cx, window, out, "nav-home-hover");
@@ -402,6 +441,37 @@ fn navigation(
     );
     settle(cx);
     capture(cx, window, out, "nav-home-no-upcoming");
+    open(cx, window, Route::settings("app"));
+    capture(cx, window, out, "nav-settings");
+}
+
+/// Settings → General's spoken-languages field: its placeholder, one chip, a chip beside typed
+/// text, and chips wrapping onto a second line.
+fn language_chips(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Settings("app".into()));
+    scroll_content(cx, window, -400.);
+    capture(cx, window, out, "language-chips-empty");
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('spoken_languages', '"[\"ko\"]"')"#,
+    );
+    settle(cx);
+    capture(cx, window, out, "language-chips-one");
+    // The field, under the Language row.
+    click(cx, window, 700., 210.);
+    write(cx, window, "x");
+    capture(cx, window, out, "language-chips-typed");
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('spoken_languages', '"[\"ko\",\"ja\",\"de\",\"fr\",\"es\",\"pt\",\"it\",\"nl\",\"sv\"]"')"#,
+    );
+    settle(cx);
+    capture(cx, window, out, "language-chips-wrapped");
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,

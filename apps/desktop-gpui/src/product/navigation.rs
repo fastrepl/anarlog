@@ -273,7 +273,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "folders",
-        "Workspace",
+        "App",
         "Folders",
         "workspace/Folder01Icon.svg",
         &[],
@@ -281,7 +281,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "calendar",
-        "Workspace",
+        "App",
         "Calendar",
         "workspace/Calendar03Icon.svg",
         &[],
@@ -289,7 +289,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "contacts",
-        "Workspace",
+        "App",
         "Contacts",
         "workspace/UsersIcon.svg",
         &[],
@@ -297,7 +297,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "templates",
-        "Workspace",
+        "App",
         "Templates",
         "workspace/FileTextIcon.svg",
         &[],
@@ -386,21 +386,12 @@ const ADVANCED: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// These open from General's About section, Account and billing, Integrations or the main
-/// sidebar rather than the settings sidebar; Cmd-K still lists them.
+/// These open from General's About section, Account and billing or Integrations rather than the
+/// settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
     !matches!(
         page.id,
-        "changelog"
-            | "referrals"
-            | "insights"
-            | "imports"
-            | "crm"
-            | "automations"
-            | "folders"
-            | "calendar"
-            | "contacts"
-            | "templates"
+        "changelog" | "referrals" | "insights" | "imports" | "crm" | "automations"
     )
 }
 
