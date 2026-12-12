@@ -5,9 +5,6 @@ includes:
     taskfile: ./apps/web
 
 tasks:
-  py:init: POETRY_VIRTUALENVS_IN_PROJECT=true poetry install --no-cache --no-interaction --all-extras
-  py:run: poetry run python3 {{.CLI_ARGS}}
-
   stripe:
     cmds:
       - stripe listen --print-secret | tr -d '\r\n' | (echo -n 'STRIPE_WEBHOOK_SECRET="'; cat; echo '"') > .env.stripe
@@ -23,15 +20,6 @@ tasks:
       PATHS: "apps/desktop-gpui crates"
     cmds:
       - git diff {{.DIFF_FROM}} {{.DIFF_TO}} -- {{.PATHS}} | diff2html -i stdin
-
-  db:
-    env:
-      DB: /Users/yujonglee/Library/Application Support/hyprnote/db.sqlite
-    cmds:
-      - |
-          sqlite3 -json "$DB" 'SELECT store FROM main LIMIT 1;' |
-          jq -r '.[0].store' |
-          jless
 
   env-sample:
     vars:
@@ -93,40 +81,11 @@ tasks:
             /^STUDIO_URL=/ { print "SUPABASE_STUDIO_URL=" $2 }
           ' > .env.supabase
 
-  supabase-storage-seed-config:
-    internal: true
-    vars:
-      SUPABASE_STORAGE_ASSETS_DIR: '{{.SUPABASE_STORAGE_ASSETS_DIR | default "./.seed/storage/assets"}}'
-      SUPABASE_STORAGE_ASSETS_BUCKET: '{{.SUPABASE_STORAGE_ASSETS_BUCKET | default "assets"}}'
-      SUPABASE_STORAGE_MODELS_DIR: '{{.SUPABASE_STORAGE_MODELS_DIR | default "./.seed/storage/models"}}'
-      SUPABASE_STORAGE_MODELS_BUCKET: '{{.SUPABASE_STORAGE_MODELS_BUCKET | default "models"}}'
-      SUPABASE_STORAGE_AUDIO_FILES_DIR: '{{.SUPABASE_STORAGE_AUDIO_FILES_DIR | default "./.seed/storage/audio-files"}}'
-      SUPABASE_STORAGE_AUDIO_FILES_BUCKET: '{{.SUPABASE_STORAGE_AUDIO_FILES_BUCKET | default "audio-files"}}'
-    cmds:
-      - mkdir -p supabase/{{.SUPABASE_STORAGE_ASSETS_DIR}} supabase/{{.SUPABASE_STORAGE_MODELS_DIR}} supabase/{{.SUPABASE_STORAGE_AUDIO_FILES_DIR}}
-      - |
-          cargo xtask toml-set supabase/config.toml \
-            storage.buckets.{{.SUPABASE_STORAGE_ASSETS_BUCKET}}.public true \
-            storage.buckets.{{.SUPABASE_STORAGE_ASSETS_BUCKET}}.file_size_limit '"5GiB"' \
-            storage.buckets.{{.SUPABASE_STORAGE_ASSETS_BUCKET}}.allowed_mime_types '[]' \
-            storage.buckets.{{.SUPABASE_STORAGE_ASSETS_BUCKET}}.objects_path '"{{.SUPABASE_STORAGE_ASSETS_DIR}}"' \
-            storage.buckets.{{.SUPABASE_STORAGE_MODELS_BUCKET}}.public true \
-            storage.buckets.{{.SUPABASE_STORAGE_MODELS_BUCKET}}.file_size_limit '"5GiB"' \
-            storage.buckets.{{.SUPABASE_STORAGE_MODELS_BUCKET}}.allowed_mime_types '[]' \
-            storage.buckets.{{.SUPABASE_STORAGE_MODELS_BUCKET}}.objects_path '"{{.SUPABASE_STORAGE_MODELS_DIR}}"' \
-            storage.buckets.{{.SUPABASE_STORAGE_AUDIO_FILES_BUCKET}}.public true \
-            storage.buckets.{{.SUPABASE_STORAGE_AUDIO_FILES_BUCKET}}.file_size_limit '"5GiB"' \
-            storage.buckets.{{.SUPABASE_STORAGE_AUDIO_FILES_BUCKET}}.allowed_mime_types '[]' \
-            storage.buckets.{{.SUPABASE_STORAGE_AUDIO_FILES_BUCKET}}.objects_path '"{{.SUPABASE_STORAGE_AUDIO_FILES_DIR}}"'
-
   # infisical run --env=dev --projectId=2c657781-c315-4082-b5e1-33ab5755cfcf --path="/supabase" -- task supabase-start
   supabase-start:
     cmds:
       - cp supabase/config.default.toml supabase/config.toml
       - cargo xtask supabase-patch
-      # - task: supabase-storage-seed-config
-      # - '[ ! -f supabase/signing_keys.json ] && pnpm exec supabase gen signing-key --algorithm ES256 | jq -s ''.'' > supabase/signing_keys.json || true'
-      # - cargo xtask toml-set supabase/config.toml auth.signing_keys_path '"./signing_keys.json"'
       - pnpm exec dprint fmt supabase/config.toml
       - pnpm exec supabase start -x realtime,logflare,vector
       - task: supabase-env
@@ -163,22 +122,3 @@ tasks:
             >/dev/null
 
           printf 'ok user_id=%s integration_id=%s connection_id=%s\n' "$USER_ID" "{{.INTEGRATION_ID}}" "{{.DEV_NANGO_CONNECTION_ID}}"
-
-  nango-dev-user-id:
-    silent: true
-    internal: true
-    cmds:
-      - |
-          DB_URL=$(pnpm exec supabase status --output=env 2>/dev/null | awk -F= '/^DB_URL=/{gsub(/^"|"$/, "", $2); print $2}')
-          if [ -z "$DB_URL" ]; then
-            echo "DB_URL not found. Start local Supabase first (e.g. task supabase-start)." >&2
-            exit 1
-          fi
-
-          USER_ID=$(psql "$DB_URL" -tAc "SELECT id::text FROM auth.users ORDER BY created_at DESC LIMIT 1")
-          if [ -z "$USER_ID" ]; then
-            echo "No user found in auth.users. Sign in once first." >&2
-            exit 1
-          fi
-
-          printf 'user_id=%s\n' "$USER_ID"

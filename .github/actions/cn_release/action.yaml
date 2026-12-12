@@ -9,26 +9,6 @@ inputs:
   key:
     description: "key"
     required: true
-  cmd:
-    description: "cmd"
-    required: false
-  app:
-    description: "app"
-    required: false
-  channel:
-    description: "channel"
-    required: false
-  working-directory:
-    description: "working-directory"
-    required: false
-  framework:
-    description: "framework"
-    required: false
-    default: ""
-  version:
-    description: "version"
-    required: false
-    default: ""
 
 outputs:
   raw:
@@ -65,34 +45,3 @@ runs:
           printf '%s\n' "$stdout"
           echo "CN_OUTPUT_EOF"
         } >> "$GITHUB_OUTPUT"
-    - if: inputs.raw == '' && inputs.framework == 'tauri'
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        APP: ${{ inputs.app }}
-        CHANNEL: ${{ inputs.channel }}
-        CLI_PATH: ${{ steps.install.outputs.path }}
-        CMD: ${{ inputs.cmd }}
-        CN_API_KEY: ${{ inputs.key }}
-      run: |
-        arguments=(release "$CMD" "$APP" --framework tauri)
-        if [[ -n "$CHANNEL" ]]; then
-          arguments+=(--channel "$CHANNEL")
-        fi
-        "$CLI_PATH" "${arguments[@]}"
-    - if: inputs.raw == '' && inputs.framework != 'tauri'
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        APP: ${{ inputs.app }}
-        CHANNEL: ${{ inputs.channel }}
-        CLI_PATH: ${{ steps.install.outputs.path }}
-        CMD: ${{ inputs.cmd }}
-        CN_API_KEY: ${{ inputs.key }}
-        VERSION: ${{ inputs.version }}
-      run: |
-        arguments=(release "$CMD" "$APP" "$VERSION")
-        if [[ -n "$CHANNEL" ]]; then
-          arguments+=(--channel "$CHANNEL")
-        fi
-        "$CLI_PATH" "${arguments[@]}"
