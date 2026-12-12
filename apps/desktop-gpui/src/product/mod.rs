@@ -727,6 +727,8 @@ impl ProductPane {
                         .min_w_0()
                         .h(px(20.))
                         .line_height(px(20.))
+                        .flex()
+                        .items_center()
                         .overflow_hidden()
                         .child(self.search.clone()),
                 )

@@ -397,6 +397,8 @@ impl PreferencesView {
             .border_color(colors.border)
             .bg(colors.card)
             .text_sm()
+            // The shared input's line is 24px; chips and the placeholder share it.
+            .line_height(px(24.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.spoken_input
@@ -412,14 +414,14 @@ impl PreferencesView {
                     .cloned()
                     .collect::<Vec<_>>();
                 div()
+                    .debug_selector(|| format!("spoken-language-{code}"))
+                    .h(px(24.))
                     .px_2()
-                    .py(px(2.))
                     .flex()
                     .items_center()
                     .gap_1()
                     .rounded(radius::FULL)
                     .bg(colors.muted)
-                    .text_xs()
                     .child(locale::language_name(code))
                     .child({
                         let (remove_label, remove_locale) = i18n::tf_resolved(
@@ -459,8 +461,7 @@ impl PreferencesView {
                     .relative()
                     .flex_1()
                     .min_w(px(120.))
-                    .h(px(20.))
-                    .line_height(px(20.))
+                    .h(px(24.))
                     .when(selected.is_empty() && query.is_empty(), |view| {
                         let add_language = i18n::t_resolved("Add language", cx);
                         view.child(i18n::locale_scope(
@@ -2468,6 +2469,8 @@ impl PreferencesView {
                                     .min_w_0()
                                     .h(px(20.))
                                     .line_height(px(20.))
+                                    .flex()
+                                    .items_center()
                                     .child(self.dictionary_input.clone()),
                             )
                             .child({
