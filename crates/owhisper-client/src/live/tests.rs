@@ -213,6 +213,38 @@ async fn forward_dual_to_single_forwards_all_audio_without_dropping() {
     task.await.expect("forward task panicked");
 }
 
+#[tokio::test]
+async fn split_stop_still_finalizes_the_socket_left_after_one_closes() {
+    let (input_tx, input_rx) = tokio::sync::mpsc::channel(1);
+    let (mic_tx, mic_rx) = tokio::sync::mpsc::channel(1);
+    let (spk_tx, _spk_rx) = tokio::sync::mpsc::channel(1);
+    let (finalize_tx, finalize_rx) = tokio::sync::mpsc::channel(1);
+    drop(mic_rx);
+
+    let task = tokio::spawn(forward_dual_to_single(
+        tokio_stream::wrappers::ReceiverStream::new(input_rx),
+        finalize_rx,
+        mic_tx,
+        spk_tx,
+        TestAdapter,
+        TestAdapter,
+    ));
+    input_tx
+        .send(ListenClientDualInput::Audio((
+            Bytes::from_static(b"mic"),
+            Bytes::from_static(b"spk"),
+        )))
+        .await
+        .unwrap();
+    input_tx.closed().await;
+    let _ = finalize_tx.send(()).await;
+
+    assert!(
+        task.await.expect("forward task panicked"),
+        "Stop should still finalize the speaker socket"
+    );
+}
+
 // Records each connection's frames until the provider's finalize message, as a provider would
 // transcribe them: everything after finalize is too late for the final transcript.
 async fn frames_until_finalize(

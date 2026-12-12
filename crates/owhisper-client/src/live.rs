@@ -623,10 +623,10 @@ async fn forward_dual_to_single<A: RealtimeSttAdapter>(
                 let mic_msg = mic_adapter.audio_to_message(mic);
                 let spk_msg = spk_adapter.audio_to_message(spk);
                 if mic_tx.send(MixedMessage::Audio(mic_msg)).await.is_err() {
-                    return false;
+                    break;
                 }
                 if spk_tx.send(MixedMessage::Audio(spk_msg)).await.is_err() {
-                    return false;
+                    break;
                 }
             }
             MixedMessage::Control(ctrl) => {
@@ -635,17 +635,18 @@ async fn forward_dual_to_single<A: RealtimeSttAdapter>(
                     .await
                     .is_err()
                 {
-                    return false;
+                    break;
                 }
                 if spk_tx.send(MixedMessage::Control(ctrl)).await.is_err() {
-                    return false;
+                    break;
                 }
             }
         }
     }
 
-    // Both sockets see the input end, and a finalize that follows still reaches them.
-    drop((mic_tx, spk_tx));
+    // The input ended or a socket closed. The caller and both sockets see the end, and a
+    // finalize that follows still reaches the socket that is left.
+    drop((stream, mic_tx, spk_tx));
     finalize_rx.recv().await.is_some()
 }
 
