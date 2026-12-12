@@ -262,8 +262,11 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
 #[test]
 fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     let app = Harness::start();
-    app.app
-        .update(|cx| desktop_gpui::application::toasts::info("Saved to Clients", cx));
+    // Sticky, so a slow runner can't see it time out before the click.
+    app.app.update(|cx| {
+        use desktop_gpui::application::toasts;
+        toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx)
+    });
     app.settle();
     let tree = app.tree();
     let behind = tree
