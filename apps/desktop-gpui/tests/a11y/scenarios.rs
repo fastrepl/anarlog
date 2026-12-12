@@ -392,14 +392,6 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     tree.find(Role::List, "Folders");
 }
 
-fn route(app: &Harness) -> Route {
-    app.app.update(|cx| {
-        app.window
-            .update(cx, |root, _, cx| root.workspace().read(cx).current_route())
-            .unwrap()
-    })
-}
-
 #[test]
 fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere() {
     let app = Harness::start();
@@ -414,13 +406,30 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         );
     }
 
-    // Upcoming's header opens the calendar, whose sidebar leads back to Home.
-    tree.find(Role::List, "Timeline")
-        .find(Role::Heading, "Upcoming");
-    app.press(tree.find(Role::Button, "Open calendar").id);
-    assert_eq!(route(&app), Route::Calendar);
+    // Open calendar hides until Home scrolls on past its top, then opens the calendar, whose
+    // sidebar leads back to Home. Scrolling down hides it again.
+    let notes = center(tree.find(Role::List, "Timeline").raw().bounds().unwrap());
+    let open_calendar = |app: &Harness| {
+        app.tree()
+            .try_find(Role::Button, "Open calendar")
+            .map(|node| node.id)
+    };
+    assert!(open_calendar(&app).is_none());
+    app.wheel(notes, 20.);
+    assert!(
+        open_calendar(&app).is_none(),
+        "a nudge past the top isn't enough"
+    );
+    app.wheel(notes, 20.);
+    app.press(open_calendar(&app).expect("Open calendar after a pull past the top"));
+    assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);
-    assert_eq!(route(&app), Route::Home);
+    assert_eq!(current_route(&app), Route::Home);
+    assert!(open_calendar(&app).is_none());
+    app.wheel(notes, 60.);
+    assert!(open_calendar(&app).is_some());
+    app.wheel(notes, -20.);
+    assert!(open_calendar(&app).is_none(), "scrolling down hides it");
 
     // Clicking the open folder again goes back to Home.
     let northwind = |app: &Harness| {
@@ -430,9 +439,9 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
             .id
     };
     app.press(northwind(&app));
-    assert_eq!(route(&app), Route::Folder("f-northwind".into()));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
     app.press(northwind(&app));
-    assert_eq!(route(&app), Route::Home);
+    assert_eq!(current_route(&app), Route::Home);
 
     // A note offers the way back to Home beside the sidebar toggle while the sidebar shows.
     app.open(Route::Session(SessionId("s-sync".into())));
@@ -452,7 +461,7 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     tree.find(Role::Navigation, "Workspace");
     tree.find(Role::Button, "Hide sidebar");
     app.press(tree.find(Role::Button, "Home").id);
-    assert_eq!(route(&app), Route::Home);
+    assert_eq!(current_route(&app), Route::Home);
 
     // Calendar, Contacts and Templates list under App in Settings and open their pages.
     for (name, page) in [
@@ -467,7 +476,7 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
             .find(Role::List, "App")
             .find(Role::Button, name);
         app.press(row.id);
-        assert_eq!(route(&app), page, "{name}");
+        assert_eq!(current_route(&app), page, "{name}");
     }
 }
 
