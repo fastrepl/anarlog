@@ -83,7 +83,6 @@ pub struct WorkspaceView {
     creating: bool,
     ready: bool,
     pub(super) picker_open: bool,
-    pub(super) sort_menu: Option<super::sidebar::SortMenu>,
     /// Folders whose subfolders the navigation sidebar hides.
     pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) return_focus: Option<FocusHandle>,
@@ -236,7 +235,6 @@ impl WorkspaceView {
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.toggle();
-        self.sort_menu = None;
         cx.notify();
     }
 
@@ -546,14 +544,8 @@ impl WorkspaceView {
                     this.ready = true;
                     // The runtime reads one query at a time: the visible note list goes first.
                     match startup_list {
-                        Some(list) if !this.query.oldest => this.show_startup_list(list, cx),
-                        // A sort picked before the library opened needs its own read, which
-                        // would otherwise queue behind the startup read.
-                        Some(list) => {
-                            list.1.cancel();
-                            this.reload(cx);
-                        }
-                        None if first_frame && !this.query.oldest => {}
+                        Some(list) => this.show_startup_list(list, cx),
+                        None if first_frame => {}
                         None => this.reload(cx),
                     }
                     this.picker.update(cx, |picker, cx| picker.load(cx));
@@ -598,7 +590,6 @@ impl WorkspaceView {
             creating: false,
             ready: false,
             picker_open: false,
-            sort_menu: None,
             collapsed_folders: std::collections::HashSet::new(),
             return_focus: None,
             resizing: false,
@@ -1169,9 +1160,6 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        if route != Route::Home {
-            self.sort_menu = None;
-        }
         self.sidebar.set_route(&route);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
@@ -1605,10 +1593,6 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
-        if self.sort_menu_key(event, cx) {
-            cx.stop_propagation();
-            return;
-        }
         if self.confirm_delete.is_some() {
             if event.keystroke.key == "escape" {
                 self.close_delete_confirmation(cx);

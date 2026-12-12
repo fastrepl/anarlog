@@ -62,7 +62,7 @@ fn note_editor_and_title_expose_their_text_and_caret() {
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Hide sidebar", "Search", "New note", "Sort notes"] {
+    for name in ["Hide sidebar", "New note"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
@@ -106,10 +106,11 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         "a past note stays out of Upcoming"
     );
 
-    // Opening a note from its row shows the note's title in place of Home, with a way back.
+    // Opening a note from its row shows the note's title in place of Home, with a way back. The
+    // newest note's row is clear of the Ask bar, which keeps clicks on it for itself.
     let row = rows
         .iter()
-        .find(|row| row.label().contains("Welcome to Anarlog"))
+        .find(|row| row.label().starts_with("Design standup, "))
         .unwrap()
         .id;
     app.press(row);
@@ -118,65 +119,40 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
     assert_eq!(
         tree.root().items(Role::TextInput)[0].value(),
-        Some("Welcome to Anarlog")
+        Some("Design standup")
     );
     app.press(tree.find(Role::Button, "Home").id);
     app.tree().find(Role::List, "Timeline");
 }
 
+/// New note left the top row for the bottom bar, before Ask anything, and search and the sort
+/// button are gone. It shares the Ask bar's click-blocking margin, which the Ask bar's test
+/// below covers.
 #[test]
-fn top_row_ends_with_search_then_new_note_and_sort_sits_beside_folders() {
+fn new_note_sits_before_ask_anything_and_makes_a_note() {
     let app = Harness::start();
     let tree = app.tree();
-    let bounds = |node: crate::tree::Node| node.raw().bounds().expect("a laid-out control");
-    let same_row = |a: gpui::accesskit::Rect, b: gpui::accesskit::Rect| {
-        ((a.y0 + a.y1) - (b.y0 + b.y1)).abs() < 2.
+    for name in ["Search", "Sort notes"] {
+        assert!(tree.try_find(Role::Button, name).is_none(), "{name}");
+    }
+    let bounds = |name| {
+        tree.find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
     };
-    let next_buttons = |tree: &crate::tree::Tree, first: &str, count: usize| {
-        let buttons = tree.root().items(Role::Button);
-        let start = buttons
-            .iter()
-            .position(|button| button.label() == first)
-            .unwrap_or_else(|| panic!("no {first:?} button:\n{}", tree.outline()));
-        buttons[start..start + count]
-            .iter()
-            .map(|button| button.label().to_owned())
-            .collect::<Vec<_>>()
-    };
-
-    assert_eq!(next_buttons(&tree, "Search", 2), ["Search", "New note"]);
-    let toggle = bounds(tree.find(Role::Button, "Hide sidebar"));
-    let search = bounds(tree.find(Role::Button, "Search"));
-    let new_note = bounds(tree.find(Role::Button, "New note"));
-    let navigation = tree.find(Role::Navigation, "Workspace");
-    assert!(same_row(toggle, search) && same_row(search, new_note));
+    let (new_note, ask) = (bounds("New note"), bounds("Ask anything"));
     assert!(
-        toggle.x1 <= bounds(navigation).x1,
-        "the toggle stays over the sidebar"
-    );
-    assert!(
-        search.x0 > bounds(navigation).x1 && search.x1 <= new_note.x0,
-        "search then new note at the top row's end: {search:?} {new_note:?}"
-    );
-    // Home's sort button sits on the Folders label's row, after the label.
-    let folders = bounds(navigation.find(Role::Button, "Folders"));
-    let sort = bounds(navigation.find(Role::Button, "Sort notes"));
-    assert!(
-        same_row(folders, sort) && sort.x0 >= folders.x1,
-        "{folders:?} {sort:?}"
+        ((new_note.y0 + new_note.y1) - (ask.y0 + ask.y1)).abs() < 2. && new_note.x1 <= ask.x0,
+        "{new_note:?} {ask:?}"
     );
 
-    // With the sidebar hidden, the sort button leads search and new note in the top row.
-    app.press(tree.find(Role::Button, "Hide sidebar").id);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
-    assert_eq!(
-        next_buttons(&tree, "Sort notes", 3),
-        ["Sort notes", "Search", "New note"]
+    app.click(center(new_note));
+    assert!(
+        matches!(current_route(&app), Route::Session(_)),
+        "{:?}",
+        current_route(&app)
     );
-    let sort = bounds(tree.find(Role::Button, "Sort notes"));
-    let search = bounds(tree.find(Role::Button, "Search"));
-    assert!(same_row(sort, search) && sort.x1 <= search.x0);
 }
 
 #[test]
@@ -214,6 +190,155 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
         1,
         "{}",
         upcoming.outline()
+    );
+}
+
+/// The floating Ask bar sits over Home's timeline: a click on it opens the chat and never the
+/// note beneath, while the wheel over it still scrolls the timeline.
+#[test]
+fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
+    let app = Harness::start();
+    let bounds = app
+        .tree()
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out Ask bar");
+    // Near the bar's start, clear of the toast at the window's bottom right.
+    let bar = gpui::point(gpui::px(bounds.x0 as f32 + 40.), center(bounds).y);
+    let first = note_at(&app.tree(), bar).expect("a note row under the Ask bar");
+    scroll_until(&app, bar, |tree| {
+        note_at(tree, bar).is_some_and(|note| note != first)
+    });
+
+    app.click(bar);
+    app.tree().find(Role::Complementary, "Chat");
+    assert_eq!(current_route(&app), Route::Home);
+}
+
+/// The pinned bucket heading covers the note scrolling under it, so a click on the heading
+/// must not open that note.
+#[test]
+fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
+    let app = Harness::start();
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .expect("a laid-out timeline");
+    let heading = gpui::point(
+        gpui::px(((timeline.x0 + timeline.x1) / 2.) as f32),
+        gpui::px(timeline.y0 as f32 + 10.),
+    );
+    // Upcoming pins no heading; a past note does, once it scrolls under the timeline's top.
+    scroll_until(&app, heading, |tree| {
+        note_at(tree, heading).is_some_and(|note| {
+            tree.try_find(Role::List, "Upcoming")
+                .is_none_or(|upcoming| {
+                    upcoming
+                        .items(Role::Button)
+                        .iter()
+                        .all(|meeting| meeting.label() != note)
+                })
+        })
+    });
+    app.click(heading);
+    assert_eq!(current_route(&app), Route::Home);
+}
+
+/// Toasts stacked behind the newest peek out above it; a click there must not reach the note
+/// beneath, and the stack still fans out under the pointer.
+#[test]
+fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
+    let app = Harness::start();
+    // Sticky, so a slow runner can't see it time out before the click.
+    app.app.update(|cx| {
+        use desktop_gpui::application::toasts;
+        toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx)
+    });
+    app.settle();
+    let tree = app.tree();
+    let behind = tree
+        .find(Role::Status, "Transcription provider needed")
+        .raw()
+        .bounds()
+        .expect("a laid-out toast");
+    let front = tree
+        .find(Role::Status, "Saved to Clients")
+        .raw()
+        .bounds()
+        .expect("a laid-out toast");
+    assert!(
+        behind.y0 < front.y0,
+        "the older toast peeks above the newer one"
+    );
+    let peek = gpui::point(
+        gpui::px(((front.x0 + front.x1) / 2.) as f32),
+        gpui::px(((behind.y0 + front.y0) / 2.) as f32),
+    );
+    let timeline = center(tree.find(Role::List, "Timeline").raw().bounds().unwrap());
+    let left = gpui::point(timeline.x - gpui::px(200.), timeline.y);
+    scroll_until(&app, left, |tree| note_at(tree, peek).is_some());
+    app.click(peek);
+    assert_eq!(current_route(&app), Route::Home);
+
+    app.hover(center(front));
+    let tree = app.tree();
+    let behind = tree
+        .find(Role::Status, "Transcription provider needed")
+        .raw()
+        .bounds()
+        .unwrap();
+    let front = tree
+        .find(Role::Status, "Saved to Clients")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(behind.y1 <= front.y0, "the hovered stack fans out");
+}
+
+fn current_route(app: &Harness) -> Route {
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| root.workspace().read(cx).current_route())
+            .unwrap()
+    })
+}
+
+fn center(bounds: gpui::accesskit::Rect) -> gpui::Point<gpui::Pixels> {
+    gpui::point(
+        gpui::px(((bounds.x0 + bounds.x1) / 2.) as f32),
+        gpui::px(((bounds.y0 + bounds.y1) / 2.) as f32),
+    )
+}
+
+/// The timeline's note row under `position`, by label.
+fn note_at(tree: &crate::tree::Tree, position: gpui::Point<gpui::Pixels>) -> Option<String> {
+    let point =
+        gpui::accesskit::Point::new(f32::from(position.x).into(), f32::from(position.y).into());
+    tree.find(Role::List, "Timeline")
+        .items(Role::Button)
+        .into_iter()
+        .find(|row| row.raw().bounds().is_some_and(|row| row.contains(point)))
+        .map(|row| row.label().to_owned())
+}
+
+/// Wheels the timeline down from over `position` until `done`, failing if it never gets there.
+fn scroll_until(
+    app: &Harness,
+    position: gpui::Point<gpui::Pixels>,
+    done: impl Fn(&crate::tree::Tree) -> bool,
+) {
+    for _ in 0..60 {
+        if done(&app.tree()) {
+            return;
+        }
+        app.wheel(position, -10.);
+    }
+    panic!(
+        "the timeline never scrolled there:\n{}",
+        app.tree().outline()
     );
 }
 
@@ -371,41 +496,6 @@ fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() 
     for toggle in ["Hide sidebar", "Show sidebar"] {
         assert!(tree.try_find(Role::Button, toggle).is_none(), "{toggle}");
     }
-}
-
-#[test]
-fn sort_menu_is_a_menu_with_checked_choices() {
-    let app = Harness::start();
-    let sort = app.tree().find(Role::Button, "Sort notes").id;
-    app.press(sort);
-    let tree = app.tree();
-    assert_eq!(tree.find(Role::Button, "Sort notes").expanded(), Some(true));
-    let menu = tree.find(Role::Menu, "Sort notes");
-    let grouping = menu.find(Role::MenuItem, "Grouping, Date").id;
-    menu.find(Role::MenuItem, "Ordering, Newest");
-    app.press(grouping);
-    let tree = app.tree();
-    let submenu = tree.find(Role::Menu, "Grouping");
-    assert_eq!(
-        submenu.find(Role::MenuItemRadio, "Date").toggled(),
-        Some(gpui::Toggled::True)
-    );
-    let folder = submenu.find(Role::MenuItemRadio, "Folder").id;
-    app.press(folder);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
-    app.press(tree.find(Role::Button, "Sort notes").id);
-    app.tree().find(Role::MenuItem, "Grouping, Folder");
-
-    // Leaving Home takes the button away, so the menu closes instead of capturing keys.
-    app.open(Route::Calendar);
-    app.open(Route::Home);
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Menu, "Sort notes").is_none());
-    assert_eq!(
-        tree.find(Role::Button, "Sort notes").expanded(),
-        Some(false)
-    );
 }
 
 #[test]
@@ -1424,7 +1514,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     let workspace_tree = app.tree();
     assert_eq!(
         workspace_tree
-            .find(Role::Button, "Search")
+            .find(Role::Button, "Hide sidebar")
             .effective_language(),
         Some("en")
     );

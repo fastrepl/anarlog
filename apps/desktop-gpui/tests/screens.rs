@@ -179,16 +179,7 @@ fn main() {
     type_text(&mut cx, window, &["x"]);
     capture(&mut cx, window, &out, "search-none");
     type_text(&mut cx, window, &["escape"]);
-    // Home's sort menu beside the sidebar's Folders label and its Grouping submenu, which opens
-    // to the right, then the sidebar toggle, by window position.
-    click(&mut cx, window, 178., 196.);
-    pointer(&mut cx, window, 280., 240.);
-    capture(&mut cx, window, &out, "sort-menu");
-    click(&mut cx, window, 460., 280.);
-    capture(&mut cx, window, &out, "folder-grouping");
-    click(&mut cx, window, 178., 196.);
-    pointer(&mut cx, window, 280., 240.);
-    click(&mut cx, window, 460., 250.);
+    // The sidebar toggle, by window position.
     click(&mut cx, window, 90., 23.);
     capture(&mut cx, window, &out, "sidebar-collapsed");
     click(&mut cx, window, 90., 23.);

@@ -1,7 +1,7 @@
 ---
 meta_title: "How to Use Notion for Meeting Notes"
 display_title: "How to Run Meeting Notes in Notion Without Losing the Transcript"
-meta_description: "Build a Notion meeting notes system with a database schema, relations, and action item rollups—then decide if Notion AI Meeting Notes should capture."
+meta_description: "Build a Notion meeting notes system with a database schema, relations, and action item rollups. Then decide if Notion Notetaker should capture."
 author:
   - "John Jeong"
 featured: false
@@ -11,7 +11,7 @@ date: "2026-07-27"
 
 Notion is good at the part most notetakers are bad at: connecting a meeting to the people, projects, and decisions around it. A transcript tells you what was said in one room. A Notion database can tell you every conversation you have had with a customer, which commitments came out of them, and which are still open.
 
-Notion is less good at capture. Its native AI Meeting Notes handles a specific set of situations well and degrades outside them, and it sits behind Business and Enterprise plans.
+Notion is less good at capture. Its native Notion Notetaker (formerly AI Meeting Notes) handles a specific set of situations well and degrades outside them, and it sits behind Business and Enterprise plans.
 
 This guide builds the database side first, because that is the part that keeps working regardless of which tool records the audio. Then it covers what Notion's own capture does, where it stops, and how to pair it with a local notetaker when the recording should not leave your machine.
 
@@ -123,9 +123,9 @@ Everything else — by project, by person, by type — you already get for free 
 
 The database above works with any recording source. The question is which one.
 
-### Notion AI Meeting Notes
+### Notion Notetaker
 
-Notion's [built-in AI Meeting Notes](https://www.notion.com/help/ai-meeting-notes) records a meeting and writes a transcript and summary directly onto a page. Its behavior is worth knowing precisely before you build a workflow on it.
+Notion's [built-in Notion Notetaker](https://www.notion.com/help/how-to-use-notion-notetaker) records a meeting and writes a transcript and summary directly onto a page. Notion [introduced the current name on Dec 1, 2026](https://www.notion.com/releases/2026-12-01). Its behavior is worth knowing precisely before you build a workflow on it.
 
 **Where it captures well:**
 
@@ -178,7 +178,7 @@ The second is better once you have more than a few dozen meetings. It also keeps
 ## The workflow, end to end
 
 1. Meeting gets scheduled. Create the row from the `Meeting note` template, set `Type`, link `Attendees` and `Project`, write two lines of `Context`.
-2. Meeting happens. Capture runs — Notion AI, Anarlog, or whatever else. You take sparse notes on what matters to you rather than trying to transcribe.
+2. Meeting happens. Capture runs (Notion Notetaker, Anarlog, or whatever else). You take sparse notes on what matters to you rather than trying to transcribe.
 3. Within ten minutes of the call, fill `Decisions` and create `Action Items` rows with one owner and a date each.
 4. Attach the transcript, set `Status` to `Notes done`.
 5. The rollups, person histories, and project views update themselves.
@@ -189,9 +189,9 @@ Step 3 is the one that decides whether any of this works. Every other step can b
 
 ### Does Notion have built-in meeting transcription?
 
-Yes. Notion AI Meeting Notes records and transcribes meetings on the desktop app and in the browser, then generates a summary on the page. The desktop app captures system audio and microphone; the browser captures microphone only. It requires a Business or Enterprise plan, or an eligible mobile subscription with Notion AI included.
+Yes. Notion Notetaker records and transcribes meetings on the desktop app and in the browser, then generates a summary on the page. The desktop app captures system audio and microphone; the browser captures microphone only. It requires a Business or Enterprise plan, or an eligible mobile subscription with Notion AI included. Source: [How to use Notion Notetaker](https://www.notion.com/help/how-to-use-notion-notetaker).
 
-### Is Notion AI Meeting Notes free?
+### Is Notion Notetaker free?
 
 No. It is gated to Business and Enterprise plans, and the standalone AI add-on that previously covered it is no longer offered to new users. The database, template, and relation setup in this guide works on a free plan; only the capture step requires an upgrade.
 

@@ -561,7 +561,9 @@ impl Render for NoteWindow {
                                             .child(self.status.clone()),
                                     )
                                 })
-                                .children(crate::chat::overlay(&self.chat, &route, window, cx)),
+                                .children(crate::chat::overlay(
+                                    &self.chat, &route, None, window, cx,
+                                )),
                         )
                         .children(chat_panel)
                         .when(input_blocked, |view| {

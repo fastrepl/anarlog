@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg, Transformation, Window,
-    WindowAppearance, anchored, canvas, deferred, div, percentage, point, prelude::*, px, rgb,
-    rgba, svg,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, Div, Entity,
+    FontWeight, Hsla, KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg,
+    Transformation, Window, WindowAppearance, anchored, canvas, deferred, div, percentage, point,
+    prelude::*, px, rgb, rgba, svg,
 };
 
 use super::{
@@ -139,9 +139,14 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
 }
 
 /// The floating button or floating chat drawn over the main surface.
+type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// The chat bar over a page, or the open floating panel. `new_note` puts a New note button at
+/// the bar's start that runs it.
 pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
+    new_note: Option<Click>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -170,27 +175,86 @@ pub fn overlay(
                     .flex_col()
                     .justify_end()
                     .items_center()
-                    .px_4()
-                    .pb(px(12.) + lift)
                     .child(
-                        field(window)
-                            .id("chat-cta")
-                            .a11y_button(cta.text)
-                            .a11y_language(cta.locale)
+                        // The bar and the margin around it keep clicks from the list or note
+                        // beneath; the wheel still scrolls it.
+                        div()
                             .w_full()
-                            .max_w(px(CTA_MAX_WIDTH))
+                            .max_w(px(CTA_MAX_WIDTH + 32.))
+                            .px_4()
+                            .pt_2()
+                            .pb(px(12.) + lift)
                             .flex()
-                            .items_center()
-                            .pr_4()
-                            .shadow(vec![shadow(6., 20., if dark(window) { 0.32 } else { 0.1 })])
-                            .cursor_text()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .text_color(colors.muted_foreground)
-                            .on_click(move |_, window, cx| {
-                                open.update(cx, |chat, cx| chat.event(ChatEvent::Open, window, cx))
+                            .gap_2()
+                            .block_mouse_except_scroll()
+                            .when_some(new_note, |bar, new_note| {
+                                let label = crate::i18n::t_resolved("New Note", cx);
+                                let text = if label.locale == crate::i18n::SOURCE_LOCALE {
+                                    "New note"
+                                } else {
+                                    label.text
+                                };
+                                bar.child(
+                                    field(window)
+                                        .id("chat-new-note")
+                                        .group("chat-new-note")
+                                        .a11y_button(text)
+                                        .a11y_language(label.locale)
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .pr_4()
+                                        .shadow(vec![shadow(
+                                            6.,
+                                            20.,
+                                            if dark(window) { 0.32 } else { 0.1 },
+                                        )])
+                                        .cursor_pointer()
+                                        .text_sm()
+                                        .line_height(px(20.))
+                                        .text_color(colors.muted_foreground)
+                                        .hover(|style| style.text_color(colors.foreground))
+                                        .on_click(new_note)
+                                        .child(
+                                            icon(
+                                                "PencilEdit01Icon.svg",
+                                                16.,
+                                                colors.muted_foreground,
+                                            )
+                                            .group_hover("chat-new-note", |style| {
+                                                style.text_color(colors.foreground)
+                                            }),
+                                        )
+                                        .child(text),
+                                )
                             })
-                            .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            .child(
+                                field(window)
+                                    .id("chat-cta")
+                                    .a11y_button(cta.text)
+                                    .a11y_language(cta.locale)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .pr_4()
+                                    .shadow(vec![shadow(
+                                        6.,
+                                        20.,
+                                        if dark(window) { 0.32 } else { 0.1 },
+                                    )])
+                                    .cursor_text()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .text_color(colors.muted_foreground)
+                                    .on_click(move |_, window, cx| {
+                                        open.update(cx, |chat, cx| {
+                                            chat.event(ChatEvent::Open, window, cx)
+                                        })
+                                    })
+                                    .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            ),
                     )
                     .into_any_element(),
             )
