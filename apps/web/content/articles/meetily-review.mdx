@@ -8,7 +8,7 @@ category: "Guides"
 date: "2026-04-15"
 ---
 
-Meetily is a [local AI meeting tool](https://anarlog.so/blog/local-ai-meeting-notes/) launched in December 2024. It now has over 11,000 GitHub stars and more than 88,000 downloads. It runs on macOS and Windows. It transcribes your meetings locally, no cloud required.
+Meetily is a [local AI meeting tool](https://anarlog.so/blog/local-ai-meeting-notes/) launched in December 2024. It now has over 11,000 GitHub stars and more than 88,000 downloads. It runs on macOS (Apple Silicon), Windows, and Linux in the Community Edition. It transcribes your meetings locally, no cloud required.
 
 The pitch is simple: a private meeting recorder that works out of the box, costs nothing to start, and never sends your audio to a third-party server.
 
@@ -23,7 +23,7 @@ This review covers what Meetily actually does, what it lacks, and whether it is 
 | **Developer**     | Zackriya Solutions                                      |
 | **License**       | MIT                                                     |
 | **GitHub stars**  | [11,081](https://github.com/Zackriya-Solutions/meetily) |
-| **Platform**      | macOS, Windows (Linux: build from source)               |
+| **Platform**      | macOS (Apple Silicon), Windows, Linux Community. Pro: macOS and Windows. Source: [downloads](https://meetily.ai/downloads). |
 | **Free tier**     | Yes, full community edition. No account required.       |
 | **Pro price**     | $10/month or $120/year. 14-day free trial.              |
 | **Transcription** | Parakeet or Whisper, 100% local                         |
@@ -37,7 +37,7 @@ This review covers what Meetily actually does, what it lacks, and whether it is 
 
 Meetily is a desktop app for recording, transcribing, and summarizing meetings locally. It captures system audio directly from your device. No bot joins your call. No calendar permissions are required.
 
-It works with any conferencing tool that produces audio on your machine: Zoom, Google Meet, Microsoft Teams, Discord, and anything else. Because it reads system audio rather than joining as a participant, the people on your call never see a recording notification from Meetily.
+It works with any conferencing tool that produces audio on your machine. Meetily's [FAQ](https://meetily.ai/) names Google Meet, Zoom, Microsoft Teams, Discord, Slack Huddles, Webex, and other video apps. Because it reads system audio rather than joining as a participant, the people on your call never see a recording notification from Meetily.
 
 The codebase is MIT licensed and public on GitHub. The community edition is free with no feature restrictions. There is no account required to use it.
 
@@ -68,7 +68,7 @@ This matters more for Meetily than for most tools, so it is worth being specific
 
 - Real-time transcription with Parakeet or Whisper
 - AI-generated summaries and action item extraction
-- Works with Zoom, Meet, Teams, Discord, or any app with system audio
+- Works with Zoom, Meet, Teams, Discord, Slack Huddles, Webex, or any app with system audio
 - Export to Markdown
 - Local SQLite storage
 - No account, no subscription, no expiry
@@ -100,7 +100,7 @@ This matters more for Meetily than for most tools, so it is worth being specific
 
 **Summarization quality drops on long meetings.** The Meetily team document this themselves. Local LLMs via Ollama handle short focused calls well. On hour-long or multi-topic meetings, the output falls noticeably behind what cloud models produce. Worth testing before committing if you regularly run long calls.
 
-**No mobile app.** There is no iOS or Android client. You cannot review, search, or annotate meeting recordings from your phone.
+**Mobile is iPhone-only, and recent.** Meetily's [homepage FAQ](https://meetily.ai/) lists Meetily for iPhone on the App Store (iOS 26 or later) for on-phone recording and transcription. Android is listed as planned, with no date.
 
 **Summaries are English-only for now.** Transcription works across languages via Whisper, but AI-generated summaries are currently English only. Multi-language summary support is on the roadmap but not yet shipped.
 
@@ -108,7 +108,7 @@ This matters more for Meetily than for most tools, so it is worth being specific
 
 **No integrations.** Nothing pushes automatically to Notion, Slack, Salesforce, or anywhere else. You export a file and move it yourself. Fine for individuals, limiting for team workflows.
 
-**Linux requires building from source.** There is no pre-built Linux installer. Technical users can build from the repo, but it is not a one-step install.
+**Linux is Community-only as a packaged install.** Meetily's [downloads page](https://meetily.ai/downloads) ships Community Edition for Linux (x86_64, glibc 2.35 or newer) as a one-line installer, .deb, or AppImage. Pro is macOS and Windows today. Pro on Linux is listed as planned.
 
 **No CLI or API.** There is no way to automate Meetily, query it from other tools, or plug it into a developer workflow. It is a standalone app.
 
