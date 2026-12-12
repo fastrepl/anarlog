@@ -1,4 +1,4 @@
-use crate::client::{NangoClient, append_query, check_response, parse_response};
+use crate::client::{NangoClient, append_query, parse_response};
 use crate::common_derives;
 use crate::connect_session::DataWrapper;
 
@@ -77,39 +77,7 @@ common_derives! {
     }
 }
 
-common_derives! {
-    pub struct CreateIntegrationRequest {
-        pub unique_key: String,
-        pub provider: String,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub display_name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub credentials: Option<IntegrationCredentials>,
-    }
-}
-
-common_derives! {
-    #[derive(Default)]
-    pub struct UpdateIntegrationRequest {
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub unique_key: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub display_name: Option<String>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        pub credentials: Option<IntegrationCredentials>,
-    }
-}
-
 impl NangoClient {
-    pub async fn list_integrations(&self) -> Result<Vec<Integration>, crate::Error> {
-        let mut url = self.api_base.clone();
-        url.set_path("/integrations");
-
-        let response = self.client.get(url).send().await?;
-        let wrapper: DataWrapper<Vec<Integration>> = parse_response(response).await?;
-        Ok(wrapper.data)
-    }
-
     pub async fn get_integration(
         &self,
         unique_key: impl std::fmt::Display,
@@ -125,42 +93,5 @@ impl NangoClient {
         let response = self.client.get(url).send().await?;
         let wrapper: DataWrapper<IntegrationFull> = parse_response(response).await?;
         Ok(wrapper.data)
-    }
-
-    pub async fn create_integration(
-        &self,
-        req: CreateIntegrationRequest,
-    ) -> Result<Vec<Integration>, crate::Error> {
-        let mut url = self.api_base.clone();
-        url.set_path("/integrations");
-
-        let response = self.client.post(url).json(&req).send().await?;
-        let wrapper: DataWrapper<Vec<Integration>> = parse_response(response).await?;
-        Ok(wrapper.data)
-    }
-
-    pub async fn update_integration(
-        &self,
-        unique_key: impl std::fmt::Display,
-        req: UpdateIntegrationRequest,
-    ) -> Result<Integration, crate::Error> {
-        let mut url = self.api_base.clone();
-        url.set_path(&format!("/integrations/{}", unique_key));
-
-        let response = self.client.patch(url).json(&req).send().await?;
-        let wrapper: DataWrapper<Integration> = parse_response(response).await?;
-        Ok(wrapper.data)
-    }
-
-    pub async fn delete_integration(
-        &self,
-        unique_key: impl std::fmt::Display,
-    ) -> Result<(), crate::Error> {
-        let mut url = self.api_base.clone();
-        url.set_path(&format!("/integrations/{}", unique_key));
-
-        let response = self.client.delete(url).send().await?;
-        check_response(response).await?;
-        Ok(())
     }
 }

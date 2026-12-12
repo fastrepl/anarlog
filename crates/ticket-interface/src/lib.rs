@@ -125,25 +125,6 @@ pub struct TicketSummary {
     pub raw: String,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, specta::Type)]
-#[cfg_attr(feature = "utoipa", derive(ToSchema))]
-pub struct TicketFilter {
-    #[serde(default)]
-    pub states: Option<Vec<TicketState>>,
-    #[serde(default)]
-    pub kinds: Option<Vec<TicketKind>>,
-    #[serde(default)]
-    pub assignee_id: Option<String>,
-    #[serde(default)]
-    pub labels: Option<Vec<String>>,
-    #[serde(default)]
-    pub query: Option<String>,
-    #[serde(default)]
-    pub limit: Option<u32>,
-    #[serde(default)]
-    pub cursor: Option<String>,
-}
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct TicketPage {

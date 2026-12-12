@@ -72,18 +72,6 @@ impl SharedNotesConfig {
         self
     }
 
-    pub fn with_invitation_email(
-        mut self,
-        loops_api_key: impl Into<String>,
-    ) -> Result<Self, String> {
-        let loops_api_key = loops_api_key.into();
-        if loops_api_key.trim().is_empty() {
-            return Err("LOOPS_KEY is required for shared note invitations".to_string());
-        }
-        self.loops_api_key = Some(loops_api_key);
-        Ok(self)
-    }
-
     #[cfg(test)]
     pub(crate) fn with_invitation_email_api_base(mut self, api_base: reqwest::Url) -> Self {
         self.loops_api_base = Some(api_base);

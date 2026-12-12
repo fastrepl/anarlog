@@ -111,20 +111,6 @@ impl SupabaseAuth {
             .map_err(|_| Error::InvalidToken)
     }
 
-    pub async fn require_entitlement(
-        &self,
-        token: &str,
-        entitlement: &str,
-    ) -> Result<crate::Claims> {
-        let claims = self.verify_token(token).await?;
-
-        if !claims.has_entitlement(entitlement) {
-            return Err(Error::MissingEntitlement(entitlement.to_string()));
-        }
-
-        Ok(claims)
-    }
-
     pub async fn require_any_entitlement(
         &self,
         token: &str,

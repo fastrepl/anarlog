@@ -98,22 +98,4 @@ impl NangoClient {
         let wrapper: DataWrapper<ConnectSession> = crate::client::parse_response(response).await?;
         Ok(wrapper.data)
     }
-
-    pub async fn get_connect_session(&self) -> Result<ConnectSession, crate::Error> {
-        let mut url = self.api_base.clone();
-        url.set_path("/connect/session");
-
-        let response = self.client.get(url).send().await?;
-        let wrapper: DataWrapper<ConnectSession> = crate::client::parse_response(response).await?;
-        Ok(wrapper.data)
-    }
-
-    pub async fn delete_connect_session(&self) -> Result<(), crate::Error> {
-        let mut url = self.api_base.clone();
-        url.set_path("/connect/session");
-
-        let response = self.client.delete(url).send().await?;
-        crate::client::check_response(response).await?;
-        Ok(())
-    }
 }
