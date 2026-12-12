@@ -72,6 +72,10 @@ const FINALS: [char; 27] = [
 /// so a syllable the input method is still composing (미, 민, 민ㅅ on the way to 민수) is part of
 /// the finished name. Decomposed (conjoining) jamo are spelled the same way.
 fn push_typed(out: &mut String, text: &str) {
+    if text.is_ascii() {
+        out.push_str(text);
+        return;
+    }
     for c in text.chars() {
         let code = u32::from(c) as usize;
         match code {
