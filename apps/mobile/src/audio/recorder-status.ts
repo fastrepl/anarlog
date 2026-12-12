@@ -1,12 +1,6 @@
-export type RecorderPhase =
-  | "idle"
-  | "starting"
-  | "recording"
-  | "saving"
-  | "saved"
-  | "unavailable"
-  | "save_error"
-  | "error";
+import type { TranscribedAudioOffset } from "@/audio/prepare-session-recording";
+import type { SessionWavWriter } from "@/audio/session-wav-writer";
+import type { SessionLiveTranscription } from "@/data/live-transcription";
 
 export type RecorderPermissionFailure =
   | "permission_denied"
@@ -17,33 +11,54 @@ export type RecorderFailure =
   | "start_failed"
   | "save_failed";
 
+export type RecorderRun = {
+  readonly id: number;
+  readonly writer: SessionWavWriter;
+  readonly live: SessionLiveTranscription | null;
+  readonly startedAtMs: number;
+  readonly continuationTranscriptId: string | null;
+  readonly transcribedOffset: TranscribedAudioOffset | null;
+  readonly localOnly: boolean;
+  readonly skipAutoSummary: boolean;
+};
+
 export type RecorderMachineState =
-  | { readonly phase: "idle"; readonly failure: null }
+  | { readonly phase: "idle" | "saved"; readonly failure: null }
   | {
       readonly phase: "starting";
       readonly runId: number;
+      readonly run: RecorderRun | null;
+      readonly stopRequested: boolean;
       readonly failure: null;
     }
   | {
-      readonly phase: "recording";
-      readonly runId: number;
+      readonly phase: "recording" | "saving";
+      readonly run: RecorderRun;
       readonly failure: null;
     }
-  | { readonly phase: "saving"; readonly runId: number; readonly failure: null }
-  | { readonly phase: "saved"; readonly failure: null }
   | {
       readonly phase: "unavailable";
       readonly failure: RecorderPermissionFailure;
     }
   | {
       readonly phase: "save_error";
-      readonly runId: number;
+      readonly run: RecorderRun;
       readonly failure: "save_failed";
     }
   | { readonly phase: "error"; readonly failure: "start_failed" };
 
+export type RecorderPhase = RecorderMachineState["phase"];
+
 export type RecorderMachineEvent =
   | { readonly type: "start_requested"; readonly runId: number }
+  | { readonly type: "stop_requested"; readonly runId: number }
+  | { readonly type: "run_prepared"; readonly run: RecorderRun }
+  | { readonly type: "run_released"; readonly runId: number }
+  | {
+      readonly type: "live_opened";
+      readonly runId: number;
+      readonly live: SessionLiveTranscription;
+    }
   | { readonly type: "start_cancelled"; readonly runId: number }
   | { readonly type: "resume_rejected"; readonly runId: number }
   | {
@@ -84,71 +99,80 @@ export function transitionRecorderState(
   state: RecorderMachineState,
   event: RecorderMachineEvent,
 ): RecorderMachineState {
+  const runId =
+    state.phase === "starting"
+      ? state.runId
+      : "run" in state
+        ? state.run.id
+        : null;
+  const sameRun = ("run" in event ? event.run.id : event.runId) === runId;
+  const starting = state.phase === "starting" && sameRun ? state : null;
+  const capturing = state.phase === "recording" && sameRun ? state : null;
+  const ignore = () => {
+    console.warn(`[recorder] ignored ${event.type} in ${state.phase}`);
+    return state;
+  };
   switch (event.type) {
     case "start_requested":
-      if (!canStartRecorder(state)) return state;
-      return { phase: "starting", runId: event.runId, failure: null };
+      return canStartRecorder(state)
+        ? {
+            phase: "starting",
+            runId: event.runId,
+            run: null,
+            stopRequested: false,
+            failure: null,
+          }
+        : ignore();
+    case "stop_requested":
+      return starting ? { ...starting, stopRequested: true } : ignore();
+    case "run_prepared":
+      return starting && !starting.run
+        ? { ...starting, run: event.run }
+        : ignore();
+    case "run_released":
+      return starting?.run ? { ...starting, run: null } : ignore();
+    case "live_opened":
+      if (starting?.run) {
+        return { ...starting, run: { ...starting.run, live: event.live } };
+      }
+      return capturing
+        ? { ...capturing, run: { ...capturing.run, live: event.live } }
+        : ignore();
     case "start_cancelled":
-      if (state.phase !== "starting" || state.runId !== event.runId) {
-        return state;
-      }
-      return { phase: "idle", failure: null };
+      return starting ? { phase: "idle", failure: null } : ignore();
     case "resume_rejected":
-      if (state.phase !== "starting" || state.runId !== event.runId) {
-        return state;
-      }
-      return { phase: "saved", failure: null };
+      return starting ? { phase: "saved", failure: null } : ignore();
     case "permission_denied":
-      if (state.phase !== "starting" || state.runId !== event.runId) {
-        return state;
-      }
-      return { phase: "unavailable", failure: event.failure };
+      return starting
+        ? { phase: "unavailable", failure: event.failure }
+        : ignore();
     case "start_failed":
-      if (state.phase !== "starting" || state.runId !== event.runId) {
-        return state;
-      }
-      return { phase: "error", failure: "start_failed" };
+      return starting ? { phase: "error", failure: "start_failed" } : ignore();
     case "start_completed":
-      if (state.phase !== "starting" || state.runId !== event.runId) {
-        return state;
-      }
-      return { phase: "recording", runId: event.runId, failure: null };
-    case "stream_write_failed":
-      if (
-        (state.phase !== "starting" && state.phase !== "recording") ||
-        state.runId !== event.runId
-      ) {
-        return state;
-      }
-      return {
-        phase: "save_error",
-        runId: event.runId,
-        failure: "save_failed",
-      };
-    case "save_started":
-      if (
-        (state.phase !== "starting" &&
-          state.phase !== "recording" &&
-          state.phase !== "save_error") ||
-        state.runId !== event.runId
-      ) {
-        return state;
-      }
-      return { phase: "saving", runId: event.runId, failure: null };
+      return starting?.run
+        ? { phase: "recording", run: starting.run, failure: null }
+        : ignore();
+    case "stream_write_failed": {
+      const run = starting?.run ?? capturing?.run;
+      return run
+        ? { phase: "save_error", run, failure: "save_failed" }
+        : ignore();
+    }
+    case "save_started": {
+      const run =
+        starting?.run ??
+        capturing?.run ??
+        (state.phase === "save_error" && sameRun ? state.run : null);
+      return run ? { phase: "saving", run, failure: null } : ignore();
+    }
     case "save_succeeded":
-      if (state.phase !== "saving" || state.runId !== event.runId) {
-        return state;
-      }
-      return { phase: "saved", failure: null };
+      return state.phase === "saving" && sameRun
+        ? { phase: "saved", failure: null }
+        : ignore();
     case "save_failed":
-      if (state.phase !== "saving" || state.runId !== event.runId) {
-        return state;
-      }
-      return {
-        phase: "save_error",
-        runId: event.runId,
-        failure: "save_failed",
-      };
+      return state.phase === "saving" && sameRun
+        ? { phase: "save_error", run: state.run, failure: "save_failed" }
+        : ignore();
   }
 }
 

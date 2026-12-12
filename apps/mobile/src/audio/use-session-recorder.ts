@@ -16,7 +16,6 @@ import { pcmAmplitude, WAV_HEADER_BYTES } from "@/audio/pcm-wav";
 import {
   prepareSessionRecording,
   RecordingResumeError,
-  type TranscribedAudioOffset,
 } from "@/audio/prepare-session-recording";
 import {
   canStartRecorder,
@@ -28,6 +27,7 @@ import {
   type RecorderMachineEvent,
   type RecorderMachineState,
   type RecorderPhase,
+  type RecorderRun,
 } from "@/audio/recorder-status";
 import type { SessionWavWriter } from "@/audio/session-wav-writer";
 import {
@@ -53,6 +53,9 @@ import {
 
 const STREAM_SAMPLE_RATE = 16_000;
 const STREAM_CHANNELS = 1;
+
+const capturedMs = (writer: SessionWavWriter) =>
+  Math.round(writer.durationMs - writer.previousDurationMs);
 
 export type { RecorderFailure, RecorderPhase } from "@/audio/recorder-status";
 
@@ -87,18 +90,9 @@ export function useSessionRecorder(
   const [skipAutoSummary, setSkipAutoSummary] = useState(false);
   const stateRef = useRef<RecorderMachineState>(INITIAL_RECORDER_STATE);
   const activeRef = useRef(true);
-  const writerRef = useRef<SessionWavWriter | null>(null);
-  const liveRef = useRef<SessionLiveTranscription | null>(null);
   const runIdRef = useRef(0);
-  const stopRequestedRunIdRef = useRef<number | null>(null);
   const startRef = useRef<Promise<void> | null>(null);
   const stopOperationRef = useRef<Promise<StopResult> | null>(null);
-  const completionTrackedRef = useRef(false);
-  const reportedFailureRef = useRef<RecorderFailure | null>(null);
-  const durationRef = useRef(0);
-  const captureStartedAtRef = useRef(0);
-  const continuationTranscriptIdRef = useRef<string | null>(null);
-  const transcribedOffsetRef = useRef<TranscribedAudioOffset | null>(null);
   const captureRegisteredRef = useRef(false);
   const localOnlyRef = useRef(false);
   const skipAutoSummaryRef = useRef(false);
@@ -132,9 +126,13 @@ export function useSessionRecorder(
   );
 
   const reportFailure = useCallback(
-    (reason: RecorderFailure, error: unknown, operation: string) => {
-      if (reportedFailureRef.current !== reason) {
-        reportedFailureRef.current = reason;
+    (
+      reason: RecorderFailure,
+      error: unknown,
+      operation: string,
+      trackAnalytics = true,
+    ) => {
+      if (trackAnalytics) {
         captureAnalytics("recording_failed", { failure_stage: reason });
       }
       if (
@@ -150,12 +148,26 @@ export function useSessionRecorder(
     [],
   );
 
-  const discardUnstartedWriter = useCallback(
-    async (writer: SessionWavWriter | null, clearPending: boolean) => {
-      if (!writer) return;
+  const endActivity = useCallback(
+    () =>
+      endMeetingRecordingActivity(sessionId).catch((activityError) => {
+        captureOperationalError(activityError, {
+          operation: "recording_live_activity_end",
+        });
+      }),
+    [sessionId],
+  );
+
+  const releaseRun = useCallback(
+    async (run: RecorderRun | null, clearPending: boolean) => {
       try {
-        writer.closeAndDiscardEmpty();
-        if (clearPending || !writer.file.exists) {
+        streamRef.current.stop();
+      } catch {}
+      if (!run) return;
+      dispatch({ type: "run_released", runId: run.id });
+      try {
+        run.writer.closeAndDiscardEmpty();
+        if (clearPending || !run.writer.file.exists) {
           await clearPendingCapture(sessionId);
         }
       } catch (cleanupError) {
@@ -163,91 +175,63 @@ export function useSessionRecorder(
           operation: "recording_start_cleanup",
         });
       }
+      void run.live?.stop();
     },
-    [sessionId],
-  );
-
-  const cleanupStartResources = useCallback(
-    async (options: { clearPending: boolean; endActivity: boolean }) => {
-      try {
-        streamRef.current.stop();
-      } catch {}
-      const writer = writerRef.current;
-      writerRef.current = null;
-      continuationTranscriptIdRef.current = null;
-      transcribedOffsetRef.current = null;
-      await discardUnstartedWriter(writer, options.clearPending);
-      const live = liveRef.current;
-      liveRef.current = null;
-      void live?.stop();
-      if (options.endActivity) {
-        await endMeetingRecordingActivity(sessionId).catch((activityError) => {
-          captureOperationalError(activityError, {
-            operation: "recording_live_activity_end",
-          });
-        });
-      }
-    },
-    [discardUnstartedWriter, sessionId],
+    [dispatch, sessionId],
   );
 
   const handleBuffer = useCallback(
     (buffer: AudioStreamBuffer) => {
       const current = stateRef.current;
-      if (current.phase !== "starting" && current.phase !== "recording") {
-        return;
-      }
-      const writer = writerRef.current;
-      if (!writer) return;
-      const runId = current.runId;
+      const run =
+        current.phase === "starting" || current.phase === "recording"
+          ? current.run
+          : null;
+      if (!run) return;
       try {
-        writer.append(buffer.data, buffer.sampleRate, buffer.channels);
+        run.writer.append(buffer.data, buffer.sampleRate, buffer.channels);
       } catch (error) {
-        dispatch({ type: "stream_write_failed", runId });
+        dispatch({ type: "stream_write_failed", runId: run.id });
         try {
           streamRef.current.stop();
         } catch {}
-        void endMeetingRecordingActivity(sessionId).catch((activityError) => {
-          captureOperationalError(activityError, {
-            operation: "recording_live_activity_end",
-          });
-        });
+        void endActivity();
         reportFailure("save_failed", error, "recording_stream_write");
         return;
       }
-      if (!localOnlyRef.current) {
-        liveRef.current ??= new SessionLiveTranscription(
-          sessionId,
-          buffer.sampleRate,
-          buffer.channels,
-          ({ status, text }) => {
-            if (!activeRef.current || runId !== runIdRef.current) {
-              return;
-            }
-            setLiveStatus(status);
-            setLiveTranscript(text);
-          },
-          {
-            startedAtMs: Math.round(
-              captureStartedAtRef.current + writer.previousDurationMs,
-            ),
-            resuming: writer.previousDurationMs > 0,
-            ...(continuationTranscriptIdRef.current
-              ? { transcriptId: continuationTranscriptIdRef.current }
-              : {}),
-          },
-        );
-        liveRef.current?.sendAudio(buffer.data);
+      if (!run.localOnly) {
+        const live =
+          run.live ??
+          new SessionLiveTranscription(
+            sessionId,
+            buffer.sampleRate,
+            buffer.channels,
+            ({ status, text }) => {
+              if (!activeRef.current || run.id !== runIdRef.current) {
+                return;
+              }
+              setLiveStatus(status);
+              setLiveTranscript(text);
+            },
+            {
+              startedAtMs: Math.round(
+                run.startedAtMs + run.writer.previousDurationMs,
+              ),
+              resuming: run.writer.previousDurationMs > 0,
+              ...(run.continuationTranscriptId
+                ? { transcriptId: run.continuationTranscriptId }
+                : {}),
+            },
+          );
+        if (!run.live) dispatch({ type: "live_opened", runId: run.id, live });
+        live.sendAudio(buffer.data);
       }
-      durationRef.current = Math.round(
-        writer.durationMs - writer.previousDurationMs,
-      );
       if (activeRef.current) {
         setAmplitude(pcmAmplitude(buffer.data));
-        setDurationMs(durationRef.current);
+        setDurationMs(capturedMs(run.writer));
       }
     },
-    [dispatch, reportFailure, sessionId],
+    [dispatch, endActivity, reportFailure, sessionId],
   );
 
   const { stream } = useAudioStream({
@@ -261,23 +245,38 @@ export function useSessionRecorder(
 
   const performStart = useCallback(async () => {
     const runId = ++runIdRef.current;
-    stopRequestedRunIdRef.current = null;
-    const isStartingRun = () =>
-      activeRef.current &&
-      stopRequestedRunIdRef.current !== runId &&
-      stateRef.current.phase === "starting" &&
-      stateRef.current.runId === runId;
+    const isStartingRun = () => {
+      const current = stateRef.current;
+      return (
+        activeRef.current &&
+        current.phase === "starting" &&
+        current.runId === runId &&
+        !current.stopRequested
+      );
+    };
+    const abandonStart = async (clearPending: boolean) => {
+      const current = stateRef.current;
+      // A write failure during startup already moved this run out of starting
+      // (for example to save_error); preserve that state and its writer.
+      if (current.phase !== "starting" || current.runId !== runId) return;
+      const writer = current.run?.writer;
+      if (writer && writer.durationMs !== writer.previousDurationMs) {
+        try {
+          streamRef.current.stop();
+        } catch {}
+        return;
+      }
+      await releaseRun(current.run, clearPending);
+      dispatch({ type: "start_cancelled", runId });
+    };
 
     const localOnly = localOnlyRef.current;
     const noAutoSummary = localOnly || skipAutoSummaryRef.current;
-    completionTrackedRef.current = false;
-    durationRef.current = 0;
     setDurationMs(0);
     setAmplitude(0);
     setLiveStatus(localOnly ? "local_only" : "connecting");
     setLiveTranscript("");
     setSkipAutoSummary(noAutoSummary);
-    reportedFailureRef.current = null;
     const startedState = dispatch({ type: "start_requested", runId });
     if (startedState.phase !== "starting" || startedState.runId !== runId) {
       return;
@@ -355,16 +354,8 @@ export function useSessionRecorder(
       }
 
       const prepared = await prepareSessionRecording(sessionId, { localOnly });
-      if (!isStartingRun()) {
-        await discardUnstartedWriter(prepared.writer, false);
-        dispatch({ type: "start_cancelled", runId });
-        return;
-      }
-      writerRef.current = prepared.writer;
-      captureStartedAtRef.current = prepared.startedAtMs;
       const continuationTranscriptId =
         !localOnly && prepared.writer.previousDurationMs > 0 ? id() : null;
-      continuationTranscriptIdRef.current = continuationTranscriptId;
       const previousSizeBytes = prepared.writer.previousSizeBytes;
       const previousDurationMs = Math.round(prepared.writer.previousDurationMs);
       const transcribedOffset =
@@ -376,7 +367,20 @@ export function useSessionRecorder(
                 offsetMs: previousDurationMs,
               }
             : null;
-      transcribedOffsetRef.current = transcribedOffset;
+      dispatch({
+        type: "run_prepared",
+        run: {
+          id: runId,
+          writer: prepared.writer,
+          live: null,
+          startedAtMs: prepared.startedAtMs,
+          continuationTranscriptId,
+          transcribedOffset,
+          localOnly,
+          skipAutoSummary: noAutoSummary,
+        },
+      });
+      if (!isStartingRun()) return await abandonStart(false);
       const transcribedDiffersFromPrevious =
         previousSizeBytes > 0 &&
         (transcribedOffset === null ||
@@ -399,36 +403,10 @@ export function useSessionRecorder(
         ...(noAutoSummary ? { skipAutoSummary: true } : {}),
       });
       pendingCaptureRecorded = true;
-      if (!isStartingRun()) {
-        await cleanupStartResources({ clearPending: true, endActivity: false });
-        dispatch({ type: "start_cancelled", runId });
-        return;
-      }
+      if (!isStartingRun()) return await abandonStart(true);
 
       await stream.start();
-      if (!isStartingRun()) {
-        // A write failure during startup already transitioned out of starting
-        // (for example to save_error); preserve that state and its writer.
-        if (
-          stateRef.current.phase !== "starting" ||
-          stateRef.current.runId !== runId
-        ) {
-          return;
-        }
-        const writer = writerRef.current;
-        if (!writer || writer.durationMs === writer.previousDurationMs) {
-          await cleanupStartResources({
-            clearPending: true,
-            endActivity: false,
-          });
-          dispatch({ type: "start_cancelled", runId });
-        } else {
-          try {
-            streamRef.current.stop();
-          } catch {}
-        }
-        return;
-      }
+      if (!isStartingRun()) return await abandonStart(true);
 
       await startMeetingRecordingActivity(sessionId).catch((activityError) => {
         captureOperationalError(activityError, {
@@ -436,39 +414,12 @@ export function useSessionRecorder(
         });
       });
       if (!isStartingRun()) {
-        await endMeetingRecordingActivity(sessionId).catch((activityError) => {
-          captureOperationalError(activityError, {
-            operation: "recording_live_activity_end",
-          });
-        });
-        if (
-          stateRef.current.phase !== "starting" ||
-          stateRef.current.runId !== runId
-        ) {
-          return;
-        }
-        const writer = writerRef.current;
-        if (!writer || writer.durationMs === writer.previousDurationMs) {
-          await cleanupStartResources({
-            clearPending: true,
-            endActivity: false,
-          });
-          dispatch({ type: "start_cancelled", runId });
-        } else {
-          try {
-            streamRef.current.stop();
-          } catch {}
-        }
-        return;
+        await endActivity();
+        return await abandonStart(true);
       }
 
       const recordingState = dispatch({ type: "start_completed", runId });
-      if (
-        recordingState.phase !== "recording" ||
-        recordingState.runId !== runId
-      ) {
-        return;
-      }
+      if (recordingState.phase !== "recording") return;
       const startMode = localOnlyRef.current
         ? "local_only"
         : "live_with_batch_fallback";
@@ -481,27 +432,17 @@ export function useSessionRecorder(
         transcription_mode: startMode,
       });
     } catch (error) {
-      if (
-        stateRef.current.phase !== "starting" ||
-        stateRef.current.runId !== runId
-      ) {
-        return;
-      }
-      await cleanupStartResources({
-        clearPending: pendingCaptureRecorded,
-        endActivity: true,
-      });
+      const current = stateRef.current;
+      if (current.phase !== "starting" || current.runId !== runId) return;
+      await releaseRun(current.run, pendingCaptureRecorded);
+      await endActivity();
       if (error instanceof RecordingResumeError) {
         if (activeRef.current)
           Alert.alert("Couldn’t resume recording", error.message);
         dispatch({ type: "resume_rejected", runId });
         return;
       }
-      if (
-        isRecordingStartCancelled(error) ||
-        !activeRef.current ||
-        stopRequestedRunIdRef.current === runId
-      ) {
+      if (isRecordingStartCancelled(error) || !isStartingRun()) {
         dispatch({ type: "start_cancelled", runId });
         return;
       }
@@ -511,14 +452,7 @@ export function useSessionRecorder(
         failure_stage: "capture_start",
       });
     }
-  }, [
-    cleanupStartResources,
-    discardUnstartedWriter,
-    dispatch,
-    reportFailure,
-    sessionId,
-    stream,
-  ]);
+  }, [dispatch, endActivity, releaseRun, reportFailure, sessionId, stream]);
 
   const start = useCallback(
     (options?: {
@@ -530,8 +464,7 @@ export function useSessionRecorder(
       if (!canStartRecorder(stateRef.current)) {
         return Promise.resolve();
       }
-      if (stopOperationRef.current || writerRef.current)
-        return Promise.resolve();
+      if (stopOperationRef.current) return Promise.resolve();
       if (options?.localOnly !== undefined) {
         localOnlyRef.current = options.localOnly;
       }
@@ -587,8 +520,9 @@ export function useSessionRecorder(
   });
 
   const performStop = async (): Promise<StopResult> => {
-    if (stateRef.current.phase === "starting") {
-      stopRequestedRunIdRef.current = stateRef.current.runId;
+    const requested = stateRef.current;
+    if (requested.phase === "starting") {
+      dispatch({ type: "stop_requested", runId: requested.runId });
     }
     await startRef.current?.catch(() => {});
     const current = stateRef.current;
@@ -600,58 +534,38 @@ export function useSessionRecorder(
       if (!isCaptureLifecycleActive(current)) unregisterCapture();
       return "noop";
     }
-    if (!writerRef.current) {
-      await endMeetingRecordingActivity(sessionId).catch((activityError) => {
-        captureOperationalError(activityError, {
-          operation: "recording_live_activity_end",
-        });
-      });
+    if (!current.run) {
+      await endActivity();
       if (current.phase === "starting") {
         dispatch({ type: "start_cancelled", runId: current.runId });
-      } else if (!isCaptureLifecycleActive(current)) {
-        unregisterCapture();
       }
       return "noop";
     }
-    const runId = current.runId;
+    const runId = current.run.id;
     const savingState = dispatch({ type: "save_started", runId });
-    if (savingState.phase !== "saving" || savingState.runId !== runId) {
-      return "noop";
-    }
+    if (savingState.phase !== "saving") return "noop";
+    const { run } = savingState;
     try {
       try {
         streamRef.current.stop();
       } catch {}
-      await endMeetingRecordingActivity(sessionId).catch((activityError) => {
-        captureOperationalError(activityError, {
-          operation: "recording_live_activity_end",
-        });
-      });
-      const writer = writerRef.current;
-      if (!writer) throw new Error("Recording file is unavailable");
-      const live = liveRef.current;
+      await endActivity();
+      const { writer, live, localOnly, transcribedOffset } = run;
       if (writer.durationMs === writer.previousDurationMs) {
         await live?.stop();
         writer.closeAndDiscardEmpty();
         await clearPendingCapture(sessionId);
-        writerRef.current = null;
-        continuationTranscriptIdRef.current = null;
-        transcribedOffsetRef.current = null;
-        liveRef.current = null;
         dispatch({ type: "save_succeeded", runId });
         return "saved";
       }
       writer.finalize();
-      const localOnly = localOnlyRef.current;
-      const noAutoSummary = localOnly || skipAutoSummaryRef.current;
-      const transcribedOffset = transcribedOffsetRef.current;
       const continuation =
         transcribedOffset && transcribedOffset.offsetBytes > WAV_HEADER_BYTES
           ? {
               offsetBytes: transcribedOffset.offsetBytes,
               offsetMs: Math.round(transcribedOffset.offsetMs),
-              ...(continuationTranscriptIdRef.current
-                ? { replaceTranscriptId: continuationTranscriptIdRef.current }
+              ...(run.continuationTranscriptId
+                ? { replaceTranscriptId: run.continuationTranscriptId }
                 : {}),
             }
           : undefined;
@@ -661,7 +575,7 @@ export function useSessionRecorder(
         contentType: "audio/wav",
         ...(continuation ? { continuation } : {}),
         ...(localOnly ? { skipAutoTranscription: true } : {}),
-        ...(noAutoSummary ? { skipAutoSummary: true } : {}),
+        ...(run.skipAutoSummary ? { skipAutoSummary: true } : {}),
       });
       const liveComplete = localOnly
         ? false
@@ -676,7 +590,7 @@ export function useSessionRecorder(
           ? "live"
           : "batch_fallback";
       if (!localOnly && liveComplete) {
-        const scheduleSummary = hasNewWords && !noAutoSummary;
+        const scheduleSummary = hasNewWords && !run.skipAutoSummary;
         await markSessionAudioTranscribed(sessionId, {
           scheduleSummary,
         })
@@ -691,40 +605,32 @@ export function useSessionRecorder(
             });
           });
       }
-      if (!completionTrackedRef.current) {
-        completionTrackedRef.current = true;
-        const properties = {
-          duration_seconds: Math.round(durationRef.current / 1_000),
-          completion_reason: "user_stopped",
-          transcription_requested: !localOnly,
-          transcription_mode: transcriptionMode,
-        };
-        captureAnalytics("recording_completed", properties);
-        captureAnalytics("session_completed", properties);
-      }
-      writerRef.current = null;
-      continuationTranscriptIdRef.current = null;
-      transcribedOffsetRef.current = null;
-      liveRef.current = null;
+      const properties = {
+        duration_seconds: Math.round(capturedMs(writer) / 1_000),
+        completion_reason: "user_stopped",
+        transcription_requested: !localOnly,
+        transcription_mode: transcriptionMode,
+      };
+      captureAnalytics("recording_completed", properties);
+      captureAnalytics("session_completed", properties);
       dispatch({ type: "save_succeeded", runId });
       if (!localOnly && transcriptionMode === "batch_fallback")
         void transcribeSession(sessionId, { automatic: true });
       return "saved";
     } catch (error) {
       if (!activeRef.current) {
-        const writer = writerRef.current;
-        writerRef.current = null;
-        continuationTranscriptIdRef.current = null;
-        transcribedOffsetRef.current = null;
         try {
-          writer?.close();
+          run.writer.close();
         } catch {}
-        const live = liveRef.current;
-        liveRef.current = null;
-        void live?.stop();
+        void run.live?.stop();
       }
       dispatch({ type: "save_failed", runId });
-      reportFailure("save_failed", error, "recording_save");
+      reportFailure(
+        "save_failed",
+        error,
+        "recording_save",
+        current.phase !== "save_error",
+      );
       return "failed";
     }
   };
@@ -745,7 +651,7 @@ export function useSessionRecorder(
 
   const retry = async (): Promise<StopResult> => {
     const current = stateRef.current;
-    if (writerRef.current && current.phase === "save_error") {
+    if (current.phase === "save_error") {
       return stop();
     }
     if (current.phase === "unavailable" || current.phase === "error") {
@@ -757,10 +663,6 @@ export function useSessionRecorder(
   stopRef.current = stop;
   useMountEffect(() => () => {
     activeRef.current = false;
-    if (stateRef.current.phase === "starting") {
-      stopRequestedRunIdRef.current = stateRef.current.runId;
-    }
-    runIdRef.current += 1;
     void stopRef.current().then(unregisterCapture, unregisterCapture);
   });
 
