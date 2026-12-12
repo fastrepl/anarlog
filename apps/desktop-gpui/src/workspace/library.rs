@@ -22,6 +22,7 @@ const HEADING_HEIGHT: f32 = 28.;
 const LABEL_TOP: f32 = 4.;
 /// The space above a section label that follows other rows.
 const SECTION_GAP: f32 = 24.;
+const FADE_HEIGHT: f32 = 28.;
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
@@ -201,7 +202,7 @@ impl LibraryView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let scroll = ListState::new(0, ListAlignment::Top, px(256.));
         let entity = cx.entity().downgrade();
-        // The sticky heading and the fade depend on the scroll position.
+        // The sticky heading and the fades depend on the scroll position.
         scroll.set_scroll_handler(move |_, _, cx| {
             let _ = entity.update(cx, |_, cx| cx.notify());
         });
@@ -1241,7 +1242,8 @@ impl LibraryView {
     }
 
     /// Shipping's `sticky` bucket heading: one pins at a time, and the next bucket pushes it up
-    /// and out of the timeline, which clips it like the scroll container clips CSS sticky.
+    /// and out of the timeline, which clips it like the scroll container clips CSS sticky. Rows
+    /// scrolling up under it fade out instead of being cut.
     fn sticky_heading(&self, colors: Theme) -> Option<gpui::Div> {
         let top = self.scroll.logical_scroll_top();
         if top.item_ix == 0 && top.offset_in_item <= px(0.) {
@@ -1249,11 +1251,13 @@ impl LibraryView {
         }
         let (index, label, end) = self.timeline.sticky(top.item_ix)?;
         // While its own row is the top one, the label covers that row's label until the gap above
-        // it scrolls away.
-        let below = if index == top.item_ix {
-            (px(label_top(index) - LABEL_TOP) - top.offset_in_item).max(px(0.))
+        // it scrolls away, and the fade under it comes in as it does.
+        let gap = px(label_top(index) - LABEL_TOP);
+        let (below, fade_in) = if index == top.item_ix && gap > px(0.) {
+            let below = (gap - top.offset_in_item).max(px(0.));
+            (below, 1. - below / gap)
         } else {
-            px(0.)
+            (px(0.), 1.)
         };
         let viewport = self.scroll.viewport_bounds();
         let shift = end
@@ -1268,7 +1272,8 @@ impl LibraryView {
                     .top(below + shift)
                     .left_0()
                     .right_0()
-                    .child(section_label(label.clone(), LABEL_TOP, colors).bg(colors.card)),
+                    .child(section_label(label.clone(), LABEL_TOP, colors).bg(colors.card))
+                    .child(fade(colors.card, true).opacity(fade_in)),
             ),
         )
     }
@@ -1292,18 +1297,19 @@ fn label_top(row: usize) -> f32 {
     if row == 0 { LABEL_TOP } else { SECTION_GAP }
 }
 
-fn fade(color: Hsla) -> gpui::Div {
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .h(px(28.))
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(color.opacity(0.), 0.),
-            linear_color_stop(color, 1.),
-        ))
+/// Rows fading into the canvas at an edge instead of being cut: downwards from the top edge or a
+/// pinned label, or upwards to the bottom edge.
+fn fade(color: Hsla, top: bool) -> gpui::Div {
+    let (from, to) = if top {
+        (color, color.opacity(0.))
+    } else {
+        (color.opacity(0.), color)
+    };
+    div().h(px(FADE_HEIGHT)).bg(linear_gradient(
+        180.,
+        linear_color_stop(from, 0.),
+        linear_color_stop(to, 1.),
+    ))
 }
 
 impl Render for LibraryView {
@@ -1311,6 +1317,8 @@ impl Render for LibraryView {
         self.centre_row(window);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
+        let top = self.scroll.logical_scroll_top();
+        let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
         let sticky = self.sticky_heading(colors);
         div()
             .id("timeline")
@@ -1393,8 +1401,27 @@ impl Render for LibraryView {
                 )
                 .size_full(),
             )
-            .when(remaining > px(12.), |view| view.child(fade(colors.card)))
-            .when_some(sticky, |view, sticky| view.child(sticky))
+            .when(remaining > px(12.), |view| {
+                view.child(
+                    fade(colors.card, false)
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0(),
+                )
+            })
+            .map(|view| match sticky {
+                Some(sticky) => view.child(sticky),
+                None => view.when(scrolled, |view| {
+                    view.child(
+                        fade(colors.card, true)
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top_0(),
+                    )
+                }),
+            })
             .when_some(self.menu.clone(), |view, menu| {
                 view.child(gpui::deferred(
                     gpui::anchored()

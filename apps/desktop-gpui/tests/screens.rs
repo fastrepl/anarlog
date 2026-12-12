@@ -382,6 +382,13 @@ fn navigation(
         open(cx, window, route);
         capture(cx, window, out, name);
     }
+    // Past a screen of notes, with a bucket's label pinned over its rows. The first wheel step
+    // lays out the rows the second one scrolls through.
+    open(cx, window, Route::Home);
+    scroll(cx, window, -640.);
+    scroll(cx, window, -40.);
+    capture(cx, window, out, "nav-home-scrolled");
+    home_top(cx, window);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     toggle_sidebar(cx);
     capture(cx, window, out, "nav-note-sidebar-shown");
