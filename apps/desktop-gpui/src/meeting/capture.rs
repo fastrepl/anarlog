@@ -7906,13 +7906,13 @@ async fn handle_lifecycle(
     let (SessionLifecycleEvent::Active { session_id, .. }
     | SessionLifecycleEvent::Finalizing { session_id }
     | SessionLifecycleEvent::Inactive { session_id, .. }) = &event;
-    // A listener event counts only when its capture records the note it names.
+    // An event never counts for another note's capture; State::on logs one for an ended capture.
     let Some(capture_id) = capture_id.filter(|capture_id| {
         shared
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .capture(capture_id)
-            .is_some_and(|active| active.matches_session(session_id))
+            .is_none_or(|active| active.matches_session(session_id))
     }) else {
         return Ok(());
     };
