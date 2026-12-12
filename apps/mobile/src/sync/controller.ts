@@ -189,6 +189,13 @@ function errorPhase(error: unknown): FailedSyncPhase {
     : "error";
 }
 
+// The server's answers about the account or this build. The phase or message
+// already shows them to the person, so they are not failures to report.
+function isExpectedOutcome(error: unknown): boolean {
+  if (errorPhase(error) !== "error") return true;
+  return (error as { code?: unknown } | null)?.code === "upgrade_required";
+}
+
 function errorMessage(error: unknown): string {
   return error instanceof Error
     ? error.message
@@ -208,6 +215,7 @@ export class MobileSyncController {
   private activeSync: Promise<void> | null = null;
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly failingPolls = new Set<string>();
   private readonly dependencies: ControllerDependencies;
   private readonly pollIntervalMs: number;
   private readonly retryDelayMs: number;
@@ -522,6 +530,7 @@ export class MobileSyncController {
           device,
           attempt,
         );
+        this.failingPolls.delete("mobile_sync_enrollment_poll");
         if (enrollment.status === "pending") {
           if (generation !== this.generation) return;
           this.waitForApproval(
@@ -700,7 +709,7 @@ export class MobileSyncController {
         !hasRecoveryKey &&
         !committing
       ) {
-        this.dependencies.reportError(error, "mobile_sync_enrollment_poll");
+        this.reportPollFailure(error, "mobile_sync_enrollment_poll");
         this.waitForApproval(
           activationOwner,
           generation,
@@ -727,7 +736,9 @@ export class MobileSyncController {
         );
         return;
       }
-      this.dependencies.reportError(error, "mobile_sync_start");
+      if (!isExpectedOutcome(error)) {
+        this.dependencies.reportError(error, "mobile_sync_start");
+      }
       this.lifecycle = {
         state: "failed",
         activationOwner,
@@ -837,11 +848,20 @@ export class MobileSyncController {
   private async refreshStatus(generation: number): Promise<void> {
     try {
       const status = await this.dependencies.getStatus();
+      this.failingPolls.delete("mobile_sync_status");
       if (generation !== this.generation) return;
       this.applyStatus(status);
     } catch (error) {
-      this.dependencies.reportError(error, "mobile_sync_status");
+      this.reportPollFailure(error, "mobile_sync_status");
     }
+  }
+
+  // Polls repeat every few seconds, so report only the first failure of a
+  // streak; the next success ends it.
+  private reportPollFailure(error: unknown, operation: string): void {
+    if (this.failingPolls.has(operation)) return;
+    this.failingPolls.add(operation);
+    this.dependencies.reportError(error, operation);
   }
 
   private applyStatus(status: NativeSyncStatus): void {
@@ -868,9 +888,10 @@ export class MobileSyncController {
       try {
         status = await this.dependencies.getStatus();
       } catch (error) {
-        this.dependencies.reportError(error, "mobile_sync_status");
+        this.reportPollFailure(error, "mobile_sync_status");
         return;
       }
+      this.failingPolls.delete("mobile_sync_status");
       if (generation !== this.generation) return;
       this.applyStatus(status);
       const settled =

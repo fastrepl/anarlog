@@ -41,6 +41,22 @@ export class ReplicaCredentialError extends Error {
   }
 }
 
+const expectedCodes = new Set<ReplicaCredentialErrorCode>([
+  "device_limit",
+  "identity_mismatch",
+  "not_entitled",
+  "reauth_required",
+  "upgrade_required",
+]);
+
+// The server's answers about the account or this build, which sync shows as a
+// state. Only the other codes are failures.
+export function isExpectedReplicaCredentialError(error: unknown): boolean {
+  return (
+    error instanceof ReplicaCredentialError && expectedCodes.has(error.code)
+  );
+}
+
 // Same capability desktop sends: this build keeps unsent edits in the
 // accepted-state outbox and bundles the Apache-licensed sqlite-sync. The API
 // refuses replica credentials without it once SQLite Cloud is retired.

@@ -144,13 +144,15 @@ async function launch(name) {
 }
 
 // Reports an operational error, or captures the given event, and returns the
-// event the Sentry transport sent.
+// event the Sentry transport sent. Each operational error gets its own
+// operation so repeat reports are not held back.
+let syntheticReports = 0;
 async function report(event) {
   fixture.envelopes.length = 0;
   if (event) Sentry.captureEvent(event);
   else
     app.captureOperationalError(new Error("Synthetic failure"), {
-      operation: "synthetic",
+      operation: `synthetic_${++syntheticReports}`,
     });
   return transported();
 }
@@ -611,4 +613,39 @@ test("a global error marks only the handler's own event, and only for an error o
   });
   assert.deepEqual(await users(nested), [undefined]);
   assert.deepEqual(await users("Synthetic string failure"), [undefined]);
+});
+
+test("a failure repeated by a poll or retry loop reports once per operation and code every ten minutes", async () => {
+  fixture.storage.set(PRIVACY_KEY, SHARING_ON);
+  await launch("repeated-failures");
+  const start = Date.now();
+  const reportedAt = async (now, failures) => {
+    fixture.envelopes.length = 0;
+    const realNow = Date.now;
+    Date.now = () => now;
+    try {
+      for (const [operation, code] of failures) {
+        app.captureOperationalError(
+          Object.assign(new Error("Synthetic poll failure"), { code }),
+          { operation },
+        );
+      }
+    } finally {
+      Date.now = realNow;
+    }
+    return (await transportedEvents()).map((event) => [
+      event.tags["anarlog.operation"],
+      event.tags["error.code"],
+    ]);
+  };
+  const poll = ["synthetic_poll", "unavailable"];
+  const otherCode = ["synthetic_poll", "invalid_response"];
+  const otherOperation = ["synthetic_retry", "unavailable"];
+
+  assert.deepEqual(
+    await reportedAt(start, [poll, poll, otherCode, otherOperation, poll]),
+    [poll, otherCode, otherOperation],
+  );
+  assert.deepEqual(await reportedAt(start + 9 * 60_000, [poll]), []);
+  assert.deepEqual(await reportedAt(start + 10 * 60_000, [poll, poll]), [poll]);
 });
