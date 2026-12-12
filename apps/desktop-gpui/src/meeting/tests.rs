@@ -3760,6 +3760,153 @@ async fn concurrent_edits_use_word_cas_and_recovery_never_resurrects_deletions()
 }
 
 #[tokio::test]
+async fn deleting_a_word_prunes_its_speaker_hints_and_keeps_export_working() {
+    let fixture = Fixture::new().await;
+    fixture
+        .sql(
+            "INSERT INTO humans (id, name) VALUES ('h-alice', 'Alice'), ('h-bob', 'Bob')",
+            vec![],
+        )
+        .await;
+    let words = json!([
+        {"id": "w1", "text": "hello", "start_ms": 0, "end_ms": 100, "channel": 1},
+        {"id": "w2", "text": "world", "start_ms": 100, "end_ms": 200, "channel": 1},
+        {"id": "w3", "text": "again", "start_ms": 200, "end_ms": 300, "channel": 1},
+    ]);
+    let hints = json!([
+        {"id": "w1:provider_speaker_index", "word_id": "w1", "type": "provider_speaker_index", "value": json!({"channel": 1, "speaker_index": 0}).to_string()},
+        {"id": "w2:provider_speaker_index", "word_id": "w2", "type": "provider_speaker_index", "value": json!({"channel": 1, "speaker_index": 1}).to_string()},
+        {"id": "w3:provider_speaker_index", "word_id": "w3", "type": "provider_speaker_index", "value": json!({"channel": 1, "speaker_index": 0}).to_string()},
+        {"id": "assign-alice", "word_id": "w1", "type": "user_speaker_assignment", "value": json!({"human_id": "h-alice"}).to_string()},
+        {"id": "w1:user_speaker_assignment:segment", "word_id": "w1", "type": "user_speaker_assignment", "value": json!({"human_id": "h-bob", "scope": "segment", "word_ids": ["w1", "w2"]}).to_string()},
+    ]);
+    fixture
+        .sql(
+            "UPDATE transcripts SET words_json = ?, speaker_hints_json = ? WHERE id = ?",
+            vec![
+                json!(words.to_string()),
+                json!(hints.to_string()),
+                json!(fixture.transcript.as_ref()),
+            ],
+        )
+        .await;
+    let snapshot = fixture
+        .store
+        .snapshot(fixture.transcript.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    fixture
+        .store
+        .edit_word(fixture.transcript.clone(), snapshot.words[0].clone(), None)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+
+    let updated = fixture
+        .store
+        .snapshot(fixture.transcript.clone())
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let updated_ids: Vec<&str> = updated.words.iter().map(|word| word.id.as_str()).collect();
+    assert_eq!(updated_ids, ["w2", "w3"]);
+    assert!(
+        !updated
+            .hints
+            .iter()
+            .any(|hint| hint["word_id"].as_str() == Some("w1")),
+        "{:?}",
+        updated.hints
+    );
+    let segment_hint = updated
+        .hints
+        .iter()
+        .find(|hint| {
+            hint["type"] == "user_speaker_assignment"
+                && super::model::hint_value(hint).unwrap()["scope"] == "segment"
+        })
+        .unwrap();
+    assert_eq!(segment_hint["word_id"], "w2");
+    assert_eq!(
+        super::model::hint_value(segment_hint).unwrap()["word_ids"],
+        json!(["w2"])
+    );
+    // Legacy anchor-only assignment on deleted w1 (speaker 0) must materialize explicit speaker
+    // scope so re-anchoring onto w2 (speaker 1) never reassigns Alice onto speaker 1.
+    let alice_hint = updated
+        .hints
+        .iter()
+        .find(|hint| hint["id"] == "assign-alice")
+        .unwrap();
+    let alice_value = super::model::hint_value(alice_hint).unwrap();
+    assert_eq!(alice_value["scope"], "speaker");
+    assert_eq!(alice_value["channel"], 1);
+    assert_eq!(alice_value["speaker_index"], 0);
+
+    let meeting = crate::product::local::data::snapshot(&fixture.runtime, fixture.session.clone())
+        .await
+        .unwrap();
+    let exported = crate::product::local::export::content(
+        &meeting,
+        &crate::product::local::export::ExportOptions {
+            transcript: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let items = exported.transcript.unwrap().items;
+    assert_eq!(items.len(), 2, "{items:?}");
+    assert_eq!(items[0].speaker.as_deref(), Some("Bob"));
+    assert_eq!(items[0].text, "world");
+    assert_eq!(items[1].speaker.as_deref(), Some("Alice"));
+    assert_eq!(items[1].text, "again");
+
+    let stored = fixture
+        .sql(
+            "SELECT words_json, speaker_hints_json FROM transcripts WHERE id = ?",
+            vec![json!(fixture.transcript.as_ref())],
+        )
+        .await;
+    let (norm_words, norm_hints) = anlg_transcript::normalize_stored_transcript(
+        &fixture.transcript,
+        serde_json::from_str::<Vec<Value>>(stored[0]["words_json"].as_str().unwrap()).unwrap(),
+        anlg_transcript::parse_stored_speaker_hints(
+            stored[0]["speaker_hints_json"].as_str().unwrap(),
+        ),
+    );
+    let render_input =
+        anlg_transcript::render_input_from_stored(Some(0), &norm_words, &norm_hints).unwrap();
+    let rendered =
+        anlg_transcript::render_transcript_segments(anlg_transcript::RenderTranscriptRequest {
+            speaker_context: None,
+            preview: None,
+            transcripts: vec![render_input],
+            humans: vec![
+                anlg_transcript::RenderTranscriptHuman {
+                    human_id: "h-alice".into(),
+                    name: "Alice".into(),
+                },
+                anlg_transcript::RenderTranscriptHuman {
+                    human_id: "h-bob".into(),
+                    name: "Bob".into(),
+                },
+            ],
+            participant_human_ids: Vec::new(),
+            self_human_id: None,
+        });
+    assert_eq!(rendered.len(), 2, "{rendered:?}");
+    assert_eq!(rendered[0].speaker_label, "Bob");
+    assert_eq!(rendered[0].text, "world");
+    assert_eq!(rendered[1].speaker_label, "Alice");
+    assert_eq!(rendered[1].text, "again");
+    fixture.close().await;
+}
+
+#[tokio::test]
 async fn worker_flushes_corrections_and_runtime_shutdown_barrier() {
     let fixture = Fixture::new().await;
     let persistence = Persistence::install(&fixture.runtime, fixture.transcript.clone())

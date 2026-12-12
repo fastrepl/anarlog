@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use anlg_transcript::{
     ChannelProfile, IdentityAssignment, IdentityScope, RenderTranscriptHuman,
     RenderTranscriptInput, RenderTranscriptWordInput,
@@ -27,12 +29,14 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
         )
         .map_err(failure)?;
         let mut words = Vec::new();
+        let mut word_index_by_id = HashMap::with_capacity(source.len());
         let mut assignments = Vec::new();
         for word in source {
             let id = word["id"]
                 .as_str()
                 .ok_or_else(|| failure("Transcript word lacks id; use canonical JSON"))?
                 .to_owned();
+            word_index_by_id.entry(id.clone()).or_insert(words.len());
             words.push(RenderTranscriptWordInput {
                 id: id.clone(),
                 text: word["text"]
@@ -86,13 +90,13 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
                     Value::String(text) => serde_json::from_str::<Value>(text).map_err(failure)?,
                     value => value.clone(),
                 };
-                let word = words
-                    .iter_mut()
-                    .find(|word| hint["word_id"].as_str() == Some(&word.id));
+                let word_index = hint["word_id"]
+                    .as_str()
+                    .and_then(|word_id| word_index_by_id.get(word_id).copied());
                 if kind == "provider_speaker_index" {
-                    let word = word.ok_or_else(|| {
-                        failure("Speaker hint refers to missing word; use canonical JSON")
-                    })?;
+                    let Some(word) = word_index.map(|index| &mut words[index]) else {
+                        continue;
+                    };
                     word.speaker_index = value["speaker_index"]
                         .as_i64()
                         .map(i32::try_from)
@@ -124,8 +128,9 @@ pub fn render(meeting: &CanonicalMeeting) -> Result<Vec<anlg_export_core::Transc
                         None => IdentityScope::Channel { channel },
                     }
                 } else {
-                    let word =
-                        word.ok_or_else(|| failure("Speaker assignment refers to missing word"))?;
+                    let Some(word) = word_index.map(|index| &words[index]) else {
+                        continue;
+                    };
                     let channel = ChannelProfile::from(word.channel);
                     match word.speaker_index {
                         Some(speaker_index) => IdentityScope::ChannelSpeaker {

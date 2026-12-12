@@ -4344,3 +4344,64 @@ async fn older_participant_import_preserves_newer_speaker_only_contact_details()
     );
     tz_runtime.shutdown().await.unwrap();
 }
+
+#[test]
+fn transcript_export_skips_orphaned_speaker_hints() {
+    let mut meeting = data::CanonicalMeeting {
+        version: 1,
+        session: json!({"id": "s", "title": "Orphaned Hints", "metadata_json": "{}"}),
+        documents: Vec::new(),
+        transcripts: vec![json!({
+            "id": "t",
+            "session_id": "s",
+            "source": "live",
+            "started_at_ms": 0,
+            "words_json": json!([
+                {"id": "w1", "text": "Hello", "start_ms": 0, "end_ms": 100, "channel": 1},
+                {"id": "w2", "text": "world", "start_ms": 100, "end_ms": 200, "channel": 1},
+            ]).to_string(),
+            "speaker_hints_json": json!([
+                {"id": "w1:provider_speaker_index", "word_id": "w1", "type": "provider_speaker_index", "value": json!({"channel": 1, "speaker_index": 0}).to_string()},
+                {"id": "w2:provider_speaker_index", "word_id": "w2", "type": "provider_speaker_index", "value": json!({"channel": 1, "speaker_index": 0}).to_string()},
+                {"id": "deleted:provider_speaker_index", "word_id": "deleted-word", "type": "provider_speaker_index", "value": json!({"channel": 1, "speaker_index": 0}).to_string()},
+                {"id": "orphaned-anchor", "word_id": "deleted-anchor", "type": "user_speaker_assignment", "value": json!({"human_id": "h-bob"}).to_string()},
+                {"id": "assign-alice", "word_id": "w1", "type": "user_speaker_assignment", "value": json!({"human_id": "h-alice", "channel": 1, "speaker_index": 0}).to_string()},
+            ]).to_string(),
+        })],
+        participants: Vec::new(),
+        humans: vec![
+            json!({"id": "h-alice", "name": "Alice"}),
+            json!({"id": "h-bob", "name": "Bob"}),
+        ],
+        self_human_id: None,
+    };
+
+    let exported = export::content(
+        &meeting,
+        &ExportOptions {
+            transcript: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let items = exported.transcript.unwrap().items;
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0].speaker.as_deref(), Some("Alice"));
+    assert_eq!(items[0].text, "Hello world");
+
+    // Unknown speaker hint types are still rejected so canonical JSON preserves them.
+    meeting.transcripts[0]["speaker_hints_json"] = json!([
+        {"id": "unknown", "word_id": "w1", "type": "future_hint", "value": "{}"},
+    ])
+    .to_string()
+    .into();
+    let err = export::content(
+        &meeting,
+        &ExportOptions {
+            transcript: true,
+            ..Default::default()
+        },
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("Unknown speaker hint"), "{err}");
+}
