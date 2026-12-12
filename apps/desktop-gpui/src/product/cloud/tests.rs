@@ -853,13 +853,22 @@ async fn concurrent_expired_leases_refresh_once_and_persist_rotation() {
     );
 }
 
-/// A secure store whose session writes fail while `locked` is set, as a locked keychain's do.
+/// A secure store whose session writes fail while locked, and its reads too while unreadable, as
+/// a locked keychain's do.
 #[derive(Clone, Default)]
-struct LockedSession(MemoryStore, Arc<std::sync::atomic::AtomicBool>);
+struct LockedSession(
+    MemoryStore,
+    Arc<std::sync::atomic::AtomicBool>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
 
 impl LockedSession {
     fn lock(&self, locked: bool) {
         self.1.store(locked, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn unreadable(&self, unreadable: bool) {
+        self.2
+            .store(unreadable, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -868,6 +877,9 @@ impl SecureStore for LockedSession {
         &self,
         key: String,
     ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+        if key.ends_with(":session") && self.2.load(std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(async { Err(ServiceError::Failed("Keychain is locked".into())) });
+        }
         self.0.read(key)
     }
     fn write(
@@ -929,6 +941,16 @@ async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_leas
             .unwrap(),
         "renewed-token"
     );
+    store.unreadable(true);
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+    store.unreadable(false);
     // A refresh while the store still holds the spent token sends the rotated one.
     assert_eq!(
         auth.lease(ACCOUNT, true)
