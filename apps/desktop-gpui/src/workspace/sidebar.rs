@@ -329,7 +329,7 @@ impl WorkspaceView {
                     .on_click(cx.listener(|this, _, window, cx| this.show_picker(window, cx))),
             )
             .child(
-                chrome_button("new-note", "NoteEditIcon.svg", 15., false, colors)
+                chrome_button("new-note", "PencilEdit01Icon.svg", 15., false, colors)
                     .a11y_button(new_note_label)
                     .a11y_language(new_note.locale)
                     .on_click(cx.listener(|this, _, _, cx| this.create(false, cx))),
