@@ -6671,6 +6671,9 @@ impl CaptureService {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
         let state = &mut *state;
+        if state.reported == state.ended.len() {
+            return Vec::new();
+        }
         let saved = state.ended.range(state.reported..).cloned().collect();
         // Once the app has them, only each note's last failure stays, for a quit that waited on it.
         let failures: Vec<_> = state.failures().cloned().collect();
