@@ -1207,12 +1207,11 @@ fn update_health(health: &mut Health, error: &str) -> Option<bool> {
 impl Adapter {
     /// Fails one capture and stops it if it is still recording. A capture that already stopped,
     /// including one still saving after a newer recording started, only keeps the error, so it
-    /// can never stop the newer recording.
+    /// can never stop the newer recording. A failure that names no capture can't say which
+    /// recording it belongs to, so it is kept for recovery but stops nothing.
     fn fail_capture(&self, capture_id: Option<&str>, error: ServiceError) {
         let Some(capture_id) = capture_id else {
-            self.fail(error);
-            self.overload.notify_one();
-            return;
+            return self.fail(error);
         };
         let recording = {
             let mut state = self
@@ -1470,6 +1469,41 @@ mod callback_tests {
         let active = state.lifecycle.active().unwrap();
         assert!(active.repair_progress.is_incomplete());
         assert!(active.error.is_some());
+    }
+
+    /// A lifecycle event that names no capture can't say which recording it belongs to, so
+    /// losing one must not stop the recording that runs now.
+    #[test]
+    fn a_failure_without_a_capture_never_stops_the_current_recording() {
+        use futures::FutureExt;
+
+        let (events, _receiver) = mpsc::channel(1);
+        let activities = Activities::default();
+        let state = Arc::new(Mutex::new(sync_listening_state(
+            SessionId("fixture".into()),
+            "cap-current",
+            &activities,
+        )));
+        let (meeting_runtime, meeting_router) = test_meeting();
+        let adapter = Adapter {
+            runtime: None,
+            storage: Arc::new(Storage),
+            state: state.clone(),
+            meeting_runtime,
+            meeting_router,
+            events,
+            overload: tokio::sync::Notify::new(),
+        };
+        for _ in 0..2 {
+            adapter.emit_lifecycle(SessionLifecycleEvent::Finalizing {
+                session_id: "fixture".into(),
+            });
+        }
+        assert!(
+            adapter.overload.notified().now_or_never().is_none(),
+            "a failure without a capture id stopped the current recording"
+        );
+        assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Listening);
     }
 
     #[test]
