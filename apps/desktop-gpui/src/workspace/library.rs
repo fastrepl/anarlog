@@ -1283,6 +1283,8 @@ impl LibraryView {
                     .top(below + shift)
                     .left_0()
                     .right_0()
+                    // A click on the pinned heading must not open the note scrolled under it.
+                    .block_mouse_except_scroll()
                     .child(section_label(label.clone(), LABEL_TOP, colors).bg(colors.card))
                     .child(fade(colors.card, true).opacity(fade_in)),
             ),

@@ -184,27 +184,41 @@ pub fn overlay(
                     .flex_col()
                     .justify_end()
                     .items_center()
-                    .px_4()
-                    .pb(px(FLOATING_BOTTOM) + lift)
                     .child(
-                        field(window)
-                            .id("chat-cta")
-                            .a11y_button(cta.text)
-                            .a11y_language(cta.locale)
+                        // The bar and the margin around it keep clicks from the list or note
+                        // beneath; the wheel still scrolls it.
+                        div()
                             .w_full()
-                            .max_w(px(CTA_MAX_WIDTH))
-                            .flex()
-                            .items_center()
-                            .pr_4()
-                            .shadow(vec![shadow(6., 20., if dark(window) { 0.32 } else { 0.1 })])
-                            .cursor_text()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .text_color(colors.muted_foreground)
-                            .on_click(move |_, window, cx| {
-                                open.update(cx, |chat, cx| chat.event(ChatEvent::Open, window, cx))
-                            })
-                            .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            .max_w(px(CTA_MAX_WIDTH + 32.))
+                            .px_4()
+                            .pt_2()
+                            .pb(px(FLOATING_BOTTOM) + lift)
+                            .block_mouse_except_scroll()
+                            .child(
+                                field(window)
+                                    .id("chat-cta")
+                                    .a11y_button(cta.text)
+                                    .a11y_language(cta.locale)
+                                    .w_full()
+                                    .flex()
+                                    .items_center()
+                                    .pr_4()
+                                    .shadow(vec![shadow(
+                                        6.,
+                                        20.,
+                                        if dark(window) { 0.32 } else { 0.1 },
+                                    )])
+                                    .cursor_text()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .text_color(colors.muted_foreground)
+                                    .on_click(move |_, window, cx| {
+                                        open.update(cx, |chat, cx| {
+                                            chat.event(ChatEvent::Open, window, cx)
+                                        })
+                                    })
+                                    .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            ),
                     )
                     .into_any_element(),
             )
