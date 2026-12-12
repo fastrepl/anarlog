@@ -1823,6 +1823,53 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
         assert!(capture.failed_in_background(&failed).is_none());
     }
 
+    /// A listener event counts only when its capture records the note it names, as before the
+    /// capture stages moved into one transition.
+    #[tokio::test]
+    async fn a_listener_event_naming_another_note_leaves_the_capture_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("db.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let activities = Activities::default();
+        let state = Arc::new(Mutex::new(sync_listening_state(
+            SessionId("fixture".into()),
+            "cap-current",
+            &activities,
+        )));
+        let (_meeting_runtime, meeting_router) = test_meeting();
+        let storage: Arc<dyn StorageRuntime> = Arc::new(Storage);
+        for event in [
+            SessionLifecycleEvent::Finalizing {
+                session_id: "other".into(),
+            },
+            SessionLifecycleEvent::Inactive {
+                session_id: "other".into(),
+                audio_path: None,
+                error: Some("audio_stream_failed".into()),
+            },
+        ] {
+            handle_lifecycle(
+                &runtime,
+                &state,
+                &meeting_router,
+                &storage,
+                event,
+                Some("cap-current".into()),
+            )
+            .await
+            .unwrap();
+        }
+        {
+            let state = state.lock().unwrap();
+            assert_eq!(state.lifecycle.phase(), Phase::Listening);
+            assert_eq!(state.revision, 0);
+        }
+        runtime.shutdown().await.unwrap();
+    }
+
     #[test]
     fn adapter_tracks_current_capture_and_finishes_on_capture_lifecycle() {
         let (events, _receiver) = mpsc::channel(4);
@@ -7853,7 +7900,17 @@ async fn handle_lifecycle(
     event: SessionLifecycleEvent,
     capture_id: Option<String>,
 ) -> Result<()> {
-    let Some(capture_id) = capture_id else {
+    let (SessionLifecycleEvent::Active { session_id, .. }
+    | SessionLifecycleEvent::Finalizing { session_id }
+    | SessionLifecycleEvent::Inactive { session_id, .. }) = &event;
+    // A listener event counts only when its capture records the note it names.
+    let Some(capture_id) = capture_id.filter(|capture_id| {
+        shared
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .capture(capture_id)
+            .is_some_and(|active| active.matches_session(session_id))
+    }) else {
         return Ok(());
     };
     let event = match event {
