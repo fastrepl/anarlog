@@ -122,7 +122,7 @@ pub struct MeetingAutomation {
     reminders: Reminders,
     prompting: bool,
     triggers: Vec<String>,
-    live: bool,
+    listening: bool,
     window_active: bool,
     viewer: Option<Arc<str>>,
     cloudsync: Option<(Arc<str>, Task<()>)>,
@@ -152,16 +152,18 @@ impl MeetingAutomation {
         })];
         if let Some(live) = LiveState::global(cx) {
             subscriptions.push(cx.observe(&live, |this, live, cx| {
-                let live = live.read(cx).current().is_some_and(|live| live.live());
-                if live && !this.live {
+                let mode = live.read(cx).current().map(|live| live.mode);
+                let listening = mode == Some(super::live::SessionMode::Active);
+                if listening && !this.listening {
                     // A capture that starts answers every pending prompt.
                     if let Some(platform) = &this.platform {
                         platform.clear();
                     }
-                } else if !live && this.live {
+                } else if !listening && this.listening {
+                    // At the stop, not the save: the next recording can start in between.
                     this.triggers.clear();
                 }
-                this.live = live;
+                this.listening = listening;
             }));
         }
         let mut tasks = Vec::new();
@@ -207,7 +209,7 @@ impl MeetingAutomation {
             reminders: Reminders::default(),
             prompting: false,
             triggers: Vec::new(),
-            live: false,
+            listening: false,
             window_active: window.is_window_active(),
             viewer: None,
             cloudsync: None,
@@ -1108,6 +1110,49 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.read(|cx| !crate::application::lock::is_gated(cx)));
         assert!(!ready(cx).contains("Board offsite"));
+
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn triggers_set_by_join_survive_the_previous_recordings_end(cx: &mut gpui::TestAppContext) {
+        use crate::meeting::live::{LiveMeeting, SessionMode};
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let live = cx.update(LiveState::install);
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let automation = cx.update(|window, cx| {
+            cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
+        });
+        let set = |session: &str, mode: Option<SessionMode>, cx: &mut gpui::VisualTestContext| {
+            let meeting = mode.map(|mode| LiveMeeting::new(SessionId(session.into()), mode));
+            live.update(cx, |live, cx| live.set(meeting, cx));
+            cx.run_until_parked();
+        };
+        let triggers = |cx: &mut gpui::VisualTestContext| {
+            automation.read_with(cx, |automation, _| automation.trigger_apps().to_vec())
+        };
+
+        // The last recording still saves when a detection notification starts the next one.
+        set("s-last", Some(SessionMode::Active), cx);
+        set("s-last", Some(SessionMode::Finalizing), cx);
+        automation.update(cx, |automation, cx| {
+            automation.listen(None, vec!["us.zoom.xos".into()], Some(true), false, cx)
+        });
+        set("s-last", None, cx);
+        assert_eq!(triggers(cx), ["us.zoom.xos"]);
+
+        // That recording's triggers still end with it.
+        set("s-next", Some(SessionMode::Active), cx);
+        set("s-next", Some(SessionMode::Finalizing), cx);
+        set("s-next", None, cx);
+        assert!(triggers(cx).is_empty());
 
         block_on(runtime.shutdown()).unwrap();
     }
