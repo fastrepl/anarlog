@@ -82,9 +82,11 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         timeline.outline()
     );
     assert!(timeline.items(Role::Heading).len() > 1);
-    // Upcoming lists the meeting in progress first, then the next days', above Past notes.
+    // Upcoming lists the meeting in progress first, then the next days', above the past notes'
+    // buckets, which have no section heading of their own.
     timeline.find(Role::Heading, "Upcoming");
-    timeline.find(Role::Heading, "Past notes");
+    timeline.find(Role::Heading, "Today");
+    assert!(timeline.try_find(Role::Heading, "Past notes").is_none());
     let upcoming = timeline.find(Role::List, "Upcoming");
     let meetings = upcoming.items(Role::Button);
     assert!(
@@ -153,6 +155,46 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
         "{:?}",
         current_route(&app)
     );
+}
+
+#[test]
+fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the_top() {
+    let app = Harness::start();
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+
+    app.scroll(-2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
+    let timeline = tree.find(Role::List, "Timeline").id;
+    let button = tree.find(Role::Button, "Scroll to top").id;
+    // Tab reaches it from the timeline, and Enter takes Home back to the top.
+    app.focus(timeline);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.key_press("enter");
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+    assert_eq!(tree.focus, timeline);
+
+    // Scrolling back up by hand hides it without leaving the keyboard on nothing.
+    app.scroll(-2000.);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.scroll(2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
+    assert_eq!(tree.focus, timeline, "{}", tree.outline());
 }
 
 #[test]
