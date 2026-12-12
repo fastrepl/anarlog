@@ -271,22 +271,16 @@ impl ApplicationView {
         true
     }
 
-    /// The workspace's top-row controls: the sidebar toggle, search and new note, and Home's sort
-    /// button. None while another page replaces the workspace or input is blocked.
-    fn toolbar(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<(AnyElement, Option<AnyElement>)> {
+    /// The workspace's top-row controls: the sidebar toggle at the start, search and new note at
+    /// the end. None while another page replaces the workspace or input is blocked.
+    fn toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<(AnyElement, AnyElement)> {
         if self.product.is_some() || self.closing || self.writers_paused {
             return None;
         }
         Some(self.workspace.update(cx, |workspace, cx| {
             (
                 workspace.toolbar_leading(window, cx).into_any_element(),
-                workspace
-                    .toolbar_trailing(window, cx)
-                    .map(IntoElement::into_any_element),
+                workspace.toolbar_trailing(window, cx).into_any_element(),
             )
         }))
     }
@@ -317,7 +311,7 @@ impl ApplicationView {
                 .border_color(colors.border)
                 .children(leading)
                 .child(div().flex_1())
-                .children(trailing.flatten())
+                .children(trailing)
                 .into_any_element(),
         )
     }
@@ -406,11 +400,7 @@ impl ApplicationView {
                         }
                     }),
             )
-            .children(
-                trailing
-                    .flatten()
-                    .map(|trailing| div().mr_1().child(trailing)),
-            )
+            .children(trailing.map(|trailing| div().mr_1().child(trailing)))
             .children(
                 ["Minimize", "Maximize", "Close"]
                     .into_iter()

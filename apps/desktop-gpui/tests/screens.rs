@@ -179,16 +179,16 @@ fn main() {
     type_text(&mut cx, window, &["x"]);
     capture(&mut cx, window, &out, "search-none");
     type_text(&mut cx, window, &["escape"]);
-    // Home's sort menu and its Grouping submenu, which opens to the left, then the sidebar
-    // toggle, by window position.
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
+    // Home's sort menu beside the sidebar's Folders label and its Grouping submenu, which opens
+    // to the right, then the sidebar toggle, by window position.
+    click(&mut cx, window, 178., 196.);
+    pointer(&mut cx, window, 280., 240.);
     capture(&mut cx, window, &out, "sort-menu");
-    click(&mut cx, window, 603., 108.);
+    click(&mut cx, window, 460., 280.);
     capture(&mut cx, window, &out, "folder-grouping");
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    click(&mut cx, window, 603., 76.);
+    click(&mut cx, window, 178., 196.);
+    pointer(&mut cx, window, 280., 240.);
+    click(&mut cx, window, 460., 250.);
     click(&mut cx, window, 90., 23.);
     capture(&mut cx, window, &out, "sidebar-collapsed");
     click(&mut cx, window, 90., 23.);
@@ -393,6 +393,9 @@ fn navigation(
     // Back at the top: Home revealed the note opened last.
     home_top(cx, window);
     capture(cx, window, out, "nav-home-narrow");
+    // The main window's minimum width, where the sidebar gives way to Home.
+    resize(cx, 500.);
+    capture(cx, window, out, "nav-home-min");
     resize(cx, WINDOW.0);
     toggle_sidebar(cx);
     script(

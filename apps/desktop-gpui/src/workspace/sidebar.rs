@@ -1,6 +1,7 @@
 //! Sidebar chrome ported from `main/sidebar-timeline-chrome.tsx` and
 //! `sidebar/note-filter-menu.tsx`: the top row's controls (the sidebar toggle or the way back to
-//! Home, search, new note, and Home's sort menu) and the navigation sidebar.
+//! Home at the start, search and new note at the end), Home's sort menu, and the navigation
+//! sidebar.
 
 use gpui::{
     AnyElement, Context, KeyDownEvent, SharedString, Transformation, Window, anchored, deferred,
@@ -215,19 +216,12 @@ pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
 }
 
 impl WorkspaceView {
-    /// The top row's leading controls: the sidebar toggle, or on a note page with the sidebar
-    /// hidden the way back to Home, then search and a new note. The toggle or Home control
-    /// carries the shipping red dot while the sidebar is hidden and a meeting is about to start.
+    /// The top row's leading control: the sidebar toggle, or on a note page with the sidebar
+    /// hidden the way back to Home. It carries the shipping red dot while the sidebar is hidden
+    /// and a meeting is about to start.
     pub(crate) fn toolbar_leading(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let expanded = self.sidebar.expanded;
-        let search = crate::i18n::t_resolved("Search", cx);
-        let new_note = crate::i18n::t_resolved("New Note", cx);
-        let new_note_label = if new_note.locale == crate::i18n::SOURCE_LOCALE {
-            "New note"
-        } else {
-            new_note.text
-        };
         let route = self.current_route();
         // A custom sidebar can't be hidden, so its routes get no toggle.
         let control = if route.custom_sidebar() {
@@ -287,31 +281,47 @@ impl WorkspaceView {
             )
         };
         let upcoming = !expanded && self.library.read(cx).has_upcoming_meeting();
+        div().flex().items_center().children(control.map(|control| {
+            control.when(upcoming, |control| {
+                control.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.))
+                        .size(px(10.))
+                        .rounded(radius::FULL)
+                        .bg(colors.background)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .size(px(6.))
+                                .rounded(radius::FULL)
+                                .bg(gpui::rgb(0xfb2c36)),
+                        ),
+                )
+            })
+        }))
+    }
+
+    /// The top row's trailing controls: search, then a new note at the end. While the sidebar
+    /// is hidden, Home's sort button leaves the Folders label and leads them.
+    pub(crate) fn toolbar_trailing(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let colors = theme(window);
+        let search = crate::i18n::t_resolved("Search", cx);
+        let new_note = crate::i18n::t_resolved("New Note", cx);
+        let new_note_label = if new_note.locale == crate::i18n::SOURCE_LOCALE {
+            "New note"
+        } else {
+            new_note.text
+        };
         div()
             .flex()
             .items_center()
-            .children(control.map(|control| {
-                control.when(upcoming, |control| {
-                    control.child(
-                        div()
-                            .absolute()
-                            .top(px(2.))
-                            .right(px(2.))
-                            .size(px(10.))
-                            .rounded(radius::FULL)
-                            .bg(colors.background)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .size(px(6.))
-                                    .rounded(radius::FULL)
-                                    .bg(gpui::rgb(0xfb2c36)),
-                            ),
-                    )
-                })
-            }))
+            .when(!self.sidebar.expanded && self.shows_sort(cx), |row| {
+                row.child(self.sort_button(false, window, cx))
+            })
             .child(
                 chrome_button("open-picker", "Search01Icon.svg", 15., false, colors)
                     .a11y_button(search.text)
@@ -326,14 +336,9 @@ impl WorkspaceView {
             )
     }
 
-    /// The top row's trailing control: Home's sort button while Home lists the timeline.
-    pub(crate) fn toolbar_trailing(
-        &self,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::Stateful<gpui::Div>> {
-        (self.current_route() == Route::Home && self.home_shows_timeline(cx))
-            .then(|| self.sort_button(window, cx))
+    /// Home's sort button shows while Home lists the timeline.
+    fn shows_sort(&self, cx: &gpui::App) -> bool {
+        self.current_route() == Route::Home && self.home_shows_timeline(cx)
     }
 
     /// Whether the route keeps the top row, as every route with the navigation sidebar does.
@@ -344,10 +349,12 @@ impl WorkspaceView {
         matches!(route, Route::Settings(_)) || !route.custom_sidebar()
     }
 
-    /// Home's sort and filter button. It sits at the right edge, so the menu hangs from its
-    /// right corner and the submenu opens to the left.
+    /// Home's sort and filter button. Beside the Folders label its menu hangs from the button's
+    /// left corner and the submenu opens to the right; in the top row, at the window's right
+    /// edge, the menu hangs from its right corner and the submenu opens to the left.
     pub(super) fn sort_button(
         &self,
+        in_sidebar: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
@@ -377,12 +384,21 @@ impl WorkspaceView {
             cx.notify();
         }))
         .when_some(self.sort_menu, |button, menu| {
+            let anchor = div()
+                .absolute()
+                .top(px(32.))
+                .when(in_sidebar, |anchor| anchor.left_0())
+                .when(!in_sidebar, |anchor| anchor.right_0());
             button.child(
-                div().absolute().top(px(32.)).right_0().child(deferred(
+                anchor.child(deferred(
                     anchored()
-                        .anchor(gpui::Anchor::TopRight)
+                        .anchor(if in_sidebar {
+                            gpui::Anchor::TopLeft
+                        } else {
+                            gpui::Anchor::TopRight
+                        })
                         .snap_to_window()
-                        .child(self.sort_menu(menu, view, colors, cx)),
+                        .child(self.sort_menu(menu, view, in_sidebar, colors, cx)),
                 )),
             )
         })
@@ -448,24 +464,35 @@ impl WorkspaceView {
                     }))
                     .child(
                         div()
-                            .id("nav-folders")
-                            .a11y_row(folders.text, *route == Route::Folders)
-                            .a11y_language(folders.locale)
                             .mt_3()
                             .h(px(24.))
-                            .px_2()
                             .flex()
                             .items_center()
-                            .text_xs()
-                            .line_height(px(16.))
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .text_color(colors.muted_foreground)
-                            .cursor_pointer()
-                            .hover(|style| style.text_color(colors.foreground))
-                            .child(folders.text)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.navigate(Navigate::Open(Route::Folders, false), cx)
-                            })),
+                            .child(
+                                div()
+                                    .id("nav-folders")
+                                    .a11y_row(folders.text, *route == Route::Folders)
+                                    .a11y_language(folders.locale)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h_full()
+                                    .px_2()
+                                    .flex()
+                                    .items_center()
+                                    .text_xs()
+                                    .line_height(px(16.))
+                                    .font_weight(crate::ui::theme::MEDIUM)
+                                    .text_color(colors.muted_foreground)
+                                    .cursor_pointer()
+                                    .hover(|style| style.text_color(colors.foreground))
+                                    .child(folders.text)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.navigate(Navigate::Open(Route::Folders, false), cx)
+                                    })),
+                            )
+                            .when(self.shows_sort(cx), |header| {
+                                header.child(self.sort_button(true, window, cx))
+                            }),
                     )
                     .children(self.folder_rows(route, colors, cx)),
             )
@@ -608,6 +635,7 @@ impl WorkspaceView {
         &self,
         menu: SortMenu,
         view: View,
+        opens_right: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -667,7 +695,7 @@ impl WorkspaceView {
             .a11y_group(gpui::Role::Menu, sort_notes.text)
             .a11y_language(sort_notes.locale)
             .flex()
-            .flex_row_reverse()
+            .when(!opens_right, |menu| menu.flex_row_reverse())
             .items_start()
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -690,7 +718,8 @@ impl WorkspaceView {
                         .id("sort-submenu")
                         .a11y_group(gpui::Role::Menu, submenu_label.text)
                         .a11y_language(submenu_label.locale)
-                        .mr(px(-9.))
+                        .when(opens_right, |submenu| submenu.ml(px(-9.)))
+                        .when(!opens_right, |submenu| submenu.mr(px(-9.)))
                         .mt(px(9. + MENU_ITEM_HEIGHT * row as f32))
                         .child(floating_panel(SUBMENU_WIDTH, colors).child(
                             floating_panel_body(colors).children(

@@ -129,6 +129,61 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
 }
 
 #[test]
+fn top_row_ends_with_search_then_new_note_and_sort_sits_beside_folders() {
+    let app = Harness::start();
+    let tree = app.tree();
+    let bounds = |node: crate::tree::Node| node.raw().bounds().expect("a laid-out control");
+    let same_row = |a: gpui::accesskit::Rect, b: gpui::accesskit::Rect| {
+        ((a.y0 + a.y1) - (b.y0 + b.y1)).abs() < 2.
+    };
+    let next_buttons = |tree: &crate::tree::Tree, first: &str, count: usize| {
+        let buttons = tree.root().items(Role::Button);
+        let start = buttons
+            .iter()
+            .position(|button| button.label() == first)
+            .unwrap_or_else(|| panic!("no {first:?} button:\n{}", tree.outline()));
+        buttons[start..start + count]
+            .iter()
+            .map(|button| button.label().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(next_buttons(&tree, "Search", 2), ["Search", "New note"]);
+    let toggle = bounds(tree.find(Role::Button, "Hide sidebar"));
+    let search = bounds(tree.find(Role::Button, "Search"));
+    let new_note = bounds(tree.find(Role::Button, "New note"));
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    assert!(same_row(toggle, search) && same_row(search, new_note));
+    assert!(
+        toggle.x1 <= bounds(navigation).x1,
+        "the toggle stays over the sidebar"
+    );
+    assert!(
+        search.x0 > bounds(navigation).x1 && search.x1 <= new_note.x0,
+        "search then new note at the top row's end: {search:?} {new_note:?}"
+    );
+    // Home's sort button sits on the Folders label's row, after the label.
+    let folders = bounds(navigation.find(Role::Button, "Folders"));
+    let sort = bounds(navigation.find(Role::Button, "Sort notes"));
+    assert!(
+        same_row(folders, sort) && sort.x0 >= folders.x1,
+        "{folders:?} {sort:?}"
+    );
+
+    // With the sidebar hidden, the sort button leads search and new note in the top row.
+    app.press(tree.find(Role::Button, "Hide sidebar").id);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
+    assert_eq!(
+        next_buttons(&tree, "Sort notes", 3),
+        ["Sort notes", "Search", "New note"]
+    );
+    let sort = bounds(tree.find(Role::Button, "Sort notes"));
+    let search = bounds(tree.find(Role::Button, "Search"));
+    assert!(same_row(sort, search) && sort.x1 <= search.x0);
+}
+
+#[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();
     let meeting = app

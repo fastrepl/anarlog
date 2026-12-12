@@ -92,7 +92,8 @@ impl WorkspaceView {
 
 impl WorkspaceView {
     /// Home: the timeline in a centred column, or the keyboard shortcuts while the library has
-    /// no notes or events. Its sort button sits in the top row.
+    /// no notes or events. Its sort button sits beside the sidebar's Folders label, or in the top
+    /// row while the sidebar is hidden.
     fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
