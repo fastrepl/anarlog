@@ -4522,14 +4522,20 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
             .unwrap()
             .iter()
             .filter(|report| report.result.is_err())
-            .count()
+            .map(|report| report.retries_next_launch)
+            .collect::<Vec<_>>()
         };
 
+        // Each failed report is a toast, saying whether the next launch retries.
         let toasts = [launch().await, launch().await];
 
         assert_eq!(
             (requests.load(Ordering::SeqCst), toasts),
-            if retryable { (2, [1, 1]) } else { (1, [1, 0]) },
+            if retryable {
+                (2, [vec![true], vec![true]])
+            } else {
+                (1, [vec![false], vec![]])
+            },
             "HTTP {status}"
         );
         // The interrupted recording keeps its audio and stays pending.
@@ -4552,7 +4558,7 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
                     vec![json!(marker_key)],
                 )
                 .await;
-            assert_eq!(launch().await, 1);
+            assert_eq!(launch().await, [false]);
             assert_eq!(requests.load(Ordering::SeqCst), 2);
         }
         fixture.close().await;
