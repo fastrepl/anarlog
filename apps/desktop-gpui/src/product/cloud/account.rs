@@ -279,11 +279,13 @@ impl CloudServices {
                     }
                     this.core.sync.stop().await;
                     let paths = super::attachments::default_transfer_paths(&this.core.vault);
-                    let _ = super::shared_attachments::clear_preview_attachment_scopes(
-                        &this.core.download_control,
-                        &paths,
-                    )
-                    .await;
+                    crate::log_err!(
+                        super::shared_attachments::clear_preview_attachment_scopes(
+                            &this.core.download_control,
+                            &paths,
+                        )
+                        .await
+                    );
                     this.core.auth.sign_out().await?;
                     this.core.auth.begin_sign_in_with(true).await
                 })?
