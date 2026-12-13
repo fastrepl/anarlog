@@ -7583,92 +7583,69 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
 
 #[tokio::test]
 async fn a_member_that_retires_during_flush_all_is_drained_before_shutdown() {
-    use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
-
-    let fixture = Fixture::new().await;
-    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
-        .await
-        .unwrap();
-    // Journaling fails until the trigger is dropped, so shutdown's flush of the still-accepting
-    // member waits behind its first delta.
-    fixture
-        .runtime
-        .submit(|services| async move {
-            sqlx::query(
-                "CREATE TRIGGER test_block_journal \
-                 BEFORE INSERT ON transcript_live_deltas \
-                 BEGIN SELECT RAISE(ABORT, 'journal_blocked'); END",
-            )
-            .execute(services.db.pool())
+    // Whether the member's live barrier saves or fails, flush_all must still journal what was
+    // admitted behind that barrier before shutdown closes the database.
+    for save_fails in [false, true] {
+        let fixture = Fixture::new().await;
+        let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
             .await
-            .map(|_| ())
-            .map_err(super::model::failure)
-        })
-        .unwrap()
-        .receive()
-        .await
-        .unwrap();
-    let lease = group
-        .transcript(&fixture.runtime, fixture.transcript.clone())
-        .await
-        .unwrap();
-    let handle = lease.handle();
-    handle.try_push(delta("first", "queued", 1_000)).unwrap();
-
-    // Once that flush is in flight, a delta is admitted and the capture's lease ends, so the
-    // member retires after shutdown took its snapshot of the group.
-    let db_path = fixture.directory.join("db.sqlite");
-    let unblock_db = db_path.clone();
-    let mut runtime_state = fixture.runtime.state();
-    let retire_mid_flush = tokio::spawn(async move {
-        loop {
-            if matches!(
-                *runtime_state.borrow_and_update(),
-                desktop_runtime::RuntimeState::Flushing
-            ) {
-                break;
-            }
-            runtime_state.changed().await.unwrap();
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-        handle.try_push(delta("second", "admitted", 2_000)).unwrap();
-        drop(lease);
-        let mut conn = SqliteConnection::connect_with(
-            &SqliteConnectOptions::new()
-                .filename(&unblock_db)
-                .busy_timeout(std::time::Duration::from_secs(5)),
+            .unwrap();
+        let sql = |sql: &'static str| {
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    sqlx::query(sql)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(super::model::failure)
+                })
+                .unwrap()
+                .receive()
+        };
+        // Journaling fails until its trigger is dropped, so the live flush waits behind the
+        // first delta.
+        sql(
+            "CREATE TRIGGER test_block_journal BEFORE INSERT ON transcript_live_deltas \
+             BEGIN SELECT RAISE(ABORT, 'journal_blocked'); END",
         )
         .await
         .unwrap();
-        sqlx::query("DROP TRIGGER test_block_journal")
-            .execute(&mut conn)
+        if save_fails {
+            sql(
+                "CREATE TRIGGER test_block_save BEFORE UPDATE ON transcripts \
+                 BEGIN SELECT RAISE(ABORT, 'save_blocked'); END",
+            )
             .await
             .unwrap();
-        conn.close().await.unwrap();
-    });
+        }
+        let lease = group
+            .transcript(&fixture.runtime, fixture.transcript.clone())
+            .await
+            .unwrap();
+        let handle = lease.handle();
+        handle.try_push(delta("first", "queued", 1_000)).unwrap();
 
-    let _tempdir = fixture.tempdir;
-    fixture.runtime.shutdown().await.unwrap();
-    retire_mid_flush.await.unwrap();
+        // One poll takes the group's snapshot and queues the still-accepting member's barrier.
+        let flush = group.flush_all_with_timeout(std::time::Duration::from_secs(10));
+        tokio::pin!(flush);
+        assert!(futures::poll!(&mut flush).is_pending());
+        // A delta admitted behind that barrier, then the capture's lease ends.
+        handle.try_push(delta("second", "admitted", 2_000)).unwrap();
+        drop(lease);
+        sql("DROP TRIGGER test_block_journal").await.unwrap();
 
-    let (runtime, ready) = RuntimeHandle::start_with(
-        Profile { database: db_path },
-        desktop_runtime::Startup {
-            lock_wait: std::time::Duration::from_secs(5),
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    ready.receive().await.unwrap();
-    let snapshot = TranscriptStore(runtime.clone())
-        .snapshot(fixture.transcript)
-        .unwrap()
-        .receive()
-        .await
-        .unwrap();
-    let ids: Vec<&str> = snapshot.words.iter().map(|word| word.id.as_str()).collect();
-    assert_eq!(ids, vec!["first", "second"]);
-    runtime.shutdown().await.unwrap();
+        assert_eq!(flush.await.is_err(), save_fails);
+        assert_eq!(
+            handle.persisted_through(),
+            2_100,
+            "both deltas are journaled when flush_all returns (save fails: {save_fails})"
+        );
+        if save_fails {
+            sql("DROP TRIGGER test_block_save").await.unwrap();
+        }
+        fixture.close().await;
+    }
 }
 
 #[tokio::test]

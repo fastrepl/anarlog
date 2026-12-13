@@ -494,16 +494,17 @@ impl PersistenceGroup {
         let results = futures::future::join_all(members.into_iter().map(|member| {
             let group = self.clone();
             async move {
+                let mut live = Ok(());
                 if member.persistence.admission.phase() == Phase::Accepting {
-                    member.persistence.flush_with_timeout(timeout).await?;
+                    live = member.persistence.flush_with_timeout(timeout).await;
                     // Retiring during that flush can leave deltas behind its barrier; drain them.
                     if member.persistence.admission.phase() == Phase::Accepting {
-                        return Ok(());
+                        return live;
                     }
                 }
                 let result = member.persistence.drain_with_timeout(timeout).await;
                 drop(group.prune());
-                result
+                live.and(result)
             }
         }))
         .await;
