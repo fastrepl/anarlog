@@ -92,6 +92,18 @@ fn updater(cx: &App) -> desktop_runtime::Result<Arc<NativeUpdater>> {
     NativeUpdater::new(crate::platform::updater::config(channel_run)?).map(Arc::new)
 }
 
+/// With `ANARLOG_QUIT_TIMING` set, a debug build prints when a quit request reaches the one quit
+/// path, so every entry point is timed from the same place. Release builds have no hook.
+#[cfg(debug_assertions)]
+fn mark_quit_requested() {
+    if std::env::var_os("ANARLOG_QUIT_TIMING").is_some() {
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0.0, |elapsed| elapsed.as_secs_f64() * 1000.0);
+        eprintln!("QUIT_TIMING {ms:.1} quit requested");
+    }
+}
+
 /// Who asked to install: the tray's dialogs, or the update toast or Settings.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -521,6 +533,8 @@ impl ApplicationView {
 
     /// A real quit. When a draft or pending save holds it back, the main window shows why.
     pub(super) fn quit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(debug_assertions)]
+        mark_quit_requested();
         self.request_quit(cx);
         if !self.closing && !self.drained {
             self.show_main(window, cx);
