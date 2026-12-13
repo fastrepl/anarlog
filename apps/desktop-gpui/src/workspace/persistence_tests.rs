@@ -16,7 +16,7 @@ use super::{
     folders,
     navigation::Route,
     notes::{self, NoteCommand},
-    picker::{self, NOTES_QUERY, load_recent, save_recent},
+    picker::{self, NOTES_QUERY, PEOPLE_QUERY, load_recent, save_recent},
     pins, search,
     shell::StartupNoteList,
     templates, undo_delete,
@@ -206,6 +206,44 @@ fn picker_finds_notes_by_their_participants_names_and_emails() {
         assert_eq!(titles("castell"), ["Planning"]);
         assert!(titles("omar").is_empty());
         assert!(titles("sam").is_empty());
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// Cmd-K lists the people the Contacts list shows: every contact but the library's owner.
+#[test]
+fn picker_people_are_the_contacts_except_the_owner_sorted_by_name() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,owner_user_id,name,email,deleted_at) VALUES
+            ('me','me','Avery Quinn','avery@example.com',NULL),
+            ('omar','me','Omar Lindqvist','omar@example.com',NULL),
+            ('mail','me','','dana.whitfield@example.com',NULL),
+            ('gone','me','Sam Ortiz','','2024-01-01')",
+            vec![],
+        )
+        .await;
+        let people = |rows: Vec<Value>| rows.iter().map(picker::person).collect::<Vec<_>>();
+        let ids = |people: &[search::Person]| {
+            people
+                .iter()
+                .map(|person| person.id.to_string())
+                .collect::<Vec<_>>()
+        };
+        let local = people(execute(&runtime, PEOPLE_QUERY, vec![Value::Null]).await);
+        assert_eq!(ids(&local), ["mail", "omar"]);
+        let signed_in = people(execute(&runtime, PEOPLE_QUERY, vec![json!("omar")]).await);
+        assert_eq!(ids(&signed_in), ["me", "mail"]);
+        let found = search::rows_for_locale(&[], &local, &[], "whitfield", "en")
+            .into_iter()
+            .filter_map(|row| match row {
+                search::Row::Person(person) => Some(person.id.to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(found, ["mail"]);
         runtime.shutdown().await.unwrap();
     });
 }
