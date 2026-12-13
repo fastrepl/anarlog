@@ -316,6 +316,7 @@ fn start_locked_app(cx: &mut TestAppContext) -> LockedAppFixture {
     let auth = FakeAuth::default();
     cx.update(|cx| {
         crate::ui::theme::UiFonts::init(cx);
+        cx.bind_keys(crate::native_events::workspace_bindings(cx));
         cx.set_global(device_auth::Installed(Arc::new(auth.clone())));
     });
     let root_path = profile.path().to_path_buf();

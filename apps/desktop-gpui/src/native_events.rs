@@ -8,8 +8,8 @@ use std::{
 use desktop_runtime::Result;
 use futures::StreamExt;
 use gpui::{
-    App, Application, KeyBinding, Keystroke, Menu, MenuItem, OsAction, SharedString, Subscription,
-    Task, WindowHandle,
+    Action, App, Application, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu, MenuItem,
+    OsAction, SharedString, Subscription, Task, WindowHandle,
 };
 
 use crate::{
@@ -168,7 +168,6 @@ fn menu_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("cmd-q", Quit, only),
         KeyBinding::new("cmd-h", HideApp, only),
         KeyBinding::new("alt-cmd-h", HideOthers, only),
-        KeyBinding::new("cmd-n", NewNote, only),
         KeyBinding::new("cmd-w", CloseWindow, only),
         KeyBinding::new("cmd-z", Undo, only),
         KeyBinding::new("cmd-shift-z", Redo, only),
@@ -179,6 +178,34 @@ fn menu_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, only),
         KeyBinding::new("cmd-m", Minimize, only),
     ]
+}
+
+/// The workspace's shortcuts, with ⌘ on macOS and Control elsewhere. The macOS menu shows ⌘N and
+/// ⌘, from here, and runs New Note and Settings when no workspace takes the key.
+pub fn workspace_bindings(cx: &App) -> Vec<KeyBinding> {
+    use crate::workspace::{
+        GoBack, GoForward, KEY_CONTEXT, OpenPicker, StartMeeting, ToggleChat, ToggleSidebar,
+    };
+    let context = Some(Rc::new(KeyBindingContextPredicate::Identifier(
+        KEY_CONTEXT.into(),
+    )));
+    let bindings: [(&str, Box<dyn Action>); 8] = [
+        ("secondary-n", Box::new(NewNote)),
+        ("secondary-shift-n", Box::new(StartMeeting)),
+        ("secondary-k", Box::new(OpenPicker)),
+        ("secondary-j", Box::new(ToggleChat)),
+        ("secondary-,", Box::new(Settings)),
+        ("secondary-\\", Box::new(ToggleSidebar)),
+        ("secondary-[", Box::new(GoBack)),
+        ("secondary-]", Box::new(GoForward)),
+    ];
+    bindings
+        .into_iter()
+        .map(|(keys, action)| {
+            KeyBinding::load(keys, action, context.clone(), false, None, cx)
+                .expect("workspace shortcuts parse")
+        })
+        .collect()
 }
 
 /// Quits from any window on the first press on non-macOS; macOS filters ⌘Q / ⌘⇧Q through
@@ -591,6 +618,7 @@ impl NativeEvents {
         cx.on_action(|_: &ReportBug, cx| cx.open_url(FEEDBACK_URL));
         cx.on_action(|_: &SuggestFeature, cx| cx.open_url(FEEDBACK_URL));
         cx.bind_keys(menu_bindings());
+        cx.bind_keys(workspace_bindings(cx));
         #[cfg(not(target_os = "macos"))]
         cx.bind_keys(quit_bindings());
         cx.bind_keys(zoom_bindings());
