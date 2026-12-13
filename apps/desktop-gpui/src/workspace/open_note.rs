@@ -2384,7 +2384,6 @@ impl NoteView {
             }
             MeetingInfoEvent::DateChanged => this.refresh_session(None, cx),
         });
-        self.folder_open = false;
         self.meeting_info = Some((info, subscription));
         cx.notify();
     }
@@ -2423,7 +2422,13 @@ impl NoteView {
 
     fn open_submenu(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
         match action {
-            MenuAction::MeetingInfo => self.open_meeting_info(cx),
+            MenuAction::MeetingInfo => {
+                // Leaving Move to's search hands focus back to the menu first.
+                if self.folder_open {
+                    self.close_submenus(window, cx);
+                }
+                self.open_meeting_info(cx)
+            }
             MenuAction::MoveTo => self.open_move_to(window, cx),
             _ => {}
         }
@@ -5067,6 +5072,53 @@ mod tests {
             )[0]["folder_path"],
             json!("Clients")
         );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Move to focuses its search; hovering on to Meeting info dropped the picker without handing
+    /// focus back to the menu, so Escape no longer closed it (and in the main window reached the
+    /// workspace instead).
+    #[gpui::test]
+    fn hovering_from_move_to_to_meeting_info_keeps_the_menu_focused(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.current.is_some())
+        });
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        // Meeting info is the menu's first row and Move to its second.
+        let row = |offset: f32| gpui::point(menu.left() + px(40.), menu.top() + px(offset));
+        cx.simulate_mouse_move(row(57.), None, gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
+        cx.simulate_mouse_move(row(25.), None, gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("meeting-info-submenu").is_some());
+        assert!(
+            cx.update(|window, cx| note.read(cx).menu_focus.is_focused(window)),
+            "the menu lost focus"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(note.read_with(cx, |note, _| !note.menu && note.current.is_some()));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
