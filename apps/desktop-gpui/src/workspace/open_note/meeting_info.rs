@@ -174,6 +174,16 @@ struct Participant {
     id: Arc<str>,
     human: Arc<str>,
     name: Arc<str>,
+    /// The contact's own name, without the import's display name.
+    own_name: Arc<str>,
+    is_me: bool,
+}
+
+impl Participant {
+    /// A nameless attendee has nothing to show, but the user's own row always does.
+    fn shown(&self) -> bool {
+        self.is_me || !self.name.is_empty()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -344,31 +354,31 @@ impl MeetingInfo {
             "SELECT s.created_at, s.event_json, s.series_id,
                COALESCE(e.recurrence_series_id, '') AS event_series_id,
                (SELECT json_group_array(json_object('id', p.id, 'human_id', p.human_id,
-                   'source', p.source, 'name', p.name))
+                   'source', p.source, 'name', p.name, 'own_name', p.own_name, 'email', p.email))
                 FROM (SELECT participant.id, participant.human_id, participant.source,
                         COALESCE(NULLIF(human.name, ''), participant.display_name) AS name,
+                        COALESCE(human.name, '') AS own_name,
                         COALESCE(NULLIF(human.email, ''), participant.email) AS email
                       FROM session_participants AS participant
                       LEFT JOIN humans AS human
                         ON human.id = participant.human_id AND human.deleted_at IS NULL
                       WHERE participant.session_id = s.id AND participant.deleted_at IS NULL
                       ORDER BY name, email, participant.id) p) AS participants,
-               me.id AS self_human_id, me.name AS self_name,
-               EXISTS(SELECT 1 FROM events AS event, json_each(CASE
-                   WHEN json_valid(event.participants_json)
-                     AND json_type(event.participants_json) = 'array'
-                   THEN event.participants_json ELSE '[]' END) AS attendee
-                 WHERE event.deleted_at IS NULL AND attendee.type = 'object'
-                   AND (event.id = s.event_id OR (event.tracking_id_event <> ''
+               me.id AS self_human_id, me.name AS self_name, s.owner_user_id AS owner_id,
+               (SELECT json_group_array(human.email) FROM humans AS human
+                 WHERE human.deleted_at IS NULL AND human.email <> ''
+                   AND (human.id = s.owner_user_id OR human.id = me.id)) AS self_emails,
+               COALESCE(
+                 (SELECT COALESCE(event.participants_json, '[]') FROM events AS event
+                   WHERE event.deleted_at IS NULL AND event.id = s.event_id),
+                 (SELECT event.participants_json FROM events AS event
+                   WHERE event.deleted_at IS NULL AND event.tracking_id_event <> ''
                      AND event.tracking_id_event = CASE WHEN json_valid(s.event_json)
                        THEN json_extract(s.event_json, '$.tracking_id') ELSE '' END
                      AND event.calendar_id = CASE WHEN json_valid(s.event_json)
-                       THEN json_extract(s.event_json, '$.calendar_id') ELSE '' END))
-                   AND (json_extract(attendee.value, '$.is_current_user') = 1
-                     OR lower(trim(json_extract(attendee.value, '$.email'))) IN (
-                       SELECT lower(trim(human.email)) FROM humans AS human
-                       WHERE human.deleted_at IS NULL AND trim(human.email) <> ''
-                         AND (human.id = s.owner_user_id OR human.id = me.id)))) AS attended
+                       THEN json_extract(s.event_json, '$.calendar_id') ELSE '' END
+                   ORDER BY event.started_at, event.id
+                   LIMIT 1)) AS attendees
              FROM sessions s
              LEFT JOIN events e ON e.id = s.event_id AND e.deleted_at IS NULL
              LEFT JOIN (SELECT human.id, human.name FROM app_settings AS setting
@@ -440,22 +450,51 @@ impl MeetingInfo {
             .as_str()
             .and_then(|json| serde_json::from_str(json).ok())
             .unwrap_or_default();
-        self.participants = rows
-            .iter()
-            .filter(|row| row["source"] != "excluded")
-            .filter_map(|row| {
-                Some(Participant {
-                    id: row["id"].as_str()?.into(),
-                    human: row["human_id"].as_str().unwrap_or_default().into(),
-                    name: row["name"].as_str().unwrap_or_default().trim().into(),
-                })
-            })
-            .collect();
         self.me = SelfIdentity::from_human(
             row["self_human_id"].as_str().map(str::to_owned),
             row["self_name"].as_str(),
         );
-        self.attended = row["attended"].as_i64() == Some(1);
+        // The user is the "This is me" contact or the note's owner, by contact or by email, so
+        // the attendee check and the participant rows cannot disagree about who is the user.
+        let ids: Vec<&str> = [self.me.human_id.as_deref(), row["owner_id"].as_str()]
+            .into_iter()
+            .flatten()
+            .filter(|id| !id.is_empty())
+            .collect();
+        let normalized = |email: &str| email.trim().to_lowercase();
+        let emails: Vec<String> = row["self_emails"]
+            .as_str()
+            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+            .unwrap_or_default()
+            .iter()
+            .map(|email| normalized(email))
+            .filter(|email| !email.is_empty())
+            .collect();
+        let is_me =
+            |human: &str, email: &str| ids.contains(&human) || emails.contains(&normalized(email));
+        self.participants = rows
+            .iter()
+            .filter(|row| row["source"] != "excluded")
+            .filter_map(|row| {
+                let human = row["human_id"].as_str().unwrap_or_default();
+                Some(Participant {
+                    id: row["id"].as_str()?.into(),
+                    human: human.into(),
+                    name: row["name"].as_str().unwrap_or_default().trim().into(),
+                    own_name: row["own_name"].as_str().unwrap_or_default().trim().into(),
+                    is_me: is_me(human, row["email"].as_str().unwrap_or_default()),
+                })
+            })
+            .collect();
+        let attendees: Vec<Value> = row["attendees"]
+            .as_str()
+            .and_then(|json| serde_json::from_str(json).ok())
+            .unwrap_or_default();
+        self.attended = attendees.iter().any(|attendee| {
+            attendee["is_current_user"] == true
+                || attendee["is_current_user"] == 1
+                || is_me("", attendee["email"].as_str().unwrap_or_default())
+        });
         let added: Vec<Arc<str>> = self.participants.iter().map(|p| p.human.clone()).collect();
         self.pending.retain(|pending| {
             pending
@@ -1174,11 +1213,12 @@ impl MeetingInfo {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        let listed = self
-            .participants
-            .iter()
-            .any(|participant| self.me.human_id.as_deref() == Some(participant.human.as_ref()));
-        if !self.attended || listed {
+        if !self.attended
+            || self
+                .participants
+                .iter()
+                .any(|participant| participant.is_me)
+        {
             return None;
         }
         let label = SharedString::from(self_display_label(self.me.name.as_deref(), cx));
@@ -1245,16 +1285,19 @@ impl MeetingInfo {
                                 this.dropdown = true;
                             }))
                             .children(self.self_chip(chip_bg, colors, cx))
-                            .children(self.participants.iter().filter(|p| !p.name.is_empty()).map(
+                            .children(self.participants.iter().filter(|p| p.shown()).map(
                                 |participant| {
                                     let open = participant.human.clone();
                                     let removed = participant.clone();
                                     let enhancing =
                                         self.enhancing.as_ref() == Some(&participant.human);
-                                    let name: SharedString = if self.me.human_id.as_deref()
-                                        == Some(participant.human.as_ref())
-                                    {
-                                        self_display_label(Some(&participant.name), cx).into()
+                                    let name: SharedString = if participant.is_me {
+                                        let own = participant.own_name.as_ref();
+                                        self_display_label(
+                                            self.me.name.as_deref().or(Some(own)),
+                                            cx,
+                                        )
+                                        .into()
                                     } else {
                                         participant.name.clone().into()
                                     };
@@ -1293,7 +1336,7 @@ impl MeetingInfo {
                                                 cx.emit(MeetingInfoEvent::OpenContact(open.clone()))
                                             }
                                         }))
-                                        .child(name)
+                                        .child(name.clone())
                                         .when(
                                             enhanceable && !participant.human.is_empty(),
                                             |chip| {
@@ -1313,7 +1356,7 @@ impl MeetingInfo {
                                                 )))
                                                 .a11y_button(crate::i18n::tf(
                                                     "Remove {0}",
-                                                    &[("0", participant.name.as_ref())],
+                                                    &[("0", name.as_ref())],
                                                     cx,
                                                 ))
                                                 .ml(px(2.))
@@ -2018,33 +2061,110 @@ mod tests {
                 )
             },
         );
-        for _ in 0..400 {
-            window.platform.dispatcher.run_until_parked();
-            if window.update_view(|view, _, _| view.attended && !view.participants.is_empty()) {
-                break;
+        let settle = |done: &dyn Fn(&MeetingInfo) -> bool| {
+            for _ in 0..400 {
+                window.platform.dispatcher.run_until_parked();
+                if window.update_view(|view, _, _| done(view)) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        let tree = window.draw_tree();
-        let chips: Vec<String> = tree
-            .all()
-            .iter()
-            .filter(|node| node.role() == Role::Button)
-            .map(|node| node.label().to_owned())
-            .filter(|label| label == "Maya Chen" || label.starts_with("Alex Rivera"))
-            .collect();
+        };
+        let chips = || {
+            let tree = window.draw_tree();
+            let chips: Vec<String> = tree
+                .all()
+                .iter()
+                .filter(|node| node.role() == Role::Button)
+                .map(|node| node.label().to_owned())
+                .filter(|label| {
+                    ["Maya Chen", "Alex Rivera", "You"].iter().any(|name| {
+                        label.starts_with(name) || label.starts_with(&format!("Remove {name}"))
+                    })
+                })
+                .collect();
+            chips
+        };
+        settle(&|view| view.attended && !view.participants.is_empty());
         assert_eq!(
-            chips,
-            ["Alex Rivera (you)", "Maya Chen"],
-            "{}",
-            tree.outline()
-        );
-        assert!(tree.try_find(Role::Button, "Remove Alex Rivera").is_none());
-        assert!(
-            tree.try_find(Role::Button, "Remove Alex Rivera (you)")
-                .is_none()
+            chips(),
+            ["Alex Rivera (you)", "Maya Chen", "Remove Maya Chen"]
         );
         assert_eq!(participants(), before);
+
+        // Only the note's own event counts, not another event sharing its calendar tracking id.
+        sql(
+            r#"UPDATE sessions SET event_json = '{"title":"Pricing sync","tracking_id":"trk","calendar_id":"cal"}' WHERE id = 's'"#,
+        );
+        sql(
+            r#"UPDATE events SET tracking_id_event = 'trk', calendar_id = 'cal',
+             participants_json = '[{"name":"Maya Chen","email":"maya@northwind.example"}]' WHERE id = 'e'"#,
+        );
+        sql(
+            r#"INSERT INTO events (id,title,tracking_id_event,calendar_id,participants_json)
+             VALUES ('e-copy','Pricing sync','trk','cal',
+             '[{"name":"Alex Rivera","email":"alex@lumen.example","is_current_user":true}]')"#,
+        );
+        settle(&|view| !view.attended);
+        assert_eq!(chips(), ["Maya Chen", "Remove Maya Chen"]);
+
+        // Without "This is me", the owner matched by email is the user, and their own removable
+        // row says so instead of a second chip.
+        sql(
+            r#"UPDATE events SET participants_json = '[{"name":"Maya Chen","email":"maya@northwind.example"},{"name":"Alex Rivera","email":" Alex@Lumen.example "}]' WHERE id = 'e'"#,
+        );
+        sql("DELETE FROM app_settings WHERE id = 'self_human_id'");
+        sql("UPDATE sessions SET owner_user_id = 'h-alex' WHERE id = 's'");
+        sql(
+            "INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES
+             ('p-alex','s','h-alex','Alex Rivera','manual')",
+        );
+        settle(&|view| view.attended && view.me.human_id.is_none() && view.participants.len() == 2);
+        assert_eq!(
+            chips(),
+            [
+                "Alex Rivera (you)",
+                "Remove Alex Rivera (you)",
+                "Maya Chen",
+                "Remove Maya Chen"
+            ]
+        );
+
+        // A participant known only by the "This is me" contact's email is that contact too.
+        sql("UPDATE sessions SET owner_user_id = '' WHERE id = 's'");
+        sql(r#"INSERT INTO app_settings (id,value_json) VALUES ('self_human_id','"h-alex"')"#);
+        sql(
+            "UPDATE session_participants SET human_id = '', email = 'ALEX@lumen.example' WHERE id = 'p-alex'",
+        );
+        settle(&|view| {
+            view.me.human_id.is_some() && view.participants.iter().any(|p| p.human.is_empty())
+        });
+        assert_eq!(
+            chips(),
+            [
+                "Alex Rivera (you)",
+                "Remove Alex Rivera (you)",
+                "Maya Chen",
+                "Remove Maya Chen"
+            ]
+        );
+
+        // A nameless self contact keeps its row, named for the user over a stale import name.
+        sql("UPDATE session_participants SET human_id = 'h-alex', email = '' WHERE id = 'p-alex'");
+        sql("UPDATE humans SET name = '' WHERE id = 'h-alex'");
+        settle(&|view| {
+            view.me.name.is_none() && view.participants.iter().all(|p| !p.human.is_empty())
+        });
+        assert_eq!(
+            chips(),
+            ["You", "Remove You", "Maya Chen", "Remove Maya Chen"]
+        );
+        sql("UPDATE session_participants SET display_name = '' WHERE id = 'p-alex'");
+        settle(&|view| view.participants.iter().any(|p| p.name.is_empty()));
+        assert_eq!(
+            chips(),
+            ["You", "Remove You", "Maya Chen", "Remove Maya Chen"]
+        );
 
         window.update_view(|view, _, _| {
             view._watch = None;
