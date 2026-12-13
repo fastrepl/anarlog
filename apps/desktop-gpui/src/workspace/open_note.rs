@@ -255,6 +255,8 @@ pub struct NoteView {
     always_on_top: Option<bool>,
     /// The open "Meeting info" submenu.
     meeting_info: Option<(Entity<MeetingInfo>, Subscription)>,
+    /// The ••• menu's window bounds last frame, which size its submenus to the room beside it.
+    menu_bounds: Option<gpui::Bounds<Pixels>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
     /// A note view tab's right-click menu, at the pointer.
     tab_menu: Option<(Point<Pixels>, TabMenu)>,
@@ -579,6 +581,49 @@ impl MenuItem {
     }
 }
 
+/// The note ••• menu's width; its submenus are placed against it.
+const NOTE_MENU_WIDTH: f32 = 224.;
+/// The gap between the ••• menu and a submenu beside it.
+const SUBMENU_GAP: f32 = 4.;
+
+/// Where `action`'s row starts below the ••• menu's padding edge: the menu's `p-0.5`, the list's
+/// border and `p-1.5`, then each row above it and its separator.
+fn menu_row_top(items: &[MenuItem], action: MenuAction) -> Option<Pixels> {
+    let index = items.iter().position(|item| item.action == action)?;
+    let separator = |item: &MenuItem| if item.separator_before { 9. } else { 0. };
+    let above = items[..index]
+        .iter()
+        .map(|item| separator(item) + 32.)
+        .sum::<f32>();
+    Some(px(9. + above + separator(&items[index])))
+}
+
+/// A ••• submenu card beside the menu, level with its row (`top` from `menu_row_top`), with a
+/// small gap. Like Radix's `side="right"`, it opens to the menu's right and flips to its left when
+/// the window has no room there. It narrows from `preferred` to the roomier side's `room`, so it
+/// never covers the menu.
+fn note_submenu(
+    top: Pixels,
+    preferred: f32,
+    room: Option<Pixels>,
+    card: impl IntoElement,
+) -> impl IntoElement {
+    // The menu's border box in this wrapper's space, which starts inside the menu's 1px border.
+    let menu = gpui::Bounds::new(
+        gpui::point(px(-1.), top),
+        gpui::size(px(NOTE_MENU_WIDTH), px(0.)),
+    );
+    let width = room.map_or(px(preferred), |room| room.min(px(preferred)));
+    div().absolute().top_0().left_0().child(
+        gpui::anchored()
+            .position_mode(gpui::AnchoredPositionMode::Local)
+            .attach(menu, gpui::Anchor::TopRight)
+            .anchor(gpui::Anchor::TopLeft)
+            .offset(gpui::point(px(SUBMENU_GAP), px(0.)))
+            .child(div().w(width).child(card)),
+    )
+}
+
 /// Shipping's overflow menu groups, in order; an empty group adds no separator.
 fn menu_rows(groups: Vec<Vec<MenuItem>>) -> Vec<MenuItem> {
     let mut rows = Vec::new();
@@ -894,6 +939,7 @@ impl NoteView {
             floating_bar_enabled: true,
             always_on_top: None,
             meeting_info: None,
+            menu_bounds: None,
             export: None,
             tab_menu: None,
             pending_edits,
@@ -3994,13 +4040,23 @@ impl NoteView {
         }
     }
 
-    fn menu(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn menu(&self, colors: Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let items = self.menu_items(cx);
+        // The room for a submenu on the roomier side of the menu, inside the window's client inset.
+        let room = self.menu_bounds.map(|menu| {
+            let inset = window.client_inset().unwrap_or_default();
+            let viewport = window.viewport_size().width;
+            (menu.left() - inset).max(viewport - inset - menu.right()) - px(SUBMENU_GAP)
+        });
+        let entity = cx.entity().downgrade();
+        let measured = self.menu_bounds;
         let more = crate::i18n::t_resolved("More", cx);
         let red = neutral(colors, 0xdc2626, 0xf87171);
         let submenu = self.meeting_info.as_ref().map(|(info, _)| info.clone());
+        let meeting_info_top = menu_row_top(&items, MenuAction::MeetingInfo);
         div()
             .id("note-actions")
+            .debug_selector(|| "note-actions".into())
             .a11y_group(gpui::Role::Menu, more.text)
             .a11y_language(more.locale)
             .absolute()
@@ -4010,7 +4066,7 @@ impl NoteView {
                 None => px(39.),
             })
             .right(px(8.))
-            .w(px(224.))
+            .w(px(NOTE_MENU_WIDTH))
             .occlude()
             .p(px(2.))
             .rounded(radius::XL)
@@ -4020,6 +4076,27 @@ impl NoteView {
             .shadow_lg()
             .track_focus(&self.menu_focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        // The canvas fills the menu's padding box, inside its 1px border.
+                        let bounds = bounds.dilate(px(1.));
+                        if measured != Some(bounds) {
+                            window.defer(cx, move |_, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    if this.menu_bounds != Some(bounds) {
+                                        this.menu_bounds = Some(bounds);
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_menu(window, cx),
@@ -4158,18 +4235,19 @@ impl NoteView {
                         separator.into_iter().chain([row])
                     })),
             )
-            // Shipping's `w-72` submenu flips to the menu's left, level with its first row.
-            .when_some(submenu, |view, info| {
+            // Shipping's `w-72` submenu.
+            .when_some(submenu.zip(meeting_info_top), |view, (info, top)| {
                 let meeting_info = crate::i18n::t_resolved("Meeting info", cx);
-                view.child(
+                view.child(note_submenu(
+                    top,
+                    288.,
+                    room,
                     div()
                         .id("meeting-info-submenu")
+                        .debug_selector(|| "meeting-info-submenu".into())
                         .a11y_group(gpui::Role::Group, meeting_info.text)
                         .a11y_language(meeting_info.locale)
-                        .absolute()
-                        .top(px(9.))
-                        .right(px(217.))
-                        .w(px(288.))
+                        .w_full()
                         .occlude()
                         .p(px(2.))
                         .rounded(radius::XL)
@@ -4178,7 +4256,7 @@ impl NoteView {
                         .bg(colors.app_floating_chrome)
                         .shadow_lg()
                         .child(info),
-                )
+                ))
             })
     }
 
@@ -4574,7 +4652,7 @@ impl Render for NoteView {
             })
             .when(self.menu, |view| {
                 view.child(self.menu_backdrop(window, cx))
-                    .child(gpui::deferred(self.menu(colors, cx)).with_priority(2))
+                    .child(gpui::deferred(self.menu(colors, window, cx)).with_priority(2))
             })
             .when_some(self.tab_menu.clone(), |view, (position, menu)| {
                 view.child(self.tab_menu_view(position, menu, colors, cx))
@@ -4908,6 +4986,121 @@ mod tests {
             more.right() <= px(500.),
             "More overflows the window: {more:?}"
         );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The Meeting info card was pinned a fixed distance from the ••• menu's right edge, so it ran
+    /// over the menu. It opens on the menu's right when the window has room there and flips to
+    /// its left at the window's right edge, never covering the menu or leaving the window, even
+    /// in the main (500px) and note (420px) windows' minimum widths, where it narrows to fit.
+    #[gpui::test]
+    fn meeting_info_opens_beside_the_more_menu(cx: &mut gpui::TestAppContext) {
+        struct Leading;
+        impl Render for Leading {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex_shrink_0().w(px(126.))
+            }
+        }
+        struct Pane {
+            note: Entity<NoteView>,
+            aside: Pixels,
+        }
+        impl Render for Pane {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .flex()
+                    .child(div().flex_1().min_w_0().h_full().child(self.note.clone()))
+                    .child(div().flex_shrink_0().w(self.aside))
+            }
+        }
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (pane, cx) = cx.add_window_view(|window, cx| Pane {
+            note: cx.new(|cx| NoteView::new(runtime.clone(), window, cx)),
+            aside: px(0.),
+        });
+        let note = pane.read_with(cx, |pane, _| pane.note.clone());
+        let leading = cx.new(|_| Leading);
+        note.update(cx, |note, cx| {
+            note.set_title_bar(leading.into());
+            note.open(open.summary.id.clone(), cx);
+        });
+        let window = gpui::size(px(910.), px(600.));
+        cx.simulate_resize(window);
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        for _ in 0..400 {
+            draw(cx);
+            if note.read_with(cx, |note, _| note.current.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        draw(cx);
+        let menu = cx
+            .debug_bounds("note-actions")
+            .expect("More opens its menu");
+        // Meeting info is the menu's first row.
+        cx.simulate_click(
+            gpui::point(menu.left() + px(40.), menu.top() + px(25.)),
+            gpui::Modifiers::none(),
+        );
+        // No room right of the menu at the window's edge; room for it once a pane sits there.
+        for (width, aside, opens_right) in [
+            (910., 0., false),
+            (910., 320., true),
+            (500., 0., false),
+            (420., 0., false),
+        ] {
+            let window = gpui::size(px(width), window.height);
+            cx.simulate_resize(window);
+            pane.update(cx, |pane, cx| {
+                pane.aside = px(aside);
+                cx.notify();
+            });
+            draw(cx);
+            let menu = cx
+                .debug_bounds("note-actions")
+                .expect("the menu stays open");
+            let info = cx
+                .debug_bounds("meeting-info-submenu")
+                .expect("Meeting info opens its submenu");
+            assert!(
+                !info.intersects(&menu),
+                "Meeting info {info:?} covers the menu {menu:?}"
+            );
+            assert!(
+                info.left() >= px(0.)
+                    && info.top() >= px(0.)
+                    && info.right() <= window.width
+                    && info.bottom() <= window.height,
+                "Meeting info {info:?} leaves the window"
+            );
+            assert_eq!(
+                info.left() >= menu.right(),
+                opens_right,
+                "Meeting info {info:?} opens on the wrong side of {menu:?}"
+            );
+        }
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
