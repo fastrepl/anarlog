@@ -19,6 +19,8 @@ pub struct SessionTranscript {
     pub segments: Vec<Arc<RenderedTranscriptSegment>>,
     pub transcripts: Vec<Transcript>,
     pub self_identity: super::speaker::SelfIdentity,
+    /// The note's only participant besides the user, naming live remote voices.
+    pub sole_remote: Option<RenderTranscriptHuman>,
 }
 
 #[derive(Clone)]
@@ -124,13 +126,19 @@ impl TranscriptStore {
             let self_identity = super::speaker::load_self_identity(&services).await?;
             let speaker_context =
                 super::speaker::load_session_speaker_context(&services, &session.0).await?;
-            let participant_rows = services.executor.execute(
-                "SELECT DISTINCT human_id FROM session_participants WHERE session_id = ? AND deleted_at IS NULL AND human_id <> '' AND source <> 'excluded'".into(),
+            let participants = services.executor.execute(
+                "SELECT p.human_id, h.name, p.display_name FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL WHERE p.session_id = ? AND p.deleted_at IS NULL AND p.source <> 'excluded' AND (p.human_id = '' OR p.human_id IS NOT (SELECT s.owner_user_id FROM sessions s WHERE s.id = p.session_id)) ORDER BY p.created_at, p.id".into(),
                 vec![json!(session)],
             ).await.map_err(failure)?;
-            let participant_human_ids = participant_rows
-                .into_iter()
-                .filter_map(|row| row["human_id"].as_str().map(str::to_owned))
+            let participants: Vec<RenderTranscriptHuman> = participants
+                .iter()
+                .map(|row| {
+                    super::speaker::render_participant(
+                        row["human_id"].as_str().unwrap_or_default(),
+                        row["name"].as_str(),
+                        row["display_name"].as_str(),
+                    )
+                })
                 .collect();
             let humans = services.executor.execute(
                 "SELECT DISTINCT h.id AS human_id, h.name FROM humans h WHERE h.deleted_at IS NULL AND (EXISTS (SELECT 1 FROM session_participants p WHERE p.session_id = ? AND p.human_id = h.id AND p.deleted_at IS NULL) OR EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(t.metadata_json) AND json_extract(t.metadata_json, '$.self_human_id') = h.id) OR EXISTS (SELECT 1 FROM transcripts t, json_each(t.speaker_hints_json) j WHERE t.session_id = ? AND t.deleted_at IS NULL AND json_valid(j.value) AND json_valid(json_extract(j.value, '$.value')) AND json_extract(json_extract(j.value, '$.value'), '$.human_id') = h.id))".into(),
@@ -153,17 +161,19 @@ impl TranscriptStore {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let segments = super::speaker::render_session_transcript_segments(
+            let (segments, sole_remote) = super::speaker::render_session_transcript(
                 entries,
                 speaker_context,
-                participant_human_ids,
+                &participants,
                 self_identity.human_id.clone(),
                 humans,
-            )
-            .into_iter()
-            .map(Arc::new)
-            .collect();
-            Ok(SessionTranscript { segments, transcripts, self_identity })
+            );
+            Ok(SessionTranscript {
+                segments: segments.into_iter().map(Arc::new).collect(),
+                transcripts,
+                self_identity,
+                sole_remote,
+            })
         })
     }
 
@@ -503,7 +513,7 @@ impl TranscriptStore {
                 Some(super::speaker::render_session_transcript_segments(
                     entries,
                     speaker_context.clone(),
-                    Vec::new(),
+                    &[],
                     self_identity.human_id.clone(),
                     humans,
                 ))
@@ -574,7 +584,7 @@ impl TranscriptStore {
                             default_direct_mic_self: *default_direct_mic_self,
                         }],
                         speaker_context.clone(),
-                        Vec::new(),
+                        &[],
                         self_identity.human_id.clone(),
                         self_identity.render_human().into_iter().collect(),
                     );
@@ -2629,6 +2639,7 @@ mod tests {
         };
         sql("INSERT INTO sessions (id, title) VALUES ('s', 'Two Calls')").await;
         sql("INSERT INTO humans (id, name) VALUES ('alice', 'Alice'), ('bob', 'Bob'), ('carol', 'Carol')").await;
+        sql("INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-alice', 's', 'alice', 'manual'), ('p-bob', 's', 'bob', 'manual')").await;
         sql(
             r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
             VALUES
@@ -4030,6 +4041,74 @@ mod tests {
             .unwrap();
         sql(r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#).await;
         assert_eq!(labels().await, ["Speaker 1", "Speaker 2"]);
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn summary_and_chat_transcript_names_remote_voices_after_the_only_other_participant() {
+        use crate::workspace::contacts::ops::{self, Write};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let sql = |sql: &'static str| {
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            }
+        };
+        sql("INSERT INTO sessions (id, title, owner_user_id) VALUES ('s', 'Sync', 'account')")
+            .await;
+        sql("INSERT INTO humans (id, name) VALUES ('me', 'Jane Doe'), ('ana', 'Ana Lima'), ('ben', 'Ben Ortiz'), ('account', '')").await;
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 1000, '[{"id":"w1","text":"My line","start_ms":0,"end_ms":200,"channel":0},{"id":"w2","text":"Remote line","start_ms":300,"end_ms":500,"channel":1}]')"#,
+        )
+        .await;
+        sql("INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-me', 's', 'me', 'manual'), ('p-account', 's', 'account', 'manual'), ('p-ana', 's', 'ana', 'auto')").await;
+        ops::submit(&runtime, Write::SetSelfHuman(Some("me".into())))
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+
+        let store = TranscriptStore(runtime.clone());
+        let labels = || async {
+            store
+                .load(SessionId("s".into()), CancellationToken::new())
+                .unwrap()
+                .receive()
+                .await
+                .unwrap()
+                .segments
+                .into_iter()
+                .map(|seg| seg.speaker_label.clone())
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(labels().await, ["Jane Doe", "Ana Lima"]);
+
+        sql("INSERT INTO session_participants (id, session_id, human_id, display_name, source) VALUES ('p-guest', 's', '', 'Cy Park', 'auto')").await;
+        assert_eq!(labels().await, ["Jane Doe", "Speaker 1"]);
+
+        sql("UPDATE session_participants SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = 'p-guest'").await;
+        sql("INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-ben', 's', 'ben', 'manual')").await;
+        assert_eq!(labels().await, ["Jane Doe", "Speaker 1"]);
 
         runtime.shutdown().await.unwrap();
     }
