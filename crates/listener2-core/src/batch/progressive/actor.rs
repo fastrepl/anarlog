@@ -262,12 +262,15 @@ impl Actor for BatchActor {
     ) -> Result<Self::State, ActorProcessingErr> {
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
         let task = AssertUnwindSafe(task(myself.clone(), shutdown_rx)).catch_unwind();
-        let rx_task = tokio::spawn(async move {
-            if task.await.is_err() {
-                let context = "progressive batch task";
-                send_actor_message(&myself, BatchMsg::TaskPanicked, context, "task panicked");
+        let rx_task = tokio::spawn(
+            async move {
+                if task.await.is_err() {
+                    let context = "progressive batch task";
+                    send_actor_message(&myself, BatchMsg::TaskPanicked, context, "task panicked");
+                }
             }
-        });
+            .in_current_span(),
+        );
 
         Ok(BatchState {
             batch,
