@@ -7115,6 +7115,44 @@ fn summary_context() -> super::ai::SummaryContext {
     }
 }
 
+#[test]
+fn persistence_phase_only_moves_forward() {
+    use super::persistence::{
+        Admission,
+        Phase::{self, Accepting, Drained, Retired},
+    };
+
+    let at = |phase: Phase| {
+        let admission = Admission::new();
+        for (from, to) in [(Accepting, Retired), (Retired, Drained)] {
+            if admission.phase() != phase {
+                assert!(admission.advance(from, to));
+            }
+        }
+        admission
+    };
+    for (current, from, to, after) in [
+        (Accepting, Accepting, Retired, Retired),
+        (Retired, Retired, Drained, Drained),
+        (Accepting, Accepting, Accepting, Accepting),
+        (Accepting, Accepting, Drained, Accepting),
+        (Retired, Retired, Accepting, Retired),
+        (Retired, Retired, Retired, Retired),
+        (Drained, Drained, Accepting, Drained),
+        (Drained, Drained, Retired, Drained),
+        (Drained, Drained, Drained, Drained),
+        // A stale step: a lease dropped after retire or after drain, or a barrier while accepting.
+        (Retired, Accepting, Retired, Retired),
+        (Drained, Accepting, Retired, Drained),
+        (Accepting, Retired, Drained, Accepting),
+    ] {
+        let admission = at(current);
+        let step = format!("{current:?}: {from:?} -> {to:?}");
+        assert_eq!(admission.advance(from, to), after != current, "{step}");
+        assert_eq!(admission.phase(), after, "{step}");
+    }
+}
+
 #[tokio::test]
 async fn retired_capture_workers_do_not_exhaust_runtime_flush_slots() {
     let fixture = Fixture::new().await;
@@ -7453,6 +7491,93 @@ async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_
     assert_eq!(snapshot.words.len(), 1);
     assert_eq!(snapshot.words[0].id, "admitted-1");
     assert_eq!(snapshot.words[0].text, "survivor");
+    runtime.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn flush_all_journals_every_delta_admitted_before_retire() {
+    let fixture = Fixture::new().await;
+    let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+        .await
+        .unwrap();
+    let lease = group
+        .transcript(&fixture.runtime, fixture.transcript.clone())
+        .await
+        .unwrap();
+    let handle = lease.handle();
+
+    // The producer is admitted, then waits for word permits while holding admission, so Stop's
+    // retirement stays in progress and shutdown arrives before the member leaves the group.
+    let words_hold = handle.acquire_all_words_for_test().await;
+    let producer = handle.clone();
+    let push_task =
+        tokio::spawn(async move { producer.push(delta("admitted", "survivor", 1_000)).await });
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !handle.admission_is_locked_for_test() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let retire = tokio::spawn(async move { lease.retire().await });
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !matches!(
+            handle.try_push(delta("late", "rejected", 2_000)),
+            Err(ServiceError::Closed)
+        ) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+
+    let db_path = fixture.directory.join("db.sqlite");
+    let mut runtime_state = fixture.runtime.state();
+    let release_producer = tokio::spawn(async move {
+        loop {
+            if matches!(
+                *runtime_state.borrow_and_update(),
+                desktop_runtime::RuntimeState::Flushing
+            ) {
+                break;
+            }
+            runtime_state.changed().await.unwrap();
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert!(
+            matches!(
+                *runtime_state.borrow(),
+                desktop_runtime::RuntimeState::Flushing
+            ),
+            "shutdown must stay in Flushing while a delta admitted before retire is still pending"
+        );
+        drop(words_hold);
+        push_task.await.unwrap().unwrap();
+    });
+
+    let _tempdir = fixture.tempdir;
+    fixture.runtime.shutdown().await.unwrap();
+    release_producer.await.unwrap();
+    // Stop's own barrier races shutdown closing the database, so only a panic fails here.
+    let _ = retire.await.unwrap();
+
+    let (runtime, ready) = RuntimeHandle::start_with(
+        Profile { database: db_path },
+        desktop_runtime::Startup {
+            lock_wait: std::time::Duration::from_secs(5),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    ready.receive().await.unwrap();
+    let snapshot = TranscriptStore(runtime.clone())
+        .snapshot(fixture.transcript)
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
+    let ids: Vec<&str> = snapshot.words.iter().map(|word| word.id.as_str()).collect();
+    assert_eq!(ids, vec!["admitted"]);
     runtime.shutdown().await.unwrap();
 }
 
