@@ -561,7 +561,9 @@ impl Render for NoteWindow {
                                             .child(self.status.clone()),
                                     )
                                 })
-                                .children(crate::chat::overlay(&self.chat, &route, window, cx)),
+                                .children(crate::chat::overlay(
+                                    &self.chat, &route, None, window, cx,
+                                )),
                         )
                         .children(chat_panel)
                         .when(input_blocked, |view| {
@@ -780,12 +782,10 @@ mod tests {
         });
 
         let note = note_window.read_with(cx, |win, _| win.note());
-        note.update(cx, |_, cx| {
-            cx.emit(NoteEvent::Open(Route::settings("transcription")))
-        });
+        note.update(cx, |_, cx| cx.emit(NoteEvent::Open(Route::settings("ai"))));
         cx.run_until_parked();
 
-        assert_eq!(*opened.borrow(), [Route::settings("transcription")]);
+        assert_eq!(*opened.borrow(), [Route::settings("ai")]);
         drop((note, note_window));
         block_on(runtime.shutdown()).unwrap();
     }

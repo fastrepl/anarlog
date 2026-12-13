@@ -92,7 +92,7 @@ fn parse_response_body(status: StatusCode, bytes: &[u8]) -> Result<Value> {
     }
 }
 
-fn is_session_expired_response(status: StatusCode, body: &Value) -> bool {
+pub(super) fn is_session_expired_response(status: StatusCode, body: &Value) -> bool {
     if status == StatusCode::UNAUTHORIZED {
         return true;
     }
@@ -143,6 +143,11 @@ impl Transport {
     pub fn new(config: CloudConfig) -> Result<Self> {
         config.validate()?;
         let client = Client::builder()
+            .user_agent(format!(
+                "{}/{}",
+                anlg_http::ANARLOG_USER_AGENT,
+                crate::platform::package::VERSION
+            ))
             .timeout(Duration::from_secs(30))
             .connect_timeout(Duration::from_secs(10))
             .redirect(reqwest::redirect::Policy::none())

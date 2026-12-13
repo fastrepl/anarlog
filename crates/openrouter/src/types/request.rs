@@ -232,12 +232,6 @@ impl ResponseFormat {
         }
     }
 
-    pub fn json_schema_with_config(config: JsonSchemaConfig) -> Self {
-        Self::JsonSchema {
-            json_schema: config,
-        }
-    }
-
     pub fn grammar(grammar: impl Into<String>) -> Self {
         Self::Grammar {
             grammar: grammar.into(),

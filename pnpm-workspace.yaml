@@ -13,7 +13,6 @@ overrides:
   lightningcss: "1.30.1"
   protobufjs: "7.6.5"
   seroval: "1.6.8"
-  "@xhmikosr/decompress": "10.2.1"
   "@humanfs/node@<0.16.8": "0.16.8"
   "@xmldom/xmldom@<0.8.15": "0.8.15"
   "@xmldom/xmldom@>=0.9.0 <0.9.12": "0.9.12"
@@ -78,7 +77,6 @@ peerDependencyRules:
   allowedVersions:
     motion: "11"
     react: "19"
-    "@lobehub/ui": "3.4.0"
     unist-util-visit: "5"
     esbuild: "0.25"
 
@@ -86,18 +84,13 @@ allowBuilds:
   "@infisical/cli": true
   "@parcel/watcher": true
   "@sentry/cli": true
-  cbor-extract: true
   core-js: true
   dprint: true
-  edgedriver: true
   esbuild: true
-  geckodriver: true
-  netlify: true
   protobufjs: true
   puppeteer: true
   sharp: true
   supabase: true
-  unix-dgram: true
   workerd: true
 
 patchedDependencies:

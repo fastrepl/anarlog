@@ -31,7 +31,7 @@ export function PrivacySection() {
   return (
     <section className="py-16 md:py-20">
       <div>
-        <h2 className="text-2xl leading-tight font-semibold tracking-tight text-[#756b5d] md:text-3xl">
+        <h2 className="text-color text-2xl leading-tight tracking-wide md:text-4xl">
           Private from call to file
         </h2>
         <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-[#4f4940]">
@@ -40,7 +40,7 @@ export function PrivacySection() {
         </p>
       </div>
 
-      <div className="relative left-1/2 mt-6 w-screen max-w-[1120px] -translate-x-1/2">
+      <div className="relative left-1/2 mt-6 w-[100cqw] max-w-[1120px] -translate-x-1/2">
         <div className="grid gap-4 md:flex md:items-start md:justify-between md:gap-0">
           {privacyCommitments.map((commitment) => {
             return (

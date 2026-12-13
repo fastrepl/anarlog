@@ -67,6 +67,7 @@ pub(super) async fn run(
             metadata: serde_json::json!({ "provider": "google_cloud" }),
             results: owhisper_interface::batch::Results { channels },
         },
+        coverage: None,
     })
 }
 

@@ -1,5 +1,5 @@
 //! The app lock and the reveal state of locked notes (`lock/{store,gate,screen,auth}.ts(x)`).
-//! With "Lock app" on, the main window shows "Anarlog is Locked" until the device owner
+//! With "Require unlocking to open Anarlog" on, the main window shows "Anarlog is Locked" until the device owner
 //! authenticates, and locks again whenever the main window is hidden. Locking the app also
 //! hides every note that was revealed.
 
@@ -12,9 +12,11 @@ use gpui::{
 };
 use serde_json::Value;
 
+#[cfg(test)]
+use crate::meeting::capture::Phase;
 use crate::ui::a11y::Accessible;
 use crate::{
-    meeting::{access, capture::Phase},
+    meeting::access,
     platform::device_auth,
     product::settings,
     ui::theme::{MEDIUM, Theme, radius, theme},
@@ -72,14 +74,57 @@ pub enum NoteAccess {
     Unknown,
 }
 
+/// The `lock_app` setting, read as soon as the library opens. `main` starts the read before
+/// GPUI, so the main window usually knows before its first frame whether to show the notes
+/// or the lock screen.
+pub struct StartupLock(futures::channel::oneshot::Receiver<desktop_runtime::Result<bool>>);
+
+impl Global for StartupLock {}
+
+impl StartupLock {
+    pub fn request(runtime: &RuntimeHandle) -> Self {
+        let runtime = runtime.clone();
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        // The runtime refuses reads until the library opens, so the wait runs off the main thread.
+        let _ = std::thread::Builder::new()
+            .name("startup-lock".into())
+            .spawn(move || {
+                let _ = sender.send(futures::executor::block_on(async {
+                    if !crate::runtime_bridge::ready(&runtime).await {
+                        return Err(ServiceError::Closed);
+                    }
+                    let rows = settings::read(&runtime)?.receive().await?;
+                    Ok(lock_setting(&rows))
+                }));
+            });
+        Self(receiver)
+    }
+
+    /// A read that finished before the main window opened.
+    #[cfg(debug_assertions)]
+    pub fn finished(result: desktop_runtime::Result<bool>) -> Self {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let _ = sender.send(result);
+        Self(receiver)
+    }
+}
+
 /// Installs the lock, reads the setting and the locked notes, and follows the main window.
 pub fn install(runtime: &RuntimeHandle, window: &mut Window, cx: &mut App) -> Subscription {
+    let startup = cx
+        .has_global::<StartupLock>()
+        .then(|| cx.remove_global::<StartupLock>());
     cx.set_global(AppLock {
         runtime: Some(runtime.clone()),
         available: device_auth::available(cx),
         hidden: presence::ordered_out(window),
         ..Default::default()
     });
+    // Only a finished read decides the first frame. A read still running or failed leaves the
+    // setting unknown, which keeps the window blank until the watch below reads it.
+    if let Some(Ok(Some(Ok(enabled)))) = startup.map(|mut lock| lock.0.try_recv()) {
+        set_enabled(Some(enabled), cx);
+    }
     watch(runtime, cx);
     window.observe_window_visibility(|visibility, window, cx| match visibility {
         WindowVisibility::Hidden if presence::ordered_out(window) => main_hidden(cx),
@@ -291,6 +336,7 @@ fn authenticate_then(
                 lock.authenticating = false;
                 apply(lock, authenticated)
             });
+            sync_access(&[], cx);
             prompt_if_due(cx);
             result
         })
@@ -346,54 +392,52 @@ pub fn save_failed(value: &Value, cx: &mut App) {
 }
 
 pub fn lock_app(cx: &mut App) {
-    let capturing = capturing(cx);
     let (revealed, locked_notes) = update(cx, |lock| {
         lock.epoch += 1;
         lock.unlocked = false;
         let locked_notes = lock.locked_notes.clone();
         (lock.revealed.drain().collect::<Vec<_>>(), locked_notes)
     });
+    sync_access(&revealed, cx);
     for id in revealed {
-        close_access(&id, capturing.as_ref());
         // Only dismiss recovery toasts for notes that actually relock; permanently unlocked
         // notes remain accessible after app authentication and must keep their Discard action.
         let becomes_locked = locked_notes
             .as_ref()
             .is_none_or(|locked| locked.contains(&id));
-        if becomes_locked && capturing.as_ref() != Some(&id) {
+        if becomes_locked && !capturing(&id, cx) {
             super::toasts::dismiss(&super::recovery_toast_id(&id), cx);
         }
     }
 }
 
 /// Shipping's capture keeps writing when its note locks, so that note stays open to meeting
-/// work until the capture ends.
-fn capturing(cx: &App) -> Option<SessionId> {
-    let update = cx
-        .try_global::<crate::meeting::MeetingServices>()?
-        .capture
-        .take_update(u64::MAX);
-    if matches!(
-        update.phase,
-        Phase::Loading | Phase::Listening | Phase::Finalizing
-    ) {
-        update.session
-    } else {
-        None
-    }
+/// work until the capture ends, as do notes whose earlier recordings are still saving.
+fn capturing(id: &SessionId, cx: &App) -> bool {
+    cx.try_global::<crate::meeting::MeetingServices>()
+        .is_some_and(|services| services.capture.is_active(id))
 }
 
-fn close_access(id: &SessionId, capturing: Option<&SessionId>) {
-    if capturing != Some(id) {
-        access::close(&id.0);
+/// The one writer of the meeting access set: revealed notes open, and every locked note and
+/// each of `closing` closes once neither revealed nor capturing. A capture end the app missed
+/// therefore still closes its note on the next call.
+fn sync_access(closing: &[SessionId], cx: &App) {
+    let Some(lock) = cx.try_global::<AppLock>() else {
+        return;
+    };
+    for id in closing.iter().chain(lock.locked_notes.iter().flatten()) {
+        if !lock.revealed.contains(id) && !capturing(id, cx) {
+            access::close(&id.0);
+        }
+    }
+    for id in &lock.revealed {
+        access::open(&id.0);
     }
 }
 
 /// A finished capture's note closes to meeting work unless it is still revealed.
 pub fn capture_ended(id: &SessionId, cx: &App) {
-    if !read(cx, |lock| lock.revealed.contains(id)) {
-        access::close(&id.0);
-    }
+    sync_access(std::slice::from_ref(id), cx);
 }
 
 /// `revealLockedNote`: shows a locked note until the app locks again, and resumes any
@@ -407,7 +451,6 @@ pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
     let auth = authenticate_then(OPEN_APP, cx, move |lock, authenticated| {
         let revealed = authenticated && lock.epoch == epoch;
         if revealed {
-            access::open(&id.0);
             lock.revealed.insert(id);
         }
         revealed
@@ -423,7 +466,6 @@ pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
 
 /// Records a lock change before the watch reports it, so the note reacts at once.
 pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
-    let capturing = capturing(cx);
     let session = id.clone();
     update(cx, |lock| {
         let notes = lock.locked_notes.get_or_insert_default();
@@ -431,15 +473,14 @@ pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
             notes.insert(id.clone());
             lock.revealed.remove(&id);
             lock.pending_recoveries.remove(&id);
-            close_access(&id, capturing.as_ref());
         } else {
             notes.remove(&id);
-            access::open(&id.0);
             lock.revealed.insert(id);
         }
     });
+    sync_access(&[], cx);
     if locked {
-        if capturing.as_ref() != Some(&session) {
+        if !capturing(&session, cx) {
             super::toasts::dismiss(&super::recovery_toast_id(&session), cx);
         }
     } else {

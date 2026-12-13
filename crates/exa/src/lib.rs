@@ -2,7 +2,6 @@ mod answer;
 mod client;
 mod contents;
 mod error;
-mod find_similar;
 mod search;
 mod types;
 
@@ -10,7 +9,6 @@ pub use answer::*;
 pub use client::*;
 pub use contents::*;
 pub use error::*;
-pub use find_similar::*;
 pub use search::*;
 pub use types::*;
 

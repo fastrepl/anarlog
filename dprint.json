@@ -9,15 +9,12 @@
   "markup": {
     "associations": [
       "!**/*.html",
-      "!**/*.jinja",
-      "**/*.wxs",
-      "**/*.wxl"
+      "!**/*.jinja"
     ]
   },
   "excludes": [
     "crates/tiptap/vendor/mdast_util_to_markdown",
     ".venv",
-    ".drizzle",
     "**/*-lock.yaml",
     "**/*-lock.json",
     "**/locales",
@@ -28,13 +25,10 @@
     "**/public",
     "**/gen/**",
     "**/generated/**",
-    "**/permissions/**",
     "**/migrations/**/*.sql",
     "**/tests/*.sql",
-    "**/charts/**",
     "**/helm/**/templates/**",
-    "**/schema.json",
-    "**/netlify/edge-functions"
+    "**/schema.json"
   ],
   "exec": {
     "cwd": "${configDir}",

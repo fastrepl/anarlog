@@ -8,7 +8,9 @@ use anlg_listener_core::actors::recorder::{
     delete_transcribed_capture_audio_with, list_recovery_chunks_after,
     recover_interrupted_captures_protected,
 };
-use anlg_listener2_core::{BatchEvent, BatchParams, BatchRuntime, run_batch};
+use anlg_listener2_core::{
+    BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, CoverageCounts, run_batch,
+};
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
 use serde_json::json;
@@ -81,6 +83,9 @@ pub struct InterruptedCapture {
     pub title: Arc<str>,
     /// Whether the capture keeps its recording; discarding a "Don't save" capture deletes it.
     pub retained: bool,
+    /// False once recovery failed in a way trying again can't fix: launches of this build leave
+    /// the recording as it is.
+    pub retries_next_launch: bool,
     pub result: Result<()>,
 }
 
@@ -163,6 +168,9 @@ struct ParsedMarker {
     /// The archive holds audio recorded without transcription, by this or an earlier attempt.
     untranscribed: bool,
     earliest: i64,
+    /// The build whose recovery failed in a way trying again can't fix. That build leaves the
+    /// recording as it is; another one may have fixed the failure.
+    failed_build: Option<String>,
 }
 
 impl ParsedMarker {
@@ -302,6 +310,9 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         preserve_existing_archive,
         untranscribed,
         earliest,
+        failed_build: marker["repairFailure"]["appVersion"]
+            .as_str()
+            .map(str::to_owned),
     })
 }
 
@@ -742,6 +753,7 @@ async fn recover_marker_row(
         retained,
         untranscribed,
         earliest,
+        failed_build,
         ..
     } = parsed;
     let transcript = primary.transcript.clone();
@@ -755,6 +767,7 @@ async fn recover_marker_row(
                     transcript,
                     title: string(&row, "title")?.to_owned().into(),
                     retained,
+                    retries_next_launch: true,
                     result: Err(error),
                 }));
             }
@@ -773,6 +786,7 @@ async fn recover_marker_row(
                     transcript,
                     title: string(&row, "title")?.to_owned().into(),
                     retained,
+                    retries_next_launch: true,
                     result: Err(ServiceError::Conflict),
                 }));
             }
@@ -796,6 +810,7 @@ async fn recover_marker_row(
                             transcript,
                             title: string(&row, "title")?.to_owned().into(),
                             retained,
+                            retries_next_launch: true,
                             result: Err(ServiceError::Conflict),
                         }));
                     }
@@ -805,6 +820,7 @@ async fn recover_marker_row(
                             transcript,
                             title: string(&row, "title")?.to_owned().into(),
                             retained,
+                            retries_next_launch: true,
                             result: Err(error),
                         }));
                     }
@@ -858,11 +874,20 @@ async fn recover_marker_row(
                     transcript,
                     title: string(&row, "title")?.to_owned().into(),
                     retained,
+                    retries_next_launch: true,
                     result: Err(error),
                 }));
             }
         }
     }
+    if failed_build.as_deref() == Some(crate::platform::package::VERSION) {
+        tracing::info!(
+            session_id = %session.0,
+            "leaving interrupted capture that this build can't recover"
+        );
+        return Ok(None);
+    }
+    let mut failed_kind = None;
     let result = async {
         let directory = session_directory(vault, &session)?;
         let store = TranscriptStore(runtime.clone());
@@ -885,7 +910,7 @@ async fn recover_marker_row(
         // holding them is cataloged.
         let mut audio_only_chunks = Vec::new();
         let mut first_chunk_ms = BTreeMap::new();
-        let mut deferred_error: Option<ServiceError> = None;
+        let mut deferred_error: Option<TranscriptionError> = None;
         let mut cursor: Option<(u64, u64)> = None;
         loop {
             let chunks = Recovery::chunks_after(directory.clone(), cursor).await?;
@@ -943,7 +968,11 @@ async fn recover_marker_row(
                                 vec![gap],
                                 resolver,
                             )
-                            .await?;
+                            .await
+                            .map_err(|failed| {
+                                failed_kind = failed.kind;
+                                failed.error
+                            })?;
                     }
                     Some(target) => {
                         let chunk_id = chunk.id.clone();
@@ -961,7 +990,7 @@ async fn recover_marker_row(
                                     }
                                     TargetReady::Deleted => {
                                         target_deleted = true;
-                                        return release(&directory, chunk.id).await;
+                                        return Ok(release(&directory, chunk.id).await?);
                                     }
                                 }
                             }
@@ -976,7 +1005,6 @@ async fn recover_marker_row(
                                     resolver,
                                 )
                                 .await
-                                .map_err(ServiceError::from)
                         }
                         .await;
                         if target_deleted {
@@ -992,14 +1020,16 @@ async fn recover_marker_row(
                             failure(
                                 "Audio from an earlier interrupted recording in this note can't be recovered here.",
                             )
+                            .into()
                         });
                         failed_chunks.insert(chunk.id);
                     }
                 }
             }
         }
-        if let Some(error) = deferred_error {
-            return Err(error);
+        if let Some(failed) = deferred_error {
+            failed_kind = failed.kind;
+            return Err(failed.error);
         }
         // Drop unreadable partials belonging to already-deleted targets before deciding whether
         // live recovery audio is still unresolved or ready for "Don't save" audio deletion.
@@ -1173,13 +1203,61 @@ async fn recover_marker_row(
         .await
     }
     .await;
+    let retries_next_launch = match failed_kind
+        .filter(|kind: &BatchFailureKind| !crate::telemetry::is_retryable(kind.as_str()))
+    {
+        Some(kind) => !record_repair_failure(runtime, &session, &transcript, kind).await,
+        None => true,
+    };
     Ok(Some(InterruptedCapture {
         session,
         transcript,
         title: string(&row, "title")?.to_owned().into(),
         retained,
+        retries_next_launch,
         result,
     }))
+}
+
+/// Notes on the pending marker that this build's recovery failed in a way trying again can't fix,
+/// so its later launches leave the recording as it is instead of failing the same way again.
+async fn record_repair_failure(
+    runtime: &RuntimeHandle,
+    session: &SessionId,
+    transcript: &Arc<str>,
+    kind: BatchFailureKind,
+) -> bool {
+    let (key, transcript) = (
+        format!("capture_lifecycle_pending:{}", session.0),
+        transcript.clone(),
+    );
+    let failed = json!({"code": kind.as_str(), "appVersion": crate::platform::package::VERSION});
+    let recorded = async {
+        runtime
+            .submit(move |services| async move {
+                services
+                    .executor
+                    .execute_transaction(vec![statement(
+                        "UPDATE app_settings SET value_json = json_set(value_json, '$.repairFailure', json(?)) WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ?",
+                        vec![json!(failed.to_string()), json!(key), json!(transcript)],
+                        None,
+                    )])
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            })?
+            .receive()
+            .await
+    }
+    .await;
+    if let Err(error) = &recorded {
+        tracing::warn!(
+            session_id = %session.0,
+            %error,
+            "failed to record an interrupted capture recovery failure"
+        );
+    }
+    recorded.is_ok()
 }
 
 /// How much audio the session's archive holds, or None when it can't be read.
@@ -2162,6 +2240,8 @@ pub struct Recovery {
     pub cancellation: CancellationToken,
     generation: Arc<AtomicU64>,
     serial: Arc<Mutex<()>>,
+    /// Window coverage of every chunk this capture's repairs transcribed on device.
+    coverage: Arc<std::sync::Mutex<CoverageCounts>>,
 }
 
 impl Default for Recovery {
@@ -2170,6 +2250,7 @@ impl Default for Recovery {
             cancellation: CancellationToken::new(),
             generation: Arc::new(AtomicU64::new(0)),
             serial: Arc::new(Mutex::new(())),
+            coverage: Arc::default(),
         }
     }
 }
@@ -2178,6 +2259,14 @@ impl Recovery {
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
+    pub fn coverage(&self) -> Option<CoverageCounts> {
+        let coverage = *self
+            .coverage
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        (coverage.windows > 0).then_some(coverage)
+    }
+
     pub fn incident(&self) {
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
@@ -2231,6 +2320,7 @@ impl Recovery {
             result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result?,
         };
         self.check(generation)?;
+        let coverage = output.coverage;
         let mut words = Vec::new();
         let mut hints = Vec::new();
         let mut text_bytes = 0;
@@ -2294,7 +2384,15 @@ impl Recovery {
             .parent()
             .and_then(|path| path.parent())
             .ok_or_else(|| failure("Invalid recovery chunk path."))?;
-        release(directory, chunk.id).await.map_err(Into::into)
+        release(directory, chunk.id).await?;
+        // Counted once the chunk is released, so a retried chunk isn't counted twice.
+        if let Some(coverage) = coverage {
+            self.coverage
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .merge(coverage);
+        }
+        Ok(())
     }
 
     fn check(&self, generation: u64) -> Result<()> {

@@ -14,10 +14,6 @@ pub use witness_watch::{WitnessWatchTask, spawn_witness_watch};
 
 static RUNTIME: std::sync::OnceLock<tokio::runtime::Handle> = std::sync::OnceLock::new();
 
-pub fn set_runtime_handle(handle: tokio::runtime::Handle) {
-    let _ = RUNTIME.set(handle);
-}
-
 pub fn runtime_handle() -> Option<tokio::runtime::Handle> {
     tokio::runtime::Handle::try_current()
         .ok()

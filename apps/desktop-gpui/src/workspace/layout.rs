@@ -92,7 +92,7 @@ impl WorkspaceView {
 
 impl WorkspaceView {
     /// Home: the timeline in a centred column, or the keyboard shortcuts while the library has
-    /// no notes or events. Its sort button sits in the top row.
+    /// no notes or events.
     fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
@@ -140,6 +140,9 @@ impl WorkspaceView {
                 .pt_2()
                 // Keeps the Upcoming card off the surface's edges in a narrow window.
                 .px_2()
+                // The notes end above the floating chat bar, fading out there instead of
+                // running under it.
+                .pb(px(crate::chat::home_inset(&self.chat, cx)))
                 .child(
                     div()
                         .flex_1()
@@ -153,7 +156,7 @@ impl WorkspaceView {
         )
     }
 
-    /// Home shows the timeline, and with it the sort button, unless the library is empty.
+    /// Home shows the timeline unless the library is empty.
     pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
         self.page.is_none() || !self.library.read(cx).is_empty()
     }
@@ -260,6 +263,9 @@ impl WorkspaceView {
 }
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.page.is_some() {
+            crate::startup_timing::mark_after_frame(window, "ready_frame");
+        }
         let colors = theme(window);
         let route = self
             .navigation
@@ -319,10 +325,13 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
+                .children(self.top_row(true, window, cx))
                 .when(self.sidebar.expanded, |sidebar| {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
         };
+        let top_row = self.top_row(!self.sidebar.expanded, window, cx);
+        let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -342,6 +351,7 @@ impl Render for WorkspaceView {
             .when(self.sidebar.expanded, |surface| {
                 surface.border_l_1().border_color(colors.border)
             })
+            .children(top_row)
             .child(
                 div()
                     .flex()
@@ -439,7 +449,13 @@ impl Render for WorkspaceView {
                         ))),
                     }),
             )
-            .children(crate::chat::overlay(&self.chat, &route, window, cx));
+            .children(crate::chat::overlay(
+                &self.chat,
+                &route,
+                Some(new_note),
+                window,
+                cx,
+            ));
         div()
             .id("workspace")
             .size_full()

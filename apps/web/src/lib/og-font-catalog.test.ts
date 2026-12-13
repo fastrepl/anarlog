@@ -64,7 +64,7 @@ test("selects fonts for every script present without letting language hints hide
   }
   assert.ok(fonts.sans.includes("'Noto Sans Arabic'"));
   assert.ok(fonts.serif.startsWith("'Redaction'"));
-  assert.ok(fonts.sans.startsWith("'SF Pro Text'"));
+  assert.ok(fonts.sans.startsWith("'Noto Sans'"));
   assert.equal(
     getOgFontFamilies("Hello", ["ko"]).serif,
     "'Redaction', 'Noto Serif', serif",

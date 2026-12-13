@@ -196,16 +196,6 @@ pub struct SessionAudioRetentionCandidate {
     pub has_words: bool,
 }
 
-pub async fn get_app_setting_json(
-    pool: &SqlitePool,
-    id: &str,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar("SELECT value_json FROM app_settings WHERE id = ?")
-        .bind(id)
-        .fetch_optional(pool)
-        .await
-}
-
 macro_rules! session_audio_retention_candidates_sql {
     ($tail:literal) => {
         concat!(

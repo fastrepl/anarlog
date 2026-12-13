@@ -1,6 +1,6 @@
 use sqlx::{Row, SqlitePool};
 
-use super::{LEGACY_IMPORTER_VERSION, LegacyImportItem};
+use super::LEGACY_IMPORTER_VERSION;
 
 pub async fn begin_legacy_import_run(
     pool: &SqlitePool,
@@ -63,89 +63,6 @@ pub async fn legacy_source_already_imported(
     .bind(LEGACY_IMPORTER_VERSION)
     .fetch_one(pool)
     .await
-}
-
-pub async fn record_legacy_import_unchanged(
-    pool: &SqlitePool,
-    item: LegacyImportItem<'_>,
-) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
-        "INSERT INTO migration_import_items \
-         (id, run_id, source_path, source_kind, source_sha256, status, discovered_count, \
-          imported_count, matched_count, skipped_count, conflict_count, error, completed_at) \
-         SELECT ?, ?, previous.source_path, previous.source_kind, previous.source_sha256, \
-                'unchanged', previous.discovered_count, 0, previous.discovered_count, 0, 0, '', \
-                strftime('%Y-%m-%dT%H:%M:%fZ', 'now') \
-         FROM migration_import_items AS previous \
-         JOIN migration_import_runs AS previous_run ON previous_run.id = previous.run_id \
-         WHERE previous.source_path = ? \
-           AND previous.source_sha256 = ? \
-           AND previous.status IN ('complete', 'unchanged') \
-           AND previous_run.importer_version = ? \
-           AND previous_run.dry_run = 0 \
-         ORDER BY previous.created_at DESC \
-         LIMIT 1",
-    )
-    .bind(item.id)
-    .bind(item.run_id)
-    .bind(item.source_path)
-    .bind(item.source_sha256)
-    .bind(LEGACY_IMPORTER_VERSION)
-    .execute(pool)
-    .await?;
-
-    if result.rows_affected() > 0 {
-        sqlx::query(
-            "INSERT INTO migration_import_targets \
-             (id, run_id, item_id, source_path, source_kind, table_name, target_id, status) \
-             SELECT DISTINCT ? || ':' || previous.table_name || ':' || previous.target_id, \
-                    ?, ?, ?, ?, previous.table_name, previous.target_id, 'unchanged' \
-             FROM migration_import_targets AS previous \
-             JOIN migration_import_items AS previous_item ON previous_item.id = previous.item_id \
-             JOIN migration_import_runs AS previous_run ON previous_run.id = previous.run_id \
-             WHERE previous_item.source_path = ? \
-               AND previous_item.source_sha256 = ? \
-               AND previous_item.status IN ('complete', 'unchanged') \
-               AND previous_run.importer_version = ? \
-               AND previous_run.dry_run = 0 \
-             ORDER BY previous.created_at DESC",
-        )
-        .bind(item.id)
-        .bind(item.run_id)
-        .bind(item.id)
-        .bind(item.source_path)
-        .bind(item.source_kind)
-        .bind(item.source_path)
-        .bind(item.source_sha256)
-        .bind(LEGACY_IMPORTER_VERSION)
-        .execute(pool)
-        .await?;
-    }
-
-    Ok(result.rows_affected() > 0)
-}
-
-pub async fn record_legacy_import_error(
-    pool: &SqlitePool,
-    item: LegacyImportItem<'_>,
-    error: &str,
-) -> Result<(), sqlx::Error> {
-    sqlx::query(
-        "INSERT INTO migration_import_items \
-         (id, run_id, source_path, source_kind, source_sha256, status, \
-          discovered_count, skipped_count, error, completed_at) \
-         VALUES (?, ?, ?, ?, ?, 'error', 1, 1, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
-    )
-    .bind(item.id)
-    .bind(item.run_id)
-    .bind(item.source_path)
-    .bind(item.source_kind)
-    .bind(item.source_sha256)
-    .bind(error)
-    .execute(pool)
-    .await?;
-
-    Ok(())
 }
 
 pub async fn finish_legacy_import_run(

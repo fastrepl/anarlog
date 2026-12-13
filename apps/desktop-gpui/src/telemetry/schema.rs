@@ -278,6 +278,10 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "mode",
             "provider",
             "transcription_latency_ms",
+            "coverage_ratio",
+            "empty_on_speech_windows",
+            "truncated_windows",
+            "failed_windows",
         ],
     ),
     (
@@ -291,6 +295,10 @@ pub(super) const EVENTS: &[(&str, &[&str])] = &[
             "retryable",
             "attempt",
             "sentry_event_id",
+            "coverage_ratio",
+            "empty_on_speech_windows",
+            "truncated_windows",
+            "failed_windows",
         ],
     ),
     (

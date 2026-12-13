@@ -2,9 +2,9 @@ import { useRouter } from "expo-router";
 import { useRef } from "react";
 
 import {
-  beginMobileCapture,
   endMobileCapture,
   getMobileCaptureActive,
+  reserveMobileCapture,
   stopMobileCapture,
 } from "@/audio/capture-lifecycle";
 import { createSession } from "@/data/session";
@@ -37,7 +37,7 @@ export function QuickActionLifecycle({
         entryPoint: "start_listening",
         ownerUserId: accountUserId ?? undefined,
       });
-      beginMobileCapture(sessionId);
+      reserveMobileCapture(sessionId);
       try {
         router.push(`/note/${sessionId}?listen=1`);
       } catch (error) {

@@ -374,7 +374,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
             )
         });
     }
-    if !usable_stt && inputs.section != Some("transcription") {
+    if !usable_stt && inputs.section != Some("ai") {
         let message = crate::i18n::t_resolved_for(locale, "Transcription provider needed");
         notices.push(Notice {
             action: Some((
@@ -389,7 +389,7 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
             )
         });
     }
-    if usable_stt && !usable_llm && inputs.section != Some("intelligence") {
+    if usable_stt && !usable_llm && inputs.section != Some("ai") {
         let message = crate::i18n::t_resolved_for(locale, "Language model needed");
         notices.push(Notice {
             action: Some((
@@ -520,19 +520,12 @@ impl ApplicationView {
                     .update(cx, |this, cx| {
                         match snapshot {
                             Ok(snapshot) => {
-                                let use_24_hour_time = snapshot
-                                    .get("use_24_hour_time")
-                                    .and_then(|setting| setting.value.as_bool())
-                                    .unwrap_or(false);
-                                let timezone = choice(&snapshot, "timezone").parse().ok();
-                                let show_folder = snapshot
-                                    .get("sidebar_show_folder")
-                                    .and_then(|setting| setting.value.as_bool())
-                                    .unwrap_or(true);
-                                let show_tags = snapshot
-                                    .get("sidebar_show_tags")
-                                    .and_then(|setting| setting.value.as_bool())
-                                    .unwrap_or(false);
+                                let settings::Timeline {
+                                    use_24_hour_time,
+                                    timezone,
+                                    show_folder,
+                                    show_tags,
+                                } = settings::Timeline::new(&snapshot);
                                 let week_start = crate::workspace::calendar::week_start(
                                     choice(&snapshot, "week_start"),
                                     crate::product::locale::system_time_locale().as_deref(),
@@ -950,8 +943,15 @@ mod tests {
         assert_eq!(ids(&registry(&inputs(missing, missing))), ["missing-stt"]);
         assert!(
             registry(&Inputs {
-                section: Some("transcription"),
+                section: Some("ai"),
                 ..inputs(missing, missing)
+            })
+            .is_empty()
+        );
+        assert!(
+            registry(&Inputs {
+                section: Some("ai"),
+                ..inputs(local, missing)
             })
             .is_empty()
         );

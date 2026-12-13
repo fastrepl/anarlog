@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight } from "@anlg/ui/components/icons";
 
 import { Icon } from "@/components/icon";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { simpleIconsGithub } from "@/lib/icons";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
 import { MANIFESTO_SIGNERS } from "@/lib/team";
@@ -27,14 +27,14 @@ const manifestoSigners = MANIFESTO_SIGNERS;
 export function HomePage({
   formattedGithubStars,
 }: {
-  formattedGithubStars: string;
+  formattedGithubStars: string | null;
 }) {
   return (
-    <main className="min-h-screen bg-white text-[#181613]">
-      <div className="mx-auto w-full max-w-[700px] px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
-        <div className="min-w-0 text-center">
-          <HeroSection />
+    <SiteShell>
+      <div className="mx-auto w-full max-w-[1056px] px-2 pb-8 md:px-8 md:pb-12">
+        <HeroSection formattedGithubStars={formattedGithubStars} />
 
+        <div className="mx-auto max-w-[700px] min-w-0 px-3 text-center md:px-0">
           <PrivacySection />
 
           <DictationSection />
@@ -126,17 +126,15 @@ export function HomePage({
           <FinalCtaSection />
         </div>
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }
 
 function FinalCtaSection() {
   return (
-    <section className="relative left-1/2 mt-10 w-screen -translate-x-1/2 py-20 md:mt-12 md:py-24">
+    <section className="relative left-1/2 mt-10 w-[100cqw] -translate-x-1/2 py-20 md:mt-12 md:py-24">
       <div className="mx-auto max-w-[700px] px-5 text-center md:px-8">
-        <h2 className="mx-auto max-w-3xl text-3xl leading-[1.08] font-semibold tracking-[-0.025em] text-balance text-[#181613] md:text-4xl">
+        <h2 className="text-color mx-auto max-w-3xl text-3xl leading-tight tracking-wide text-balance md:text-5xl">
           Keep your meeting notes yours.
         </h2>
         <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-[#4f4940]">
@@ -144,7 +142,7 @@ function FinalCtaSection() {
         </p>
         <Link
           to="/download/"
-          className="mt-8 inline-flex items-center gap-2 rounded-full bg-[#181613] px-5 py-3 text-sm font-medium text-white"
+          className="mt-8 inline-flex h-12 items-center gap-2 rounded-full bg-linear-to-t from-stone-600 to-stone-500 px-6 text-base text-white shadow-md transition-transform hover:scale-[102%] active:scale-[98%]"
         >
           <span>Download for free</span>
           <ArrowRight size={16} weight="bold" aria-hidden="true" />
@@ -157,17 +155,17 @@ function FinalCtaSection() {
 function OpenSourceSection({
   formattedGithubStars,
 }: {
-  formattedGithubStars: string;
+  formattedGithubStars: string | null;
 }) {
   return (
     <section
-      className="relative left-1/2 w-screen max-w-[880px] -translate-x-1/2 py-12 md:py-14"
+      className="relative left-1/2 w-[100cqw] max-w-[880px] -translate-x-1/2 py-12 md:py-14"
       aria-labelledby="open-source-heading"
     >
       <div className="mx-auto max-w-[700px] px-5 md:px-8">
         <h2
           id="open-source-heading"
-          className="text-2xl leading-tight font-semibold tracking-tight text-[#756b5d] md:text-3xl"
+          className="text-color text-2xl leading-tight tracking-wide md:text-4xl"
         >
           Open source by default
         </h2>
@@ -189,7 +187,11 @@ function OpenSourceSection({
             className="shrink-0"
             aria-hidden="true"
           />
-          <span>{formattedGithubStars} stars on GitHub</span>
+          <span>
+            {formattedGithubStars
+              ? `${formattedGithubStars} stars on GitHub`
+              : "View on GitHub"}
+          </span>
         </a>
       </div>
     </section>

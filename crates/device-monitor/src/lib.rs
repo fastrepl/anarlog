@@ -94,10 +94,6 @@ impl DeviceSwitchMonitor {
         Self::spawn_with_debounce(event_tx, None)
     }
 
-    pub fn spawn_debounced(event_tx: mpsc::Sender<DeviceSwitch>) -> DeviceMonitorHandle {
-        Self::spawn_with_debounce(event_tx, Some(DEFAULT_DEBOUNCE_DELAY))
-    }
-
     pub fn spawn_debounced_bounded(
         event_tx: mpsc::SyncSender<DeviceSwitch>,
     ) -> DeviceMonitorHandle {
@@ -202,10 +198,6 @@ pub struct DeviceMonitor;
 impl DeviceMonitor {
     pub fn spawn(event_tx: mpsc::Sender<DeviceEvent>) -> DeviceMonitorHandle {
         Self::spawn_with_debounce(event_tx, None)
-    }
-
-    pub fn spawn_debounced(event_tx: mpsc::Sender<DeviceEvent>) -> DeviceMonitorHandle {
-        Self::spawn_with_debounce(event_tx, Some(DEFAULT_DEBOUNCE_DELAY))
     }
 
     pub fn spawn_with_debounce(

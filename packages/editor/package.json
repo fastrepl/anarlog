@@ -4,31 +4,20 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./app-link": "./src/app-link/index.ts",
-    "./chat": "./src/chat/index.tsx",
     "./comments": "./src/comments/index.ts",
-    "./markdown": "./src/markdown.ts",
-    "./node-views": "./src/node-views/index.ts",
     "./note": "./src/note/index.tsx",
-    "./plugins": "./src/plugins/index.ts",
-    "./prompt": "./src/prompt/index.tsx",
-    "./styles.css": "./src/styles/prosemirror.css",
-    "./task-storage": "./src/task-storage.tsx",
-    "./tasks": "./src/tasks.ts",
-    "./widgets": "./src/widgets/index.ts"
+    "./styles.css": "./src/styles/prosemirror.css"
   },
   "scripts": {
     "test": "vitest run --environment jsdom",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@anlg/store": "workspace:*",
     "@anlg/ui": "workspace:^",
     "@anlg/utils": "workspace:^",
     "@floating-ui/dom": "^1.7.6",
     "@handlewithcare/react-prosemirror": "^3.2.6",
     "facehash": "^0.0.7",
-    "markdown-it": "^14.3.3",
     "node-emoji": "2.2.0",
     "prosemirror-commands": "^1.7.1",
     "prosemirror-dropcursor": "^1.8.2",
@@ -36,7 +25,6 @@
     "prosemirror-history": "^1.5.0",
     "prosemirror-inputrules": "^1.5.1",
     "prosemirror-keymap": "^1.2.3",
-    "prosemirror-markdown": "^1.13.4",
     "prosemirror-model": "^1.25.4",
     "prosemirror-schema-list": "^1.5.1",
     "prosemirror-search": "^1.1.0",
@@ -50,7 +38,6 @@
   },
   "devDependencies": {
     "@testing-library/react": "^16.3.2",
-    "@types/markdown-it": "^14.1.2",
     "@types/node": "^22.19.17",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",

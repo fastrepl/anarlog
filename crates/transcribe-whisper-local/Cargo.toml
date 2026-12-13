@@ -6,7 +6,6 @@ edition = "2024"
 [features]
 default = []
 coreml = ["anlg-whisper-local/coreml"]
-directml = ["anlg-pyannote-local/directml"]
 cuda = ["anlg-whisper-local/cuda"]
 hipblas = ["anlg-whisper-local/hipblas"]
 openblas = ["anlg-whisper-local/openblas"]
@@ -17,9 +16,7 @@ openmp = ["anlg-whisper-local/openmp"]
 anlg-data = { workspace = true }
 anlg-transcribe-core = { workspace = true, features = ["conformance"] }
 bytes = { workspace = true }
-dirs = { workspace = true }
 futures-util = { workspace = true }
-owhisper-client = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream"] }
 tokio-tungstenite = { workspace = true }
 
@@ -28,7 +25,6 @@ anlg-audio-chunking = { workspace = true }
 anlg-audio-interface = { workspace = true }
 anlg-audio-utils = { workspace = true }
 anlg-model-manager = { workspace = true, features = ["whisper-local"] }
-anlg-pyannote-local = { workspace = true }
 anlg-transcribe-core = { workspace = true }
 anlg-whisper = { workspace = true }
 anlg-whisper-local = { workspace = true }

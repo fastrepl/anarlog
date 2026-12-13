@@ -27,12 +27,6 @@ const ICONS: &[(&str, &[u8])] = &[
         "ViewSidebarLeftIcon",
         include_bytes!("icons/ViewSidebarLeftIcon.svg"),
     ),
-    ("Calendar04Icon", include_bytes!("icons/Calendar04Icon.svg")),
-    ("FilterIcon", include_bytes!("icons/FilterIcon.svg")),
-    (
-        "FilterIconFilled",
-        include_bytes!("icons/FilterIconFilled.svg"),
-    ),
     ("CheckIcon", include_bytes!("icons/CheckIcon.svg")),
     (
         "ArrowRight01Icon",
@@ -48,11 +42,6 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/ArrowDown02Icon.svg"),
     ),
     ("Sun01Icon", include_bytes!("icons/Sun01Icon.svg")),
-    ("SortByUp01Icon", include_bytes!("icons/SortByUp01Icon.svg")),
-    (
-        "SortDescendingIcon",
-        include_bytes!("icons/SortDescendingIcon.svg"),
-    ),
     ("RefreshIcon", include_bytes!("icons/RefreshIcon.svg")),
     (
         "ArrowLeft01Icon",

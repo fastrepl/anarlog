@@ -43,6 +43,17 @@ Whole milliseconds, measured on the device with a monotonic clock.
 | `first_transcript_latency_ms` | `transcription_completed` with `mode: live` | Capture going live to the first finalized words; `null` when none arrived |
 | `summary_latency_ms` | `note_enhanced`, `enhancement_failed` | Summary generation starting to the summary being saved (or failing) |
 
+## Coverage properties
+
+`transcription_completed` and `transcription_failed` carry these when the on-device Soniqo engine transcribed the audio in windows: a recorded meeting, uploaded or re-transcribed audio, or the gaps a live session repaired. They are window counts and one ratio; no text, timestamps or audio. Events without on-device windows leave them out. A window that returned no words over less than 3 s of detected speech is silent and doesn't count toward the ratio.
+
+| Property | Meaning |
+| --- | --- |
+| `coverage_ratio` | Share of windows with speech whose speech the transcript kept; `null` when no window had speech |
+| `empty_on_speech_windows` | Windows with 3 s or more of detected speech that returned no words |
+| `truncated_windows` | Windows whose text stops more than 3 s before their speech does, or holds under one letter or digit per second over 5 s of speech |
+| `failed_windows` | Windows the engine failed to transcribe |
+
 ## Failure properties
 
 Every failure event (`session_start_failed`, `recording_failed`, `transcription_failed`, `enhancement_failed`, `title_generation_failed`, `chat_response_failed`, `cloud_sync_failed`, `auth_failed`, `trial_flow_client_error`, `search_performed` with `outcome: failed`, `update_failed`) carries:
@@ -80,8 +91,8 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `recording_completed` | | Capture stopped normally |
 | `recording_failed` | failure properties | Capture failed |
 | `session_completed` | `completion_reason`, `duration_seconds`, `transcription_requested` | Session closed |
-| `transcription_completed` | `mode`, `provider`, `transcription_latency_ms`, `first_transcript_latency_ms` (live) | Transcript saved |
-| `transcription_failed` | `mode`, `provider`, `transcription_latency_ms`, failure properties | Transcription failed |
+| `transcription_completed` | `mode`, `provider`, `transcription_latency_ms`, `first_transcript_latency_ms` (live), coverage properties (on-device) | Transcript saved |
+| `transcription_failed` | `mode`, `provider`, `transcription_latency_ms`, failure properties, coverage properties (on-device) | Transcription failed |
 | `note_enhanced` | `is_auto`, `llm_provider`, `llm_model`, `used_template`, `summary_latency_ms` | Summary generated |
 | `enhancement_failed` | `is_auto`, `llm_provider`, `summary_latency_ms`, failure properties | Summary failed |
 | `title_generation_failed` | `is_auto`, `llm_provider`, failure properties | An untitled note's title couldn't be generated or saved after its summary; the note stays untitled |

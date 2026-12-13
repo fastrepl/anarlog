@@ -9,11 +9,11 @@ import {
   DEFAULT_DESKTOP_SCHEME,
   desktopSchemeSchema,
 } from "@/functions/desktop-flow";
-import { useAnalytics } from "@/hooks/use-posthog";
 import {
   buildBillingRefreshDeeplink,
   checkoutSourceSchema,
 } from "@/lib/checkout-source";
+import { useAnalytics } from "@/providers/posthog";
 
 const validateSearch = z.object({
   scheme: desktopSchemeSchema.optional(),

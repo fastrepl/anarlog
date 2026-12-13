@@ -337,42 +337,6 @@ fn transcribe_batch(
     )
 }
 
-pub(super) fn transcribe_recorded_file(
-    loaded_model: &anlg_whisper_local::LoadedWhisper,
-    model_path: &Path,
-    audio_path: &Path,
-) -> Result<Vec<owhisper_interface::Word2>, crate::Error> {
-    let source = anlg_audio_utils::source_from_path(audio_path)?;
-    let cancellation = BatchCancellation::default();
-    let response = transcribe_source(
-        source,
-        &ListenParams::default(),
-        loaded_model,
-        model_path,
-        None,
-        &cancellation,
-    )?;
-    let words = response
-        .results
-        .channels
-        .into_iter()
-        .flat_map(|channel| channel.alternatives.into_iter())
-        .flat_map(|alt| alt.words.into_iter())
-        .map(|word| owhisper_interface::Word2 {
-            text: word.punctuated_word.unwrap_or(word.word),
-            speaker: word
-                .speaker
-                .map(|speaker| owhisper_interface::SpeakerIdentity::Unassigned {
-                    index: speaker as u8,
-                }),
-            confidence: Some(word.confidence as f32),
-            start_ms: Some((word.start * 1000.0) as u64),
-            end_ms: Some((word.end * 1000.0) as u64),
-        })
-        .collect();
-    Ok(words)
-}
-
 fn transcribe_source<S>(
     source: S,
     params: &ListenParams,

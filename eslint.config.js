@@ -16,14 +16,6 @@ export default defineConfig(
       "no-restricted-imports": [
         "error",
         {
-          paths: [
-            {
-              name: "sonner",
-              importNames: ["Toaster"],
-              message:
-                "Use Toaster from @anlg/ui/components/ui/toast for Hugeicons.",
-            },
-          ],
           patterns: [
             {
               group: [

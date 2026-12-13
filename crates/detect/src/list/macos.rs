@@ -1,8 +1,10 @@
 use std::path::{Path, PathBuf};
+use std::ptr::NonNull;
 
 use anlg_bundle::{is_app_bundle, read_bundle_info};
 use cidre::core_audio as ca;
 use objc2_app_kit::NSRunningApplication;
+use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType};
 use objc2_foundation::NSString;
 use sysinfo::{Pid, System};
 
@@ -148,6 +150,71 @@ fn label_apple_call_daemon(apps: &mut [InstalledApp], running_app_name: Option<&
             app.name = running_app_name.to_string();
         }
     }
+}
+
+pub(super) fn apps_holding_power_assertion(name: &str) -> Result<Vec<InstalledApp>, crate::Error> {
+    let mut apps: Vec<InstalledApp> = Vec::new();
+    for pid in power_assertion_pids(name)? {
+        let app = resolve_to_app(pid).unwrap_or_else(|| fallback_app_for_pid(pid));
+        if !apps.iter().any(|known| known.id == app.id) {
+            apps.push(app);
+        }
+    }
+    Ok(apps)
+}
+
+#[link(name = "IOKit", kind = "framework")]
+unsafe extern "C-unwind" {
+    fn IOPMCopyAssertionsByProcess(assertions_by_pid: *mut *const CFDictionary) -> i32;
+}
+
+/// Owners of the power assertions whose name contains `name`.
+fn power_assertion_pids(name: &str) -> Result<Vec<i32>, crate::Error> {
+    let mut raw: *const CFDictionary = std::ptr::null();
+    // SAFETY: `raw` is a valid out pointer for the dictionary.
+    let status = unsafe { IOPMCopyAssertionsByProcess(&mut raw) };
+    if status != 0 {
+        return Err(crate::Error::PowerAssertionQuery(format!(
+            "IOPMCopyAssertionsByProcess returned {status:#x}"
+        )));
+    }
+    let Some(raw) = NonNull::new(raw.cast_mut()) else {
+        return Ok(Vec::new());
+    };
+    // SAFETY: a copy function returns a dictionary the caller owns. It maps pids to arrays of
+    // assertion dictionaries, and every key and value is downcast before use.
+    let by_pid = unsafe {
+        CFRetained::cast_unchecked::<CFDictionary<CFType, CFType>>(CFRetained::from_raw(raw))
+    };
+    let name_key = CFString::from_static_str("AssertName");
+    let (pids, assertions) = by_pid.to_vecs();
+    let mut holders = Vec::new();
+    for (pid, assertions) in pids.iter().zip(assertions) {
+        let Some(pid) = pid.downcast_ref::<CFNumber>().and_then(CFNumber::as_i32) else {
+            continue;
+        };
+        let Ok(assertions) = assertions.downcast::<CFArray>() else {
+            continue;
+        };
+        // SAFETY: array entries are CF objects, each downcast before use.
+        let assertions = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(assertions) };
+        let named = assertions.iter().any(|assertion| {
+            let Ok(assertion) = assertion.downcast::<CFDictionary>() else {
+                return false;
+            };
+            // SAFETY: the value is downcast before use.
+            let assertion =
+                unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(assertion) };
+            assertion
+                .get(&name_key)
+                .and_then(|value| value.downcast::<CFString>().ok())
+                .is_some_and(|value| value.to_string().contains(name))
+        });
+        if named && !holders.contains(&pid) {
+            holders.push(pid);
+        }
+    }
+    Ok(holders)
 }
 
 fn resolve_to_app(pid: i32) -> Option<InstalledApp> {

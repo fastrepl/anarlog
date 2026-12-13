@@ -96,7 +96,7 @@ export function getOgFontFamilies(text: string, languageHints: string[] = []) {
       .join(", ");
   return {
     serif: stack("Redaction", "serif", "serif"),
-    sans: stack("SF Pro Text", "sans", "sans-serif"),
+    sans: stack("Noto Sans", "sans", "sans-serif"),
   };
 }
 

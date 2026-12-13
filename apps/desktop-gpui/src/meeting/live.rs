@@ -1,14 +1,59 @@
 //! The live meeting as the note, its transcript and the floating bar see it: shipping's
 //! listener store (`store/zustand/listener/general-shared.ts`) reduced to what they render.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use anlg_listener_core::{DegradedError, LiveTranscriptSegment};
-use desktop_runtime::SessionId;
-use gpui::{App, AppContext, Context, Entity, Global, SharedString};
+use desktop_runtime::{CancellationToken, RuntimeHandle, SessionId};
+use gpui::{App, AppContext, Context, Entity, Global, SharedString, Task};
+use serde_json::json;
 
 use super::capture::{CaptureService, CaptureUpdate, Health, Phase};
+use super::store::{SessionTranscript, TranscriptStore};
+
+/// What the recording note's speaker names depend on: participants, the transcripts' words and
+/// speaker assignments (each change bumps `content_revision` or `updated_at`, while live words
+/// stay in the journal), microphone identities, contact names and the "This is me" contact.
+const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
+    (SELECT json_group_array(json_array(p.human_id, p.display_name, p.source, h.name))
+       FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
+      WHERE p.session_id = ?1 AND p.deleted_at IS NULL) AS participants,
+    (SELECT json_group_array(json_array(t.id, t.source, t.metadata_json, t.content_revision, t.updated_at))
+       FROM transcripts t WHERE t.session_id = ?1 AND t.deleted_at IS NULL) AS transcripts,
+    (SELECT value_json FROM app_settings WHERE id = 'self_human_id') AS self_human,
+    (SELECT max(updated_at) FROM humans) AS contacts,
+    (SELECT json_array(owner_user_id, metadata_json) FROM sessions WHERE id = ?1) AS session";
+
+/// How the recording note names the voices live captions show.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct NoteSpeakers {
+    /// The note's only other participant, whom unassigned remote voices show as.
+    pub remote: Option<SharedString>,
+    /// Hand-assigned words and the speaker the note shows for them, by word id.
+    pub assigned: HashMap<String, SharedString>,
+}
+
+impl NoteSpeakers {
+    fn from_transcript(transcript: SessionTranscript) -> Self {
+        let mut assigned = HashMap::new();
+        for segment in &transcript.segments {
+            if segment.key.speaker_human_id.is_none() {
+                continue;
+            }
+            let label = SharedString::from(segment.speaker_label.clone());
+            for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
+                assigned.insert(id.clone(), label.clone());
+            }
+        }
+        Self {
+            remote: transcript
+                .sole_remote
+                .map(|remote| SharedString::from(remote.name)),
+            assigned,
+        }
+    }
+}
 
 /// Shipping's `SessionMode` for one session. Starting a capture stays `Inactive` until the
 /// recorder reports it active, like shipping's `loading` flag.
@@ -69,8 +114,13 @@ impl LiveMeeting {
 #[derive(Default)]
 pub struct LiveState {
     current: Option<LiveMeeting>,
+    /// Earlier recordings still saving after a newer one started.
+    saving: Vec<SessionId>,
     segments: BTreeMap<String, Arc<LiveTranscriptSegment>>,
     revision: u64,
+    /// How the recording note names its voices, for live captions.
+    note_speakers: Option<(SessionId, Arc<NoteSpeakers>)>,
+    note_speakers_watch: Option<(SessionId, CancellationToken, Task<()>)>,
 }
 
 struct LiveGlobal(Entity<LiveState>);
@@ -97,11 +147,105 @@ impl LiveState {
             .filter(|live| &live.session == session)
     }
 
-    /// The session's mode, `Inactive` when nothing is live or the state is not installed.
+    /// How `session`'s note names its voices, while it records.
+    pub fn note_speakers(&self, session: &SessionId) -> Option<&Arc<NoteSpeakers>> {
+        self.note_speakers
+            .as_ref()
+            .filter(|(id, _)| id == session)
+            .map(|(_, speakers)| speakers)
+    }
+
+    /// Keeps [`Self::note_speakers`] current for the recording `session`, re-deriving them with
+    /// the note's renderer whenever their inputs change; `None` stops following.
+    pub fn follow_note_speakers(
+        &mut self,
+        runtime: &RuntimeHandle,
+        session: Option<SessionId>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.note_speakers_watch.as_ref().map(|(id, ..)| id) == session.as_ref() {
+            return;
+        }
+        if let Some((_, cancel, _)) = self.note_speakers_watch.take() {
+            cancel.cancel();
+        }
+        if self.note_speakers.take().is_some() {
+            cx.notify();
+        }
+        let Some(session) = session else {
+            return;
+        };
+        let reply = runtime.watch_query(NOTE_SPEAKER_INPUTS_SQL.into(), vec![json!(session)]);
+        let store = TranscriptStore(runtime.clone());
+        let cancel = CancellationToken::new();
+        let followed = session.clone();
+        let reads = cancel.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let mut watch = match async { reply?.receive().await }.await {
+                Ok(watch) => watch,
+                Err(_) => {
+                    let _ = this.update(cx, |this, cx| this.stop_following(&followed, cx));
+                    return;
+                }
+            };
+            loop {
+                watch.snapshots.borrow_and_update();
+                let speakers = match store.load(followed.clone(), reads.clone()) {
+                    Ok(reply) => reply.receive().await.ok(),
+                    Err(_) => None,
+                }
+                .map(|transcript| {
+                    (
+                        followed.clone(),
+                        Arc::new(NoteSpeakers::from_transcript(transcript)),
+                    )
+                });
+                if this
+                    .update(cx, |this, cx| {
+                        if this.note_speakers != speakers {
+                            this.note_speakers = speakers;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                if watch.terminal_error().is_some() || watch.snapshots.changed().await.is_err() {
+                    let _ = this.update(cx, |this, cx| this.stop_following(&followed, cx));
+                    break;
+                }
+            }
+        });
+        self.note_speakers_watch = Some((session, cancel, task));
+    }
+
+    /// Forgets a failed watch and its names, so captions number voices again and the next
+    /// recording change follows `session` afresh.
+    fn stop_following(&mut self, session: &SessionId, cx: &mut Context<Self>) {
+        if self.note_speakers_watch.as_ref().map(|(id, ..)| id) == Some(session) {
+            self.note_speakers_watch = None;
+        }
+        if self.note_speakers.as_ref().map(|(id, _)| id) == Some(session) {
+            self.note_speakers = None;
+            cx.notify();
+        }
+    }
+
+    /// The session's mode: `Finalizing` while it still saves after a newer recording started,
+    /// `Inactive` when nothing is live for it or the state is not installed.
     pub fn mode(cx: &App, session: &SessionId) -> SessionMode {
         Self::global(cx)
-            .and_then(|state| state.read(cx).session(session).map(|live| live.mode))
+            .map(|state| state.read(cx).session_mode(session))
             .unwrap_or_default()
+    }
+
+    pub(super) fn session_mode(&self, session: &SessionId) -> SessionMode {
+        match self.session(session) {
+            Some(live) => live.mode,
+            None if self.saving.contains(session) => SessionMode::Finalizing,
+            None => SessionMode::Inactive,
+        }
     }
 
     /// Replaces the live meeting outright; the capture poll uses `sync` instead.
@@ -113,13 +257,22 @@ impl LiveState {
 
     /// Folds the capture's latest state in, notifying observers only when something changed.
     pub fn sync(&mut self, capture: &CaptureService, cx: &mut Context<Self>) {
+        if self.refresh(capture) {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn refresh(&mut self, capture: &CaptureService) -> bool {
         let update = capture.take_update(self.revision);
         self.revision = update.revision;
         let next = self.apply(update);
-        if next != self.current {
-            self.current = next;
-            cx.notify();
+        let saving = capture.saving_in_background();
+        if next == self.current && saving == self.saving {
+            return false;
         }
+        self.current = next;
+        self.saving = saving;
+        true
     }
 
     fn apply(&mut self, update: CaptureUpdate) -> Option<LiveMeeting> {

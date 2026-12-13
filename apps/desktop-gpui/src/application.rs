@@ -89,6 +89,14 @@ pub struct HeldStartup(
 #[cfg(any(test, debug_assertions))]
 impl gpui::Global for HeldStartup {}
 
+/// The screens harness draws the title row as a Linux desktop with these decorations and button
+/// layout would; GPUI's headless platform reports neither.
+#[cfg(debug_assertions)]
+pub struct DesktopDecorations(pub gpui::Decorations, pub gpui::WindowButtonLayout);
+
+#[cfg(debug_assertions)]
+impl gpui::Global for DesktopDecorations {}
+
 struct PendingProduct {
     route: ProductRoute,
     workspace_route: Route,
@@ -141,6 +149,8 @@ pub struct ApplicationView {
     capture_session: Option<SessionId>,
     /// Why the current recording is made without transcription.
     capture_setup: Option<crate::meeting::config::Setup>,
+    /// The recording whose no-transcript notice is showing; recordings share that notice.
+    capture_notice: Option<SessionId>,
     /// The last active phase seen for `capture_session`, so a failure reports where it stopped.
     capture_phase: Phase,
     closing: bool,
@@ -340,6 +350,13 @@ impl ApplicationView {
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
         subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
+        // The title row follows the desktop's button layout, and GPUI reports a change between
+        // client and server decorations as an appearance change.
+        #[cfg(target_os = "linux")]
+        subscriptions.extend([
+            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+        ]);
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
@@ -700,7 +717,7 @@ impl ApplicationView {
             &trial_dialogs,
             |this, _, _: &crate::product::trial::OpenProviderSettings, cx| {
                 this.workspace.update(cx, |workspace, cx| {
-                    workspace.open_route(Route::settings("transcription"), true, cx)
+                    workspace.open_route(Route::settings("ai"), true, cx)
                 })
             },
         ));
@@ -770,6 +787,7 @@ impl ApplicationView {
             toasts,
             capture_session: None,
             capture_setup: None,
+            capture_notice: None,
             capture_phase: Phase::Idle,
             meeting_open: false,
             closing: false,
@@ -1019,6 +1037,16 @@ impl ApplicationView {
         };
         self.meeting_host.tick(services, cx);
         let update = services.capture.take_update(u64::MAX);
+        let saved_in_background = services.capture.take_saved_in_background();
+        // A new recording can start while the last one still saves in the background; that one
+        // reports its own end.
+        if update.session.is_some()
+            && self.capture_session.is_some()
+            && self.capture_session != update.session
+        {
+            self.capture_session = None;
+            self.capture_setup = None;
+        }
         match update.phase {
             Phase::Loading | Phase::Listening | Phase::Finalizing => {
                 if self.capture_session.is_none() && update.session.is_some() {
@@ -1031,52 +1059,83 @@ impl ApplicationView {
                     && self.capture_setup.replace(setup).is_none()
                 {
                     self.recording_without_transcript(setup, cx);
+                    self.capture_notice = update.session.clone();
                 }
                 self.capture_session = update.session;
                 self.capture_phase = update.phase;
             }
             Phase::Idle => {
                 if let Some(session) = self.capture_session.take() {
-                    crate::telemetry::track("recording_completed", &[]);
-                    if let Some(setup) = self.capture_setup.take() {
-                        self.recorded_without_transcript(setup, cx);
-                    }
-                    if let Some(stopped_at_ms) = update.audio_stopped_at_ms {
-                        crate::telemetry::track(
-                            "recording_failed",
-                            &[
-                                ("failure_stage", serde_json::json!("capture")),
-                                ("error_code", serde_json::json!("capture_interrupted")),
-                                ("retryable", serde_json::json!(false)),
-                                ("attempt", serde_json::json!(1)),
-                            ],
-                        );
-                        self.audio_stopped(stopped_at_ms, cx);
-                    }
-                    lock::capture_ended(&session, cx);
-                    crate::meeting::automation::capture_completed(cx);
-                    if !self.closing && !self.shutdown_begun() {
-                        crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
-                            uploads.capture_transcribed(session.clone(), cx)
-                        });
-                    }
-                    self.workspace.update(cx, |workspace, cx| {
-                        workspace.run_automations(
-                            crate::workspace::automation_runner::Trigger::MeetingCompleted,
-                            session,
-                            cx,
-                        )
-                    });
+                    let setup = self.capture_setup.take();
+                    self.capture_completed(session, setup, update.audio_stopped_at_ms, cx);
                 }
             }
             Phase::Failed => self.capture_phase_failed(update.error.as_ref(), cx),
         }
+        for saved in saved_in_background {
+            // A newer recording's no-transcript notice stays.
+            let setup = saved
+                .setup
+                .filter(|_| self.capture_notice.as_ref() == Some(&saved.session));
+            match saved.error {
+                None => self.capture_completed(saved.session, setup, saved.audio_stopped_at_ms, cx),
+                Some(error) => {
+                    if setup.is_some() {
+                        self.recording_without_transcript_failed(cx);
+                        self.capture_notice = None;
+                    }
+                    recording_failed(&saved.session, "finalize", Some(&error), cx);
+                    self.status(&error.to_string(), cx);
+                }
+            }
+        }
         self.schedule_capture_phase(cx);
+    }
+
+    fn capture_completed(
+        &mut self,
+        session: SessionId,
+        setup: Option<crate::meeting::config::Setup>,
+        audio_stopped_at_ms: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        crate::telemetry::track("recording_completed", &[]);
+        if let Some(setup) = setup {
+            self.recorded_without_transcript(setup, cx);
+            self.capture_notice = Some(session.clone());
+        }
+        if let Some(stopped_at_ms) = audio_stopped_at_ms {
+            crate::telemetry::track(
+                "recording_failed",
+                &[
+                    ("failure_stage", serde_json::json!("capture")),
+                    ("error_code", serde_json::json!("capture_interrupted")),
+                    ("retryable", serde_json::json!(false)),
+                    ("attempt", serde_json::json!(1)),
+                ],
+            );
+            self.audio_stopped(stopped_at_ms, cx);
+        }
+        lock::capture_ended(&session, cx);
+        crate::meeting::automation::capture_completed(cx);
+        if !self.closing && !self.shutdown_begun() {
+            crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
+                uploads.capture_transcribed(session.clone(), cx)
+            });
+        }
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.run_automations(
+                crate::workspace::automation_runner::Trigger::MeetingCompleted,
+                session,
+                cx,
+            )
+        });
     }
 
     fn capture_phase_failed(&mut self, error: Option<&ServiceError>, cx: &mut Context<Self>) {
         if self.capture_setup.take().is_some() {
             self.recording_without_transcript_failed(cx);
+            self.capture_notice = None;
         }
         if let Some(session) = self.capture_session.take() {
             let stage = match self.capture_phase {
@@ -1084,12 +1143,7 @@ impl ApplicationView {
                 Phase::Listening => "recording",
                 _ => "finalize",
             };
-            let properties = error.map_or(
-                crate::telemetry::failure_code_properties(stage, "unknown"),
-                |error| crate::telemetry::failure_properties(error, stage),
-            );
-            crate::telemetry::track("recording_failed", &properties);
-            lock::capture_ended(&session, cx);
+            recording_failed(&session, stage, error, cx);
         }
     }
 
@@ -1410,7 +1464,7 @@ impl ApplicationView {
                 matches!(
                     s.capture.take_update(u64::MAX).phase,
                     Phase::Loading | Phase::Listening | Phase::Finalizing
-                )
+                ) || !s.capture.saving_in_background().is_empty()
             })
             || !self.can_flush_drafts(cx)
         {
@@ -1941,11 +1995,14 @@ impl ApplicationView {
         cx.spawn(async move |this, cx| {
             let result: desktop_runtime::Result<()> = async {
                 if crate::product::onboarding::demo::is_welcome(&runtime, session.clone()).await?
-                    && services.capture.is_active(&session)
+                    && let Some(capture) = services
+                        .capture
+                        .active_capture()
+                        .filter(|capture| *capture.session_id == *session.0)
                 {
                     services
                         .capture
-                        .stop()?
+                        .stop_capture(capture)?
                         .await
                         .map_err(|_| ServiceError::Closed)??;
                 }
@@ -1961,7 +2018,18 @@ impl ApplicationView {
 
     /// Live recording markers and the floating bar follow the live meeting.
     fn live_changed(&mut self, cx: &mut Context<Self>) {
-        for (session, active) in self.meeting_host.recording_changes(cx) {
+        let changes = self.meeting_host.recording_changes(cx);
+        if !changes.is_empty() {
+            let recording = changes
+                .iter()
+                .find(|(_, active)| *active)
+                .map(|(session, _)| session.clone());
+            let runtime = self.runtime.clone();
+            self.meeting_host.live().clone().update(cx, |live, cx| {
+                live.follow_note_speakers(&runtime, recording, cx)
+            });
+        }
+        for (session, active) in changes {
             if !active
                 && let Some((_, stop)) = self.welcome_demo.take_if(|(demo, _)| *demo == session)
             {
@@ -2350,7 +2418,10 @@ impl ApplicationView {
                 if let Some(services) = services {
                     services.playback.send(playback::Command::Pause)?;
                     let update = services.capture.take_update(u64::MAX);
-                    if matches!(update.phase, Phase::Loading | Phase::Listening | Phase::Finalizing) {
+                    let saving_at_quit = services.capture.saving_in_background();
+                    if matches!(update.phase, Phase::Loading | Phase::Listening | Phase::Finalizing)
+                        || !saving_at_quit.is_empty()
+                    {
                         let deadline = std::time::Instant::now() + Duration::from_secs(30);
                         let stop = services.capture.stop()?;
                         let cap = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(30)));
@@ -2360,10 +2431,17 @@ impl ApplicationView {
                         }
                         while finalized {
                             let update = services.capture.take_update(u64::MAX);
+                            let saving = !services.capture.saving_in_background().is_empty();
+                            if !saving
+                                && matches!(update.phase, Phase::Idle | Phase::Failed)
+                                && let Some(error) = services.capture.failed_in_background(&saving_at_quit)
+                            {
+                                return Err(error);
+                            }
                             match update.phase {
-                                Phase::Idle => break,
-                                Phase::Failed if matches!(update.error, Some(ServiceError::Cancelled)) => break,
-                                Phase::Failed => return Err(update.error.unwrap_or(ServiceError::Closed)),
+                                Phase::Idle if !saving => break,
+                                Phase::Failed if !saving && matches!(update.error, Some(ServiceError::Cancelled)) => break,
+                                Phase::Failed if !saving => return Err(update.error.unwrap_or(ServiceError::Closed)),
                                 _ if std::time::Instant::now() >= deadline => finalized = false,
                                 _ => { cx.background_executor().timer(Duration::from_millis(50)).await; }
                             }
@@ -2635,6 +2713,7 @@ pub(crate) fn is_quit_shortcut(keystroke: &gpui::Keystroke) -> bool {
 
 impl Render for ApplicationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::startup_timing::mark_after_frame(window, "first_frame");
         let colors = theme(window);
         let _ = &self.subscriptions;
         self.sync_notice(window, cx);
@@ -2730,7 +2809,6 @@ impl Render for ApplicationView {
                 .when(self.has_window_chrome(), |view| {
                     view.child(self.title_bar(window, cx))
                 })
-                .children(self.top_row(window, cx))
                 .child(
                     div()
                         .id("application-content-scope")
@@ -2909,8 +2987,11 @@ fn interrupted_recovery_toast(
     } else {
         &capture.title
     };
-    let retry_guidance =
-        "Anarlog retries at the next launch, or you can discard its unrecovered audio.";
+    let retry_guidance = if capture.retries_next_launch {
+        "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+    } else {
+        "Anarlog retries after an update, or you can discard its unrecovered audio."
+    };
     let description = if error.is_empty() {
         retry_guidance.to_owned()
     } else if error.ends_with(['.', '!', '?']) {
@@ -2927,6 +3008,20 @@ fn interrupted_recovery_toast(
     .sticky()
     .dismissible(false)
     .localized_action(discard_label, on_discard)
+}
+
+fn recording_failed(
+    session: &SessionId,
+    stage: &'static str,
+    error: Option<&ServiceError>,
+    cx: &gpui::App,
+) {
+    let properties = error.map_or(
+        crate::telemetry::failure_code_properties(stage, "unknown"),
+        |error| crate::telemetry::failure_properties(error, stage),
+    );
+    crate::telemetry::track("recording_failed", &properties);
+    lock::capture_ended(session, cx);
 }
 
 /// Quits after the drain, starting a requested restart first on macOS, where quitting ends

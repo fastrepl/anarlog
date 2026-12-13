@@ -65,6 +65,32 @@ impl Harness {
         (app, release)
     }
 
+    /// The tree of the main window's first frame, which GPUI draws while opening the window,
+    /// before any startup reply can land. `launch` installs what `main` sets up before the
+    /// window opens.
+    #[cfg(debug_assertions)]
+    pub fn first_frame(launch: impl FnOnce(&RuntimeHandle, &mut gpui::App)) -> (Self, Tree) {
+        desktop_gpui::platform::os::go_headless();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_gpui::runtime_bridge::start(Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        prepare(&runtime);
+        let harness = Self::open_window(profile, runtime, ready, launch);
+        let tree = {
+            let state = harness.platform.window(harness.window.into());
+            let state = state.borrow();
+            Tree::new(
+                state
+                    .tree
+                    .as_ref()
+                    .expect("the first frame's accessibility tree"),
+            )
+        };
+        (harness, tree)
+    }
+
     /// The main window over shipping data whose startup refused to open: shipping has yet to
     /// move notes from an older storage folder.
     pub fn refused() -> Self {
@@ -111,6 +137,17 @@ impl Harness {
         ready: Reply<()>,
         setup: impl FnOnce(&mut gpui::App),
     ) -> Self {
+        let harness = Self::open_window(profile, runtime, ready, |_, cx| setup(cx));
+        harness.settle();
+        harness
+    }
+
+    fn open_window(
+        profile: tempfile::TempDir,
+        runtime: RuntimeHandle,
+        ready: Reply<()>,
+        launch: impl FnOnce(&RuntimeHandle, &mut gpui::App),
+    ) -> Self {
         let platform = A11yPlatform::new();
         platform.dispatcher.allow_parking();
         let app = Application::with_platform(platform.clone())
@@ -133,7 +170,7 @@ impl Harness {
             cx.set_global(desktop_gpui::meeting::capture::TestCapture {
                 audio: Arc::new(anlg_audio_mock::MockAudio::new(1)),
             });
-            setup(cx);
+            launch(&runtime, cx);
         });
         let window = app.update(|cx| {
             let runtime = runtime.clone();
@@ -167,15 +204,13 @@ impl Harness {
             )
             .unwrap()
         });
-        let harness = Self {
+        Self {
             platform,
             app,
             runtime,
             window,
             _profile: profile,
-        };
-        harness.settle();
-        harness
+        }
     }
 
     /// Lets runtime replies and timers land, ticks the app as the shipping main loop does (live
@@ -259,7 +294,6 @@ impl Harness {
 
     /// Settles until `found` sees what it waits for in the tree, failing with the last tree
     /// after a bounded number of tries.
-    #[cfg(debug_assertions)]
     pub fn until<T>(&self, what: &str, found: impl Fn(&Tree) -> Option<T>) -> T {
         for _ in 0..50 {
             if let Some(value) = found(&self.tree()) {
@@ -272,16 +306,73 @@ impl Harness {
 
     /// What VoiceOver does on VO-Space: the node's own Click action, not a pointer event.
     pub fn press(&self, node: accesskit::NodeId) {
+        self.act(node, accesskit::Action::Click, None);
+    }
+
+    /// A field's value set through accessibility, as VoiceOver or automation sets it, without
+    /// focusing the field.
+    pub fn set_value(&self, node: accesskit::NodeId, value: &str) {
+        self.act(
+            node,
+            accesskit::Action::SetValue,
+            Some(accesskit::ActionData::Value(value.into())),
+        );
+    }
+
+    fn act(
+        &self,
+        node: accesskit::NodeId,
+        action: accesskit::Action,
+        data: Option<accesskit::ActionData>,
+    ) {
         let state = self.platform.window(self.window.into());
         let state = state.borrow();
         let callbacks = state.callbacks.as_ref().unwrap();
         (callbacks.action)(accesskit::ActionRequest {
-            action: accesskit::Action::Click,
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: node,
+            data,
+        });
+        drop(state);
+        self.settle();
+    }
+
+    /// What VoiceOver does when it moves to a control: the node's own Focus action.
+    pub fn focus(&self, node: accesskit::NodeId) {
+        let state = self.platform.window(self.window.into());
+        let state = state.borrow();
+        let callbacks = state.callbacks.as_ref().unwrap();
+        (callbacks.action)(accesskit::ActionRequest {
+            action: accesskit::Action::Focus,
             target_tree: accesskit::TreeId::ROOT,
             target_node: node,
             data: None,
         });
         drop(state);
+        self.settle();
+    }
+
+    /// A pointer wheel over Home's notes; negative moves the content up.
+    pub fn scroll(&self, y: f32) {
+        let window: AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position: point(px(600.), px(300.)),
+                        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(y))),
+                        modifiers: gpui::Modifiers::default(),
+                        touch_phase: gpui::TouchPhase::Moved,
+                        source: gpui::ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+            })
+            .unwrap()
+        });
+        self.platform.dispatcher.run_until_parked();
         self.settle();
     }
 
@@ -322,6 +413,105 @@ impl Harness {
             .unwrap()
         });
         self.platform.dispatcher.run_until_parked();
+        self.settle();
+    }
+
+    /// Two clicks at `position` close enough together to count as a double-click.
+    #[cfg(target_os = "macos")]
+    pub fn double_click(&self, position: gpui::Point<gpui::Pixels>) {
+        let modifiers = gpui::Modifiers::default();
+        self.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        })]);
+        for click_count in [1, 2] {
+            self.pointer([
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count,
+                }),
+            ]);
+        }
+    }
+
+    /// Double-clicks any window passed on to the macOS title bar's action.
+    #[cfg(target_os = "macos")]
+    pub fn title_bar_double_clicks(&self) -> usize {
+        self.platform
+            .windows
+            .borrow()
+            .iter()
+            .map(|(_, state)| state.borrow().title_bar_double_clicks)
+            .sum()
+    }
+
+    /// The pointer moving to `position` and clicking there, hit-tested like a real click.
+    pub fn click(&self, position: gpui::Point<gpui::Pixels>) {
+        let modifiers = gpui::Modifiers::default();
+        self.pointer([
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers,
+            }),
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+                first_mouse: false,
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button: gpui::MouseButton::Left,
+                position,
+                modifiers,
+                click_count: 1,
+            }),
+        ]);
+    }
+
+    /// The pointer moving to `position` without pressing.
+    pub fn hover(&self, position: gpui::Point<gpui::Pixels>) {
+        self.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers: gpui::Modifiers::default(),
+        })]);
+    }
+
+    /// A pointer wheel at `position`; negative `y` moves the content up.
+    pub fn wheel(&self, position: gpui::Point<gpui::Pixels>, y: f32) {
+        self.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(y))),
+            modifiers: gpui::Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        })]);
+    }
+
+    fn pointer(&self, events: impl IntoIterator<Item = gpui::PlatformInput>) {
+        let window: AnyWindowHandle = self.window.into();
+        for event in events {
+            self.app.update(|cx| {
+                cx.update_window(window, |_, window, cx| {
+                    window.draw(cx).clear(cx);
+                    window.dispatch_event(event, cx);
+                })
+                .unwrap()
+            });
+            self.platform.dispatcher.run_until_parked();
+        }
         self.settle();
     }
 }

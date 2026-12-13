@@ -36,12 +36,18 @@ pub const PAGES: &[Page] = &[
         "product/Settings02Icon.svg",
         &[
             "Start Anarlog at login",
+            "Install updates automatically",
             "Automatically install updates",
             "Update model lists",
+            "Show in Dock",
             "Show app in Dock",
+            "Show in menu bar",
+            "Show in system tray",
             "Show tray icon",
             "Language & Region",
+            "Language",
             "Main language",
+            "Other languages in your meetings",
             "Additional spoken languages",
             "Appearance",
             "Theme",
@@ -58,12 +64,171 @@ pub const PAGES: &[Page] = &[
             "Storage",
             "Data location",
             "Export location",
+            "About",
+            "What's new",
+        ],
+        false,
+    ),
+    page_entry(
+        "meetings",
+        "App",
+        "Meetings",
+        "product/Video01Icon.svg",
+        &[
+            "Who can open new meeting notes",
+            "Default sharing",
+            "Record scheduled meetings automatically",
+            "Start when meeting begins",
+            "Open the meeting link when recording starts",
+            "Join scheduled meetings",
+            "Stop recording when the meeting ends",
+            "Stop when meeting ends",
+            "Ask to record when a call starts",
+            "Microphone detection",
+            "Post a recording notice in the meeting chat",
+            "Post recording disclosure in meeting chat",
+            "Save the meeting chat to Memos",
+            "Capture meeting chat in Memos",
+            "Save shared screens to Memos",
+            "Capture shared screens in Memos",
+            "Show the floating recording bar",
+            "Show floating bar",
+            "Recording shortcut",
+            "Microphone",
+            "Ask after the microphone is in use for",
+            "Detection delay",
+            "Apps to ignore",
+            "Exclude apps from detection",
+            "Anarlog Camera",
+        ],
+        false,
+    ),
+    page_entry(
+        "ai",
+        "App",
+        "AI",
+        "product/SparkleIcon.svg",
+        &[
+            "Transcription",
+            "Summaries and chat",
+            "Intelligence",
+            "Model",
+            "Model being used",
+            "Your own providers",
+            "Configure Providers",
+            "Add a provider",
+            "API Key",
+            "Reasoning effort",
+            "Vocabulary",
+            "Dictionary",
+            "Add names, jargon, or product terms to prefer",
+        ],
+        false,
+    ),
+    page_entry(
+        "dictation",
+        "App",
+        "Dictation",
+        "product/Mic01Icon.svg",
+        &[
+            "Enable dictation",
+            "Microphone",
+            "Live transcript preview",
+            "Hands-free dictation",
+            "Click here, then use your dictation shortcut.",
+            "Last dictation",
+        ],
+        true,
+    ),
+    page_entry(
+        "notifications",
+        "App",
+        "Notifications",
+        "product/BellIcon.svg",
+        &[
+            "Allow notifications",
+            "Disable all notifications",
+            "Summary ready",
+            "Summary complete",
+            "Sync finished",
+            "Cloud sync complete",
+            "Upcoming meetings",
+            "Event notifications",
+            "Recording reminders",
+            "Recording status prompts",
+            "Play a sound when a summary or sync finishes",
+            "Completion sound",
+            "Bounce the app icon",
+            "Bounce app icon",
+            "Stay quiet during Do Not Disturb",
+            "Respect Do-Not-Disturb mode",
+        ],
+        false,
+    ),
+    page_entry(
+        "privacy",
+        "App",
+        "Privacy and data",
+        "product/ShieldCheckIcon.svg",
+        &[
+            "Privacy",
+            "Shared with Anarlog",
+            "Share usage data",
+            "Share error reports",
+            "Send sanitized crash and error reports to help improve Anarlog.",
+            "On this device",
+            "Keep recordings",
+            "Audio file retention",
+            "Choose how long recordings stay on this device.",
+            "Require unlocking to open Anarlog",
+            "Lock app",
+            "Permissions",
+            "Microphone",
+            "System audio",
+            "Accessibility",
+            "Calendar",
+        ],
+        false,
+    ),
+    page_entry(
+        "sync",
+        "App",
+        "Notes and sync",
+        "product/RefreshIcon.svg",
+        &[
+            "Cloud sync",
+            "Devices",
+            "Sync now",
+            "Use recovery key instead",
+        ],
+        true,
+    ),
+    page_entry(
+        "developers",
+        "App",
+        "Integrations",
+        "product/CodeIcon.svg",
+        &[
+            "Connected apps",
+            "Calendars",
+            "CRM",
+            "Import notes",
+            "Imports",
+            "Automations",
+            "Developers",
+            "CLI & MCP",
+            "Anarlog CLI",
+            "MCP server",
+            "Agent skills",
+            "Cloud API & Connectors",
+            "Cloud API keys",
+            "Webhooks",
         ],
         false,
     ),
     page_entry(
         "account",
-        "App",
+        "Account",
         "Account and billing",
         "product/UserIcon.svg",
         &[
@@ -81,9 +246,18 @@ pub const PAGES: &[Page] = &[
         ],
         false,
     ),
+    // Shipping unlocks Teams once the account already belongs to a workspace.
+    page_entry(
+        "team",
+        "Account",
+        "Team",
+        "product/UserGroupIcon.svg",
+        &["Teams", "Members", "Join automatically with a work email"],
+        true,
+    ),
     page_entry(
         "referrals",
-        "App",
+        "Account",
         "Invite friends",
         "workspace/UsersIcon.svg",
         &["Free months earned"],
@@ -91,117 +265,15 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "insights",
-        "App",
+        "Account",
         "Insights",
         "product/ChartLineData01Icon.svg",
         &["Hours transcribed", "Daily conversations"],
         false,
     ),
-    // Shipping unlocks Teams once the account already belongs to a workspace.
-    page_entry(
-        "team",
-        "App",
-        "Teams",
-        "product/UserGroupIcon.svg",
-        &["Members", "Join automatically with a work email"],
-        true,
-    ),
-    page_entry(
-        "sync",
-        "App",
-        "Notes and sync",
-        "product/RefreshIcon.svg",
-        &[
-            "Cloud sync",
-            "Devices",
-            "Sync now",
-            "Use recovery key instead",
-        ],
-        true,
-    ),
-    page_entry(
-        "notifications",
-        "App",
-        "Notifications",
-        "product/BellIcon.svg",
-        &[
-            "Disable all notifications",
-            "Summary complete",
-            "Cloud sync complete",
-            "Event notifications",
-            "Recording status prompts",
-            "Completion sound",
-            "Bounce app icon",
-            "Microphone detection",
-            "Detection delay",
-            "Exclude apps from detection",
-            "Respect Do-Not-Disturb mode",
-        ],
-        false,
-    ),
-    page_entry(
-        "transcription",
-        "AI",
-        "Transcription",
-        "product/AudioWaveformIcon.svg",
-        &["Configure Providers", "API Key"],
-        false,
-    ),
-    page_entry(
-        "dictation",
-        "AI",
-        "Dictation",
-        "product/Mic01Icon.svg",
-        &[
-            "Enable dictation",
-            "Microphone",
-            "Live transcript preview",
-            "Hands-free dictation",
-            "Click here, then use your dictation shortcut.",
-            "Last dictation",
-        ],
-        true,
-    ),
-    page_entry(
-        "intelligence",
-        "AI",
-        "Intelligence",
-        "product/SparkleIcon.svg",
-        &["Configure Providers", "API Key"],
-        false,
-    ),
-    page_entry(
-        "dictionary",
-        "AI",
-        "Dictionary",
-        "product/BookOpen01Icon.svg",
-        &["Add names, jargon, or product terms to prefer"],
-        true,
-    ),
-    page_entry(
-        "meetings",
-        "Workspace",
-        "Meetings",
-        "product/Video01Icon.svg",
-        &[
-            "Default sharing",
-            "Start when meeting begins",
-            "Join scheduled meetings",
-            "Stop when meeting ends",
-            "Post recording disclosure in meeting chat",
-            "Capture meeting chat in Memos",
-            "Capture shared screens in Memos",
-            "Show floating bar",
-            "Recording shortcut",
-            "Microphone",
-            "Audio file retention",
-            "Choose how long recordings stay on this device.",
-        ],
-        false,
-    ),
     page_entry(
         "folders",
-        "Workspace",
+        "App",
         "Folders",
         "workspace/Folder01Icon.svg",
         &[],
@@ -209,7 +281,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "calendar",
-        "Workspace",
+        "App",
         "Calendar",
         "workspace/Calendar03Icon.svg",
         &[],
@@ -217,7 +289,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "contacts",
-        "Workspace",
+        "App",
         "Contacts",
         "workspace/UsersIcon.svg",
         &[],
@@ -225,7 +297,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "templates",
-        "Workspace",
+        "App",
         "Templates",
         "workspace/FileTextIcon.svg",
         &[],
@@ -256,49 +328,6 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "privacy",
-        "Advanced",
-        "Privacy",
-        "product/ShieldCheckIcon.svg",
-        &[
-            "Lock app",
-            "Share usage data",
-            "Send sanitized crash and error reports to help improve Anarlog.",
-        ],
-        false,
-    ),
-    page_entry(
-        "permissions",
-        "Advanced",
-        "Permissions",
-        "product/LockPasswordIcon.svg",
-        &["Microphone", "System audio", "Accessibility", "Calendar"],
-        false,
-    ),
-    page_entry(
-        "developers",
-        "Advanced",
-        "Integrations",
-        "product/CodeIcon.svg",
-        &[
-            "Connected apps",
-            "Calendars",
-            "CRM",
-            "Import notes",
-            "Imports",
-            "Automations",
-            "Developers",
-            "CLI & MCP",
-            "Anarlog CLI",
-            "MCP server",
-            "Agent skills",
-            "Cloud API & Connectors",
-            "Cloud API keys",
-            "Webhooks",
-        ],
-        false,
-    ),
-    page_entry(
         "changelog",
         "Advanced",
         "Release notes",
@@ -309,35 +338,72 @@ pub const PAGES: &[Page] = &[
 ];
 
 /// Search terms of the rows each page keeps under its collapsed Advanced group.
-const ADVANCED: &[(&str, &[&str])] = &[(
-    "app",
-    &[
-        "Timezone",
-        "Week starts on",
-        "Notes list",
-        "Folder",
-        "Tags",
-        "App icon",
-        "Storage",
-        "Data location",
-        "Export location",
-    ],
-)];
+const ADVANCED: &[(&str, &[&str])] = &[
+    (
+        "app",
+        &[
+            "Timezone",
+            "Week starts on",
+            "Notes list",
+            "Folder",
+            "Tags",
+            "App icon",
+            "Storage",
+            "Data location",
+            "Export location",
+        ],
+    ),
+    (
+        "notifications",
+        &[
+            "Sync finished",
+            "Cloud sync complete",
+            "Bounce the app icon",
+            "Bounce app icon",
+            "Stay quiet during Do Not Disturb",
+            "Respect Do-Not-Disturb mode",
+        ],
+    ),
+    (
+        "meetings",
+        &[
+            "Ask after the microphone is in use for",
+            "Detection delay",
+            "Apps to ignore",
+            "Exclude apps from detection",
+            "Anarlog Camera",
+        ],
+    ),
+    (
+        "developers",
+        &[
+            "CLI & MCP",
+            "Anarlog CLI",
+            "MCP server",
+            "Agent skills",
+            "Webhooks",
+        ],
+    ),
+];
 
-/// These open from Account and billing or Integrations rather than the settings sidebar; Cmd-K
-/// still lists them.
+/// These open from General's About section, Account and billing or Integrations rather than the
+/// settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
     !matches!(
         page.id,
-        "referrals" | "insights" | "imports" | "crm" | "automations"
+        "changelog" | "referrals" | "insights" | "imports" | "crm" | "automations"
     )
 }
 
-/// Labels of pages since merged into `page`, so Cmd-K still finds their new home.
+/// Earlier labels of `page` and of pages merged into it, so Cmd-K still finds their new home.
 pub fn former_labels(page: Page) -> &'static [&'static str] {
     match page.id {
         "app" => &["Appearance"],
         "account" => &["Billing"],
+        "privacy" => &["Permissions"],
+        "developers" => &["Developers"],
+        "ai" => &["Transcription", "Intelligence", "Dictionary"],
+        "team" => &["Teams"],
         _ => &[],
     }
 }
@@ -356,10 +422,11 @@ pub fn page(id: &str) -> Page {
     }
     let id = match id {
         "data" => "imports",
-        "personalization" => "dictionary",
+        "transcription" | "intelligence" | "dictionary" | "personalization" => "ai",
         "audio" => "meetings",
         "appearance" => "app",
         "stats" => "insights",
+        "permissions" => "privacy",
         "billing" => "account",
         id => id,
     };
@@ -436,10 +503,14 @@ mod tests {
     fn aliases_resolve_like_shipping_navigation() {
         for (alias, canonical) in [
             ("data", "imports"),
-            ("personalization", "dictionary"),
+            ("transcription", "ai"),
+            ("intelligence", "ai"),
+            ("dictionary", "ai"),
+            ("personalization", "ai"),
             ("audio", "meetings"),
             ("appearance", "app"),
             ("stats", "insights"),
+            ("permissions", "privacy"),
             ("billing", "account"),
         ] {
             assert_eq!(page(alias), page(canonical));
@@ -451,15 +522,12 @@ mod tests {
     fn search_finds_pages_by_the_controls_they_contain() {
         assert_eq!(found("dock"), ["app"]);
         assert_eq!(found(" 24-HOUR "), ["app"]);
-        assert_eq!(
-            found("api key"),
-            ["transcription", "intelligence", "developers"]
-        );
-        assert_eq!(found("advanced lock"), ["privacy"]);
-        assert_eq!(
-            found("microphone"),
-            ["notifications", "dictation", "meetings", "permissions"]
-        );
+        assert_eq!(found("api key"), ["ai", "developers"]);
+        assert_eq!(found("dictionary"), ["ai"]);
+        assert_eq!(found("teams"), ["team"]);
+        assert_eq!(found("app lock"), ["privacy"]);
+        assert_eq!(found("retention"), ["privacy"]);
+        assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
     }
@@ -485,6 +553,12 @@ mod tests {
             crate::i18n::SOURCE_LOCALE
         ));
         assert!(!opens_advanced(general, " ", crate::i18n::SOURCE_LOCALE));
+        assert_eq!(found("detection"), ["meetings"]);
+        assert!(opens_advanced(
+            page("meetings"),
+            "detection",
+            crate::i18n::SOURCE_LOCALE
+        ));
     }
 
     #[test]

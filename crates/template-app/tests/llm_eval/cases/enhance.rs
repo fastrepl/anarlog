@@ -15,6 +15,7 @@ pub fn structured_summary(samples: usize) -> Result<EvalCase, Failed> {
                 content: render(Template::EnhanceSystem(EnhanceSystem {
                     language: None,
                     format_override: String::new(),
+                    dictionary_terms: Vec::new(),
                 }))
                 .map_err(render_failed)?,
             },
@@ -31,10 +32,12 @@ pub fn structured_summary(samples: usize) -> Result<EvalCase, Failed> {
                         Participant {
                             name: "Alice".to_string(),
                             job_title: Some("Engineer".to_string()),
+                            organization: None,
                         },
                         Participant {
                             name: "Bob".to_string(),
                             job_title: Some("PM".to_string()),
+                            organization: None,
                         },
                     ],
                     template: Some(EnhanceTemplate {

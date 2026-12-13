@@ -110,6 +110,19 @@ pub fn list_mic_using_apps() -> Result<Vec<InstalledApp>, crate::Error> {
     Ok(apps.into_iter().filter(|app| !is_self_app(app)).collect())
 }
 
+/// Apps holding a power assertion whose name contains `name`. Only macOS reports them.
+pub fn list_apps_holding_power_assertion(name: &str) -> Result<Vec<InstalledApp>, crate::Error> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::apps_holding_power_assertion(name)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = name;
+        Ok(Vec::new())
+    }
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct InstalledApp {
     pub id: String,

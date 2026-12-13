@@ -16,18 +16,6 @@ pub fn atomic_write(target: &Path, content: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-pub async fn atomic_write_async(target: &Path, content: &str) -> std::io::Result<()> {
-    let parent = target.parent().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "target has no parent")
-    })?;
-    tokio::fs::create_dir_all(parent).await?;
-
-    let temp = NamedTempFile::new_in(parent)?;
-    tokio::fs::write(temp.path(), content).await?;
-    temp.persist(target)?;
-    Ok(())
-}
-
 pub fn copy_dir_recursive(
     src: &Path,
     dst: &Path,
@@ -81,16 +69,6 @@ mod tests {
         atomic_write(&target, "new").unwrap();
 
         assert_eq!(fs::read_to_string(&target).unwrap(), "new");
-    }
-
-    #[tokio::test]
-    async fn atomic_write_async_creates_parent_dirs() {
-        let temp = tempdir().unwrap();
-        let target = temp.path().join("async").join("nested").join("file.json");
-
-        atomic_write_async(&target, "async content").await.unwrap();
-
-        assert_eq!(fs::read_to_string(&target).unwrap(), "async content");
     }
 
     #[test]

@@ -73,8 +73,11 @@ pub struct ProductPane {
     search: Entity<TextInput>,
     preferences: Option<Entity<PreferencesView>>,
     preferences_root: Option<Entity<crate::i18n::LocalizedRoot<PreferencesView>>>,
-    providers: Option<Entity<providers::ProviderView>>,
+    /// AI's transcription and summaries-and-chat providers, in that order.
+    providers: Vec<Entity<providers::ProviderView>>,
     service: Option<Entity<SurfaceView>>,
+    /// The Permissions surface shown at the end of Privacy and data.
+    permissions: Option<(Entity<SurfaceView>, Subscription)>,
     active: navigation::Page,
     account_ui: account_view::AccountUi,
     profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
@@ -151,7 +154,12 @@ impl ProductPane {
         let providers = cx
             .try_global::<crate::meeting::config::ProviderServices>()
             .cloned()
-            .map(|services| cx.new(|cx| providers::ProviderView::new(services, cx)));
+            .map(|services| {
+                (0..2)
+                    .map(|_| cx.new(|cx| providers::ProviderView::new(services.clone(), cx)))
+                    .collect()
+            })
+            .unwrap_or_default();
         let mut this = Self {
             context,
             route: route.clone(),
@@ -163,6 +171,7 @@ impl ProductPane {
             preferences_root: None,
             providers,
             service: None,
+            permissions: None,
             active: navigation::page("app"),
             account_ui: Default::default(),
             profile: None,
@@ -217,16 +226,13 @@ impl ProductPane {
         }
         if self
             .providers
-            .as_ref()
-            .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            .iter()
+            .any(|view| view.read(cx).has_unsaved(cx))
             || self
                 .preferences
                 .as_ref()
                 .is_some_and(|view| view.read(cx).has_unsaved(cx))
-            || self
-                .service
-                .as_ref()
-                .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            || self.surface_busy(cx)
         {
             self.notice =
                 "Save or restore your edits and wait for pending work before leaving.".into();
@@ -247,16 +253,15 @@ impl ProductPane {
         self.onboarding_root = None;
         let (page, surface) = match route {
             ProductRoute::Settings => ("app", None),
-            ProductRoute::Transcription => ("transcription", None),
-            ProductRoute::Intelligence => ("intelligence", None),
+            ProductRoute::Transcription | ProductRoute::Intelligence => ("ai", None),
             ProductRoute::Account => ("account", None),
             ProductRoute::Billing => ("account", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
-            ProductRoute::Permissions => ("permissions", Some(Surface::Permissions)),
+            ProductRoute::Permissions => ("privacy", None),
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
-            ProductRoute::Models => ("transcription", Some(Surface::Models)),
+            ProductRoute::Models => ("ai", Some(Surface::Models)),
             ProductRoute::Integrations => ("developers", Some(Surface::Developers)),
             ProductRoute::Calendar => ("calendar", Some(Surface::Calendar)),
             ProductRoute::Onboarding => {
@@ -296,14 +301,14 @@ impl ProductPane {
 
     /// Drops a model list check that hasn't started once no model list is on screen.
     fn hide_model_lists(&mut self, cx: &mut Context<Self>) {
-        if let Some(providers) = &self.providers {
+        for providers in &self.providers {
             providers.update(cx, |view, _| view.hide());
         }
     }
 
     /// No model list check starts while the main window is hidden or inactive.
     pub fn set_main_window_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
-        if let Some(providers) = &self.providers {
+        for providers in &self.providers {
             providers.update(cx, |view, _| view.set_window_hidden(hidden));
         }
     }
@@ -332,10 +337,13 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
-        if surface.is_some() || !matches!(self.active.id, "transcription" | "intelligence") {
+        if surface.is_some() || self.active.id != "ai" {
             self.hide_model_lists(cx);
         }
         if let Some(previous) = self.service.take() {
+            previous.update(cx, |view, cx| view.suspend(cx));
+        }
+        if let Some((previous, _)) = self.permissions.take() {
             previous.update(cx, |view, cx| view.suspend(cx));
         }
         self.service_subscription = None;
@@ -371,13 +379,12 @@ impl ProductPane {
             }));
             self.service = Some(view);
         } else {
-            if let Some(providers) = &self.providers {
-                let kind = match self.active.id {
-                    "transcription" => Some(crate::meeting::config::ProviderKind::Stt),
-                    "intelligence" => Some(crate::meeting::config::ProviderKind::Llm),
-                    _ => None,
-                };
-                if let Some(kind) = kind {
+            if self.active.id == "ai" {
+                let kinds = [
+                    crate::meeting::config::ProviderKind::Stt,
+                    crate::meeting::config::ProviderKind::Llm,
+                ];
+                for (providers, kind) in self.providers.iter().zip(kinds) {
                     providers.update(cx, |view, cx| {
                         view.select_kind(kind, cx);
                         view.refresh(cx);
@@ -418,27 +425,47 @@ impl ProductPane {
             if let Some(view) = &self.preferences {
                 view.update(cx, |view, cx| view.select(self.active.id, cx));
             }
+            if self.active.id == "privacy" {
+                let view = cx.new(|cx| {
+                    SurfaceView::new(
+                        self.services.clone(),
+                        self.cloud.clone(),
+                        Surface::Permissions,
+                        self.scope.clone(),
+                        cx,
+                    )
+                });
+                let subscription = cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
+                    cx.emit(event.clone())
+                });
+                self.permissions = Some((view, subscription));
+            }
         }
         self.notice.clear();
         cx.notify();
     }
 
+    /// Whether the open surface, or the Permissions section of Privacy and data, has edits or
+    /// a request in flight.
+    fn surface_busy(&self, cx: &gpui::App) -> bool {
+        self.service
+            .iter()
+            .chain(self.permissions.as_ref().map(|(view, _)| view))
+            .any(|view| view.read(cx).has_unsaved(cx))
+    }
+
     fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
         if self
             .providers
-            .as_ref()
-            .is_some_and(|view| view.read(cx).has_unsaved(cx))
+            .iter()
+            .any(|view| view.read(cx).has_unsaved(cx))
             && page != self.active
         {
             self.notice = "Save or restore provider edits before changing pages.".into();
             cx.notify();
             return;
         }
-        if self
-            .service
-            .as_ref()
-            .is_some_and(|view| view.read(cx).has_unsaved(cx))
-        {
+        if self.surface_busy(cx) {
             self.notice =
                 "Finish the current operation or restore form edits before changing pages.".into();
             cx.notify();
@@ -453,7 +480,6 @@ impl ProductPane {
         let surface = match page.id {
             "team" => Some(Surface::Teams),
             "sync" => Some(Surface::CloudSync),
-            "permissions" => Some(Surface::Permissions),
             "developers" => Some(Surface::Developers),
             "changelog" => {
                 cx.emit(OpenWorkspaceSection("changelog"));
@@ -485,7 +511,9 @@ impl ProductPane {
         if !navigation::opens_advanced(page, &query, crate::i18n::current_locale(cx)) {
             return;
         }
-        if let Some(view) = &self.preferences {
+        if let Some(view) = &self.service {
+            view.update(cx, |view, cx| view.open_advanced(cx));
+        } else if let Some(view) = &self.preferences {
             view.update(cx, |view, cx| view.open_advanced(page.id, cx));
         }
     }
@@ -630,9 +658,11 @@ impl ProductPane {
             .filter(|page| navigation::in_sidebar(*page))
             .filter(|page| navigation::matches(*page, &query, locale))
         {
-            match groups.last_mut() {
-                Some((group, pages)) if *group == page.group => pages.push(page),
-                _ => groups.push((page.group, vec![page])),
+            // Folders, Calendar, Contacts and Templates list under App while keeping their place in
+            // Cmd-K's page order, so a page joins its group wherever PAGES lists it.
+            match groups.iter_mut().find(|(group, _)| *group == page.group) {
+                Some((_, pages)) => pages.push(page),
+                None => groups.push((page.group, vec![page])),
             }
         }
         let muted = colors.muted_foreground;
@@ -674,7 +704,8 @@ impl ProductPane {
                                 style.text_color(colors.foreground)
                             }),
                     ),
-            );
+            )
+            .child(crate::platform::windows::title_area());
         let search = div().pb_2().flex_shrink_0().child(
             div()
                 .h(px(32.))
@@ -699,6 +730,8 @@ impl ProductPane {
                         .min_w_0()
                         .h(px(20.))
                         .line_height(px(20.))
+                        .flex()
+                        .items_center()
                         .overflow_hidden()
                         .child(self.search.clone()),
                 )
@@ -776,9 +809,6 @@ impl ProductPane {
                         let page_label = crate::i18n::t_resolved(page.label, cx);
                         div()
                             .id(page.id)
-                            .when(page.id == "changelog", |view| {
-                                view.debug_selector(|| "settings-release-notes".into())
-                            })
                             .a11y_row(
                                 if locked {
                                     format!("{}, {}", page_label.text, requires_pro.text)
@@ -846,23 +876,32 @@ impl ProductPane {
             )
     }
 
+    fn notice(&self, colors: &Theme) -> Option<gpui::Stateful<Div>> {
+        (!self.notice.is_empty()).then(|| {
+            div()
+                .id("settings-notice")
+                .debug_selector(|| "settings-notice".into())
+                .a11y_status(self.notice.clone(), true)
+                .text_sm()
+                .text_color(colors.destructive)
+                .child(self.notice.clone())
+        })
+    }
+
     fn page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let preferences = self.service.is_none()
             && matches!(
                 self.active.id,
-                "app"
-                    | "notifications"
-                    | "meetings"
-                    | "privacy"
-                    | "dictation"
-                    | "dictionary"
-                    | "todo"
+                "app" | "notifications" | "meetings" | "privacy" | "dictation" | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
+            let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
+            let notice = self.notice(colors);
+            let page = div().flex().flex_col().gap_8();
             if let Some(localized) = self.preferences_root.clone() {
-                return div().child(localized);
+                return page.child(localized).children(notice).children(permissions);
             }
-            return div().child(view);
+            return page.child(view).children(notice).children(permissions);
         }
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
         if matches!(
@@ -880,17 +919,16 @@ impl ProductPane {
             cx,
         );
         // These surfaces lay out their own title row, like shipping's pages.
-        let titled = matches!(surface, Some(Surface::Permissions))
-            || self
-                .service
-                .as_ref()
-                .is_some_and(|view| view.read(cx).titled());
+        let titled = self
+            .service
+            .as_ref()
+            .is_some_and(|view| view.read(cx).titled());
         div()
             .flex()
             .flex_col()
             .gap_6()
             .when(!titled, |view| {
-                let action = if self.active.id == "transcription" && self.service.is_none() {
+                let action = if self.active.id == "ai" && self.service.is_none() {
                     Some(("local-models", "Manage local models", Some(Surface::Models)))
                 } else if surface == Some(Surface::Models) {
                     Some(("local-models-back", "Back", None))
@@ -924,26 +962,35 @@ impl ProductPane {
                     view.child(controls::page_title(title.text).a11y_language(title.locale))
                 }
             })
-            .when(!self.notice.is_empty(), |view| {
+            .children(self.notice(colors))
+            .when_some(self.service.clone(), |view, service| view.child(service))
+            .when(self.active.id == "ai" && self.service.is_none(), |view| {
+                let sections = ["Transcription", "Summaries and chat"]
+                    .into_iter()
+                    .zip(self.providers.clone())
+                    .map(|(title, providers)| {
+                        let title = crate::i18n::t_resolved(title, cx);
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(controls::section_title(title.text).a11y_language(title.locale))
+                            .child(providers)
+                    });
+                let vocabulary = self
+                    .preferences_root
+                    .clone()
+                    .map(|root| root.into_any_element())
+                    .or_else(|| self.preferences.clone().map(|view| view.into_any_element()));
                 view.child(
                     div()
-                        .id("settings-notice")
-                        .a11y_status(self.notice.clone(), true)
-                        .text_sm()
-                        .text_color(colors.destructive)
-                        .child(self.notice.clone()),
+                        .flex()
+                        .flex_col()
+                        .gap_10()
+                        .children(sections)
+                        .children(vocabulary),
                 )
             })
-            .when_some(self.service.clone(), |view, service| view.child(service))
-            .when(
-                matches!(self.active.id, "transcription" | "intelligence")
-                    && self.service.is_none(),
-                |view| {
-                    view.when_some(self.providers.clone(), |view, providers| {
-                        view.child(providers)
-                    })
-                },
-            )
     }
 }
 
@@ -1014,9 +1061,7 @@ mod tests {
     use super::*;
 
     #[gpui::test]
-    fn sidebar_release_notes_button_opens_changelog_instead_of_general_page(
-        cx: &mut TestAppContext,
-    ) {
+    fn about_whats_new_opens_changelog_from_general(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
@@ -1043,36 +1088,64 @@ mod tests {
                 recorded.lock().unwrap().push(*section);
             })
         });
-        cx.simulate_resize(gpui::size(px(900.), px(640.)));
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
+        // Wait for the stored settings to load so General renders its sections.
+        for _ in 0..400 {
+            if cx.debug_bounds("settings-whats-new").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        }
 
-        assert!(!navigation::matches(
-            navigation::page("app"),
-            "Show release notes",
-            crate::i18n::SOURCE_LOCALE,
-        ));
-        // Inside the scrollable Advanced section (not sticky at the bottom of the 640px viewport).
-        let below_fold = cx
-            .debug_bounds("settings-release-notes")
-            .expect("sidebar release notes row");
-        assert!(
-            below_fold.top() > px(640.),
-            "release notes should scroll with Advanced instead of staying sticky"
-        );
+        let button = cx
+            .debug_bounds("settings-whats-new")
+            .expect("About's What's new button");
+        cx.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
+
+        drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn privacy_and_data_shows_why_leaving_was_blocked(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Permissions,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert_eq!(pane.read_with(cx, |pane, _| pane.active.id), "privacy");
+
         pane.update(cx, |pane, cx| {
-            pane.search
-                .update(cx, |search, cx| search.set_text("Release notes".into(), cx));
+            pane.notice =
+                "Finish the current operation or restore form edits before changing pages.".into();
             cx.notify();
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
-        let button = cx
-            .debug_bounds("settings-release-notes")
-            .expect("filtered release notes row");
-        cx.simulate_click(button.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
+        assert!(cx.debug_bounds("settings-notice").is_some());
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
@@ -1172,6 +1245,45 @@ mod tests {
             drop(pane);
         }
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn searching_for_webhooks_opens_integrations_advanced_group(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Integrations,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("integrations-advanced").is_none());
+
+        pane.update(cx, |pane, cx| {
+            pane.search
+                .update(cx, |search, cx| search.set_text("webhooks".into(), cx));
+            pane.open_matching_advanced(cx);
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("integrations-advanced").is_some());
+
+        drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

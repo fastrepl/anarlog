@@ -1110,7 +1110,6 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
- "tracing",
  "url",
  "uuid",
 ]
@@ -1188,7 +1187,6 @@ dependencies = [
 name = "audio-interface"
 version = "0.1.0"
 dependencies = [
- "dasp",
  "futures-util",
  "rodio",
 ]
@@ -3151,10 +3149,6 @@ dependencies = [
 [[package]]
 name = "data"
 version = "0.1.0"
-dependencies = [
- "owhisper-interface",
- "serde",
-]
 
 [[package]]
 name = "data-encoding"
@@ -7926,7 +7920,6 @@ version = "0.1.0"
 dependencies = [
  "indexmap",
  "notification-interface",
- "tracing",
  "windows 0.62.2",
 ]
 
@@ -12342,7 +12335,6 @@ name = "supervisor"
 version = "0.1.0"
 dependencies = [
  "ractor",
- "thiserror 2.0.18",
  "tokio",
  "tracing",
 ]
@@ -13672,7 +13664,6 @@ dependencies = [
  "hound",
  "model-manager",
  "owhisper-interface",
- "pyannote-local",
  "rodio",
  "serde_html_form",
  "serde_json",

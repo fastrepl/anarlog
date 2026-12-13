@@ -213,7 +213,6 @@ jobs:
             --exclude vad-masking \
             --exclude onnx \
             --exclude pyannote-local \
-            --exclude docs \
             --exclude bundle \
             --exclude host \
             --exclude intercept \

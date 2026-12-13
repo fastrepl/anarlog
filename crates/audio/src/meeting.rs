@@ -121,11 +121,6 @@ impl CaptureProvenance {
             mic: MicProcessing::Raw,
         }
     }
-
-    /// Whether Anarlog's own echo cancellation may run on this microphone.
-    pub fn allows_aec(&self) -> bool {
-        self.mic == MicProcessing::Raw
-    }
 }
 
 /// Capture-relative monotonic time in `NATIVE_SAMPLE_RATE` frames since the capture's first frame.
@@ -192,10 +187,6 @@ impl CaptureTimeline {
         Ok(())
     }
 
-    pub fn delivered_frames(&self) -> u64 {
-        self.delivered
-    }
-
     /// At a hole, an end time belongs before it and a start time after it.
     pub fn capture_ms(&self, stream_ms: f64, end: bool) -> Result<f64, TimelineError> {
         let frame = stream_ms * FRAMES_PER_MS;
@@ -217,24 +208,6 @@ impl CaptureTimeline {
             .ok_or(TimelineError::OutOfRange)?;
         let within = (frame - span.delivered as f64).clamp(0.0, span.frames as f64);
         Ok((span.capture as f64 + within) / FRAMES_PER_MS)
-    }
-
-    pub fn span_of(&self, at: CaptureInstant) -> Option<usize> {
-        self.spans
-            .iter()
-            .position(|span| span.capture <= at.0 && at.0 < span.capture + span.frames)
-    }
-
-    pub fn holes(&self) -> Vec<(CaptureInstant, CaptureInstant)> {
-        let mut holes = Vec::new();
-        let mut cursor = 0;
-        for span in &self.spans {
-            if span.capture > cursor {
-                holes.push((CaptureInstant(cursor), CaptureInstant(span.capture)));
-            }
-            cursor = span.capture + span.frames;
-        }
-        holes
     }
 }
 
@@ -485,10 +458,6 @@ impl NoticeOutcome {
     pub fn may_have_sent(self) -> bool {
         matches!(self, Self::Sent | Self::Unconfirmed)
     }
-
-    pub fn releases_claim(self) -> bool {
-        !self.may_have_sent()
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -526,19 +495,11 @@ mod tests {
         timeline.append(3_000 * MS, 500 * MS).unwrap();
         timeline.append(3_500 * MS, 500 * MS).unwrap();
 
-        assert_eq!(timeline.delivered_frames(), 2_000 * MS);
         assert_eq!(timeline.capture_ms(500.0, false).unwrap(), 500.0);
         assert_eq!(timeline.capture_ms(1_500.0, false).unwrap(), 3_500.0);
         // The boundary: an end stays before the pause, a start goes after it.
         assert_eq!(timeline.capture_ms(1_000.0, true).unwrap(), 1_000.0);
         assert_eq!(timeline.capture_ms(1_000.0, false).unwrap(), 3_000.0);
-        assert_eq!(
-            timeline.holes(),
-            vec![(CaptureInstant(1_000 * MS), CaptureInstant(3_000 * MS))]
-        );
-        assert_eq!(timeline.span_of(CaptureInstant(999 * MS)), Some(0));
-        assert_eq!(timeline.span_of(CaptureInstant(2_000 * MS)), None);
-        assert_eq!(timeline.span_of(CaptureInstant(3_000 * MS)), Some(1));
     }
 
     #[test]
@@ -563,18 +524,6 @@ mod tests {
             timeline.capture_ms(60.0, false),
             Err(TimelineError::OutOfRange)
         );
-        assert_eq!(
-            timeline.holes(),
-            vec![(CaptureInstant(0), CaptureInstant(100))]
-        );
-    }
-
-    #[test]
-    fn only_definitely_unsent_notices_release_their_claim() {
-        assert!(NoticeOutcome::NotSent.releases_claim());
-        assert!(NoticeOutcome::CancelledBeforeDispatch.releases_claim());
-        assert!(!NoticeOutcome::Sent.releases_claim());
-        assert!(!NoticeOutcome::Unconfirmed.releases_claim());
     }
 
     #[test]

@@ -1777,6 +1777,10 @@ fn string_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
 
 fn oauth_error_detail(body: &Value) -> Option<String> {
     let raw = string_field(body, "error_description")
+        .or_else(|| {
+            body.get("error")
+                .and_then(|error| string_field(error, "message"))
+        })
         .or_else(|| string_field(body, "error"))
         .or_else(|| string_field(body, "message"))?;
     let cleaned: String = raw
@@ -4186,6 +4190,96 @@ mod tests {
         let stored = stored.unwrap();
         assert_eq!(stored.refresh, "refresh-2");
         assert_eq!(stored.access, "access-2");
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refresh_rejected_with_a_nested_error_body_reports_the_provider_reason() {
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    Box::pin(async move {
+                        secrets.lock().unwrap().insert((kind, provider), value);
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let expired = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "refresh-1".into(),
+            access: "access-1".into(),
+            expires: 1,
+            account_id: None,
+            reauth_required: None,
+        })
+        .unwrap();
+        secrets
+            .lock()
+            .unwrap()
+            .insert((ProviderKind::Llm, "claude".into()), expired.clone());
+        // Anthropic's token endpoint wraps request-level rejections in its API error envelope
+        // rather than the flat OAuth error/error_description pair.
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": "Invalid request format"
+                },
+                "request_id": "req_test"
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let error = resolve_with_endpoints(&services, "claude", expired, &endpoints)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("(Invalid request format)"),
+            "{error}"
+        );
+        let stored = secrets
+            .lock()
+            .unwrap()
+            .get(&(ProviderKind::Llm, "claude".into()))
+            .cloned()
+            .unwrap();
+        assert_eq!(
+            is_reauth_required(&stored).as_deref(),
+            Some("Invalid request format")
+        );
 
         runtime.shutdown().await.unwrap();
     }

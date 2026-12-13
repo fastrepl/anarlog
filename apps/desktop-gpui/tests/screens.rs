@@ -169,6 +169,10 @@ fn main() {
         updates(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
+        language_chips(&mut cx, window, &runtime, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -179,16 +183,7 @@ fn main() {
     type_text(&mut cx, window, &["x"]);
     capture(&mut cx, window, &out, "search-none");
     type_text(&mut cx, window, &["escape"]);
-    // Home's sort menu and its Grouping submenu, which opens to the left, then the sidebar
-    // toggle, by window position.
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    capture(&mut cx, window, &out, "sort-menu");
-    click(&mut cx, window, 603., 108.);
-    capture(&mut cx, window, &out, "folder-grouping");
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    click(&mut cx, window, 603., 76.);
+    // The sidebar toggle, by window position.
     click(&mut cx, window, 90., 23.);
     capture(&mut cx, window, &out, "sidebar-collapsed");
     click(&mut cx, window, 90., 23.);
@@ -260,7 +255,7 @@ fn main() {
     type_text(&mut cx, window, &["down", "down"]);
     capture(&mut cx, window, &out, "search-keyboard");
     type_text(&mut cx, window, &["escape"]);
-    meeting(&mut cx, window, profile.path(), &out);
+    meeting(&mut cx, window, &runtime, profile.path(), &out);
     transcript_files(&mut cx, window, profile.path(), &out);
     dictation(&mut cx, &out);
     contacts(&mut cx, window, &out);
@@ -309,10 +304,8 @@ fn main() {
         "sync",
         "appearance",
         "notifications",
-        "transcription",
+        "ai",
         "dictation",
-        "intelligence",
-        "dictionary",
         "meetings",
         "imports",
         "crm",
@@ -322,7 +315,7 @@ fn main() {
     ] {
         open(&mut cx, window, Route::Settings(page.into()));
         capture(&mut cx, window, &out, &format!("settings-{page}"));
-        if page == "transcription" {
+        if page == "ai" {
             provider_menus(&mut cx, window, &runtime, &out);
         }
     }
@@ -344,8 +337,8 @@ fn main() {
 
 /// The navigation sidebar beside Home, a note page with its way back to Home, the custom
 /// sidebars that replace the navigation, a folder's page beside the navigation that lists it,
-/// Home in a window too narrow for the sidebar, and Home without a calendar or anything
-/// upcoming. Only routes, the sidebar toggle, the window size and the library drive it, so it
+/// Home in a window too narrow for the sidebar, Home without a calendar or anything upcoming,
+/// and Settings' sidebar. Only routes, the sidebar toggle, the window size and the library drive it, so it
 /// renders the same under every platform's titlebar.
 fn navigation(
     cx: &mut HeadlessAppContext,
@@ -373,6 +366,41 @@ fn navigation(
         .unwrap();
         settle(cx);
     };
+    // Linux first renders its title row under three desktops' decorations: GNOME's default
+    // close-only layout, one with the buttons on the left, and a title bar the desktop draws.
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    {
+        use desktop_gpui::application::DesktopDecorations;
+        use gpui::{Decorations, WindowButtonLayout};
+        open(cx, window, Route::Home);
+        let client = Decorations::Client {
+            tiling: Default::default(),
+        };
+        for (name, decorations, layout) in [
+            ("title-bar-gnome", client, "appmenu:close"),
+            ("title-bar-left", client, "close,minimize,maximize:"),
+            ("title-bar-server", Decorations::Server, "appmenu:close"),
+        ] {
+            cx.update(|cx| {
+                cx.set_global(DesktopDecorations(
+                    decorations,
+                    WindowButtonLayout::parse(layout).unwrap(),
+                ));
+                cx.refresh_windows();
+            });
+            capture(cx, window, out, name);
+        }
+        cx.update(|cx| {
+            cx.set_global(DesktopDecorations(
+                client,
+                WindowButtonLayout::parse("appmenu:close").unwrap(),
+            ))
+        });
+        pointer(cx, window, WINDOW.0 - 20., 20.);
+        capture(cx, window, out, "title-bar-gnome-hover");
+        pointer(cx, window, 600., 30.);
+        cx.update(|cx| cx.remove_global::<DesktopDecorations>());
+    }
     for (name, route) in [
         ("nav-home", Route::Home),
         ("nav-note", Route::Session(SessionId("s-sync".into()))),
@@ -384,6 +412,18 @@ fn navigation(
         open(cx, window, route);
         capture(cx, window, out, name);
     }
+    // Home beside a hovered folder row.
+    open(cx, window, Route::Home);
+    pointer(cx, window, 60., 95.);
+    capture(cx, window, out, "nav-home-hover");
+    pointer(cx, window, 600., 30.);
+    // Past a screen of notes, with a bucket's label pinned over its rows. The first wheel step
+    // lays out the rows the second one scrolls through.
+    open(cx, window, Route::Home);
+    scroll(cx, window, -640.);
+    scroll(cx, window, -40.);
+    capture(cx, window, out, "nav-home-scrolled");
+    home_top(cx, window);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     toggle_sidebar(cx);
     capture(cx, window, out, "nav-note-sidebar-shown");
@@ -395,6 +435,9 @@ fn navigation(
     // Back at the top: Home revealed the note opened last.
     home_top(cx, window);
     capture(cx, window, out, "nav-home-narrow");
+    // The main window's minimum width, where the sidebar gives way to Home.
+    resize(cx, 500.);
+    capture(cx, window, out, "nav-home-min");
     resize(cx, WINDOW.0);
     toggle_sidebar(cx);
     script(
@@ -405,6 +448,37 @@ fn navigation(
     );
     settle(cx);
     capture(cx, window, out, "nav-home-no-upcoming");
+    open(cx, window, Route::settings("app"));
+    capture(cx, window, out, "nav-settings");
+}
+
+/// Settings → General's spoken-languages field: its placeholder, one chip, a chip beside typed
+/// text, and chips wrapping onto a second line.
+fn language_chips(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Settings("app".into()));
+    scroll_content(cx, window, -400.);
+    capture(cx, window, out, "language-chips-empty");
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('spoken_languages', '"[\"ko\"]"')"#,
+    );
+    settle(cx);
+    capture(cx, window, out, "language-chips-one");
+    // The field, under the Language row.
+    click(cx, window, 700., 210.);
+    write(cx, window, "x");
+    capture(cx, window, out, "language-chips-typed");
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('spoken_languages', '"[\"ko\",\"ja\",\"de\",\"fr\",\"es\",\"pt\",\"it\",\"nl\",\"sv\"]"')"#,
+    );
+    settle(cx);
+    capture(cx, window, out, "language-chips-wrapped");
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,
@@ -583,13 +657,13 @@ fn provider_menus(
     runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
-    click(cx, window, 350., 143.);
+    click(cx, window, 350., 225.);
     capture(cx, window, out, "settings-transcription-provider-menu");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 350., 143.);
+    click(cx, window, 350., 225.);
     // Deepgram, the fifth provider.
-    click(cx, window, 350., 314.);
-    click(cx, window, 700., 143.);
+    click(cx, window, 350., 444.);
+    click(cx, window, 700., 225.);
     capture(cx, window, out, "settings-transcription-model-menu");
     type_text(cx, window, &["escape"]);
     sql(
@@ -780,6 +854,7 @@ fn ai_features(
                     response,
                     provider: "deepgram".into(),
                     model: "nova-3".into(),
+                    coverage: None,
                 })
             })
         },
@@ -958,13 +1033,17 @@ fn modified_click(
     );
 }
 
-/// Microphone detection under Notifications, scrolled into view, then the excluded-apps search.
+/// Microphone detection's settings in Meetings' Advanced group, which searching for them
+/// opens, scrolled into view, then the excluded-apps search.
 fn detection(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
-    open(cx, window, Route::Settings("notifications".into()));
+    open(cx, window, Route::Settings("meetings".into()));
+    click(cx, window, 100., 105.);
+    type_text(cx, window, &["d", "e", "t", "e", "c", "t", "i", "o", "n"]);
+    type_text(cx, window, &["escape"]);
     input(
         cx,
         window,
@@ -976,9 +1055,9 @@ fn detection(
             source: ScrollSource::Pointer,
         })],
     );
-    capture(cx, window, out, "settings-notifications-detection");
-    click(cx, window, 570., 406.);
-    capture(cx, window, out, "settings-notifications-exclude");
+    capture(cx, window, out, "settings-meetings-detection");
+    click(cx, window, 600., 540.);
+    capture(cx, window, out, "settings-meetings-exclude");
     type_text(cx, window, &["escape"]);
 }
 
@@ -2284,6 +2363,7 @@ fn developers(
 fn meeting(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
     profile: &std::path::Path,
     out: &std::path::Path,
 ) {
@@ -2309,6 +2389,23 @@ fn meeting(
     floating(cx, out, "floating-compact", false, false);
     floating(cx, out, "floating-hover", false, true);
     floating(cx, out, "floating-expanded", true, false);
+    // With one other participant on the note, its remote voices take their name live too.
+    sql(
+        runtime,
+        "INSERT INTO humans (id, name) VALUES ('h-standup-ana', 'Ana Lima')",
+    );
+    sql(
+        runtime,
+        "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-standup-ana', 's-standup', 'h-standup-ana', 'auto')",
+    );
+    settle(cx);
+    capture(cx, window, out, "meeting-live-transcript-participant");
+    floating(cx, out, "floating-expanded-participant", true, false);
+    sql(
+        runtime,
+        "UPDATE session_participants SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = 'p-standup-ana'",
+    );
+    settle(cx);
 
     let mut paused = live.clone();
     paused.capture = CaptureMode::FallbackRecordOnly;
@@ -3802,6 +3899,7 @@ fn teams_and_sync(
     );
     let synced = SyncState {
         enabled: true,
+        managed: false,
         block: None,
         status: SyncStatus {
             configured: true,
@@ -4079,6 +4177,7 @@ fn device_approval(
     );
     let synced = SyncState {
         enabled: true,
+        managed: false,
         block: None,
         status: SyncStatus {
             configured: true,

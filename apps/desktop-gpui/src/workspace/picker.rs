@@ -30,9 +30,9 @@ use crate::{
     },
 };
 
-/// Local notes newest first (ties keep shipping's `created_at DESC, id`), then the viewer's
-/// shared notes that are not already a managed local note. `+d.kind` keeps the note-body
-/// lookups on the session index, as in the runtime's library query.
+/// Local notes newest first (ties keep shipping's `created_at DESC, id`) with their participants'
+/// names and emails, then the viewer's shared notes that are not already a managed local note.
+/// `+d.kind` keeps the note-body lookups on the session index, as in the runtime's library query.
 pub(super) const NOTES_QUERY: &str = "WITH base AS (
     SELECT id, substr(title,1,4096) AS title, created_at, event_id, owner_user_id, locked,
         CASE WHEN json_valid(event_json) THEN event_json END AS saved,
@@ -71,7 +71,7 @@ pub(super) const NOTES_QUERY: &str = "WITH base AS (
         THEN 1 ELSE 0 END AS has_related_content
     FROM linked
 )
-SELECT kind, id, title, created_at, event_start, event_end, has_event, has_related_content, note_body, note_format FROM (
+SELECT kind, id, title, created_at, event_start, event_end, has_event, has_related_content, note_body, note_format, participants FROM (
     SELECT 'session' AS kind, s.id, s.title, s.created_at AS date, 0 AS source,
         s.created_at, s.event_start, s.event_end, s.has_event, s.has_related_content,
         CASE WHEN s.has_related_content = 0 THEN COALESCE(
@@ -83,11 +83,17 @@ SELECT kind, id, title, created_at, event_start, event_end, has_event, has_relat
             (SELECT d.body_format FROM session_documents d
                 WHERE d.session_id = s.id AND +d.kind = 'note' AND d.deleted_at IS NULL
                 ORDER BY CASE WHEN d.id = d.session_id THEN 0 ELSE 1 END, d.created_at, d.id LIMIT 1), '')
-        ELSE '' END AS note_format
+        ELSE '' END AS note_format,
+        COALESCE((SELECT group_concat(COALESCE(NULLIF(h.name, ''), p.display_name) || ' '
+                || COALESCE(NULLIF(h.email, ''), p.email), ' ')
+            FROM session_participants p
+            LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
+            WHERE p.session_id = s.id AND p.deleted_at IS NULL AND p.source <> 'excluded'), '')
+            AS participants
     FROM local_sessions s
     UNION ALL
     SELECT 'shared', c.share_id, substr(c.title,1,4096), c.published_at, 1,
-        '', '', '', 0, 1, '', ''
+        '', '', '', 0, 1, '', '', ''
     FROM shared_session_cache c WHERE c.viewer_user_id = ?1
         AND NOT (c.manage_access = 1 AND EXISTS(
             SELECT 1 FROM sessions s WHERE s.id = c.session_id AND s.deleted_at IS NULL))
@@ -259,17 +265,7 @@ impl NotePicker {
                             &locale,
                         )
                     })
-                    .map(|row| {
-                        let id = row["id"].as_str().unwrap_or_default();
-                        Note {
-                            route: if row["kind"] == "shared" {
-                                Route::SharedSession(id.into())
-                            } else {
-                                Route::Session(SessionId(id.into()))
-                            },
-                            title: row["title"].as_str().unwrap_or_default().into(),
-                        }
-                    })
+                    .map(note)
                     .collect::<Arc<[Note]>>())
             });
         let stored = (!self.restored)
@@ -601,6 +597,20 @@ impl NotePicker {
     }
 }
 
+/// A `NOTES_QUERY` row as the dialog searches it.
+pub(super) fn note(row: &serde_json::Value) -> Note {
+    let id = row["id"].as_str().unwrap_or_default();
+    Note {
+        route: if row["kind"] == "shared" {
+            Route::SharedSession(id.into())
+        } else {
+            Route::Session(SessionId(id.into()))
+        },
+        title: row["title"].as_str().unwrap_or_default().into(),
+        participants: search::participant_words(row["participants"].as_str().unwrap_or_default()),
+    }
+}
+
 /// `tracking-wider` (0.05em): GPUI text runs have no letter spacing, so each letter is laid
 /// out at its own advance plus the tracking.
 fn tracked(text: &str, size: f32, window: &Window, cx: &App) -> Vec<gpui::Div> {
@@ -827,9 +837,11 @@ impl Render for NotePicker {
                     .left_0()
                     .right_0()
                     .h(top)
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    .on_mouse_down(MouseButton::Left, |event, window, cx| {
                         cx.stop_propagation();
-                        crate::platform::windows::start_window_move(window);
+                        if !crate::platform::windows::title_bar_double_click(event, window) {
+                            crate::platform::windows::start_window_move(window);
+                        }
                     }),
             )
             .child(

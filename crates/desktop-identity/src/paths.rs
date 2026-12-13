@@ -84,33 +84,12 @@ pub fn app_cache_dir_in(cache_dir: &Path, identifier: &str) -> PathBuf {
     cache_dir.join(identifier)
 }
 
-// Nightly previews run against the user's real notes, so it opens stable's
-// database while keeping its own settings, store, and sign-in. db-migrate keeps
-// the two builds compatible: stable tolerates the additive migrations a newer
-// Nightly applies and refuses the file after a "-- breaking" one until a stable
-// release includes that migration.
-pub fn shared_database_peer(identifier: &str) -> Option<&'static str> {
-    match identifier {
-        NIGHTLY_IDENTIFIER => Some(STABLE_IDENTIFIER),
-        STABLE_IDENTIFIER => Some(NIGHTLY_IDENTIFIER),
-        _ => None,
-    }
-}
-
 pub fn database_identifier(identifier: &str) -> &str {
     if identifier == NIGHTLY_IDENTIFIER {
         STABLE_IDENTIFIER
     } else {
         identifier
     }
-}
-
-pub fn desktop_db_dir(identifier: &str) -> Option<PathBuf> {
-    Some(desktop_db_dir_in(
-        &dirs::data_dir()?,
-        identifier,
-        cfg!(debug_assertions),
-    ))
 }
 
 fn desktop_db_dir_in(data_dir: &Path, identifier: &str, is_debug: bool) -> PathBuf {
@@ -178,34 +157,6 @@ mod tests {
         assert!(!dir.path().join(DB_FILENAME).exists());
         assert!(!dir.path().join(DB_RESET_MARKER).exists());
         assert_eq!(apply_pending_database_reset(dir.path()).unwrap(), None);
-    }
-
-    #[test]
-    fn only_nightly_and_stable_share_a_database_directory() {
-        let db_dir = desktop_db_dir("com.hyprnote.dev").unwrap();
-
-        assert!(db_dir.ends_with("com.hyprnote.dev"));
-
-        assert_eq!(
-            desktop_db_dir(NIGHTLY_IDENTIFIER),
-            desktop_db_dir(STABLE_IDENTIFIER)
-        );
-        assert!(
-            !desktop_db_dir(NIGHTLY_IDENTIFIER)
-                .unwrap()
-                .ends_with(NIGHTLY_IDENTIFIER)
-        );
-
-        assert_eq!(
-            shared_database_peer(NIGHTLY_IDENTIFIER),
-            Some(STABLE_IDENTIFIER)
-        );
-        assert_eq!(
-            shared_database_peer(STABLE_IDENTIFIER),
-            Some(NIGHTLY_IDENTIFIER)
-        );
-        assert_eq!(shared_database_peer("com.hyprnote.staging"), None);
-        assert_eq!(shared_database_peer("com.hyprnote.dev"), None);
     }
 
     fn relative(root: &Path, path: &Path) -> String {

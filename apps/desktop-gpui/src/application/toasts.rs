@@ -706,6 +706,20 @@ impl Toasts {
             .text_color(colors.popover_foreground)
             .shadow_md()
             .when(!behind, |card| card.on_click(toggle))
+            // A card stacked behind shows only its top edge, above the stack's occluded bounds.
+            // The edge keeps clicks from what lies beneath, and covers nothing the stack's hover
+            // needs.
+            .when(behind, |card| {
+                card.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(STACK_OFFSET))
+                        .occlude(),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -943,6 +957,7 @@ mod tests {
             transcript: "transcript-1".into(),
             title: "".into(),
             retained: true,
+            retries_next_launch: true,
             result: Err(desktop_runtime::ServiceError::Failed(
                 "Transcription timed out".into(),
             )),

@@ -1,5 +1,5 @@
 //! Settings › Integrations, below Connected apps (shipping's `settings/developers`): Cloud API &
-//! Connectors, CLI & MCP, agent skills and webhooks.
+//! Connectors, then CLI & MCP, agent skills and webhooks under a collapsed Advanced group.
 
 use std::{sync::Arc, time::Duration};
 
@@ -120,6 +120,7 @@ pub struct DevelopersView {
     testing: bool,
     webhook_url: Entity<TextInput>,
     loaded_local: bool,
+    advanced: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -170,11 +171,37 @@ impl DevelopersView {
             testing: false,
             webhook_url,
             loaded_local: false,
+            advanced: false,
             _subscriptions: subscriptions,
         };
         view.load_local(cx);
         view.sync_cloud(cx);
         view
+    }
+
+    /// Expands the Advanced group, as a settings search naming a row in it does.
+    pub fn open_advanced(&mut self, cx: &mut Context<Self>) {
+        if !self.advanced {
+            self.advanced = true;
+            cx.notify();
+        }
+    }
+
+    fn advanced_toggle(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let label = i18n::t_resolved("Advanced", cx);
+        controls::disclosure(
+            "advanced-developers",
+            label.text,
+            self.advanced,
+            colors,
+            cx.listener(|this, _, _, cx| {
+                this.advanced = !this.advanced;
+                this.skill_menu = false;
+                cx.notify();
+            }),
+        )
+        .a11y_language(label.locale)
+        .into_any_element()
     }
 
     fn run<T: 'static>(
@@ -1558,12 +1585,27 @@ fn date(timestamp: &str) -> &str {
 impl Render for DevelopersView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
+        let advanced = self.advanced.then(|| {
+            div()
+                .debug_selector(|| "integrations-advanced".into())
+                .flex()
+                .flex_col()
+                .gap_8()
+                .child(self.cli_section(&colors, window, cx))
+                .child(self.webhooks_section(&colors, cx))
+        });
         div()
             .flex()
             .flex_col()
             .gap_8()
             .child(self.cloud_section(&colors, cx))
-            .child(self.cli_section(&colors, window, cx))
-            .child(self.webhooks_section(&colors, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(self.advanced_toggle(&colors, cx))
+                    .children(advanced),
+            )
     }
 }

@@ -294,7 +294,7 @@ function TestimonialTweetCard({
 export function CredibilityLogoMarquee() {
   return (
     <section
-      className="relative pt-0 pb-2 md:pb-0"
+      className="relative mt-6 pt-0 pb-2 text-center min-[900px]:mt-20 md:pb-0"
       aria-labelledby="credibility-heading"
     >
       <p className="sr-only">
@@ -313,7 +313,7 @@ export function CredibilityLogoMarquee() {
         />
       </div>
 
-      <div className="relative left-1/2 w-screen -translate-x-1/2 overflow-hidden bg-white motion-reduce:overflow-visible">
+      <div className="relative left-1/2 w-[100cqw] -translate-x-1/2 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_var(--fade),black_calc(100%-var(--fade)),transparent)] [--fade:4rem] motion-reduce:overflow-visible motion-reduce:[mask-image:none] md:[--fade:8rem]">
         <div
           className="animate-scroll-left flex w-max items-center motion-reduce:mx-auto motion-reduce:w-full motion-reduce:max-w-6xl motion-reduce:animate-none motion-reduce:justify-center motion-reduce:px-6"
           style={{ animationDuration: "36s" }}
@@ -352,14 +352,6 @@ export function CredibilityLogoMarquee() {
             </div>
           ))}
         </div>
-        <div
-          className="pointer-events-none absolute inset-y-0 left-0 w-16 bg-linear-to-r from-white to-transparent motion-reduce:hidden md:w-32"
-          aria-hidden="true"
-        />
-        <div
-          className="pointer-events-none absolute inset-y-0 right-0 w-16 bg-linear-to-l from-white to-transparent motion-reduce:hidden md:w-32"
-          aria-hidden="true"
-        />
       </div>
       <h2
         id="credibility-heading"
@@ -404,7 +396,7 @@ export function TestimonialsSection() {
   return (
     <section className="pt-8 pb-16 md:pt-10 md:pb-20">
       <div>
-        <h2 className="text-brand-dark text-2xl leading-tight font-semibold tracking-tight md:text-3xl">
+        <h2 className="text-color text-2xl leading-tight tracking-wide md:text-4xl">
           What people say
         </h2>
         <p className="mx-auto mt-6 max-w-2xl text-lg leading-8 text-[#4f4940]">
@@ -412,7 +404,7 @@ export function TestimonialsSection() {
         </p>
       </div>
 
-      <div className="relative left-1/2 mx-auto mt-8 h-[19rem] w-screen max-w-[980px] -translate-x-1/2 overflow-visible px-5 sm:h-[18rem]">
+      <div className="relative left-1/2 mx-auto mt-8 h-[19rem] w-[100cqw] max-w-[980px] -translate-x-1/2 overflow-visible px-5 sm:h-[18rem]">
         <div className="absolute top-0 left-1/2 z-0 flex h-[15.5rem] w-[calc(100%-2.5rem)] max-w-[380px] -translate-x-1/2 flex-col items-center justify-center text-center sm:h-[13.5rem] sm:w-[380px] sm:translate-y-[34px]">
           <p className="text-2xl leading-tight font-semibold tracking-tight text-[#181613] sm:text-3xl">
             Try for yourself.

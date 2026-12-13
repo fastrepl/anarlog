@@ -234,20 +234,29 @@ impl WindowIdentity {
         Ok(WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(minimum.0), px(minimum.1))),
-            window_decorations: matches!(self, Self::Main).then_some(WindowDecorations::Client),
+            // Linux asks for the desktop's own title bar and draws one only where the desktop
+            // declines (GNOME on Wayland).
+            window_decorations: matches!(self, Self::Main).then_some(
+                if cfg!(target_os = "linux") {
+                    WindowDecorations::Server
+                } else {
+                    WindowDecorations::Client
+                },
+            ),
             kind,
             focus: !matches!(self, Self::FloatingBar | Self::LiveCaption),
             is_resizable: !matches!(self, Self::FloatingBar),
             is_minimizable: matches!(self, Self::Main | Self::Note(_)),
-            titlebar: if matches!(self, Self::Main) && !cfg!(target_os = "macos") {
+            titlebar: if matches!(self, Self::Main) && cfg!(target_os = "windows") {
                 None
             } else {
                 Some(TitlebarOptions {
+                    title: (matches!(self, Self::Main) && cfg!(target_os = "linux"))
+                        .then(|| "Anarlog".into()),
                     appears_transparent: cfg!(target_os = "macos"),
                     // Matches the shipping window's traffic lights (Tauri offset 12, 25).
                     traffic_light_position: matches!(self, Self::Main | Self::Note(_))
                         .then(|| point(px(12.), px(16.))),
-                    ..Default::default()
                 })
             },
             app_id: crate::platform::package::window_app_id(),
@@ -501,6 +510,31 @@ pub fn attach_parent_console() {
             let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
         }
     }
+}
+
+/// On macOS the app draws in place of the title bar, and AppKit moves the window from there but
+/// leaves double-clicks to the app. A double-click on empty space does what "Double-click a
+/// window's title bar to" says; returns whether it was one. Windows and Linux title rows handle
+/// their own.
+pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> bool {
+    #[cfg(target_os = "macos")]
+    if event.click_count == 2 {
+        window.titlebar_double_click();
+        return true;
+    }
+    let _ = (event, window);
+    false
+}
+
+/// Empty space in a row that stands in for the macOS title bar.
+pub fn title_area() -> gpui::Div {
+    use gpui::prelude::*;
+    gpui::div().flex_1().min_w_0().h_full().on_mouse_down(
+        gpui::MouseButton::Left,
+        |event, window, _| {
+            title_bar_double_click(event, window);
+        },
+    )
 }
 
 /// GPUI's pinned Windows backend only maximizes; the titlebar must also restore.

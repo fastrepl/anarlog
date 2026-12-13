@@ -279,6 +279,10 @@ struct Snapshot {
     values: BTreeMap<String, String>,
     parsed: BTreeMap<String, Value>,
     legacy: Value,
+    /// The provider keys `managed_settings.json` pins on this device.
+    managed: std::collections::BTreeSet<String>,
+    /// `managed_settings.json` sets `intelligence_disabled`, turning AI summaries and chat off.
+    intelligence_off: bool,
 }
 
 fn failure(message: impl ToString) -> ServiceError {
@@ -582,6 +586,33 @@ fn folded(kind: ProviderKind, id: &str) -> bool {
     kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
 }
 
+/// Where the chosen provider's requests go, shown beside "Model". A provider whose
+/// endpoint is this computer, such as Ollama on its default port, runs on this device.
+fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
+    let loopback = || {
+        reqwest::Url::parse(base_url).is_ok_and(|url| match url.host() {
+            Some(url::Host::Domain(host)) => {
+                let host = host.trim_end_matches('.').to_ascii_lowercase();
+                host == "localhost" || host.ends_with(".localhost")
+            }
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => {
+                ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|ip| ip.is_loopback())
+            }
+            None => false,
+        })
+    };
+    match provider {
+        "" => None,
+        "anarlog" => Some("Anarlog Cloud"),
+        "soniqo" | "apple_speech" | "local_file" | "local" | "apple_foundation" => {
+            Some("On this device")
+        }
+        _ if loopback() => Some("On this device"),
+        _ => Some("Your provider"),
+    }
+}
+
 fn is_local_stt_provider(kind: ProviderKind, provider: &str) -> bool {
     kind == ProviderKind::Stt && matches!(provider, "soniqo" | "apple_speech" | "local_file")
 }
@@ -604,7 +635,7 @@ enum Saved {
     Effort,
 }
 
-/// `settings/ai/{stt,llm}`: "Model being used" plus the provider cards. Choices save as one
+/// `settings/ai/{stt,llm}`: "Model" plus the provider cards. Choices save as one
 /// compare-and-swap transaction; API keys go to the system keyring.
 #[derive(Clone, Default)]
 struct FetchedModels {
@@ -724,6 +755,8 @@ pub struct ProviderView {
     manual_model: bool,
     effort_menu: bool,
     expanded: Option<&'static str>,
+    /// "Add a provider" was pressed, so the list shows providers not yet in use.
+    all_providers: bool,
     base: Entity<TextInput>,
     secret: Entity<TextInput>,
     subscription_input: Entity<TextInput>,
@@ -788,6 +821,7 @@ impl ProviderView {
         if self.kind != kind {
             self.kind = kind;
             self.expanded = None;
+            self.all_providers = false;
             if kind != ProviderKind::Llm {
                 self.cancel_subscription_connect(cx);
             }
@@ -900,6 +934,7 @@ impl ProviderView {
             manual_model: false,
             effort_menu: false,
             expanded: None,
+            all_providers: false,
             base,
             secret,
             subscription_input,
@@ -1079,10 +1114,26 @@ impl ProviderView {
                             parsed.insert(id.to_owned(), value);
                         }
                     }
+                    let managed = services
+                        .executor
+                        .execute("SELECT id FROM managed_app_settings WHERE id LIKE 'ai_provider:%' OR id IN ('current_stt_provider','current_stt_model','current_llm_provider','current_llm_model')".into(), vec![])
+                        .await
+                        .map_err(failure)?
+                        .iter()
+                        .filter_map(|row| row["id"].as_str().map(str::to_owned))
+                        .collect();
+                    let intelligence_off = !services
+                        .executor
+                        .execute("SELECT 1 FROM managed_app_settings WHERE id = 'intelligence_disabled' AND value_json = 'true'".into(), vec![])
+                        .await
+                        .map_err(failure)?
+                        .is_empty();
                     Ok(Snapshot {
                         values,
                         parsed,
                         legacy,
+                        managed,
+                        intelligence_off,
                     })
                 })?
                 .receive()
@@ -1217,6 +1268,28 @@ impl ProviderView {
         .detach();
     }
 
+    /// Whether `managed_settings.json` pins `key` on this device.
+    fn managed(&self, key: &str) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.managed.contains(key))
+    }
+
+    /// Whether the policy pins this page's model. Picking another provider would change it too.
+    fn model_locked(&self) -> bool {
+        self.managed(&format!("current_{}_model", self.kind.key()))
+    }
+
+    /// Whether this page's provider can't change: the policy pins it or its model.
+    fn provider_locked(&self) -> bool {
+        self.model_locked() || self.managed(&format!("current_{}_provider", self.kind.key()))
+    }
+
+    /// Whether the policy pins `provider`'s endpoint.
+    fn card_managed(&self, provider: &str) -> bool {
+        self.managed(&format!("ai_provider:{}:{provider}", self.kind.key()))
+    }
+
     fn current(&self, field: &str) -> String {
         self.snapshot
             .as_ref()
@@ -1273,7 +1346,13 @@ impl ProviderView {
             .expanded
             .map(|provider| self.stored_base(provider))
             .unwrap_or_default();
-        self.base.update(cx, |input, cx| input.set_text(base, cx));
+        let locked = self
+            .expanded
+            .is_some_and(|provider| self.card_managed(provider));
+        self.base.update(cx, |input, cx| {
+            input.set_text(base, cx);
+            input.set_read_only(locked, cx);
+        });
         self.secret
             .update(cx, |input, cx| input.set_text(String::new(), cx));
         self.dirty_card = false;
@@ -1847,7 +1926,7 @@ impl ProviderView {
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
-    /// Saves the active provider and model ("Model being used"), after the load or save in
+    /// Saves the active provider and model, after the load or save in
     /// flight if there is one.
     fn save_choice(&mut self, cx: &mut Context<Self>) {
         if self.operation.is_some() {
@@ -2926,6 +3005,44 @@ impl ProviderView {
         cx.notify();
     }
 
+    /// Whether the provider list shows `info`: every match while searching, otherwise the
+    /// providers in use or being set up until "Add a provider" opens the rest.
+    fn listed(&self, info: &ProviderInfo, query: &str) -> bool {
+        if info.built_in {
+            return false;
+        }
+        if !query.is_empty() {
+            return info.name.to_lowercase().contains(query) || info.id.contains(query);
+        }
+        if folded(self.kind, info.id) {
+            return false;
+        }
+        // A folded subscription such as ChatGPT shows on its API provider's card.
+        let twin = (self.kind == ProviderKind::Llm)
+            .then(|| subscription::subscription_twin_id(info.id))
+            .flatten();
+        let subscription_id = if info.subscription {
+            Some(info.id)
+        } else {
+            twin
+        };
+        let subscribed = subscription_id
+            .is_some_and(|id| self.subscription_state(id) != SubscriptionStatus::Disconnected);
+        let current = self.provider();
+        let in_use = |id: &str| {
+            current == id
+                || self
+                    .snapshot
+                    .as_ref()
+                    .is_some_and(|snapshot| snapshot.provider_config_value(self.kind, id).is_some())
+        };
+        self.all_providers
+            || self.expanded == Some(info.id)
+            || in_use(info.id)
+            || twin.is_some_and(in_use)
+            || subscribed
+    }
+
     fn subscription_card_visible_and_expanded(
         &self,
         provider_id: &'static str,
@@ -2940,14 +3057,9 @@ impl ProviderView {
             return false;
         }
         let query = self.search.read(cx).buffer.text.trim().to_lowercase();
-        catalog(self.kind).iter().any(|info| {
-            info.id == expanded_id
-                && !info.built_in
-                && (!folded(self.kind, info.id) || !query.is_empty())
-                && (query.is_empty()
-                    || info.name.to_lowercase().contains(&query)
-                    || info.id.contains(&query))
-        })
+        catalog(self.kind)
+            .iter()
+            .any(|info| info.id == expanded_id && self.listed(info, &query))
     }
 
     fn render_reauth_banner(
@@ -3818,6 +3930,7 @@ impl ProviderView {
         let id = info.id;
         div()
             .id(SharedString::from(format!("provider-card-{id}")))
+            .debug_selector(move || format!("provider-card-{id}"))
             .rounded(radius::LG)
             .border_2()
             .border_color(if sub_needs_reauth || sub_cleanup_required {
@@ -3923,6 +4036,13 @@ impl ProviderView {
                         .gap_4()
                         .when(info.subscription, |view| {
                             view.child(self.render_subscription_section(info, colors, cx))
+                        })
+                        .when(!info.subscription && self.card_managed(id), |view| {
+                            view.child(controls::lock_note(
+                                SharedString::from(format!("lock:provider-{id}")),
+                                crate::i18n::t_resolved("Set by your IT administrator", cx),
+                                colors,
+                            ))
                         })
                         .when(
                             !info.subscription
@@ -4131,11 +4251,12 @@ fn field(label: &'static str, input: Entity<TextInput>) -> Div {
 }
 
 impl ProviderView {
-    /// The model half of "Model being used": a menu of the provider's models when it has a
+    /// The model half of "Model": a menu of the provider's models when it has a
     /// fixed list, else the typed identifier.
     fn model_select(
         &self,
         provider: &str,
+        locked: bool,
         colors: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -4143,6 +4264,70 @@ impl ProviderView {
         let models = self.models(provider, cx);
         let field = div().relative().flex_grow(3.).flex_basis(px(0.)).min_w_0();
         let select_model = crate::i18n::t("Select a model", cx);
+        if locked {
+            let current = self.model.read(cx).buffer.text.clone();
+            // A policy can pin the user's own whisper.cpp model without naming its file, which
+            // stays theirs to choose.
+            let own_file = self.kind == ProviderKind::Stt
+                && provider == "local_file"
+                && current == "local-file";
+            let display = own_file
+                .then(|| {
+                    std::path::Path::new(&self.model_file_path())
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                })
+                .flatten()
+                .or_else(|| {
+                    models
+                        .iter()
+                        .find(|(id, ..)| id == &current)
+                        .map(|(_, label, _)| label.clone())
+                })
+                .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
+                .or_else(|| (!current.trim().is_empty()).then(|| current.clone()))
+                .unwrap_or_else(|| select_model.into());
+            let choose_file = own_file.then(|| {
+                let label = crate::i18n::t_resolved("Choose a transcription model", cx);
+                crate::i18n::locale_scope(
+                    "locale:model-file",
+                    label.locale,
+                    controls::outline_button(
+                        "model-file",
+                        label.text,
+                        self.operation.is_none(),
+                        colors,
+                        Some(Box::new(
+                            cx.listener(|this, _, _, cx| this.choose_model_file(cx)),
+                        )),
+                    )
+                    .debug_selector(|| "model-file".into()),
+                )
+            });
+            return field
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    pill(colors)
+                        .id("model-select")
+                        .role(gpui::Role::ComboBox)
+                        .aria_label("Model")
+                        .aria_value(display.clone())
+                        .a11y_disabled(true)
+                        .flex_1()
+                        .min_w_0()
+                        .justify_between()
+                        .opacity(0.5)
+                        .child(div().min_w_0().truncate().child(display))
+                        .child(controls::icon(
+                            "ArrowDown01Icon.svg",
+                            16.,
+                            colors.foreground.opacity(0.5),
+                        )),
+                )
+                .children(choose_file);
+        }
         if provider.is_empty() {
             return field.child(
                 pill(colors)
@@ -4174,6 +4359,8 @@ impl ProviderView {
                             .min_w_0()
                             .h(px(20.))
                             .line_height(px(20.))
+                            .flex()
+                            .items_center()
                             .child(self.model.clone()),
                     )
                     .when(!models.is_empty(), |view| {
@@ -4467,15 +4654,14 @@ impl Render for ProviderView {
         let query = self.search.read(cx).buffer.text.trim().to_lowercase();
         let cards = catalog(self.kind)
             .iter()
-            .filter(|info| !info.built_in)
-            .filter(|info| !folded(self.kind, info.id) || !query.is_empty())
-            .filter(|info| {
-                query.is_empty()
-                    || info.name.to_lowercase().contains(&query)
-                    || info.id.contains(&query)
-            })
+            .filter(|info| self.listed(info, &query))
             .collect::<Vec<_>>();
-        let empty = cards.is_empty();
+        let empty = cards.is_empty() && !query.is_empty();
+        let more = query.is_empty()
+            && !self.all_providers
+            && catalog(self.kind).iter().any(|info| {
+                !info.built_in && !folded(self.kind, info.id) && !self.listed(info, "")
+            });
         let reauth_banner = (self.kind == ProviderKind::Llm)
             .then(|| subscription_info(&provider))
             .flatten()
@@ -4497,16 +4683,83 @@ impl Render for ProviderView {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(text)
         };
+        let notice = |text: &'static str, cx: &mut Context<Self>| {
+            let text = crate::i18n::t_resolved(text, cx);
+            controls::lock_banner(text.text, &colors).a11y_language(text.locale)
+        };
+        let kind = self.kind.key();
+        let page_managed = self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot.managed.iter().any(|key| {
+                key.starts_with(&format!("current_{kind}_"))
+                    || key.starts_with(&format!("ai_provider:{kind}:"))
+            })
+        });
+        let intelligence_off = self.kind == ProviderKind::Llm
+            && self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.intelligence_off);
+        let provider_locked = self.provider_locked();
+        let model_locked = self.model_locked();
         div()
             .flex()
             .flex_col()
             .gap_6()
+            .when(intelligence_off, |view| {
+                view.child(notice(
+                    "Your IT administrator turned off AI summaries and chat on this device.",
+                    cx,
+                ))
+            })
+            .when(page_managed, |view| {
+                view.child(notice(
+                    "Some settings on this page are set by your IT administrator.",
+                    cx,
+                ))
+            })
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
-                    .child(heading(crate::i18n::t("Model being used", cx)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(heading(crate::i18n::t("Model", cx)))
+                                    .children(
+                                        runs_where(&provider, &self.stored_base(&provider)).map(
+                                            |label| {
+                                                let label = crate::i18n::t_resolved(label, cx);
+                                                div()
+                                                    .id("runs-where")
+                                                    .a11y_text(label.text)
+                                                    .a11y_language(label.locale)
+                                                    .px_2()
+                                                    .rounded(radius::FULL)
+                                                    .border_1()
+                                                    .border_color(colors.border)
+                                                    .text_xs()
+                                                    .text_color(colors.muted_foreground)
+                                                    .child(label.text)
+                                            },
+                                        ),
+                                    ),
+                            )
+                            .when(provider_locked, |view| {
+                                view.child(controls::lock_note(
+                                    "lock:model-being-used",
+                                    crate::i18n::t_resolved("Set by your IT administrator", cx),
+                                    &colors,
+                                ))
+                            }),
+                    )
                     .child(
                         div()
                             .flex()
@@ -4523,16 +4776,21 @@ impl Render for ProviderView {
                                             .id("provider-select")
                                             .role(gpui::Role::ComboBox)
                                             .aria_label("Provider")
-                                            .aria_expanded(self.menu)
+                                            .aria_expanded(self.menu && !provider_locked)
+                                            .a11y_disabled(provider_locked)
                                             .justify_between()
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.menu = !this.menu;
-                                                if this.menu {
-                                                    this.refresh_on_device(cx);
-                                                }
-                                                cx.notify();
-                                            }))
+                                            .when(provider_locked, |view| view.opacity(0.5))
+                                            .when(!provider_locked, |view| {
+                                                view.cursor_pointer().on_click(cx.listener(
+                                                    |this, _, _, cx| {
+                                                        this.menu = !this.menu;
+                                                        if this.menu {
+                                                            this.refresh_on_device(cx);
+                                                        }
+                                                        cx.notify();
+                                                    },
+                                                ))
+                                            })
                                             .child(
                                                 div()
                                                     .min_w_0()
@@ -4572,7 +4830,8 @@ impl Render for ProviderView {
                                     )
                                     .child(controls::dropdown(
                                         "provider-select-menu",
-                                        self.menu.then(|| self.provider_menu(&colors, cx)),
+                                        (self.menu && !provider_locked)
+                                            .then(|| self.provider_menu(&colors, cx)),
                                         false,
                                         |this: &mut Self| this.menu = false,
                                         window,
@@ -4580,7 +4839,13 @@ impl Render for ProviderView {
                                     )),
                             )
                             .child(div().text_color(colors.muted_foreground).child("/"))
-                            .child(self.model_select(&provider, &colors, window, cx)),
+                            .child(self.model_select(
+                                &provider,
+                                model_locked,
+                                &colors,
+                                window,
+                                cx,
+                            )),
                     )
                     .when_some(reauth_banner, |view, (provider_id, reason)| {
                         view.child(self.render_reauth_banner(provider_id, &reason, &colors, cx))
@@ -4616,7 +4881,7 @@ impl Render for ProviderView {
                             .items_center()
                             .justify_between()
                             .gap_3()
-                            .child(heading(crate::i18n::t("Configure Providers", cx)))
+                            .child(heading(crate::i18n::t("Your own providers", cx)))
                             .child(
                                 div()
                                     .w(px(224.))
@@ -4641,6 +4906,8 @@ impl Render for ProviderView {
                                             .min_w_0()
                                             .h(px(20.))
                                             .line_height(px(20.))
+                                            .flex()
+                                            .items_center()
                                             .child(self.search.clone()),
                                     ),
                             ),
@@ -4649,6 +4916,24 @@ impl Render for ProviderView {
                         view.child(controls::description(self.status.clone(), &colors))
                     })
                     .children(cards.into_iter().map(|info| self.card(info, &colors, cx)))
+                    .when(more, |view| {
+                        let label = crate::i18n::t_resolved("Add a provider", cx);
+                        view.child(div().flex().child(crate::i18n::locale_scope(
+                            "locale:add-provider",
+                            label.locale,
+                            controls::outline_button(
+                                "add-provider",
+                                label.text,
+                                true,
+                                &colors,
+                                Some(Box::new(cx.listener(|this, _, _, cx| {
+                                    this.all_providers = true;
+                                    cx.notify();
+                                }))),
+                            )
+                            .debug_selector(|| "add-provider".into()),
+                        )))
+                    })
                     .when(empty, |view| {
                         view.child(
                             div()
@@ -5293,6 +5578,74 @@ mod tests {
         fixture.shutdown();
     }
 
+    #[gpui::test]
+    fn reopening_ai_shows_the_saved_provider_instead_of_an_unsaved_pick(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"ollama\"'), ('current_llm_model', '\"llama3.2\"')".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        cx.update(|cx| cx.set_global(services));
+        let runtime = fixture.runtime.clone();
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            super::super::ProductPane::new(
+                super::super::LaneContext { runtime },
+                super::super::ProductRoute::Intelligence,
+                window,
+                cx,
+            )
+        });
+        let summaries = pane.read_with(cx, |pane, _| pane.providers[1].clone());
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if summaries.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("provider view did not settle");
+        };
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "ollama");
+
+        summaries.update(cx, |view, cx| view.pick_provider("custom", cx));
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "custom");
+        assert_eq!(fixture.setting("current_llm_provider").unwrap(), "ollama");
+
+        for page in ["app", "ai"] {
+            pane.update(cx, |pane, cx| {
+                pane.select_page(super::super::navigation::page(page), cx)
+            });
+        }
+        settle(cx);
+        assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "ollama");
+
+        drop(pane);
+        fixture.shutdown();
+    }
+
     /// FAS-78: an EU account turning paid was switched to Anarlog Cloud (US) without being
     /// asked. It now waits for its processing choice, and only Anarlog Cloud (US) saves the
     /// hosted models.
@@ -5446,6 +5799,171 @@ mod tests {
     /// A language model locked by managed_settings.json failed the whole paid-defaults
     /// transaction, so a missing transcription provider was never saved either. The managed
     /// kind now keeps its value and the other one still gets Anarlog's hosted model.
+    /// A provider choice, endpoint or AI switch that `managed_settings.json` pins reads as managed,
+    /// so the page locks it and says who set it.
+    #[gpui::test]
+    fn provider_settings_pinned_by_policy_read_as_managed(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        lock(&fixture, "current_llm_provider", "\"ollama\"");
+        lock(
+            &fixture,
+            "ai_provider:llm:ollama",
+            r#"{"type":"llm","base_url":"http://localhost:11434/v1","api_key":""}"#,
+        );
+        lock(&fixture, "intelligence_disabled", "true");
+        fixture.view.update(cx, |view, cx| {
+            view.reload(ReloadRestore::All, cx);
+            view.select_kind(ProviderKind::Llm, cx);
+        });
+        fixture.settle(cx);
+        fixture.view.read_with(cx, |view, _| {
+            assert!(view.provider_locked());
+            assert!(!view.model_locked());
+            assert!(view.card_managed("ollama"));
+            assert!(!view.card_managed("openai"));
+            assert!(view.snapshot.as_ref().unwrap().intelligence_off);
+        });
+        fixture
+            .view
+            .update(cx, |view, cx| view.select_kind(ProviderKind::Stt, cx));
+        fixture
+            .view
+            .read_with(cx, |view, _| assert!(!view.provider_locked()));
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_pinned_own_model_file_can_still_be_chosen(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        lock(&fixture, "current_stt_provider", "\"local_file\"");
+        lock(&fixture, "current_stt_model", "\"local-file\"");
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if cx.debug_bounds("model-file").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        view.read_with(cx, |view, _| assert!(view.model_locked()));
+        assert!(cx.debug_bounds("model-file").is_some());
+        drop(view);
+        fixture.shutdown();
+    }
+
+    #[test]
+    fn where_a_provider_runs_follows_its_endpoint() {
+        for (provider, base_url, expected) in [
+            ("", "", None),
+            ("anarlog", "", Some("Anarlog Cloud")),
+            ("soniqo", "", Some("On this device")),
+            ("apple_foundation", "", Some("On this device")),
+            (
+                "ollama",
+                "http://127.0.0.1:11434/v1",
+                Some("On this device"),
+            ),
+            ("custom", "http://[::1]:8000/v1", Some("On this device")),
+            ("custom", "http://localhost:8000/v1", Some("On this device")),
+            (
+                "custom",
+                "http://[::ffff:127.0.0.1]:8000/v1",
+                Some("On this device"),
+            ),
+            (
+                "custom",
+                "http://[::ffff:192.168.1.20]:8000/v1",
+                Some("Your provider"),
+            ),
+            (
+                "ollama",
+                "http://192.168.1.20:11434/v1",
+                Some("Your provider"),
+            ),
+            ("openai", "https://api.openai.com/v1", Some("Your provider")),
+            ("custom", "not a url", Some("Your provider")),
+        ] {
+            assert_eq!(
+                runs_where(provider, base_url),
+                expected,
+                "{provider} {base_url}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn providers_not_in_use_wait_behind_add_a_provider(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        // Settings kept only in the pre-2.0 document still count as in use, and ChatGPT, folded
+        // into OpenAI's card, keeps that card listed while selected without its credential.
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    for (id, value) in [
+                        (
+                            "legacy_settings_document",
+                            json!({"ai": {"stt": {"gladia": {"api_key": "key"}}}}).to_string(),
+                        ),
+                        ("current_llm_provider", json!("chatgpt").to_string()),
+                    ] {
+                        services
+                            .executor
+                            .execute(
+                                "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?1, ?2)".into(),
+                                vec![json!(id), json!(value)],
+                            )
+                            .await
+                            .map_err(failure)?;
+                    }
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        let (view, cx) = cx.add_window_view(|_, cx| ProviderView::new(services, cx));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if cx.debug_bounds("provider-card-deepgram").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cx.debug_bounds("provider-card-deepgram").is_some());
+        assert!(cx.debug_bounds("provider-card-gladia").is_some());
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
+
+        let add = cx.debug_bounds("add-provider").expect("Add a provider");
+        cx.simulate_click(add.center(), gpui::Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
+        assert!(cx.debug_bounds("add-provider").is_none());
+
+        view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            if cx.debug_bounds("provider-card-openai").is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(cx.debug_bounds("provider-card-openai").is_some());
+        assert!(cx.debug_bounds("provider-card-anthropic").is_none());
+        drop(view);
+        fixture.shutdown();
+    }
+
     #[gpui::test]
     fn paid_defaults_leave_managed_provider_settings_alone(cx: &mut TestAppContext) {
         let fixture = fixture(cx);

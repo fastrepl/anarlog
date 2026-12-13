@@ -8,7 +8,6 @@ use desktop_runtime::{
     Result, ServiceError,
     deeplink::{DeepLink, DeepLinkInbox},
 };
-use gpui::Application;
 
 #[derive(Clone, Default)]
 pub struct NativeDeepLinks {
@@ -16,15 +15,6 @@ pub struct NativeDeepLinks {
 }
 
 impl NativeDeepLinks {
-    pub fn install(&self, application: &Application, notify: impl Fn(Result<u64>) + 'static) {
-        let links = self.clone();
-        application.on_open_urls(move |urls| {
-            for url in urls {
-                notify(links.receive(&url));
-            }
-        });
-    }
-
     pub fn receive(&self, raw: &str) -> Result<u64> {
         let scheme = raw.split_once(':').map(|(scheme, _)| scheme).unwrap_or("");
         if !SCHEMES.contains(&scheme) {
