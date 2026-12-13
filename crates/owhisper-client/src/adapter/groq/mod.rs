@@ -55,9 +55,52 @@ impl BatchSttAdapter for GroqAdapter {
                     response_format: Some("verbose_json"),
                     timestamp_field: Some("timestamp_granularities[]"),
                     include_language: true,
+                    include_prompt: true,
                 },
             )
             .await
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn sends_the_meetings_terms_as_the_prompt() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/audio/transcriptions"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(serde_json::json!({ "text": "Hello." })),
+            )
+            .mount(&server)
+            .await;
+        let mut keywords = vec![" Anarlog ".to_string(), " ".to_string()];
+        keywords.extend((1..=40).map(|n| format!("term{n}")));
+        let params = ListenParams {
+            keywords,
+            ..Default::default()
+        };
+
+        GroqAdapter
+            .transcribe_file(
+                &crate::http_client::create_client(),
+                &server.uri(),
+                "test-key",
+                &params,
+                anlg_data::english_1::AUDIO_PATH,
+            )
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let body = String::from_utf8_lossy(&requests[0].body);
+        assert!(body.contains("name=\"prompt\"\r\n\r\nAnarlog, term1, term2,"));
+        assert!(body.contains("term29\r\n"));
+        assert!(!body.contains("term30"));
     }
 }

@@ -17,6 +17,19 @@ pub(crate) struct OpenAICompatibleBatchConfig<'a> {
     pub response_format: Option<&'a str>,
     pub timestamp_field: Option<&'a str>,
     pub include_language: bool,
+    pub include_prompt: bool,
+}
+
+const MAX_PROMPT_TERMS: usize = 30;
+
+fn prompt_from_terms(keywords: &[String]) -> Option<String> {
+    let terms: Vec<&str> = keywords
+        .iter()
+        .map(|keyword| keyword.trim())
+        .filter(|keyword| !keyword.is_empty())
+        .take(MAX_PROMPT_TERMS)
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(", "))
 }
 
 pub(crate) fn resolve_model<'a>(params: &'a ListenParams, default_model: &'a str) -> &'a str {
@@ -48,6 +61,11 @@ pub(crate) async fn transcribe(
         && let Some(language) = params.languages.first()
     {
         form = form.text("language", language.iso639().code().to_string());
+    }
+    if config.include_prompt
+        && let Some(prompt) = prompt_from_terms(&params.keywords)
+    {
+        form = form.text("prompt", prompt);
     }
     form = form.part("file", streaming_file_part(file_path).await?);
 
