@@ -95,7 +95,7 @@ ax_press() {
 tell application "System Events" to tell (first process whose unix id is $pid)
   repeat with e in (entire contents of window 1)
     try
-      if (description of e) starts with "$1" or (name of e) starts with "$1" then
+      if (description of e) contains "$1" or (name of e) contains "$1" then
         perform action "AXPress" of e
         return "pressed " & (role of e) & " '" & (description of e) & "'"
       end if
@@ -129,20 +129,20 @@ end clean
 
 on run argv
   set thePid to (item 1 of argv) as integer
-  set mode to item 2 of argv
-  set rows to {}
+  set dumpMode to item 2 of argv
+  set dumpLines to {}
   tell application "System Events" to tell (first process whose unix id is thePid)
     set w to window 1
     set {wx, wy} to position of w
     set {ww, wh} to size of w
-    set end of rows to "window" & tab & wx & tab & wy & tab & ww & tab & wh
+    set end of dumpLines to "window" & tab & wx & tab & wy & tab & ww & tab & wh
     set i to 0
     repeat with e in (entire contents of w)
       set i to i + 1
       try
         set {ex, ey} to position of e
         set {ew, eh} to size of e
-        if mode is "full" or ey < wy + 160 then
+        if dumpMode is "full" or ey < wy + 160 then
           set {r, sr, d, n, v, f, sel} to {"", "", "", "", "", "", ""}
           try
             set r to role of e
@@ -167,13 +167,13 @@ on run argv
               set sel to value of attribute "AXSelectedText" of e
             end try
           end if
-          set end of rows to (i as text) & tab & my clean(r) & tab & my clean(sr) & tab & my clean(d) & tab & my clean(n) & tab & my clean(v) & tab & ex & tab & ey & tab & ew & tab & eh & tab & my clean(f) & tab & my clean(sel)
+          set end of dumpLines to (i as text) & tab & my clean(r) & tab & my clean(sr) & tab & my clean(d) & tab & my clean(n) & tab & my clean(v) & tab & ex & tab & ey & tab & ew & tab & eh & tab & my clean(f) & tab & my clean(sel)
         end if
       end try
     end repeat
   end tell
   set AppleScript's text item delimiters to linefeed
-  return rows as text
+  return dumpLines as text
 end run
 EOF
   note "ax dump $name ($mode): $(($(wc -l <"$out/ax-$name.tsv") - 1)) elements in $((SECONDS - started)) s"
@@ -196,7 +196,7 @@ title_field() {
   read -r _ tx ty tw th _ <<<"$title_line"
 }
 finish() {
-  note "windows: $(se 'get name of every window')"
+  note "windows: $(se 'count windows')"
   quit
   {
     echo "### $target ($(defaults read "$app/Contents/Info" CFBundleShortVersionString), $identifier)"
@@ -235,7 +235,7 @@ note "window before resizing: $(frame)"
 se "set position of window 1 to {$((vx + 20)), $((vy + 20))}" >/dev/null
 se "set size of window 1 to {$sw, $sh}" >/dev/null
 sleep 1
-note "windows: $(se 'get name of every window'); window 1 set to $(frame)"
+note "windows: $(se 'count windows'); window 1 set to $(frame)"
 shot home
 
 pressed=$(ax_press "$note_title")
@@ -263,7 +263,7 @@ if [[ -z "$opened" ]]; then
 fi
 sleep 2
 ax_dump note-full full
-note "windows after opening the note: $(se 'get name of every window')"
+note "windows after opening the note: $(se 'count windows')"
 shot note-open
 
 # 1. Drag from the empty part of the title-bar row.

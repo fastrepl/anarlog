@@ -133,12 +133,12 @@ def main():
     elif command == "row":
         prefix = sys.argv[3]
         for e in rows:
-            if e["role"] == "AXButton" and e["desc"].startswith(prefix):
+            if e["role"] == "AXButton" and prefix in e["desc"]:
                 print(
                     f"ROW {e['x']:.0f} {e['y']:.0f} {e['w']:.0f} {e['h']:.0f} {describe(e)}"
                 )
                 return
-        sys.exit(f"no row starting with {prefix}")
+        sys.exit(f"no row containing {prefix}")
 
 
 if __name__ == "__main__":
