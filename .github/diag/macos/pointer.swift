@@ -4,6 +4,7 @@
 //   pointer.swift drag <x1> <y1> <x2> <y2> [steps]   down, `steps` drag events, up
 //   pointer.swift move <x> <y>
 //   pointer.swift screen                             each screen's frame and visible frame
+//   pointer.swift display <w> <h>                    lists the main display's modes and switches to w x h
 //   pointer.swift trust                              whether this process may use AX and post events
 import AppKit
 import ApplicationServices
@@ -69,6 +70,22 @@ case "screen":
     let primaryHeight = Double(NSScreen.screens.first?.frame.size.height ?? 0)
     for (index, screen) in NSScreen.screens.enumerated() {
         print("screen \(index) frame \(topLeft(screen.frame, primaryHeight)) visible \(topLeft(screen.visibleFrame, primaryHeight)) scale \(screen.backingScaleFactor)")
+    }
+case "display":
+    let display = CGMainDisplayID()
+    let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
+    let modes = (CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode]) ?? []
+    for mode in modes {
+        print("mode \(mode.width)x\(mode.height) pixels \(mode.pixelWidth)x\(mode.pixelHeight) usable=\(mode.isUsableForDesktopGUI())")
+    }
+    let width = Int(args[2])!, height = Int(args[3])!
+    if let mode = modes.first(where: { $0.width == width && $0.height == height && $0.isUsableForDesktopGUI() }) {
+        var config: CGDisplayConfigRef?
+        CGBeginDisplayConfiguration(&config)
+        CGConfigureDisplayWithDisplayMode(config, display, mode, nil)
+        print("switch to \(width)x\(height): \(CGCompleteDisplayConfiguration(config, .forSession).rawValue)")
+    } else {
+        print("no \(width)x\(height) mode")
     }
 case "trust":
     print("AXIsProcessTrusted=\(AXIsProcessTrusted()) CGPreflightPostEventAccess=\(CGPreflightPostEventAccess())")

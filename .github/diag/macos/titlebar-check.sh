@@ -34,6 +34,9 @@ note "defaults read -g AppleActionOnDoubleClick: '${action}' ($([[ -n "$action" 
 note "com.apple.WindowManager EnableTiledWindowMargins: '$(defaults read com.apple.WindowManager EnableTiledWindowMargins 2>/dev/null || echo unset)'"
 note "pointer trust: $(pointer trust)"
 pointer screen | tee -a "$log"
+pointer display 1920 1080 | tee -a "$log"
+sleep 3
+pointer screen | tee -a "$log"
 read -r vx vy vw vh < <(pointer screen | awk '$1 == "screen" && $2 == 0 {print $9, $10, $11, $12}')
 note "visible frame of the main screen: $vx,$vy ${vw}x$vh"
 
@@ -46,8 +49,7 @@ ditto "$source_app" "$app"
 hdiutil detach "$mount" >/dev/null
 exe="$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)"
 identifier=$(defaults read "$app/Contents/Info" CFBundleIdentifier)
-db="$HOME/Library/Application Support/$identifier/app.db"
-note "app=$app identifier=$identifier version=$(defaults read "$app/Contents/Info" CFBundleShortVersionString) db=$db"
+note "app=$app identifier=$identifier version=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)"
 "$exe" --print-package >"$out/print-package.json" 2>/dev/null || true
 tee -a "$log" <"$out/print-package.json"
 python3 -I "$here/build_sha.py" "$exe" ${EXPECT_SHAS:-} | tee "$out/build-sha.txt" | tee -a "$log"
@@ -210,7 +212,11 @@ launch first
 wait_for 'Start with permissions' 45 first || echo "::warning::onboarding not seen on first launch"
 screencapture -x "$out/first-launch-screen.png" || true
 quit
-ls -la "$(dirname "$db")" >"$out/data-dir.txt" 2>&1
+# Staging keeps its data under its bundle id; stable under "anarlog" (or a legacy "hyprnote").
+support="$HOME/Library/Application Support"
+db=$(ls -t "$support/$identifier/app.db" "$support/anarlog/app.db" "$support/hyprnote/app.db" 2>/dev/null | head -1)
+note "db=$db"
+ls -la "$support" "$(dirname "$db")" >"$out/data-dir.txt" 2>&1
 python3 -I "$here/seed_home.py" "$db" "$fixtures" | tee "$out/seed.txt"
 
 launch second
@@ -221,9 +227,12 @@ if ! wait_for 'Hide sidebar' 45 home; then
 fi
 sleep 3
 frontmost
-sw=$((vw - 260 < 1100 ? vw - 260 : 1100))
-sh=$((vh - 200 < 720 ? vh - 200 : 720))
-se "set position of window 1 to {$((vx + 40)), $((vy + 40))}" >/dev/null
+dx=150
+dy=90
+sw=$((vw - 190 < 1200 ? vw - 190 : 1200))
+sh=$((vh - 130 < 800 ? vh - 130 : 800))
+note "window before resizing: $(frame)"
+se "set position of window 1 to {$((vx + 20)), $((vy + 20))}" >/dev/null
 se "set size of window 1 to {$sw, $sh}" >/dev/null
 sleep 1
 note "windows: $(se 'get name of every window'); window 1 set to $(frame)"
@@ -258,8 +267,6 @@ note "windows after opening the note: $(se 'get name of every window')"
 shot note-open
 
 # 1. Drag from the empty part of the title-bar row.
-dx=150
-dy=90
 frontmost
 row_point drag-before || { shot drag-no-gap; finish 1; }
 read -r x0 y0 w0 h0 < <(frame)
