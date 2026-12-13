@@ -300,12 +300,16 @@ function TestimonialTweetCard({
   ariaLabel,
   className,
   style,
+  covered,
+  top,
   onMoveToSide,
 }: {
   testimonial: (typeof testimonials)[number];
   ariaLabel: string;
   className?: string;
   style?: CSSProperties;
+  covered: boolean;
+  top: boolean;
   onMoveToSide: () => void;
 }) {
   return (
@@ -313,12 +317,19 @@ function TestimonialTweetCard({
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
+      inert={covered}
+      data-deck-top={top || undefined}
       onClick={onMoveToSide}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
 
         event.preventDefault();
+        const deck = event.currentTarget.parentElement;
         onMoveToSide();
+        requestAnimationFrame(() => {
+          const nextCard = deck?.querySelector<HTMLElement>("[data-deck-top]");
+          (nextCard ?? deck?.parentElement?.querySelector("a"))?.focus();
+        });
       }}
       className={cn([
         "border-color-subtle absolute rounded-xl border bg-white p-5 text-left transition-[transform,box-shadow,opacity] duration-75 select-none [corner-shape:squircle] motion-reduce:transition-none sm:p-5",
@@ -523,6 +534,8 @@ export function TestimonialsSection() {
                 key={itemIndex}
                 testimonial={testimonial}
                 ariaLabel={`Move ${testimonial.author} testimonial to the side`}
+                covered={isMoved || remainingIndex > 0}
+                top={!isMoved && remainingIndex === 0}
                 onMoveToSide={() => handleMoveToSide(itemIndex)}
                 className={cn([
                   "top-0 left-1/2 h-[15.5rem] w-[calc(100%-2.5rem)] cursor-pointer shadow-[0_24px_60px_rgba(24,22,19,0.14)] hover:shadow-[0_30px_75px_rgba(24,22,19,0.16)]",
@@ -560,6 +573,8 @@ export function TestimonialsSection() {
                 key={itemIndex}
                 testimonial={testimonial}
                 ariaLabel={`Move ${testimonial.author} testimonial to the side`}
+                covered={!isMoved && remainingIndex > 0}
+                top={!isMoved && remainingIndex === 0}
                 onMoveToSide={() => handleMoveToSide(itemIndex)}
                 className={cn([
                   "top-0 left-1/2 h-[13.5rem] w-[380px] cursor-pointer",
