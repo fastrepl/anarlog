@@ -1,4 +1,3 @@
-import SegmentedControl from "@expo/ui/community/segmented-control";
 import { Ionicons } from "@expo/vector-icons";
 import * as Linking from "expo-linking";
 import { useRouter } from "expo-router";
@@ -16,6 +15,7 @@ import { NoteConflictBanner } from "@/components/note-conflict-banner";
 import { SessionTranscript } from "@/components/session-transcript";
 import { StartListeningButton } from "@/components/start-listening-button";
 import { IconButton } from "@/components/ui/icon-button";
+import { PillTabs } from "@/components/ui/pill-tabs";
 import { VersionHistorySheet } from "@/components/version-history-sheet";
 import { Spacing, Typography } from "@/constants/theme";
 import { useNoteAttachments } from "@/data/note-attachment-catalog";
@@ -195,9 +195,7 @@ export function NoteScreen({
       });
       Alert.alert(
         "Couldn’t attach file",
-        error instanceof Error
-          ? error.message
-          : "The selected file could not be attached.",
+        error instanceof Error ? error.message : undefined,
       );
       return null;
     }
@@ -319,8 +317,8 @@ export function NoteScreen({
         <View key={data.id} style={styles.editor}>
           {tabs.length > 1 && (
             <View style={styles.tabs}>
-              <SegmentedControl
-                values={tabs.map((tab) =>
+              <PillTabs
+                labels={tabs.map((tab) =>
                   tab.type === "enhanced"
                     ? "Summary"
                     : tab.type === "raw"
@@ -328,11 +326,11 @@ export function NoteScreen({
                       : "Transcript",
                 )}
                 selectedIndex={selectedIndex}
-                onChange={(event) => {
+                onChange={(index) => {
                   void flush();
                   Keyboard.dismiss();
                   setEditorFocused(false);
-                  const view = tabs[event.nativeEvent.selectedSegmentIndex];
+                  const view = tabs[index];
                   if (view) setSelection({ sessionId: id, active, view });
                 }}
               />

@@ -2947,7 +2947,7 @@ test("short transcripts skip summaries without a provider request and show a war
   assert.deepEqual(getToast(), {
     id: "auto-summary-too-short-note-1",
     tone: "warning",
-    title: "Summary wasn't generated",
+    title: "No summary",
     description: "Not enough words recorded (1/5 minimum)",
   });
   dismissToast();

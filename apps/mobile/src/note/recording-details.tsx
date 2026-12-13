@@ -34,7 +34,7 @@ function setupFailureAction(
     case "on_device_language_unsupported":
       return `On-device transcription doesn't support ${language} — tap to ${hasPro ? "use Anarlog Pro" : "set up your own provider"}`;
     case "on_device_unavailable":
-      return "On-device transcription isn't available on this iPhone — tap to choose a provider";
+      return "On-device transcription unavailable · Choose provider";
   }
 }
 

@@ -41,6 +41,8 @@ function palette(mode: keyof typeof DesignColors) {
     alertBorder: tokens.alertBorder,
     warning: "#E17100",
     shadow: dark ? "rgba(0, 0, 0, 0.32)" : "rgba(0, 0, 0, 0.1)",
+    segmentTrack: dark ? "rgba(250, 250, 249, 0.1)" : "rgba(28, 25, 23, 0.1)",
+    segmentSelected: dark ? tokens.accent : tokens.card,
     scrim: tokens.scrim,
   } as const;
 }

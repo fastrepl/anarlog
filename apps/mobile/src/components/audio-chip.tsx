@@ -128,7 +128,7 @@ const useStyles = createStyleHook((Colors) => ({
     opacity: 0.6,
   },
   label: {
-    ...Typography.captionStrong,
+    ...Typography.meta,
     color: Colors.ink,
     maxWidth: 180,
   },
