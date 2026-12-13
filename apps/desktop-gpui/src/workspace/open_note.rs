@@ -2825,12 +2825,13 @@ impl NoteView {
         }
     }
 
+    /// The summary tab's body, and whether it is the editor, which leads with the note title.
     fn summary_view(
         &mut self,
         id: &Arc<str>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(AnyElement, bool)> {
         let session = self.current.clone()?;
         let colors = theme(window);
         let document = self
@@ -2859,7 +2860,7 @@ impl NoteView {
             colors,
             cx,
         ) {
-            return Some(state);
+            return Some((state, false));
         }
         let document = document?;
         // A clean editor opened before a generated revision landed reopens on it.
@@ -2878,7 +2879,7 @@ impl NoteView {
         {
             crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         }
-        Some(
+        Some((
             div()
                 .debug_selector(|| "summary-editor".into())
                 .flex()
@@ -2887,7 +2888,8 @@ impl NoteView {
                 .min_h_0()
                 .child(editor)
                 .into_any_element(),
-        )
+            true,
+        ))
     }
 
     /// Whether a summary editor has loaded and shows more than the note title. Judged from the
@@ -3699,7 +3701,12 @@ impl NoteView {
             .into_any_element()
     }
 
-    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(
+        &mut self,
+        title_in_body: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         self.ensure_comments_popover(window, cx);
         let colors = theme(window);
         let has_share_comments = self.share_comments.is_some();
@@ -3716,6 +3723,9 @@ impl NoteView {
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
         let breadcrumb = !switcher && self.mode == SessionMode::Inactive && !self.meeting_over();
+        // Without the breadcrumb, the title stays editable here until a summary editor shows it
+        // as its heading.
+        let inline_title = !breadcrumb && !title_in_body;
         // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
         // `max-w-56`; the input itself draws 14px text.
         let title_width = {
@@ -3755,6 +3765,16 @@ impl NoteView {
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
             .when(switcher, |view| {
                 view.child(self.view_switcher(&tabs, &current, colors, cx))
+            })
+            .when(inline_title, |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .w(title_width)
+                        .when(switcher, |view| view.ml_2())
+                        .child(self.title.clone()),
+                )
             })
             .when(breadcrumb, |view| {
                 view.child(
@@ -4259,8 +4279,15 @@ impl Render for NoteView {
         let ready = self.current.is_some() && !loading;
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        let mut title_in_body = false;
         let body = match &current {
-            NoteTab::Summary(id) if ready => self.summary_view(&id.clone(), window, cx),
+            NoteTab::Summary(id) if ready => {
+                self.summary_view(&id.clone(), window, cx)
+                    .map(|(view, titled)| {
+                        title_in_body = titled;
+                        view
+                    })
+            }
             NoteTab::Transcript if ready => self.current.clone().map(|session| {
                 let runtime = self.runtime.clone();
                 let audio = self.audio.clone();
@@ -4373,7 +4400,9 @@ impl Render for NoteView {
                     cx.stop_propagation();
                 }
             }))
-            .when(ready, |view| view.child(self.header(window, cx)))
+            .when(ready, |view| {
+                view.child(self.header(title_in_body, window, cx))
+            })
             .when(ready, |view| view.child(self.pending_edits.clone()))
             .when(find_shown, |view| {
                 view.child(div().px_3().pt_1().child(self.find.clone()))
@@ -4909,6 +4938,61 @@ mod tests {
         }
         assert!(editor.is_some(), "a cleared summary opens its editor");
         assert!(cx.debug_bounds("generate-summary").is_none());
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The title lived only in the header breadcrumb, which a note's view tabs replace, so a
+    /// recorded note couldn't be titled until a summary showed the title as its heading.
+    #[gpui::test]
+    fn a_recorded_note_without_a_summary_takes_a_typed_title(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-recorded', ?, ?)",
+            vec![
+                json!(session.0),
+                json!(r#"[{"id":"w-0","text":"Hello","start_ms":0,"end_ms":250,"channel":0}]"#),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some()
+                    && !note.load_phase.is_opening()
+                    && note.details.has_transcript
+            })
+        });
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Retro");
+        assert_eq!(
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone()),
+            "Retro",
+            "the title takes typing before the note has a summary"
+        );
+        cx.simulate_keystrokes("enter");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == "Retro")
+            })
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
