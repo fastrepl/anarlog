@@ -164,10 +164,46 @@ pub(super) fn is_platform_active_call_control(platform: &MeetingPlatform, node: 
     })
 }
 
-pub(super) fn nodes_show_remote_screen_share(nodes: &[AxNode]) -> bool {
-    nodes
-        .iter()
-        .any(|node| node_labels(node).any(label_indicates_remote_screen_share))
+pub(super) fn nodes_show_remote_screen_share(platform: &MeetingPlatform, nodes: &[AxNode]) -> bool {
+    nodes.iter().any(|node| {
+        node_labels(node).any(label_indicates_remote_screen_share)
+            || match platform {
+                MeetingPlatform::MicrosoftTeams => {
+                    is_teams_remote_share_stage(node)
+                        || is_remote_share_control(node, &["take control"])
+                }
+                MeetingPlatform::Zoom => {
+                    is_remote_share_control(node, &["request control", "request remote control"])
+                }
+                _ => false,
+            }
+    })
+}
+
+// The new Teams labels the share stage "Content shared by <name>", without a "<name> is
+// presenting" label anywhere in the window. The stage is an element of its own; the same words
+// in a chat message or caption are text.
+fn is_teams_remote_share_stage(node: &AxNode) -> bool {
+    !matches!(
+        node.role.as_deref(),
+        Some("AXStaticText") | Some("AXTextArea") | Some("AXTextField") | Some("AXLink")
+    ) && node_labels(node).any(|label| {
+        label
+            .trim()
+            .to_lowercase()
+            .strip_prefix("content shared by ")
+            .is_some_and(|sharer| !matches!(sharer.trim(), "" | "you" | "me"))
+    })
+}
+
+// Teams offers "Take control" (the presenter's own toolbar shows "Give control" instead) and
+// Zoom "Request remote control" only while someone else's screen is on the stage.
+fn is_remote_share_control(node: &AxNode, labels: &[&str]) -> bool {
+    matches!(
+        node.role.as_deref(),
+        Some("AXButton") | Some("AXMenuItem") | Some("AXPopUpButton")
+    ) && node.enabled != Some(false)
+        && node_labels(node).any(|label| labels.contains(&label.trim().to_lowercase().as_str()))
 }
 
 // Someone else's share is what the meeting window shows; our own share only

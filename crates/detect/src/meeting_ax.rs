@@ -1625,6 +1625,7 @@ fn inspect_app(
     let surface = classify_surface(&app.id, &platform);
     let active_call =
         accessibility_trusted && scoped_meeting_is_active(&platform, &nodes, native_scope);
+    let remote_screen_share = active_call && nodes_show_remote_screen_share(&platform, &nodes);
     MeetingAccessibilityInspection {
         active_call,
         app,
@@ -1633,7 +1634,7 @@ fn inspect_app(
         surface,
         accessibility_trusted,
         window_title,
-        remote_screen_share: active_call && nodes_show_remote_screen_share(&nodes),
+        remote_screen_share,
         warnings,
     }
 }

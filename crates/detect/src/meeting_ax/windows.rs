@@ -555,6 +555,8 @@ pub(super) fn inspect_meeting_accessibility() -> Vec<MeetingAccessibilityInspect
                         .to_string(),
                 );
             }
+            let remote_screen_share =
+                has_active_call && nodes_show_remote_screen_share(&platform, &nodes);
             Some(MeetingAccessibilityInspection {
                 active_call: has_active_call,
                 app: app.clone(),
@@ -563,7 +565,7 @@ pub(super) fn inspect_meeting_accessibility() -> Vec<MeetingAccessibilityInspect
                 surface,
                 accessibility_trusted: true,
                 window_title: has_active_call.then_some(title).flatten(),
-                remote_screen_share: has_active_call && nodes_show_remote_screen_share(&nodes),
+                remote_screen_share,
                 warnings,
             })
         })

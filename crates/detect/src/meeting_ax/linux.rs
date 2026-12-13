@@ -630,6 +630,8 @@ fn inspection_from_nodes(
         && nodes
             .iter()
             .any(|node| super::is_platform_active_call_control(&platform, node));
+    let remote_screen_share =
+        active_call && super::nodes_show_remote_screen_share(&platform, &nodes);
     MeetingAccessibilityInspection {
         active_call,
         app,
@@ -638,7 +640,7 @@ fn inspection_from_nodes(
         surface,
         accessibility_trusted,
         window_title,
-        remote_screen_share: active_call && super::nodes_show_remote_screen_share(&nodes),
+        remote_screen_share,
         warnings,
     }
 }
