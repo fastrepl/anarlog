@@ -9,6 +9,7 @@ gap.py top <dump.tsv>                   POINT x y in the largest empty gap 12 po
                                         right of where any sidebar can reach (400 points)
 gap.py title <dump.tsv>                 TITLE x y w h focused=<0|1> value=<...> selected=<...>
 gap.py field <dump.tsv> <value>         FIELD x y w h ... for the first text field whose value is <value>
+gap.py placeholder <dump.tsv> <text>    FIELD x y w h ... for the first text field whose placeholder starts with <text>
 gap.py element <dump.tsv> <label>       ELEMENT x y w h for the first element named or described <label>
 gap.py row <dump.tsv> <text>            ROW x y w h for the first button whose description contains text
 """
@@ -47,6 +48,7 @@ def load(path):
                     "h": h,
                     "focused": parts[10],
                     "selected": parts[11],
+                    "placeholder": parts[12] if len(parts) > 12 else "",
                 }
             )
     if window is None:
@@ -255,6 +257,17 @@ def main():
         ]
         if not fields:
             sys.exit(f"no text field with the value {sys.argv[3]!r}")
+        print(line("FIELD", min(fields, key=lambda e: e["y"])))
+    elif command == "placeholder":
+        fields = [
+            e
+            for e in rows
+            if e["role"] in ("AXTextField", "AXTextArea")
+            and e["placeholder"].startswith(sys.argv[3])
+            and e["w"] > 0
+        ]
+        if not fields:
+            sys.exit(f"no text field with a placeholder starting {sys.argv[3]!r}")
         print(line("FIELD", min(fields, key=lambda e: e["y"])))
     elif command == "element":
         for e in rows:

@@ -4,10 +4,11 @@
   verdict.py ab <control-dir> <candidate-dir>                  a Markdown A/B table of both runs' checks.txt
                                                                and build.txt; exit 1 unless both are as expected
 
-The control build (main with fastrepl/anarlog#8785, without the fix) is expected to fail every
-drag-select check, because AppKit's title-bar drag takes the drag, and to pass everything else
-except the informational checks, which it reports without judging. The candidate is expected to
-pass everything.
+ANAR-106 run: both builds carry the reland. The control is the first Settings PR
+(fastrepl/anarlog#8818, the aligned header, with "Manage local models" and no AI tabs) and the
+candidate the top of its stack (fastrepl/anarlog#8827, with AI's tabs). Both are expected to pass
+everything except the informational checks, which are reported without judging: the control has
+no Summaries and chat tab to click.
 """
 
 import pathlib
@@ -52,19 +53,23 @@ CHECKS = [
     "whatsnew-zoom-restore",
     # The top padding of pages with their own sidebar.
     "settings-top-drag",
+    "settings-header-drag",
+    "settings-providers-drag-select",
+    "settings-tab-click",
+    "settings-back-click",
     "contacts-top-drag",
     "automations-top-drag",
     "contacts-empty-top-drag",
-    # A press on a control in the band must not move the window; native on control, so informational.
+    # A press on a control in the band must not move the window.
     "settings-button-no-drag",
 ]
-INFO_ON_CONTROL = {"settings-button-no-drag"}
+INFO_ON_CONTROL = {"settings-tab-click"}
 
 
 def expected(target, name):
     if target == "control" and name in INFO_ON_CONTROL:
         return "INFO"
-    return "FAIL" if target == "control" and "drag-select" in name else "PASS"
+    return "PASS"
 
 
 def matches(target, name, status):
@@ -89,21 +94,12 @@ def judge(target, results):
         for name in CHECKS
         if not matches(target, name, results.get(name, "MISSING"))
     ]
-    if target == "candidate":
-        headline = (
-            f"candidate: ALL PASS ({len(CHECKS)} checks)"
-            if not deviations
-            else f"candidate: NOT all pass ({len(deviations)} of {len(CHECKS)} checks)"
-        )
-    else:
-        known = [name for name in CHECKS if expected(target, name) == "FAIL"]
-        judged = [name for name in CHECKS if expected(target, name) == "PASS"]
-        reproduced = [name for name in known if results.get(name) == "FAIL"]
-        headline = (
-            f"control: known failure reproduced ({len(known)} drag-select checks FAIL, the other {len(judged)} judged checks PASS)"
-            if not deviations
-            else f"control: DEVIATES from the known failure ({len(reproduced)} of {len(known)} drag-select checks FAIL; {len(deviations)} deviation(s))"
-        )
+    judged = [name for name in CHECKS if expected(target, name) == "PASS"]
+    headline = (
+        f"{target}: ALL PASS ({len(judged)} judged checks)"
+        if not deviations
+        else f"{target}: NOT all pass ({len(deviations)} of {len(judged)} judged checks)"
+    )
     return headline, deviations
 
 

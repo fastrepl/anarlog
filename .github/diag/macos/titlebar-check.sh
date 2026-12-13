@@ -217,7 +217,7 @@ on run argv
         set {ex, ey} to position of e
         set {ew, eh} to size of e
         if dumpMode is "full" or ey < wy + 160 then
-          set {r, sr, d, n, v, f, sel} to {"", "", "", "", "", "", ""}
+          set {r, sr, d, n, v, f, sel, ph} to {"", "", "", "", "", "", "", ""}
           try
             set r to role of e
           end try
@@ -240,8 +240,11 @@ on run argv
             try
               set sel to value of attribute "AXSelectedText" of e
             end try
+            try
+              set ph to value of attribute "AXPlaceholderValue" of e
+            end try
           end if
-          set end of dumpLines to (i as text) & tab & my clean(r) & tab & my clean(sr) & tab & my clean(d) & tab & my clean(n) & tab & my clean(v) & tab & ex & tab & ey & tab & ew & tab & eh & tab & my clean(f) & tab & my clean(sel)
+          set end of dumpLines to (i as text) & tab & my clean(r) & tab & my clean(sr) & tab & my clean(d) & tab & my clean(n) & tab & my clean(v) & tab & ex & tab & ey & tab & ew & tab & eh & tab & my clean(f) & tab & my clean(sel) & tab & my clean(ph)
         end if
       on error errMsg
         set failures to failures + 1
@@ -282,6 +285,16 @@ field_line() {
   read -r _ tx ty tw th _ <<<"$title_line"
 }
 title_field() { field_line "$1" title; }
+# field_line over the whole window, for a field below its top 160 points.
+field_full() {
+  local name=$1
+  shift
+  ax_dump "$name" full
+  title_line=$(python3 -I "$here/gap.py" "$1" "$out/ax-$name.tsv" "${@:2}" 2>&1) || { note "$name: $title_line"; return 1; }
+  note "$name: $title_line"
+  read -r _ tx ty tw th _ <<<"$title_line"
+}
+providers_field() { field_full "$1" field deepgram; }
 folder_field() { field_line "$1" field "$folder_name"; }
 # Sets ex_x, ex_y, ex_w, ex_h to the element named $2 in a fresh dump $1.
 element() {
@@ -473,6 +486,35 @@ toggle_check() {
     check "$name" FAIL "window did not move but no '$expect' button appeared; $detail"
   else
     check "$name" PASS "window did not move and '$expect' appeared; $detail"
+  fi
+}
+# shows_check <name> <label> <element> <shown|gone>: clicks the element named <label> with the
+# pointer; passes when the window stayed put and an element named <element> is then shown (or gone).
+shows_check() {
+  local name=$1 label=$2 target=$3 want=$4 x0 y0 w0 h0 x1 y1 w1 h1 cx cy detail state
+  frontmost
+  if ! element "$name-before" "$label"; then
+    shot "$name-no-button"
+    check "$name" SKIP "no '$label' in the window"
+    return
+  fi
+  cx=$((ex_x + ex_w / 2))
+  cy=$((ex_y + ex_h / 2))
+  read -r x0 y0 w0 h0 < <(frame)
+  shot "$name-before"
+  pointer click "$cx" "$cy"
+  sleep 2
+  read -r x1 y1 w1 h1 < <(frame)
+  shot "$name-after"
+  element "$name-after" "$target" && state=shown || state=gone
+  detail="clicked '$label' at ($cx,$cy): window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1; '$target' $state"
+  if [[ "$x1 $y1 $w1 $h1" != "$x0 $y0 $w0 $h0" ]]; then
+    check "$name" FAIL "window moved; $detail"
+    place "$x0" "$y0" "$w0" "$h0"
+  elif [[ "$state" != "$want" ]]; then
+    check "$name" FAIL "window did not move but '$target' is $state, expected $want; $detail"
+  else
+    check "$name" PASS "window did not move and '$target' is $want; $detail"
   fi
 }
 # button_check <name> <label>: presses the button named <label> and drags 120 points right; passes
@@ -785,17 +827,39 @@ key 'keystroke "," using command down'
 sleep 3
 ax_dump settings-full full
 shot settings-open
+settings_checks=(settings-top-drag settings-header-drag settings-providers-drag-select settings-button-no-drag
+  settings-tab-click settings-back-click)
 if has 'Search settings'; then
   drag_check settings-top-drag top_point
+  # The header row at the back arrow's height, beside the page title (ANAR-106).
+  drag_check settings-header-drag row_point
   note "AX press 'AI': $(ax_press AI)"
   sleep 2
   ax_dump settings-ai-full full
   shot settings-ai-open
-  button_check settings-button-no-drag 'Manage local models'
-  note "AX press 'Go home': $(ax_press 'Go home')"
-  sleep 2
+  # Search providers…: type a query, then drag-select it.
+  if field_full settings-providers placeholder "Search providers"; then
+    pointer click $((tx + tw / 2)) $((ty + th / 2))
+    sleep 1
+    key 'keystroke "deepgram"'
+    sleep 2
+    select_check settings-providers-drag-select providers_field
+  else
+    shot settings-providers-no-field
+    check settings-providers-drag-select SKIP "no 'Search providers' field in the window: see ax-settings-providers.tsv"
+  fi
+  # A press on a control in the band must not move the window.
+  button_check settings-button-no-drag 'Go home'
+  # AI's tabs still click: Summaries and chat shows its reasoning effort row.
+  shows_check settings-tab-click 'Summaries and chat' 'Reasoning effort' shown
+  # The back arrow still clicks: Settings closes.
+  shows_check settings-back-click 'Go home' 'Search settings' gone
+  if has 'Search settings'; then
+    note "AX press 'Go home': $(ax_press 'Go home')"
+    sleep 2
+  fi
 else
-  skip_all "Cmd-, did not open Settings" settings-top-drag settings-button-no-drag
+  skip_all "Cmd-, did not open Settings" "${settings_checks[@]}"
 fi
 for page in "Contacts:Add contact" "Automations:Save meetings to Google Drive"; do
   marker=${page#*:}
