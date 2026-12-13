@@ -1369,10 +1369,12 @@ impl ApplicationView {
                 });
             },
             move |cx| {
+                // Nothing else in the app says the participants weren't told, so it stays.
                 let _ = this_failed.update(cx, |_, cx| {
-                    warn(
-                        "meeting-disclosure-send-failed",
-                        capture::DISCLOSURE_FAILED,
+                    super::toasts::show(
+                        super::toasts::Toast::warning(capture::DISCLOSURE_FAILED)
+                            .id("meeting-disclosure-send-failed")
+                            .sticky(),
                         cx,
                     )
                 });
@@ -1639,9 +1641,9 @@ fn spawn_post_disclosure(
     })
 }
 
-/// Shipping's capture warnings: a `toast.warning` that stays until dismissed.
+/// Shipping's capture warnings: a `toast.warning`.
 fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
-    super::toasts::show(super::toasts::Toast::warning(message).id(id).sticky(), cx);
+    super::toasts::show(super::toasts::Toast::warning(message).id(id), cx);
 }
 
 /// Apps reporting a call in progress themselves, read off the UI thread.

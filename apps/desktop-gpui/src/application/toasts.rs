@@ -98,11 +98,11 @@ impl Toast {
         Self::new(Tone::Error, message, Some(ERROR))
     }
 
-    /// `toast.loading`: a spinner and no timer.
+    /// `toast.loading`: its bar pulses while the work runs.
     pub fn loading(message: impl Into<SharedString>) -> Self {
         Self {
             loading: true,
-            ..Self::new(Tone::Info, message, None)
+            ..Self::new(Tone::Info, message, Some(INFO))
         }
     }
 
@@ -160,7 +160,9 @@ impl Toast {
         self
     }
 
-    /// `duration: Infinity`: the toast stays until dismissed.
+    /// `duration: Infinity`: the toast stays until dismissed. Toasts time out by default; only
+    /// an error or a required action with no other surface in the app opts out, or a toast its
+    /// owner ends on its own clock, like Undo.
     pub fn sticky(mut self) -> Self {
         self.duration = None;
         self
@@ -198,9 +200,11 @@ impl Toast {
 
 struct Item {
     toast: Toast,
-    /// Time left while paused, or the full duration before the first tick.
+    /// Time left while the timer is stopped, or the full duration before it starts.
     remaining: Option<Duration>,
     deadline: Option<Instant>,
+    /// Paused from its footer, so the timer stays stopped after the pointer leaves.
+    paused: bool,
     expanded: bool,
     leaving: Option<Instant>,
 }
@@ -282,9 +286,10 @@ pub fn info(message: impl Into<SharedString>, cx: &mut App) {
 
 impl Toasts {
     fn insert(&mut self, toast: Toast, now: Instant) {
-        let item = Item {
+        let mut item = Item {
             remaining: toast.duration,
-            deadline: toast.duration.map(|duration| now + duration),
+            deadline: None,
+            paused: false,
             expanded: true,
             leaving: None,
             toast,
@@ -295,13 +300,40 @@ impl Toasts {
             .find(|existing| existing.toast.id == item.toast.id)
         {
             Some(existing) => {
-                *existing = Item {
-                    expanded: existing.expanded,
-                    ..item
+                // A loading toast that only moved its progress keeps counting down.
+                if existing.toast.loading && item.toast.loading && existing.leaving.is_none() {
+                    item.remaining = existing.remaining;
+                    item.deadline = existing.deadline;
+                    item.paused = existing.paused;
                 }
+                item.expanded = existing.expanded;
+                *existing = item;
             }
             None => self.items.push(item),
         }
+        self.run_timers(now);
+    }
+
+    /// Runs every timer except while the pointer is over the stack, and those paused from their
+    /// footer or already leaving.
+    fn run_timers(&mut self, now: Instant) {
+        let hovered = self.hovered;
+        for item in &mut self.items {
+            let run = !hovered && !item.paused && item.leaving.is_none();
+            match item.deadline {
+                Some(deadline) if !run => {
+                    item.remaining = Some(deadline.saturating_duration_since(now));
+                    item.deadline = None;
+                }
+                None if run => item.deadline = item.remaining.map(|remaining| now + remaining),
+                _ => {}
+            }
+        }
+    }
+
+    fn hover(&mut self, hovered: bool, now: Instant) {
+        self.hovered = hovered;
+        self.run_timers(now);
     }
 
     fn dismiss(&mut self, id: &str, now: Instant) -> bool {
@@ -332,16 +364,13 @@ impl Toasts {
     }
 
     fn toggle_timer(&mut self, id: &str, now: Instant) {
-        let Some(item) = self
+        if let Some(item) = self
             .items
             .iter_mut()
             .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
-        else {
-            return;
-        };
-        match item.deadline.take() {
-            Some(deadline) => item.remaining = Some(deadline.saturating_duration_since(now)),
-            None => item.deadline = item.remaining.map(|remaining| now + remaining),
+        {
+            item.paused = !item.paused;
+            self.run_timers(now);
         }
     }
 
@@ -391,7 +420,6 @@ impl Toasts {
     }
 }
 
-#[cfg(test)]
 pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
     cx.try_global::<ToastStore>().is_some_and(|store| {
         store
@@ -592,7 +620,7 @@ impl Toasts {
             let total = toast.duration.unwrap_or(remaining).as_secs_f32();
             let progress = (remaining.as_secs_f32() / total.max(f32::EPSILON)).clamp(0., 1.);
             let seconds = remaining.as_millis().div_ceil(1_000);
-            let paused = item.deadline.is_none();
+            let paused = item.paused;
             let id = id.clone();
             div()
                 .id(SharedString::from(format!("toast-timer-{id}")))
@@ -832,7 +860,8 @@ impl Render for Toasts {
                         .occlude()
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             if this.hovered != *hovered {
-                                this.hovered = *hovered;
+                                this.hover(*hovered, Instant::now());
+                                this.watch(cx);
                                 cx.notify();
                             }
                         }))
@@ -901,6 +930,41 @@ mod tests {
         assert_eq!(toasts.items[0].toast.message.as_ref(), "Replaced");
         assert!(toasts.dismiss("c", start + Duration::from_secs(10)));
         assert!(!toasts.dismiss("c", start + Duration::from_secs(10)));
+    }
+
+    #[test]
+    fn toasts_time_out_by_default_and_hold_while_hovered() {
+        let start = Instant::now();
+        let at = |seconds: u64| start + Duration::from_secs(seconds);
+        let showing = |toasts: &Toasts| {
+            toasts
+                .items
+                .iter()
+                .filter(|item| item.leaving.is_none())
+                .map(|item| item.toast.id.to_string())
+                .collect::<Vec<_>>()
+        };
+        let mut toasts = store();
+        toasts.insert(Toast::info("Updated to Anarlog 2.0.14").id("info"), start);
+        toasts.insert(Toast::loading("Downloading (10%)").id("download"), start);
+        toasts.insert(Toast::error("Quit paused").id("opt-out").sticky(), start);
+
+        // Nothing times out while the pointer rests on the stack, from 1 s to 30 s.
+        toasts.hover(true, at(1));
+        toasts.insert(Toast::loading("Downloading (50%)").id("download"), at(2));
+        toasts.expire(at(30));
+        assert_eq!(showing(&toasts), ["info", "download", "opt-out"]);
+
+        // Then each runs out the 3 s it had left; new progress didn't restart the download's.
+        toasts.hover(false, at(30));
+        toasts.expire(at(32));
+        assert_eq!(showing(&toasts), ["info", "download", "opt-out"]);
+        toasts.expire(at(33));
+        assert_eq!(
+            showing(&toasts),
+            ["opt-out"],
+            "a sticky toast outlasts every timer"
+        );
     }
 
     #[test]

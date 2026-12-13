@@ -580,6 +580,7 @@ impl WorkspaceView {
                 && let Err(error) = async { revoked?.receive().await }.await
             {
                 tracing::warn!(%error, "deleted note's shared link was not removed");
+                // The link outlives its note, and nothing else in the app shows it, so it stays.
                 cx.update(|cx| {
                     toasts::show(
                         toasts::Toast::warning(

@@ -26,8 +26,8 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 #[derive(Default)]
 pub(super) struct Notifications {
     preferences: Option<Arc<Snapshot>>,
-    /// The notice on screen: its toast id and presentation.
-    shown: Option<(String, String)>,
+    /// The notice on screen.
+    shown: Option<Notice>,
     session_dismissed: HashSet<String>,
     /// Permanent dismissals and day snoozes; `None` until read.
     stored: Option<Stored>,
@@ -437,15 +437,25 @@ impl Notifications {
     }
 
     fn dismissed(&self, notice: &Notice, now: i64) -> bool {
+        if self.session_dismissed.contains(&notice.dismissal) {
+            return true;
+        }
         let Some(stored) = &self.stored else {
             // Persisted dismissals are still loading.
             return notice.lifecycle != Lifecycle::Condition;
         };
         match notice.lifecycle {
-            Lifecycle::Condition => false,
+            Lifecycle::Condition | Lifecycle::Session => false,
             Lifecycle::Permanent => stored.dismissed.contains(&notice.dismissal),
-            Lifecycle::Day if stored.snoozed.get(&notice.dismissal) > Some(&now) => true,
-            _ => self.session_dismissed.contains(&notice.dismissal),
+            Lifecycle::Day => stored.snoozed.get(&notice.dismissal) > Some(&now),
+        }
+    }
+
+    /// A notice whose toast timed out stays away for the session, like a dismissed one, so its
+    /// next change, such as a download's progress, doesn't bring it back.
+    fn forget_timed_out(&mut self, showing: impl FnOnce(&str) -> bool) {
+        if let Some(shown) = self.shown.take_if(|shown| !showing(&shown.id)) {
+            self.session_dismissed.insert(shown.dismissal);
         }
     }
 
@@ -670,21 +680,22 @@ impl ApplicationView {
 
     /// Shows, replaces or removes the registry's toast after a render that changed it.
     pub(super) fn sync_notice(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.notifications
+            .forget_timed_out(|id| toasts::is_showing(id, cx));
         let notice = self.notice(cx);
-        let presentation = notice.as_ref().map(Notice::presentation);
-        if self.notifications.shown.as_ref().map(|(_, shown)| shown) == presentation.as_ref() {
+        if self.notifications.shown.as_ref().map(Notice::presentation)
+            == notice.as_ref().map(Notice::presentation)
+        {
             return;
         }
-        let previous = self.notifications.shown.take();
-        self.notifications.shown = notice
-            .as_ref()
-            .zip(presentation)
-            .map(|(notice, presentation)| (notice.id.clone(), presentation));
+        let previous = std::mem::replace(&mut self.notifications.shown, notice.clone());
         cx.defer_in(window, move |this, _, cx| {
-            if let Some((id, _)) = previous
-                && notice.as_ref().is_none_or(|notice| notice.id != id)
+            if let Some(previous) = previous
+                && notice
+                    .as_ref()
+                    .is_none_or(|notice| notice.id != previous.id)
             {
-                toasts::dismiss(&id, cx);
+                toasts::dismiss(&previous.id, cx);
             }
             if let Some(notice) = notice {
                 toasts::show(this.notice_toast(notice, cx), cx);
@@ -714,6 +725,7 @@ impl ApplicationView {
                     "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                     cx,
                 ))
+                // Nothing else in the app says the recording stopped early.
                 .sticky(),
             cx,
         );
@@ -726,7 +738,7 @@ impl ApplicationView {
         } else if notice.error {
             toasts::Toast::error(notice.message.clone())
         } else {
-            toasts::Toast::info(notice.message.clone()).sticky()
+            toasts::Toast::info(notice.message.clone())
         }
         .id(SharedString::from(notice.id.clone()))
         .locale(notice.locale)
@@ -766,8 +778,7 @@ impl ApplicationView {
         let title = crate::i18n::t_resolved("Recording without a transcript", cx);
         let toast = toasts::Toast::warning(title.text)
             .locale(title.locale)
-            .description(setup.saved_audio_message(cx))
-            .sticky();
+            .description(setup.saved_audio_message(cx));
         if setup == Setup::SignIn {
             self.setup_toast(toast, setup, cx);
         } else {
@@ -785,8 +796,7 @@ impl ApplicationView {
         let title = crate::i18n::t_resolved("Recording saved without a transcript", cx);
         let toast = toasts::Toast::warning(title.text)
             .locale(title.locale)
-            .description(crate::i18n::t(setup.message(), cx))
-            .sticky();
+            .description(crate::i18n::t(setup.message(), cx));
         self.setup_toast(toast, setup, cx);
     }
 
@@ -1027,9 +1037,28 @@ mod tests {
         );
         notifications.stored = Some(Stored::default());
         assert_eq!(
-            notifications.current(notices, now).map(|notice| notice.id),
+            notifications
+                .current(notices.clone(), now)
+                .map(|notice| notice.id),
             Some("desktop-update:1.2.0:available".into())
         );
+        // A notice whose toast timed out stays away for the session, whatever its lifecycle,
+        // and the next one takes its place.
+        for next in [Some("sign-in-benefits"), Some("missing-stt"), None] {
+            notifications.shown = notifications.current(notices.clone(), now);
+            notifications.forget_timed_out(|_| true);
+            assert!(
+                notifications.shown.is_some(),
+                "a showing toast stays current"
+            );
+            notifications.forget_timed_out(|_| false);
+            assert_eq!(
+                notifications
+                    .current(notices.clone(), now)
+                    .map(|notice| notice.id),
+                next.map(String::from)
+            );
+        }
         assert_eq!(
             Stored::decode(Some(
                 &json!({"dismissed": ["auth-promotion"], "snoozed": {"a": 5}})

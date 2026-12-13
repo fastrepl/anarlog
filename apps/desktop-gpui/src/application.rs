@@ -2561,6 +2561,7 @@ impl ApplicationView {
         )
     }
 
+    /// Sticky: quitting already stopped the app's work, and only this toast offers Quit Anyway.
     fn show_quit_paused_toast(&self, error: &ServiceError, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
         toasts::show(
