@@ -82,7 +82,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::telemetry::set_telemetry_enabled(telemetry);
         desktop_gpui::telemetry::set_crash_reporting_enabled(crash);
     }
-    let _sentry_guard = desktop_gpui::telemetry::init_sentry(storage.channel);
+    let sentry_guard = desktop_gpui::telemetry::init_sentry(storage.channel);
     let fmt_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     let sentry_filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -302,11 +302,16 @@ fn main() -> anyhow::Result<()> {
             }
             Err(error) => {
                 tracing::error!(%error, "native window could not open");
+                std::thread::spawn(|| {
+                    desktop_gpui::telemetry::close_sentry(std::time::Duration::from_secs(2))
+                });
                 cx.quit();
             }
         }
         cx.activate(true);
     });
+    // Dropping the guard would wait on Sentry's flush; quit never waits on telemetry.
+    std::mem::forget(sentry_guard);
     // The replacement serves this profile's launches next.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     drop(instance);

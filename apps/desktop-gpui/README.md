@@ -197,9 +197,10 @@ meeting (it waits for the meeting to end). It always names the latest downloaded
 newer download replaces it. Once it has shown (Later, Restart, or its timeout), it stays hidden
 for that version, also after a relaunch, until a newer version downloads. Quitting never
 installs it, so quit never waits on the feed. Once downloaded, the update is saved in the
-channel's cache folder (`pending-update`, the profile in a sandbox); a quit before that save
-finishes leaves nothing to install, and a later run downloads it again. The next launch installs
-a saved update before the library opens or any window shows, and the new version starts instead. That launch waits at most
+channel's cache folder (`pending-update`, the profile in a sandbox), and quit waits for that save
+to finish; a download that finishes once quit has begun is saved only if that quit is refused.
+The next launch installs a saved update before the library opens or any window shows, and the
+new version starts instead. That launch waits at most
 5 seconds for the feed and otherwise opens as usual; a launch that carries links and a managed
 `automatic_updates: false` skip it. macOS hands over the links that start the app only once it
 runs, so there the install waits for them, after the library has started but before any window
@@ -208,8 +209,7 @@ own at launch, because its install asks for an administrator password; it downlo
 quietly and installs through Restart only. The tray, the macOS app menu and Settings › General
 offer Restart to Apply Update for a downloaded update at any time. With automatic updates off,
 the toast and tray offer Download and Restart, nothing is saved for the next launch, and turning
-them off removes a saved update. If Anarlog quits before that removal finishes, the next launch
-can still install it, because the launch checks only the managed `automatic_updates` policy. A downloaded update
+them off removes a saved update, also when quit follows the change at once. A downloaded update
 installs only while the feed still offers that version, which every install re-checks (waiting at
 most 10 seconds while the app runs, 5 at launch); one the feed withdrew or replaced (a rollback)
 is dropped. After an update, the first launch shows an "Updated to Anarlog X" notice whose What's
