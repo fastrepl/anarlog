@@ -1736,9 +1736,16 @@ fn in_app_target(cx: &mut App) -> InApp {
                 .focused(cx)
                 .filter(|focus| TypeDictation::send(None, focus, window, cx))?;
             let left = Arc::new(AtomicBool::new(false));
+            // Only a move inside the window counts: the window itself going inactive (another app,
+            // or a compositor activating the panel) also reads as focus out, and leaves the field
+            // focused for when it comes back.
             let watch = window.on_focus_out(&focus, cx, {
                 let left = left.clone();
-                move |_, _, _| left.store(true, Ordering::SeqCst)
+                move |_, window, _| {
+                    if window.is_window_active() {
+                        left.store(true, Ordering::SeqCst)
+                    }
+                }
             });
             Some((
                 Target::InApp {
@@ -3069,6 +3076,30 @@ mod tests {
         );
         assert_eq!(typed, "");
         assert!(error.is_some_and(|error| error.contains("focused field changed")));
+    }
+
+    #[gpui::test]
+    fn a_field_whose_window_was_inactive_for_a_while_during_dictation_is_still_typed_into(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (typed, error, _) = dictate_into_anarlog_field(
+            cx,
+            |cx| crate::ui::input::TextInput::new("", cx),
+            |cx, window, _| {
+                let other = cx.add_window(|_, cx| crate::ui::input::TextInput::new("", cx));
+                cx.update(|cx| {
+                    cx.update_window(other.into(), |_, window, _| window.activate_window())
+                        .unwrap()
+                });
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    cx.update_window(window, |_, window, _| window.activate_window())
+                        .unwrap()
+                });
+            },
+        );
+        assert_eq!(error, None);
+        assert_eq!(typed, "Hello from dictation");
     }
 
     #[gpui::test]
