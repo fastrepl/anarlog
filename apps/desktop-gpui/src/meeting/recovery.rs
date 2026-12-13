@@ -1095,9 +1095,9 @@ async fn recover_marker_row(
                     catalog_retained_archive(runtime, vault, &session, &directory, untranscribed)
                         .await;
                 if let Err(catalog_error) = &cataloged {
-                    tracing::warn!(
+                    tracing::error!(
                         session_id = %session.0,
-                        %catalog_error,
+                        error = %catalog_error,
                         "failed to catalog recovered audio"
                     );
                 }
@@ -1251,7 +1251,7 @@ async fn record_repair_failure(
     }
     .await;
     if let Err(error) = &recorded {
-        tracing::warn!(
+        tracing::error!(
             session_id = %session.0,
             %error,
             "failed to record an interrupted capture recovery failure"
