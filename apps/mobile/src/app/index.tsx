@@ -251,32 +251,32 @@ export default function HomeScreen() {
                     ? "Couldn't load meetings"
                     : "No meetings yet"}
               </Text>
-              {!isLoading && !error && (
-                <Text style={styles.emptyBody}>
-                  Start listening or create a new note.
-                </Text>
-              )}
             </View>
           }
           ListFooterComponent={
             error ? (
-              <Button
-                label="Retry loading meetings"
-                onPress={retry}
-                variant="ghost"
-              />
+              <Button label="Retry" onPress={retry} variant="ghost" />
             ) : items.length > 0 && (isLoading || hasMore) ? (
               <Button
-                label="Load more meetings"
+                label="Load more"
                 onPress={loadMore}
                 loading={isLoading}
                 variant="ghost"
               />
             ) : null
           }
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             if (item.type === "header") {
-              return <Text style={styles.sectionLabel}>{item.label}</Text>;
+              return (
+                <Text
+                  style={[
+                    styles.sectionLabel,
+                    index === 0 && styles.firstSectionLabel,
+                  ]}
+                >
+                  {item.label}
+                </Text>
+              );
             }
             return (
               <SessionCard
@@ -365,16 +365,14 @@ const useStyles = createStyleHook((Colors) => ({
     ...Typography.bodyStrong,
     color: Colors.ink,
   },
-  emptyBody: {
-    ...Typography.body,
-    color: Colors.muted,
-    textAlign: "center",
-  },
   sectionLabel: {
-    ...Typography.section,
+    ...Typography.groupLabel,
     color: Colors.muted,
     paddingHorizontal: Spacing.compact,
-    marginTop: Spacing.md,
-    marginBottom: Spacing.sm,
+    marginTop: Spacing.lg,
+    marginBottom: Spacing.xs,
+  },
+  firstSectionLabel: {
+    marginTop: Spacing.xs,
   },
 }));

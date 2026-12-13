@@ -20,6 +20,7 @@ import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 export function Button({
   label,
+  accessibilityLabel,
   leading,
   loading = false,
   disabled = false,
@@ -30,6 +31,7 @@ export function Button({
   variant = "primary",
 }: {
   label: string;
+  accessibilityLabel?: string;
   leading?: ReactNode;
   loading?: boolean;
   disabled?: boolean;
@@ -67,6 +69,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       disabled={disabled || loading}
       onPress={onPress}
       testID={testID}

@@ -9,9 +9,9 @@ Linear project: https://linear.app/fastrepl-inc/project/anarlog-mobile-3ccc6cca3
 - Header: profile avatar (left, opens the account sheet), search (right).
 - Above the Start-listening pill: "New note" and "Import memo" outline buttons — creating notes and pulling in voice memos are first-class home actions.
 - Sessions grouped by day, reverse chronological: Tomorrow above Today above Yesterday.
-- Within Today, upcoming sessions render above a red "now" divider (dot + full-bleed line); past sessions render below it. The upcoming card shows a relative time label ("10 mins later").
-- Session cards: title, overflow ellipsis, relative time subtitle. Untitled sessions show a placeholder title.
-- Pinned bottom: large black "Start listening" pill with red recording dot. Starts a new session and opens the note screen in listening mode.
+- Within Today, upcoming sessions render above a red "now" divider (dot + full-bleed line); past sessions render below it. The upcoming row shows a relative time label ("10 mins later").
+- Session rows, like the desktop library: borderless, filled while pressed, under a muted day label. Each row shows the title, an overflow ellipsis and a relative time subtitle. Untitled sessions show a placeholder title.
+- Pinned bottom: large "Start listening" pill in the primary fill (dark in light mode, light in dark mode) with a red recording dot. Starts a new session and opens the note screen in listening mode.
 
 ## Note — session detail (`note.svg`)
 
