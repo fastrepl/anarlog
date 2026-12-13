@@ -1056,7 +1056,8 @@ impl ProviderView {
     }
 
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.has_unsaved(cx) {
+        // A model picked to download keeps its provider on screen until the download ends.
+        if !self.has_unsaved(cx) && self.downloading.is_none() {
             self.reload(ReloadRestore::All, cx);
         } else {
             self.refresh_on_device(cx);
@@ -1391,6 +1392,10 @@ impl ProviderView {
     fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
         let provider = self.provider();
         self.model_menu = false;
+        // A new pick replaces one still downloading.
+        if self.downloading.as_ref() != Some(&model) {
+            self.downloading = None;
+        }
         if self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file" {
             self.choose_model_file(cx);
         } else if self.downloads_on_pick(&provider, &model) {
@@ -1409,7 +1414,8 @@ impl ProviderView {
     }
 
     /// Starts downloading `model` and checks on it each second. Once it is on disk it becomes
-    /// the transcription model, unless another provider was chosen meanwhile.
+    /// the transcription model, unless another choice was made meanwhile. If Settings closes
+    /// first, the model is still saved, unless the stored choice changed since this view read it.
     fn download_model(&mut self, provider: String, model: String, cx: &mut Context<Self>) {
         if self.downloading.as_ref() == Some(&model) {
             return;
@@ -1417,7 +1423,19 @@ impl ProviderView {
         let label = provider_catalog::stt_model_label(&model).to_owned();
         self.downloading = Some(model.clone());
         self.status.clear();
-        cx.emit(DownloadModel(model.clone()));
+        // A download the Advanced tab started is followed, not restarted.
+        if self.download_percent(&model).is_none() {
+            cx.emit(DownloadModel(model.clone()));
+        }
+        let on_device = self.services.on_device.clone();
+        let runtime = self.services.runtime.clone();
+        let mut statements = self.snapshot.as_ref().and_then(|snapshot| {
+            let has_api_key = snapshot.has_stored_api_key(ProviderKind::Stt, &provider);
+            let base = self.stored_base(&provider);
+            snapshot
+                .statements(ProviderKind::Stt, &provider, &model, &base, has_api_key)
+                .ok()
+        });
         cx.spawn(async move |this, cx| {
             // Checks without progress before giving up on a download that never started.
             let mut idle = 0;
@@ -1425,50 +1443,68 @@ impl ProviderView {
                 cx.background_executor()
                     .timer(std::time::Duration::from_secs(1))
                     .await;
-                let Ok(Some(on_device)) = this.update(cx, |this, _| {
-                    (this.downloading.as_ref() == Some(&model)).then(|| (this.services.on_device)())
-                }) else {
+                if this
+                    .read_with(cx, |this, _| this.downloading.as_ref() != Some(&model))
+                    .unwrap_or(false)
+                {
                     return;
+                }
+                let status = on_device().await;
+                let installed = status.installed_stt_models.contains(&model);
+                let failed = match status.stt_downloads.get(&model) {
+                    Some(anlg_model_downloader::DownloadStatus::Failed(error)) => {
+                        Some(error.clone())
+                    }
+                    Some(anlg_model_downloader::DownloadStatus::Downloading(_)) => {
+                        idle = 0;
+                        None
+                    }
+                    _ => {
+                        idle += usize::from(!installed);
+                        None
+                    }
                 };
-                let status = on_device.await;
-                let finished = this.update(cx, |this, cx| {
-                    if this.downloading.as_ref() != Some(&model) {
-                        return true;
-                    }
-                    let installed = status.installed_stt_models.contains(&model);
-                    let progress = status.stt_downloads.get(&model).cloned();
-                    this.on_device = Some(status);
-                    cx.notify();
-                    if installed {
-                        this.downloading = None;
-                        this.status.clear();
-                        if this.provider() == provider {
-                            this.use_model(provider.clone(), model.clone(), cx);
+                let gave_up = idle >= 10;
+                let open = this
+                    .update(cx, |this, cx| {
+                        if this.downloading.as_ref() != Some(&model) {
+                            return;
                         }
-                        return true;
-                    }
-                    match progress {
-                        Some(anlg_model_downloader::DownloadStatus::Failed(error)) => {
+                        this.on_device = Some(status);
+                        cx.notify();
+                        if installed {
+                            this.downloading = None;
+                            this.status.clear();
+                            if this.provider() == provider {
+                                this.use_model(provider.clone(), model.clone(), cx);
+                            }
+                        } else if let Some(error) = &failed {
                             this.downloading = None;
                             this.status = format!("Couldn't download {label}: {error}");
-                            true
-                        }
-                        Some(anlg_model_downloader::DownloadStatus::Downloading(_)) => {
-                            idle = 0;
-                            false
-                        }
-                        _ => {
-                            idle += 1;
-                            if idle < 10 {
-                                return false;
-                            }
+                        } else if gave_up {
                             this.downloading = None;
                             this.status = format!("{label} didn't start downloading. Try again.");
-                            true
                         }
-                    }
-                });
-                if !matches!(finished, Ok(false)) {
+                    })
+                    .is_ok();
+                // Settings closed with this pick waiting. The statements compare against the
+                // stored choice this view read, so they roll back if another was saved since.
+                if !open
+                    && installed
+                    && let Some(statements) = statements.take()
+                    && let Ok(reply) = runtime.submit(move |services| async move {
+                        services
+                            .executor
+                            .execute_transaction(statements)
+                            .await
+                            .map_err(failure)?;
+                        Ok(())
+                    })
+                {
+                    let _ = reply.receive().await;
+                    return;
+                }
+                if installed || failed.is_some() || gave_up {
                     return;
                 }
             }
@@ -1554,6 +1590,7 @@ impl ProviderView {
         // While a save is in flight the stored choice is about to change, so picking it again
         // is a new choice to queue, not a no-op.
         if provider == current && self.operation.is_none() {
+            self.downloading = None;
             self.restore(cx);
             self.ensure_models(provider.to_owned(), false, cx);
             cx.notify();
@@ -1566,6 +1603,8 @@ impl ProviderView {
             cx.notify();
             return;
         }
+        // A new provider replaces a model picked to download.
+        self.downloading = None;
         let model = self.next_model(provider, cx);
         // Without a downloaded model, Whisper uses the user's own file, as 1.4's BYO-model did.
         let own_file =
@@ -6256,6 +6295,165 @@ mod tests {
             fixture.setting("current_stt_model").unwrap(),
             "soniqo-parakeet-batch"
         );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_pick_made_while_a_model_downloads_replaces_it(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        fixture.set_on_device(status.clone(), cx);
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-streaming".into(), cx);
+            view.pick_model("soniqo-parakeet-batch".into(), cx);
+        });
+        fixture.settle(cx);
+
+        // Streaming finishing later doesn't replace Batch, picked after it.
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-streaming".into());
+        *fixture.on_device.lock().unwrap() = status;
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        fixture.settle(cx);
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn picking_a_model_already_downloading_follows_that_download(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status.stt_downloads.insert(
+            "soniqo-parakeet-batch".into(),
+            anlg_model_downloader::DownloadStatus::Downloading(30),
+        );
+        fixture.set_on_device(status, cx);
+        let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = requested.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&fixture.view, move |_, DownloadModel(model), _| {
+                recorded.lock().unwrap().push(model.clone())
+            })
+        });
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+        assert!(requested.lock().unwrap().is_empty());
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(view.downloading.as_deref(), Some("soniqo-parakeet-batch"))
+        });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_model_picked_to_download_is_saved_after_settings_closes(cx: &mut TestAppContext) {
+        let mut fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+
+        // Settings closes before the download ends, and its views go with it.
+        let services = fixture.services.clone();
+        drop(std::mem::replace(
+            &mut fixture.view,
+            cx.new(|cx| ProviderView::new(services, cx)),
+        ));
+        fixture.settle(cx);
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        *fixture.on_device.lock().unwrap() = status;
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.setting("current_stt_provider").as_deref() == Some("soniqo") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_model_used_in_advanced_shows_in_the_transcription_picker(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        cx.update(|cx| cx.set_global(services));
+        let runtime = fixture.runtime.clone();
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            super::super::ProductPane::new(
+                super::super::LaneContext { runtime },
+                super::super::ProductRoute::Models,
+                window,
+                cx,
+            )
+        });
+        let transcription = pane.read_with(cx, |pane, _| pane.providers[0].clone());
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if transcription.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                }) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("provider view did not settle");
+        };
+        settle(cx);
+
+        // Advanced's Use saves the transcription choice itself.
+        futures::executor::block_on(
+            fixture
+                .runtime
+                .submit(|services| async move {
+                    services
+                        .executor
+                        .execute(
+                            "INSERT INTO app_settings (id, value_json) VALUES ('current_stt_provider', '\"deepgram\"'), ('current_stt_model', '\"nova-3\"')".into(),
+                            vec![],
+                        )
+                        .await
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        pane.update(cx, |pane, cx| {
+            pane.set_ai_tab(super::super::navigation::AiTab::Transcription, cx)
+        });
+        settle(cx);
+        assert_eq!(
+            transcription.read_with(cx, |view, _| view.provider()),
+            "deepgram"
+        );
+
+        drop(pane);
         fixture.shutdown();
     }
 

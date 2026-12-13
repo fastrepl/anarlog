@@ -483,6 +483,10 @@ impl ProductPane {
         }
         if let Some((view, _)) = self.local_models.take() {
             view.update(cx, |view, cx| view.suspend(cx));
+            // Advanced's Use saves the transcription model itself, so the picker reloads.
+            if let Some(transcription) = self.providers.first() {
+                transcription.update(cx, |view, cx| view.refresh(cx));
+            }
             return;
         }
         let view = cx.new(|cx| {
