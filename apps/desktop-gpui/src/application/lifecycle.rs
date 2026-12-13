@@ -4649,6 +4649,59 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    /// A retry in the same note that fails before it records keeps the last recording's notice
+    /// that its audio saved without a transcript.
+    #[gpui::test]
+    fn a_retry_that_fails_to_start_keeps_the_last_recordings_saved_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{capture::CaptureEvent, config::Setup};
+
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let saved = [
+            CaptureEvent::Started {
+                session: session.clone(),
+                provider: "deepgram".into(),
+                setup: Some(Setup::Provider),
+            },
+            CaptureEvent::Ended {
+                session: session.clone(),
+                setup: Some(Setup::Provider),
+                background: false,
+                outcome: Ok(None),
+            },
+        ];
+        for event in &saved {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.capture_event(event, cx));
+            cx.run_until_parked();
+        }
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let retry_failed = CaptureEvent::Ended {
+            session,
+            setup: None,
+            background: false,
+            outcome: Err((
+                "start",
+                ServiceError::Failed("Recording could not start.".into()),
+            )),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&retry_failed, cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
     #[gpui::test]
     fn recording_without_transcription_setup_keeps_its_audio_to_transcribe_once_set_up(
         cx: &mut gpui::TestAppContext,

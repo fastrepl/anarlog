@@ -1083,7 +1083,7 @@ impl ApplicationView {
         crate::telemetry::track("recording_completed", &[]);
         if let Some(setup) = setup {
             self.recorded_without_transcript(setup, cx);
-            self.capture_notice = Some(session.clone());
+            self.capture_notice = None;
         }
         if let Some(stopped_at_ms) = audio_stopped_at_ms {
             crate::telemetry::track(
