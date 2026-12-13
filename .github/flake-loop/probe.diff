@@ -1,0 +1,359 @@
+diff --git a/apps/desktop-gpui/src/meeting/capture.rs b/apps/desktop-gpui/src/meeting/capture.rs
+index 880b91142..8d63fee9a 100644
+--- a/apps/desktop-gpui/src/meeting/capture.rs
++++ b/apps/desktop-gpui/src/meeting/capture.rs
+@@ -940,6 +940,7 @@ impl State {
+                     error,
+                     true,
+                 );
++                if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} on_active stage={:?} rev={} transcription={:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, stage, self.revision + 1, active.transcription); }
+                 self.lifecycle = Lifecycle::Listening(active);
+                 self.revision += 1;
+             }
+@@ -1154,6 +1155,7 @@ impl ListenerRuntime for Adapter {
+             .state
+             .lock()
+             .unwrap_or_else(|poison| poison.into_inner());
++        if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} progress status={status} phase={:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, state.lifecycle.phase()); }
+         if matches!(
+             &state.lifecycle,
+             Lifecycle::Starting(active) | Lifecycle::Listening(active)
+@@ -1175,6 +1177,7 @@ impl ListenerRuntime for Adapter {
+             } => (session_id, error, true),
+             SessionErrorEvent::ConnectionError { session_id, error } => (session_id, error, false),
+         };
++        if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} listener_error audio={audio} error={error}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+         let mut state = self
+             .state
+             .lock()
+@@ -1240,6 +1243,7 @@ impl ListenerRuntime for Adapter {
+                 }
+             }
+             SessionDataEvent::TranscriptSegmentDelta { session_id, delta } => {
++                if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} seg_delta phase={:?} matched={} upserts={} removed={} rev={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, state.lifecycle.phase(), state.lifecycle.active().is_some_and(|active| active.matches_session(&session_id)), delta.upserts.len(), delta.removed_ids.len(), state.revision); }
+                 if !state
+                     .lifecycle
+                     .active()
+@@ -6398,6 +6402,9 @@ impl TestCapture {
+         &self,
+         providers: &super::config::ProviderServices,
+     ) -> (Arc<dyn AudioProvider>, StartResolver) {
++        if std::env::var_os("ANAR94_PROBE").is_some() {
++            eprintln!("PROBE {} test_capture wire", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
++        }
+         let providers = super::config::ProviderServices {
+             secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+             ..providers.clone()
+@@ -6888,6 +6895,7 @@ impl CaptureService {
+             .lock()
+             .unwrap_or_else(|poison| poison.into_inner());
+         let stalled = state.lifecycle.is_stalled();
++        let pushed_probe = !state.changes.is_empty();
+         if !state.changes.is_empty() {
+             let changes = Arc::new(std::mem::take(&mut state.changes));
+             let revision = state.revision;
+@@ -6899,6 +6907,9 @@ impl CaptureService {
+             }
+         }
+         let resync = after < state.dropped_through;
++        if pushed_probe || (after != u64::MAX && (resync || state.history.iter().any(|(r, _)| *r > after))) {
++            if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} take_update after={} rev={} phase={:?} pushed={} hist={} dropped_through={} resync={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, if after == u64::MAX { -1i128 } else { after as i128 }, state.revision, state.lifecycle.phase(), pushed_probe, state.history.len(), state.dropped_through, resync); }
++        }
+         let mut changes = BTreeMap::new();
+         for (_, updates) in state
+             .history
+@@ -7392,6 +7403,7 @@ async fn start(
+                 active.transcription = Transcription::AudioOnly { setup, lost: None };
+             }
+             state.lifecycle = Lifecycle::Starting(active);
++            if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} enter_starting rev={} pending_changes={} hist={} dropped_through={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, state.revision, state.changes.len(), state.history.len(), state.dropped_through); }
+             state.changes.clear();
+             state.history.clear();
+         }
+@@ -8099,6 +8111,12 @@ async fn handle_lifecycle(
+             .await;
+         }
+     };
++    if matches!(event, Event::Active { .. })
++        && let Some(ms) = std::env::var("PROBE_DELAY_ACTIVE_MS").ok().and_then(|v| v.parse::<u64>().ok())
++    {
++        if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} delaying_active {ms}ms", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
++        tokio::time::sleep(Duration::from_millis(ms)).await;
++    }
+     shared
+         .lock()
+         .unwrap_or_else(|poison| poison.into_inner())
+diff --git a/apps/desktop-gpui/src/meeting/config.rs b/apps/desktop-gpui/src/meeting/config.rs
+index c162b37a6..658d4a82a 100644
+--- a/apps/desktop-gpui/src/meeting/config.rs
++++ b/apps/desktop-gpui/src/meeting/config.rs
+@@ -383,7 +383,11 @@ impl ProviderServices {
+                     "ollama" | "lmstudio" | "custom" | "apple_foundation"
+                 ),
+             };
+-            let stored = match (self.secret)(kind, connection.provider.clone()).await {
++            let probe_secret = (self.secret)(kind, connection.provider.clone()).await;
++            if std::env::var_os("ANAR94_PROBE").is_some() {
++                eprintln!("PROBE {} cfg secret kind={} provider={} lookup={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, kind.key(), connection.provider, match &probe_secret { Ok(Some(_)) => "Ok(Some(<redacted>))".to_string(), Ok(None) => "Ok(None)".to_string(), Err(e) => format!("Err({e})") });
++            }
++            let stored = match probe_secret {
+                 Ok(stored) => stored,
+                 // A keyless local server must work where no keyring runs, as on minimal Linux desktops.
+                 Err(_)
+@@ -425,17 +429,32 @@ impl ProviderServices {
+ 
+     pub async fn capture(&self, session: SessionId) -> Result<CaptureConfig> {
+         let preferences = preferences(&self.runtime).await?;
++        if std::env::var_os("ANAR94_PROBE").is_some() {
++            let src = |k: &str| preferences.values.get(k).map(|s| format!("{k}={}[{}]", s.value, s.source)).unwrap_or_else(|| format!("{k}=<none>"));
++            eprintln!("PROBE {} cfg prefs session={} {} {} {} {} {} stt_custom_base_url={:?} stt_provider_rows={:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, session.0, src("current_stt_provider"), src("current_stt_model"), src("ai_language"), src("spoken_languages"), src("audio_retention"), preferences.providers.get("ai_provider:stt:custom").map(|v| v["base_url"].clone()), preferences.providers.keys().filter(|k| k.starts_with("ai_provider:stt")).collect::<Vec<_>>());
++        }
+         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
+-        let (connection, setup) = match self
++        let probe_connection = self
+             .connection(&preferences, ProviderKind::Stt, false)
+-            .await
++            .await;
++        if std::env::var_os("ANAR94_PROBE").is_some() {
++            match &probe_connection {
++                Ok(c) => eprintln!("PROBE {} cfg connection ok provider={} model={} base_url={} has_key={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, c.provider, c.model, c.base_url, !c.api_key.is_empty()),
++                Err(e) => eprintln!("PROBE {} cfg connection err={e} setup={:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, Setup::of(e)),
++            }
++        }
++        let (connection, setup) = match probe_connection
+         {
+             Ok(connection) => (connection, None),
+             Err(error) => {
+                 let Some(setup) = Setup::of(&error) else {
+                     return Err(error);
+                 };
+-                match self.ready_on_device(&preferences, false).await {
++                let probe_on_device = self.ready_on_device(&preferences, false).await;
++                if std::env::var_os("ANAR94_PROBE").is_some() {
++                    eprintln!("PROBE {} cfg ready_on_device={:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, probe_on_device.as_ref().map(|c| format!("provider={} model={} base_url={}", c.provider, c.model, c.base_url)));
++                }
++                match probe_on_device {
+                     Some(connection) => (connection, None),
+                     // Like 1.x, record the meeting anyway and transcribe its saved audio once
+                     // setup is fixed. With "Don't save audio" there would be nothing to transcribe.
+@@ -490,7 +509,11 @@ impl ProviderServices {
+             capture_started_at_ms: None,
+             preserve_existing_archive: false,
+         };
++        let probe_requested = params.transcription_mode;
+         params.transcription_mode = params.effective_transcription_mode();
++        if std::env::var_os("ANAR94_PROBE").is_some() {
++            eprintln!("PROBE {} cfg final provider={} model={} base_url={} languages={:?} setup={:?} requested={:?} effective={:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, connection.provider, params.model, params.base_url, params.languages, setup, probe_requested, params.transcription_mode);
++        }
+         Ok(CaptureConfig {
+             params,
+             provider: connection.provider,
+@@ -511,6 +534,9 @@ impl ProviderServices {
+         batch: bool,
+     ) -> Option<Connection> {
+         let installed = (self.on_device)().await.installed_stt_models;
++        if std::env::var_os("ANAR94_PROBE").is_some() {
++            eprintln!("PROBE {} cfg on_device installed_stt_models={:?} batch={batch}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, installed);
++        }
+         // Capture start refuses a batch engine when the recording's audio isn't saved.
+         let live_only = !batch
+             && Retention::from_setting(preferences.value("audio_retention"))
+diff --git a/apps/desktop-gpui/src/meeting/live.rs b/apps/desktop-gpui/src/meeting/live.rs
+index cf439041b..78b7fb3dd 100644
+--- a/apps/desktop-gpui/src/meeting/live.rs
++++ b/apps/desktop-gpui/src/meeting/live.rs
+@@ -268,6 +268,24 @@ impl LiveState {
+     }
+ 
+     fn fold(&mut self, update: CaptureUpdate, saving: Vec<SessionId>) -> bool {
++        let probe_before = self.revision;
++        let probe_phase = update.phase;
++        let probe_changes = update.changes.len();
++        let probe_resync = update.resync;
++        let probe_rev = update.revision;
++        let probe_extra = if std::env::var_os("ANAR94_PROBE").is_some() { format!("status={:?} transcription={:?} stalled={}", update.status, update.transcription, update.stalled) } else { String::new() };
++        let result = self.fold_inner(update, saving);
++        thread_local!(static LAST: std::cell::Cell<(u64, Option<super::capture::Phase>, usize)> = const { std::cell::Cell::new((0, None, 0)) });
++        let segs = self.current.as_ref().map_or(0, |c| c.segments.len());
++        let key = (probe_rev, Some(probe_phase), segs);
++        if probe_changes > 0 || probe_resync || LAST.with(|l| { let p = l.get(); p.1 != key.1 || p.2 != key.2 }) {
++            if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} live_fold phase={:?} live_rev {}->{} capture_rev={} changes={} resync={} current={} segs={} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, probe_phase, probe_before, self.revision, probe_rev, probe_changes, probe_resync, self.current.as_ref().map_or("none".to_string(), |c| format!("{:?}", c.mode)), segs, probe_extra); }
++        }
++        LAST.with(|l| l.set(key));
++        result
++    }
++
++    fn fold_inner(&mut self, update: CaptureUpdate, saving: Vec<SessionId>) -> bool {
+         // A capture takes words while it still starts and forgets older ones when it does, so a
+         // loading capture's changes are asked for again until it listens and they show.
+         if update.phase != Phase::Loading {
+diff --git a/apps/desktop-gpui/tests/a11y/journey.rs b/apps/desktop-gpui/tests/a11y/journey.rs
+index 8494a1eee..2f2c47169 100644
+--- a/apps/desktop-gpui/tests/a11y/journey.rs
++++ b/apps/desktop-gpui/tests/a11y/journey.rs
+@@ -413,17 +413,21 @@ async fn transcribe(stream: tokio::net::TcpStream) {
+     let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+         return;
+     };
++    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} fakestt accepted", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+     let mut heard = false;
+     while let Some(Ok(message)) = socket.next().await {
+         let replies = if message.is_binary() && !heard {
+             heard = true;
++            if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} fakestt first_audio -> SPOKEN", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+             vec![results(0, SPOKEN, false)]
+         } else if message
+             .to_text()
+             .is_ok_and(|text| text.contains("Finalize"))
+         {
++            if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} fakestt finalize", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+             (0..2).map(|channel| results(channel, "", true)).collect()
+         } else if message.is_close() {
++            if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} fakestt close", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+             break;
+         } else {
+             continue;
+diff --git a/apps/desktop-gpui/tests/a11y/main.rs b/apps/desktop-gpui/tests/a11y/main.rs
+index 74b67551c..fa4dd7168 100644
+--- a/apps/desktop-gpui/tests/a11y/main.rs
++++ b/apps/desktop-gpui/tests/a11y/main.rs
+@@ -234,9 +234,12 @@ impl Harness {
+         // has answered. A job a test holds on purpose ends the wait once nothing has answered
+         // for a second, and the wait never runs past ten.
+         let started = Instant::now();
++        let mut probe_ticks = 0u32;
+         let mut answered = self.runtime.metrics().completed;
+         let mut last_answer = started;
+-        while started.elapsed() < Duration::from_secs(10)
++        let probe_still = std::env::var_os("PROBE_NO_STILL").is_none();
++        while probe_still
++            && started.elapsed() < Duration::from_secs(10)
+             && last_answer.elapsed() < Duration::from_secs(1)
+         {
+             let metrics = self.runtime.metrics();
+@@ -248,7 +251,19 @@ impl Harness {
+                 last_answer = Instant::now();
+             }
+             self.tick();
++            probe_ticks += 1;
+         }
++        if let Some(ms) = std::env::var("PROBE_STILL_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
++            while started.elapsed() < Duration::from_millis(ms) {
++                self.tick();
++                probe_ticks += 1;
++            }
++        }
++        if let Some(ms) = std::env::var("PROBE_ROUND_SLEEP_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
++            std::thread::sleep(Duration::from_millis(ms));
++        }
++        let m = self.runtime.metrics();
++        if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} settle still_ticks={} still_ms={} accepted={} completed={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, probe_ticks, started.elapsed().as_millis(), m.accepted, m.completed); }
+     }
+ 
+     fn tick(&self) {
+@@ -323,6 +338,7 @@ impl Harness {
+     /// Settles until `found` sees what it waits for in the tree, failing with the last tree
+     /// after a bounded number of tries.
+     pub fn until<T>(&self, what: &str, found: impl Fn(&Tree) -> Option<T>) -> T {
++        if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} until {what}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+         for _ in 0..50 {
+             if let Some(value) = found(&self.tree()) {
+                 return value;
+diff --git a/crates/listener-core/src/actors/session/supervisor.rs b/crates/listener-core/src/actors/session/supervisor.rs
+index 4e622917d..589c8d894 100644
+--- a/crates/listener-core/src/actors/session/supervisor.rs
++++ b/crates/listener-core/src/actors/session/supervisor.rs
+@@ -243,6 +243,7 @@ impl Actor for SessionActor {
+         match message {
+             SessionMsg::SourceHealthy => state.source_restarts.reset(),
+             SessionMsg::SourceRoutingChanged => {
++                if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc source_routing_changed", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+                 refresh_listener_on_isolation_change(&myself, state).await;
+             }
+             SessionMsg::Shutdown => {
+@@ -500,6 +501,7 @@ async fn update_config(
+ }
+ 
+ async fn refresh_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
++    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc refresh_listener", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+     let replay = children::stop_listener(state, "config_update").await;
+     if !state.is_stopping() && matches!(state.listener, ListenerSlot::Connecting) {
+         connect_listener(myself, state, Some(replay), "listener_refresh_failed").await;
+@@ -541,6 +543,7 @@ fn expected_speaker_count(
+ }
+ 
+ async fn retry_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
++    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc retry_listener", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+     let replay = children::prepare_listener_refresh(state).await;
+     connect_listener(myself, state, Some(replay), "listener_retry_failed").await;
+ }
+@@ -579,6 +582,7 @@ async fn apply_listener_event(
+     event: Result<(ActorCell, bool), (DegradedError, Option<Duration>)>,
+ ) {
+     let previous = std::mem::replace(&mut state.listener, ListenerSlot::Off);
++    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc apply_listener_event previous={} outcome={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, match &previous { ListenerSlot::Off => "Off", ListenerSlot::Connecting => "Connecting", ListenerSlot::Attached { .. } => "Attached", ListenerSlot::Fallback { .. } => "Fallback" }, match &event { Ok((_, iso)) => format!("Ok(mic_isolated={iso})"), Err((d, r)) => format!("Err({d:?}, {r:?})") }); }
+     let error = match (previous, event) {
+         (ListenerSlot::Connecting, Ok((cell, mic_isolated))) => {
+             state.listener = ListenerSlot::Attached { cell, mic_isolated };
+diff --git a/crates/listener-core/src/actors/source/mod.rs b/crates/listener-core/src/actors/source/mod.rs
+index 18ce259ce..10c166baa 100644
+--- a/crates/listener-core/src/actors/source/mod.rs
++++ b/crates/listener-core/src/actors/source/mod.rs
+@@ -379,6 +379,7 @@ impl Actor for SourceActor {
+                     let _ = reply.send(st.capture_health);
+                 }
+                 SourceMsg::PrepareListenerRefresh(reply) => {
++                    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc prepare_listener_refresh", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+                     st.listener_routing = ListenerRouting::Buffering;
+                     let replay = st.pipeline.prepare_listener_refresh();
+                     if !reply.is_closed() {
+@@ -386,6 +387,7 @@ impl Actor for SourceActor {
+                     }
+                 }
+                 SourceMsg::SetListenerRouting(routing) => {
++                    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc set_listener_routing {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, match &routing { ListenerRouting::Buffering => "Buffering", ListenerRouting::Attached(_) => "Attached", ListenerRouting::Dropped => "Dropped" }); }
+                     st.listener_routing = routing;
+                     st.pipeline
+                         .on_listener_routing_changed(&st.listener_routing);
+@@ -394,6 +396,7 @@ impl Actor for SourceActor {
+                     st.recorder = recorder;
+                 }
+                 SourceMsg::OutputChanged => {
++                    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc output_changed", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+                     if st.current_mode == ChannelMode::SpeakerOnly {
+                         myself.stop(Some("device_change".into()));
+                     } else if st.current_mode == ChannelMode::MicAndSpeaker {
+@@ -410,6 +413,7 @@ impl Actor for SourceActor {
+                     }
+                 }
+                 SourceMsg::InputChanged => {
++                    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc input_changed", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+                     if st.mic_device.is_some() {
+                         return Ok(());
+                     }
+@@ -550,6 +554,7 @@ impl Actor for SourceActor {
+                     }
+                 }
+                 SourceMsg::StreamFailed(reason) => {
++                    if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc stream_failed {reason}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000); }
+                     tracing::warn!(%reason, "source_stream_failed_stopping");
+                     st.runtime.emit_error(SessionErrorEvent::AudioError {
+                         session_id: st.session_id.clone(),
+diff --git a/crates/listener-core/src/actors/source/pipeline.rs b/crates/listener-core/src/actors/source/pipeline.rs
+index ef6162483..33c75c099 100644
+--- a/crates/listener-core/src/actors/source/pipeline.rs
++++ b/crates/listener-core/src/actors/source/pipeline.rs
+@@ -170,6 +170,13 @@ impl Pipeline {
+                 );
+             }
+             ListenerRouting::Attached(actor) => {
++                {
++                    static SENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++                    let n = SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    if n.is_power_of_two() || n == 0 {
++                        if std::env::var_os("ANAR94_PROBE").is_some() { eprintln!("PROBE {} lc frame_to_listener n={n} buffered={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, self.audio_buffer.len()); }
++                    }
++                }
+                 if self.audio_buffer.is_empty() {
+                     if !self.send_to_listener(actor, &item.mic, &item.spk, item.mode) {
+                         self.audio_buffer.push_item(item);
