@@ -115,35 +115,65 @@ mod transport {
             linux::net::SocketAddrExt,
             unix::net::{SocketAddr, UnixListener as StdUnixListener, UnixStream as StdUnixStream},
         },
+        time::Duration,
     };
 
-    use tokio::net::{UnixListener, UnixStream};
+    use tokio::{
+        net::{UnixListener, UnixStream},
+        time::{Instant, sleep},
+    };
 
     pub struct Listener {
         socket: UnixListener,
         user: u32,
     }
 
+    pub fn address(digest: &str) -> io::Result<SocketAddr> {
+        let user = nix::unistd::geteuid().as_raw();
+        SocketAddr::from_abstract_name(format!("anarlog-gpui-{user}-{digest}"))
+    }
+
     pub async fn claim(digest: &str, urls: &[String]) -> io::Result<Option<Listener>> {
         let user = nix::unistd::geteuid().as_raw();
-        let address = SocketAddr::from_abstract_name(format!("anarlog-gpui-{user}-{digest}"))?;
-        match StdUnixListener::bind_addr(&address) {
-            Ok(socket) => {
-                socket.set_nonblocking(true)?;
-                Ok(Some(Listener {
-                    socket: UnixListener::from_std(socket)?,
-                    user,
-                }))
+        let address = address(digest)?;
+        let deadline = Instant::now() + super::TIMEOUT;
+        loop {
+            match StdUnixListener::bind_addr(&address) {
+                Ok(socket) => {
+                    socket.set_nonblocking(true)?;
+                    return Ok(Some(Listener {
+                        socket: UnixListener::from_std(socket)?,
+                        user,
+                    }));
+                }
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
+                Err(error) => return Err(error),
             }
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+            let handed = async {
                 let stream = StdUnixStream::connect_addr(&address)?;
                 stream.set_nonblocking(true)?;
                 let stream = UnixStream::from_std(stream)?;
                 same_user(&stream, user)?;
-                super::forward(stream, urls).await?;
-                Ok(None)
+                super::forward(stream, urls).await
             }
-            Err(error) => Err(error),
+            .await;
+            match handed {
+                Ok(()) => return Ok(None),
+                // The serving instance is exiting, or a child it spawned still holds its socket
+                // until it execs: once the socket closes, this launch serves the profile.
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::ConnectionRefused
+                            | io::ErrorKind::ConnectionReset
+                            | io::ErrorKind::BrokenPipe
+                            | io::ErrorKind::UnexpectedEof
+                    ) && Instant::now() < deadline =>
+                {
+                    sleep(Duration::from_millis(25)).await;
+                }
+                Err(error) => return Err(error),
+            }
         }
     }
 
@@ -354,5 +384,24 @@ mod tests {
             Some(NativeEvent::Action(TrayAction::Open))
         ));
         assert!(matches!(events.next(), Some(NativeEvent::DeepLink { raw, .. }) if raw == link));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_launch_racing_an_exiting_instance_serves_the_profile_once_it_is_gone() {
+        let digest = format!("exiting-{}", std::process::id());
+        let exiting =
+            std::os::unix::net::UnixListener::bind_addr(&transport::address(&digest).unwrap())
+                .unwrap();
+        // It takes the launch's connection and closes without answering, as when it quits mid-handoff.
+        let quitting = std::thread::spawn(move || drop(exiting.accept().unwrap()));
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let claimed = runtime.block_on(transport::claim(&digest, &[]));
+        quitting.join().unwrap();
+        assert!(
+            claimed.unwrap().is_some(),
+            "the launch serves the profile once the exiting instance is gone"
+        );
     }
 }
