@@ -4002,6 +4002,7 @@ mod tests {
 
         let audio_received = Arc::new(AtomicBool::new(false));
         let audio_received_ws = audio_received.clone();
+        let (heard, heard_audio) = std::sync::mpsc::channel();
         let finalized_sent = Arc::new(AtomicBool::new(false));
         let finalized_sent_ws = finalized_sent.clone();
         let closing_sid = closing_session.clone();
@@ -4017,6 +4018,7 @@ mod tests {
                     let stt_task = tokio::spawn(async move {
                         while let Ok((stream, _)) = listener.accept().await {
                             let audio_received = audio_received_ws.clone();
+                            let heard = heard.clone();
                             let finalized_sent = finalized_sent_ws.clone();
                             tokio::spawn(async move {
                                 let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await
@@ -4060,6 +4062,7 @@ mod tests {
                                                 initial.to_string().into(),
                                             ))
                                             .await;
+                                        let _ = heard.send(());
                                     }
                                     if message
                                         .to_text()
@@ -4390,6 +4393,10 @@ mod tests {
         let store = crate::meeting::store::TranscriptStore(fixture.runtime.clone());
         let live_mode =
             |cx: &gpui::App| crate::meeting::live::LiveState::mode(cx, &fixture.session_id);
+        // The first audio reaches the mock STT on real threads, however loaded the machine is.
+        heard_audio
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the mock STT never heard the capture's audio");
         let mut live_ready = false;
         for _ in 0..1000 {
             cx.run_until_parked();
