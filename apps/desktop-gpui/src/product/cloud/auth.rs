@@ -273,7 +273,7 @@ struct SignedIn {
     session: Session,
     /// Cancelled when this sign-in ends, and with it every lease it gave out.
     cancel: CancellationToken,
-    /// Whether the store holds `session`, or a sign-in saved since that nothing may overwrite.
+    /// Whether nothing waits to be saved: the store holds `session`, or a sign-in replaced it.
     saved: bool,
     /// Every refresh token Supabase spent since sign-in. A stored session holding one is stale.
     spent: Vec<Zeroizing<String>>,
@@ -287,6 +287,9 @@ enum Event {
     /// saved replaces the session in memory.
     Stored(Session, bool),
     Saved,
+    /// The store took another sign-in. Nothing of this one is saved over it, and the tokens it
+    /// spent no longer mark a stored copy as stale.
+    Replaced,
     /// Supabase renewed the session's refresh token, or refused it with `None`.
     Renewed(Option<Session>),
 }
@@ -308,7 +311,7 @@ impl Account {
                 });
             }
             (_, Event::SignedOut) => *self = Account::SignedOut,
-            (Account::SignedOut, Event::Saved) => {}
+            (Account::SignedOut, Event::Replaced) => {}
             (Account::SignedOut, _) => return Err(failure(SIGN_IN_TO_CONTINUE)),
             (Account::SignedIn(account), Event::Stored(stored, adopt)) => {
                 let token = stored.refresh_token();
@@ -322,6 +325,9 @@ impl Account {
                 }
             }
             (Account::SignedIn(account), Event::Saved) => account.saved = true,
+            (Account::SignedIn(account), Event::Replaced) => {
+                (account.saved, account.spent) = (true, Vec::new());
+            }
             (Account::SignedIn(account), Event::Renewed(None)) => {
                 let token = account.session.refresh_token().unwrap_or_default();
                 account.rejected = Some((Zeroizing::new(token.into()), Instant::now()));
@@ -525,8 +531,7 @@ impl Auth {
     /// Session saves run one at a time and to completion even when their caller is dropped. One
     /// that would start while another is still in flight, such as a save a dropped lease left,
     /// fails at once, so it neither lands out of order nor waits on a write that may never finish.
-    /// A landed save marks the account saved, so an earlier unsaved renewal never replaces a sign-in.
-    async fn persist(&self, account: &mut Account, session: &Session) -> Result<()> {
+    async fn persist(&self, session: &Session) -> Result<()> {
         let write = self.session.save(session);
         let turn = self.writing.clone().try_lock_owned();
         let turn = turn.map_err(|_| storage_error())?;
@@ -535,15 +540,15 @@ impl Auth {
             write.await
         })
         .await
-        .map_err(|_| storage_error())??;
-        account.apply(Event::Saved).map(drop)
+        .map_err(|_| storage_error())?
     }
 
     async fn save(&self, account: &mut Account, session: Session) -> Result<()> {
-        if let Err(error) = self.persist(account, &session).await {
+        if let Err(error) = self.persist(&session).await {
             tracing::warn!(%error, "renewed session not saved");
+            return Ok(());
         }
-        Ok(())
+        account.apply(Event::Saved).map(drop)
     }
 
     /// Settles the account with the store, which may still hold a token Supabase spent: an
@@ -673,7 +678,9 @@ impl Auth {
         // Exchanging the redeemed refresh token proves it and returns the account.
         let session = self.renew(&refresh_token).await?;
         let session = session.ok_or_else(|| failure(SESSION_EXPIRED))?;
-        self.persist(&mut state, &session).await?;
+        self.persist(&session).await?;
+        // The stored sign-in replaces any unsaved renewal, even if the cleanup below fails.
+        state.apply(Event::Replaced)?;
         self.store.remove(self.secrets().pending_sign_in()).await?;
         state.apply(Event::SignedIn(session.clone()))?;
         self.announce(Some(&session));
@@ -829,7 +836,8 @@ mod tests {
             ("out", stored("r1", true), "Sign in to continue; out"),
             ("out", renewed(A, "r2"), "Sign in to continue; out"),
             ("out", Event::Renewed(None), "Sign in to continue; out"),
-            ("out", Event::Saved, "-; out"),
+            ("out", Event::Saved, "Sign in to continue; out"),
+            ("out", Event::Replaced, "-; out"),
             // A stored session holding a spent token is stale: it is never taken up, and an
             // unsaved renewal is saved over it.
             ("r1 saved", stored("spent", true), "-; r1 saved"),
@@ -846,6 +854,8 @@ mod tests {
             ("r1 unsaved", renewed(A, "r2"), "-; r2 unsaved"),
             ("r1 saved", renewed(B, "b1"), &conflict),
             ("r1 saved", Event::Renewed(None), &refused),
+            // Another sign-in saved over the account retires its unsaved renewal.
+            ("r1 unsaved", Event::Replaced, "-; r1 saved"),
         ];
         for (row, (start, event, expected)) in rows.into_iter().enumerate() {
             assert_eq!(

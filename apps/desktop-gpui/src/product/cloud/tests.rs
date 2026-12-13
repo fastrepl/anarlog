@@ -1513,7 +1513,23 @@ async fn a_sign_in_whose_cleanup_fails_is_never_overwritten_by_the_previous_rene
         .and(query_param("grant_type", "refresh_token"))
         .and(body_json(json!({"refresh_token": "fixture-refresh"})))
         .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+        .up_to_n_times(1)
         .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_json(json!({"code": 400, "error_code": "refresh_token_already_used"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "rotated-refresh"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(session(now() + 3600, "next-token")))
         .mount(&server)
         .await;
     let auth = Auth::new(
@@ -1563,10 +1579,11 @@ async fn a_sign_in_whose_cleanup_fails_is_never_overwritten_by_the_previous_rene
         .append_pair("state", &state);
     assert!(auth.deep_link(callback).await.is_err());
 
-    // A read that finds the spent session's leftover copy must not get the old renewal saved
-    // over the new sign-in.
+    // A read that finds the spent session's leftover copy must not get the old renewal, or one
+    // renewed from it, saved over the new sign-in.
     *store.stale.lock().unwrap() = Some(spent);
     auth.lease(ACCOUNT, false).await.unwrap();
+    let _ = auth.lease(ACCOUNT, true).await;
     *store.stale.lock().unwrap() = None;
     let stored = store.read("test:session".into()).await.unwrap().unwrap();
     assert_eq!(
