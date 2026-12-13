@@ -614,15 +614,17 @@ impl MeetingAutomation {
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    // The apps go to the note this opens, beside any it already has, unless another
-                    // note's capture is under way, and nowhere when the note fails to open.
+                    // The apps go to the note this opens, beside those its capture under way
+                    // already has, never over another note's capture, and nowhere when the note
+                    // fails to open.
                     Ok((session, listen)) => {
-                        let elsewhere = matches!(
-                            Self::capture(cx),
-                            Some((Phase::Listening | Phase::Loading, Some(id))) if id != session
-                        );
-                        if !triggers.is_empty() && !elsewhere {
-                            if this.triggers_for.as_ref() != Some(&session) {
+                        let capturing = match Self::capture(cx) {
+                            Some((Phase::Listening | Phase::Loading, capturing)) => capturing,
+                            _ => None,
+                        };
+                        let ours = capturing.as_ref() == Some(&session);
+                        if !triggers.is_empty() && (capturing.is_none() || ours) {
+                            if !ours || this.triggers_for.as_ref() != Some(&session) {
                                 this.triggers.clear();
                             }
                             this.triggers.retain(|app| !triggers.contains(app));
@@ -1327,10 +1329,31 @@ mod tests {
             automation.listen(None, vec!["us.zoom.xos".into()], Some(true), false, cx)
         });
         set(&later, None, cx);
-        set(&SessionId("s-after".into()), Some(SessionMode::Active), cx);
+        let after = SessionId("s-after".into());
+        set(&after, Some(SessionMode::Active), cx);
         assert!(
             automation.read_with(cx, |automation, _| automation.trigger_apps().is_empty()),
             "a recording starts without the apps of a New meeting that never started"
+        );
+
+        // A start the host refuses leaves no recording to end, so the meeting's next notification
+        // replaces the refused one's apps instead of adding to them.
+        set(&after, None, cx);
+        for app in ["us.zoom.xos", "com.microsoft.teams2"] {
+            automation.update(cx, |automation, cx| {
+                automation.listen(
+                    Some("ev-zoom".into()),
+                    vec![app.into()],
+                    Some(true),
+                    false,
+                    cx,
+                )
+            });
+            answered(&runtime, cx);
+        }
+        assert_eq!(
+            automation.read_with(cx, |automation, _| automation.trigger_apps().to_vec()),
+            ["com.microsoft.teams2"]
         );
 
         block_on(runtime.shutdown()).unwrap();
