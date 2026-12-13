@@ -545,6 +545,36 @@ fn selected_attachment_insertion_in_list_and_cell_is_one_undo_step() {
 }
 
 #[test]
+fn block_atom_inserted_on_an_empty_line_leaves_no_empty_line_above_it() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let mut editor = fixture(json!({"type":"doc","content":[
+        paragraph("above"),
+        {"type":"paragraph"},
+        paragraph("below")
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[1], 0)));
+    editor
+        .insert_block_atom(
+            "image",
+            serde_json::Map::from_iter([("attachmentId".into(), json!("attachment"))]),
+        )
+        .unwrap();
+    let content = editor.document.root.value()["content"].clone();
+    let kinds: Vec<_> = content
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["type"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(kinds, ["paragraph", "image", "paragraph", "paragraph"]);
+    assert_eq!(content[2].get("content"), None);
+    assert_eq!(
+        editor.selection,
+        Selection::caret(caret_at(&editor, &[2], 0))
+    );
+}
+
+#[test]
 fn table_tab_skips_rows_covered_by_vertical_spans() {
     let cell = |text, rowspan| json!({"type":"tableCell","attrs":{"rowspan":rowspan},"content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]});
     let mut editor = fixture(json!({"type":"doc","content":[{"type":"table","content":[

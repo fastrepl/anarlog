@@ -1780,16 +1780,23 @@ impl EditorModel {
             );
         }
         let before = self.checkpoint();
-        let inserted = Sequence::from_items([
-            resolved.node.with_children(left),
-            node.with_fields(fields),
-            Node::fresh("paragraph", right),
-        ]);
+        // From the start of a paragraph the atom goes above it, as ProseMirror places a block,
+        // instead of leaving an empty line above the atom.
+        let inserted = if left.len() == 0 && resolved.node.kind() == "paragraph" {
+            Sequence::from_items([node.with_fields(fields), resolved.node.with_children(right)])
+        } else {
+            Sequence::from_items([
+                resolved.node.with_children(left),
+                node.with_fields(fields),
+                Node::fresh("paragraph", right),
+            ])
+        };
         self.document.replace_node(
             path,
             parent.with_children(parent.children.splice(index..index + 1, &inserted)),
         );
-        self.selection = Selection::caret(resolved.start - 1 + inserted.prefix(2) + 1);
+        self.selection =
+            Selection::caret(resolved.start - 1 + inserted.prefix(inserted.len() - 1) + 1);
         self.record(before, 8192);
         Ok(())
     }
