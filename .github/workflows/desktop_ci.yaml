@@ -27,6 +27,7 @@ on:
       - crates/**
       - packages/design-system/src/tokens.css
       - packages/utils/**
+      - rust-toolchain.toml
       - scripts/repack-linux-appimage.mjs
       - scripts/repack-linux-appimage.test.mjs
       - tools/camera-watermark/**
@@ -44,6 +45,7 @@ on:
       - crates/**
       - packages/design-system/src/tokens.css
       - packages/utils/**
+      - rust-toolchain.toml
       - scripts/repack-linux-appimage.mjs
       - scripts/repack-linux-appimage.test.mjs
       - tools/camera-watermark/**
