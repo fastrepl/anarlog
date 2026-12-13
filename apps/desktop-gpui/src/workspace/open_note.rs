@@ -2814,7 +2814,8 @@ impl NoteView {
         if self.meeting_info.take().is_some() {
             self.load_brief(cx);
         }
-        if self.menu_focus.is_focused(window)
+        // Move to's search holds focus inside the menu while it is open.
+        if self.menu_focus.contains_focused(window, cx)
             && let Some(focus) = self.return_focus.take()
         {
             focus.focus(window, cx);
@@ -5158,6 +5159,69 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(note.read_with(cx, |note, _| !note.menu && note.current.is_some()));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Move to's search holds focus while it is open, so a press outside the menu closed it
+    /// without handing focus back to where ••• opened from (the workspace in the main window).
+    #[gpui::test]
+    fn pressing_outside_move_to_hands_focus_back(cx: &mut gpui::TestAppContext) {
+        struct Pane {
+            note: Entity<NoteView>,
+            focus: FocusHandle,
+        }
+        impl Render for Pane {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .track_focus(&self.focus)
+                    .child(self.note.clone())
+            }
+        }
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (pane, cx) = cx.add_window_view(|window, cx| Pane {
+            note: cx.new(|cx| NoteView::new(runtime.clone(), window, cx)),
+            focus: cx.focus_handle(),
+        });
+        let (note, focus) = pane.read_with(cx, |pane, _| (pane.note.clone(), pane.focus.clone()));
+        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.current.is_some())
+        });
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        // Move to is the menu's second row; hovering it opens the picker, whose search takes focus.
+        cx.simulate_mouse_move(
+            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
+        assert!(!cx.update(|window, _| focus.is_focused(window)));
+        cx.simulate_click(gpui::point(px(40.), px(500.)), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(note.read_with(cx, |note, _| !note.menu && !note.folder_open));
+        assert!(
+            cx.update(|window, _| focus.is_focused(window)),
+            "focus did not return to the pane"
+        );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
