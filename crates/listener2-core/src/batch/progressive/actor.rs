@@ -1,9 +1,13 @@
-use std::sync::{Arc, Mutex};
+use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::FutureExt;
+use futures_util::future::BoxFuture;
 use owhisper_client::StreamingBatchStream;
 use owhisper_interface::batch_stream::BatchStreamEvent;
-use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort, SpawnErr, rpc::CallResult};
+use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort, rpc::CallResult};
+use tokio::sync::oneshot;
 use tracing::Instrument;
 
 use super::super::accumulator::StreamBatchAccumulator;
@@ -11,12 +15,16 @@ use super::super::{
     BatchParams, BatchRunOutput, format_user_friendly_error, log_batch_failure, session_span,
 };
 use super::ProgressiveProvider;
-use super::bootstrap::{notify_start_result, spawn_progressive_batch_task};
+use super::bootstrap::{ProviderJob, run_provider_task};
 use crate::{BatchEvent, BatchRuntime};
 
 const BATCH_STREAM_TIMEOUT_SECS: u64 = 30;
 const PROVIDER_RESPONSE_ACK_TIMEOUT: Duration = Duration::from_secs(1);
 const STREAM_TASK_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
+const TASK_PANICKED: &str = "Transcription failed (internal task error).";
+
+type ProviderTask =
+    Box<dyn FnOnce(ActorRef<BatchMsg>, oneshot::Receiver<()>) -> BoxFuture<'static, ()> + Send>;
 
 pub(super) async fn run_progressive_batch(
     runtime: Arc<dyn BatchRuntime>,
@@ -25,80 +33,90 @@ pub(super) async fn run_progressive_batch(
     progressive_provider: ProgressiveProvider,
 ) -> crate::Result<BatchRunOutput> {
     let span = session_span(&params.session_id);
-    let provider_label = progressive_provider.label().to_string();
-
-    async {
-        let (start_tx, start_rx) = tokio::sync::oneshot::channel::<crate::Result<()>>();
-        let start_notifier = Arc::new(Mutex::new(Some(start_tx)));
-
-        let (done_tx, done_rx) = tokio::sync::oneshot::channel::<crate::Result<BatchRunOutput>>();
-        let done_notifier = Arc::new(Mutex::new(Some(done_tx)));
-
-        let args = BatchArgs {
-            runtime: runtime.clone(),
-            progressive_provider,
-            provider_label: provider_label.clone(),
-            file_path: params.file_path,
-            base_url: params.base_url,
-            api_key: params.api_key,
-            listen_params,
-            start_notifier,
-            done_notifier: done_notifier.clone(),
-            session_id: params.session_id,
-        };
-
-        let batch_ref = match spawn_batch_actor(args).await {
-            Ok(batch_ref) => {
-                tracing::info!("batch actor spawned successfully");
-                batch_ref
-            }
-            Err(err) => {
-                let raw_error = format!("{err:?}");
-                let message = format_user_friendly_error(&raw_error);
-                log_batch_failure("progressive_actor_spawn", &raw_error);
-                return Err(crate::BatchFailure::ProgressiveActorSpawnFailed {
-                    provider: provider_label.clone(),
-                    message,
-                }
-                .into());
-            }
-        };
-
-        struct StopGuard(Option<ActorRef<BatchMsg>>);
-
-        impl Drop for StopGuard {
-            fn drop(&mut self) {
-                if let Some(actor) = self.0.take() {
-                    actor.stop(Some("listener2-core: run_batch dropped".to_string()));
-                }
-            }
-        }
-
-        let mut stop_guard = StopGuard(Some(batch_ref));
-
-        match start_rx.await {
-            Ok(Ok(())) => {}
-            Ok(Err(err)) => {
-                log_batch_failure("progressive_actor_start", &err.to_string());
-                return Err(err);
-            }
-            Err(_) => {
-                tracing::warn!("batch actor start notifier dropped before reporting result");
-                return Err(crate::BatchFailure::ProgressiveStartCancelled.into());
-            }
-        }
-
-        match done_rx.await {
-            Ok(Ok(output)) => {
-                stop_guard.0 = None;
-                Ok(output)
-            }
-            Ok(Err(err)) => Err(err),
-            Err(_) => Err(crate::BatchFailure::ProgressiveFinishedWithoutStatus.into()),
-        }
-    }
+    let job = ProviderJob {
+        provider: progressive_provider,
+        file_path: params.file_path,
+        base_url: params.base_url,
+        api_key: params.api_key,
+        listen_params,
+    };
+    let task: ProviderTask =
+        Box::new(|myself, shutdown_rx| run_provider_task(job, myself, shutdown_rx).boxed());
+    run_batch_actor(
+        runtime,
+        params.session_id,
+        progressive_provider.label(),
+        task,
+    )
     .instrument(span)
     .await
+}
+
+async fn run_batch_actor(
+    runtime: Arc<dyn BatchRuntime>,
+    session_id: String,
+    provider: &'static str,
+    task: ProviderTask,
+) -> crate::Result<BatchRunOutput> {
+    let (start, start_rx) = oneshot::channel();
+    let (done, done_rx) = oneshot::channel();
+    let run = Run::Starting { start, done };
+    let batch = BatchRun {
+        runtime,
+        session_id,
+        provider,
+        run,
+    };
+
+    let batch_ref = match Actor::spawn(None, BatchActor, (batch, task)).await {
+        Ok((batch_ref, _)) => {
+            tracing::info!("batch actor spawned successfully");
+            batch_ref
+        }
+        Err(err) => {
+            let raw_error = format!("{err:?}");
+            let message = format_user_friendly_error(&raw_error);
+            log_batch_failure("progressive_actor_spawn", &raw_error);
+            return Err(crate::BatchFailure::ProgressiveActorSpawnFailed {
+                provider: provider.to_string(),
+                message,
+            }
+            .into());
+        }
+    };
+
+    struct StopGuard(Option<ActorRef<BatchMsg>>);
+
+    impl Drop for StopGuard {
+        fn drop(&mut self) {
+            if let Some(actor) = self.0.take() {
+                actor.stop(Some("listener2-core: run_batch dropped".to_string()));
+            }
+        }
+    }
+
+    let mut stop_guard = StopGuard(Some(batch_ref));
+
+    match start_rx.await {
+        Ok(Ok(())) => {}
+        Ok(Err(err)) => {
+            log_batch_failure("progressive_actor_start", &err.to_string());
+            return Err(err);
+        }
+        Err(_) => {
+            tracing::warn!("batch actor start notifier dropped before reporting result");
+            return Err(crate::BatchFailure::ProgressiveStartCancelled.into());
+        }
+    }
+
+    match done_rx.await {
+        Ok(Ok(output)) => {
+            stop_guard.0 = None;
+            Ok(output)
+        }
+        Ok(Err(err)) => Err(err),
+        Err(_) => Err(crate::BatchFailure::ProgressiveFinishedWithoutStatus.into()),
+    }
 }
 
 fn is_completion_event(event: &BatchStreamEvent) -> bool {
@@ -121,8 +139,8 @@ fn provider_error_from_event(event: &BatchStreamEvent) -> Option<(&str, &str, Op
     Some((provider.as_str(), error_message.as_str(), *error_code))
 }
 
-#[allow(clippy::enum_variant_names)]
 pub(super) enum BatchMsg {
+    Started,
     StreamResponse {
         event: Box<BatchStreamEvent>,
         reply: RpcReplyPort<()>,
@@ -130,74 +148,130 @@ pub(super) enum BatchMsg {
     StreamError(crate::BatchFailure),
     StreamEnded,
     StreamStartFailed(crate::BatchFailure),
+    TaskPanicked,
 }
 
-pub(super) type BatchStartNotifier =
-    Arc<Mutex<Option<tokio::sync::oneshot::Sender<crate::Result<()>>>>>;
-type BatchDoneNotifier =
-    Arc<Mutex<Option<tokio::sync::oneshot::Sender<crate::Result<BatchRunOutput>>>>>;
-
-#[derive(Clone)]
-pub(super) struct BatchArgs {
-    pub(super) runtime: Arc<dyn BatchRuntime>,
-    pub(super) progressive_provider: ProgressiveProvider,
-    pub(super) provider_label: String,
-    pub(super) file_path: String,
-    pub(super) base_url: String,
-    pub(super) api_key: String,
-    pub(super) listen_params: owhisper_interface::ListenParams,
-    pub(super) start_notifier: BatchStartNotifier,
-    pub(super) done_notifier: BatchDoneNotifier,
-    pub(super) session_id: String,
+enum Run {
+    Starting {
+        start: oneshot::Sender<crate::Result<()>>,
+        done: oneshot::Sender<crate::Result<BatchRunOutput>>,
+    },
+    Streaming {
+        done: oneshot::Sender<crate::Result<BatchRunOutput>>,
+        accumulator: StreamBatchAccumulator,
+    },
+    Finished,
 }
 
-struct BatchState {
+struct BatchRun {
     runtime: Arc<dyn BatchRuntime>,
     session_id: String,
-    rx_task: tokio::task::JoinHandle<()>,
-    shutdown_tx: Option<tokio::sync::oneshot::Sender<()>>,
-    done_notifier: BatchDoneNotifier,
-    final_result: Option<crate::Result<BatchRunOutput>>,
-    accumulator: StreamBatchAccumulator,
+    provider: &'static str,
+    run: Run,
 }
 
-impl BatchState {
-    fn emit_streamed(&self, event: BatchStreamEvent) {
-        self.runtime.emit(BatchEvent::BatchResponseStreamed {
-            session_id: self.session_id.clone(),
-            event,
-        });
+impl BatchRun {
+    fn on(&mut self, message: BatchMsg) {
+        self.run = match (std::mem::replace(&mut self.run, Run::Finished), message) {
+            (Run::Starting { start, done }, BatchMsg::Started) => {
+                let _ = start.send(Ok(()));
+                Run::Streaming {
+                    done,
+                    accumulator: StreamBatchAccumulator::new(),
+                }
+            }
+            (Run::Starting { start, .. }, BatchMsg::StreamStartFailed(error)) => {
+                log_batch_failure("progressive_stream_start", &error.to_string());
+                let _ = start.send(Err(error.into()));
+                Run::Finished
+            }
+            (Run::Starting { start, .. }, BatchMsg::TaskPanicked) => {
+                let _ = start.send(Err(crate::BatchFailure::ProgressiveStartFailed {
+                    provider: self.provider.to_string(),
+                    kind: crate::BatchFailureKind::Internal,
+                    message: TASK_PANICKED.to_string(),
+                }
+                .into()));
+                Run::Finished
+            }
+            (
+                Run::Streaming {
+                    done,
+                    mut accumulator,
+                },
+                BatchMsg::StreamResponse { event, reply },
+            ) => {
+                tracing::info!("batch stream response received");
+                accumulator.observe(&event);
+                self.runtime.emit(BatchEvent::BatchResponseStreamed {
+                    session_id: self.session_id.clone(),
+                    event: *event,
+                });
+                let _ = reply.send(());
+                Run::Streaming { done, accumulator }
+            }
+            (Run::Streaming { done, .. }, BatchMsg::StreamError(error)) => {
+                log_batch_failure("progressive_stream", &error.to_string());
+                let _ = done.send(Err(error.into()));
+                Run::Finished
+            }
+            (Run::Streaming { done, accumulator }, BatchMsg::StreamEnded) => {
+                tracing::info!("batch_stream_ended");
+                let _ = done.send(Ok(accumulator.finish(&self.session_id)));
+                Run::Finished
+            }
+            (Run::Streaming { done, .. }, BatchMsg::TaskPanicked) => {
+                let _ = done.send(Err(crate::BatchFailure::ProgressiveStreamError {
+                    provider: self.provider.to_string(),
+                    kind: crate::BatchFailureKind::Internal,
+                    message: TASK_PANICKED.to_string(),
+                }
+                .into()));
+                Run::Finished
+            }
+            (run, _) => {
+                tracing::warn!(
+                    error.type = "invalid_transition",
+                    "progressive_batch_message_ignored"
+                );
+                run
+            }
+        };
     }
 }
 
-struct BatchActor;
-
-async fn spawn_batch_actor(args: BatchArgs) -> Result<ActorRef<BatchMsg>, SpawnErr> {
-    let (batch_ref, _) = Actor::spawn(None, BatchActor, args).await?;
-    Ok(batch_ref)
+struct BatchState {
+    batch: BatchRun,
+    rx_task: tokio::task::JoinHandle<()>,
+    shutdown_tx: Option<oneshot::Sender<()>>,
 }
+
+struct BatchActor;
 
 #[ractor::async_trait]
 impl Actor for BatchActor {
     type Msg = BatchMsg;
     type State = BatchState;
-    type Arguments = BatchArgs;
+    type Arguments = (BatchRun, ProviderTask);
 
     async fn pre_start(
         &self,
         myself: ActorRef<Self::Msg>,
-        args: Self::Arguments,
+        (batch, task): Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
-        let (rx_task, shutdown_tx) = spawn_progressive_batch_task(args.clone(), myself).await?;
+        let (shutdown_tx, shutdown_rx) = oneshot::channel();
+        let task = AssertUnwindSafe(task(myself.clone(), shutdown_rx)).catch_unwind();
+        let rx_task = tokio::spawn(async move {
+            if task.await.is_err() {
+                let context = "progressive batch task";
+                send_actor_message(&myself, BatchMsg::TaskPanicked, context, "task panicked");
+            }
+        });
 
         Ok(BatchState {
-            runtime: args.runtime,
-            session_id: args.session_id,
+            batch,
             rx_task,
             shutdown_tx: Some(shutdown_tx),
-            done_notifier: args.done_notifier,
-            final_result: None,
-            accumulator: StreamBatchAccumulator::new(),
         })
     }
 
@@ -213,11 +287,6 @@ impl Actor for BatchActor {
         )
         .await;
 
-        let final_result = state.final_result.take().unwrap_or_else(|| {
-            Err(crate::BatchFailure::ProgressiveStoppedWithoutCompletionSignal.into())
-        });
-        notify_done_result(&state.done_notifier, final_result);
-
         Ok(())
     }
 
@@ -227,29 +296,9 @@ impl Actor for BatchActor {
         message: Self::Msg,
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
-        match message {
-            BatchMsg::StreamResponse { event, reply } => {
-                tracing::info!("batch stream response received");
-                state.accumulator.observe(&event);
-                state.emit_streamed(*event);
-                let _ = reply.send(());
-            }
-            BatchMsg::StreamStartFailed(error) => {
-                log_batch_failure("progressive_stream_start", &error.to_string());
-                state.final_result = Some(Err(error.clone().into()));
-                myself.stop(Some("batch_stream_start_failed".to_string()));
-            }
-            BatchMsg::StreamError(error) => {
-                log_batch_failure("progressive_stream", &error.to_string());
-                state.final_result = Some(Err(error.clone().into()));
-                myself.stop(None);
-            }
-            BatchMsg::StreamEnded => {
-                tracing::info!("batch_stream_ended");
-                let output = std::mem::take(&mut state.accumulator).finish(&state.session_id);
-                state.final_result = Some(Ok(output));
-                myself.stop(None);
-            }
+        state.batch.on(message);
+        if matches!(state.batch.run, Run::Finished) {
+            myself.stop(None);
         }
 
         Ok(())
@@ -272,17 +321,8 @@ async fn stop_stream_task(
     }
 }
 
-fn notify_done_result(notifier: &BatchDoneNotifier, result: crate::Result<BatchRunOutput>) {
-    if let Ok(mut guard) = notifier.lock()
-        && let Some(sender) = guard.take()
-    {
-        let _ = sender.send(result);
-    }
-}
-
 pub(super) fn report_stream_start_failure(
     myself: &ActorRef<BatchMsg>,
-    notifier: &BatchStartNotifier,
     provider: &str,
     error: &owhisper_client::Error,
     context: &str,
@@ -296,14 +336,13 @@ pub(super) fn report_stream_start_failure(
     };
 
     log_batch_failure(context, &raw_error);
-    report_start_failure(myself, notifier, failure.into(), context);
+    report_start_failure(myself, failure.into(), context);
 }
 
 /// For failures that already carry user-facing copy, unlike the provider errors
 /// that `report_stream_start_failure` has to translate first.
 pub(super) fn report_start_failure(
     myself: &ActorRef<BatchMsg>,
-    notifier: &BatchStartNotifier,
     error: crate::Error,
     context: &str,
 ) {
@@ -318,7 +357,6 @@ pub(super) fn report_start_failure(
         },
     };
 
-    notify_start_result(notifier, Err(failure.clone().into()));
     let _ = myself.send_message(BatchMsg::StreamStartFailed(failure));
 }
 
@@ -521,7 +559,7 @@ async fn process_stream_loop<S, Item, E, F>(
     tracing::info!("{context}: processing loop exited");
 }
 
-fn send_actor_message(
+pub(super) fn send_actor_message(
     myself: &ActorRef<BatchMsg>,
     message: BatchMsg,
     context: &str,
@@ -634,5 +672,153 @@ mod test {
                 "hello"
             );
         }
+    }
+
+    fn run_label(run: &Run) -> &'static str {
+        match run {
+            Run::Starting { .. } => "starting",
+            Run::Streaming { .. } => "streaming",
+            Run::Finished => "finished",
+        }
+    }
+
+    fn outcome<T>(rx: &mut oneshot::Receiver<crate::Result<T>>) -> String {
+        match rx.try_recv() {
+            Ok(Ok(_)) => "ok".to_string(),
+            Ok(Err(crate::Error::BatchFailed(failure))) => {
+                format!("{:?}/{}", failure.code(), failure.kind().as_str())
+            }
+            Ok(Err(error)) => error.to_string(),
+            Err(oneshot::error::TryRecvError::Empty) => "pending".to_string(),
+            Err(oneshot::error::TryRecvError::Closed) => "dropped".to_string(),
+        }
+    }
+
+    fn message(name: &str) -> BatchMsg {
+        match name {
+            "started" => BatchMsg::Started,
+            "response" => BatchMsg::StreamResponse {
+                event: Box::new(BatchStreamEvent::Progress {
+                    percentage: 0.5,
+                    partial_text: None,
+                }),
+                reply: ractor::concurrency::oneshot().0.into(),
+            },
+            "error" => BatchMsg::StreamError(crate::BatchFailure::ProgressiveStreamTimeout),
+            "ended" => BatchMsg::StreamEnded,
+            "start_failed" => {
+                BatchMsg::StreamStartFailed(crate::BatchFailure::ProgressiveStartFailed {
+                    provider: "openai".to_string(),
+                    kind: crate::BatchFailureKind::ProviderAuth,
+                    message: "Authentication failed.".to_string(),
+                })
+            }
+            "panicked" => BatchMsg::TaskPanicked,
+            other => panic!("unknown message {other}"),
+        }
+    }
+
+    #[test]
+    fn run_transitions_resolve_each_waiter_once() {
+        let rows = [
+            ("starting", "started", "streaming", "ok", "pending"),
+            (
+                "starting",
+                "start_failed",
+                "finished",
+                "ProgressiveStartFailed/provider_auth",
+                "dropped",
+            ),
+            (
+                "starting",
+                "panicked",
+                "finished",
+                "ProgressiveStartFailed/internal",
+                "dropped",
+            ),
+            ("starting", "response", "starting", "pending", "pending"),
+            ("starting", "error", "starting", "pending", "pending"),
+            ("starting", "ended", "starting", "pending", "pending"),
+            ("streaming", "response", "streaming", "ok", "pending"),
+            ("streaming", "ended", "finished", "ok", "ok"),
+            (
+                "streaming",
+                "error",
+                "finished",
+                "ok",
+                "ProgressiveStreamTimeout/timeout",
+            ),
+            (
+                "streaming",
+                "panicked",
+                "finished",
+                "ok",
+                "ProgressiveStreamError/internal",
+            ),
+            ("streaming", "started", "streaming", "ok", "pending"),
+            ("streaming", "start_failed", "streaming", "ok", "pending"),
+            ("finished", "error", "finished", "ok", "ok"),
+            ("finished", "panicked", "finished", "ok", "ok"),
+            ("finished", "started", "finished", "ok", "ok"),
+            ("finished", "ended", "finished", "ok", "ok"),
+        ];
+
+        for (from, input, to, start, done) in rows {
+            let (start_tx, mut start_rx) = oneshot::channel();
+            let (done_tx, mut done_rx) = oneshot::channel();
+            let mut batch = BatchRun {
+                runtime: Arc::new(super::super::super::test_fixtures::NeverCancelled),
+                session_id: "s".to_string(),
+                provider: "openai",
+                run: Run::Starting {
+                    start: start_tx,
+                    done: done_tx,
+                },
+            };
+            let path: &[&str] = match from {
+                "starting" => &[],
+                "streaming" => &["started"],
+                _ => &["started", "ended"],
+            };
+            for step in path {
+                batch.on(message(step));
+            }
+
+            batch.on(message(input));
+
+            assert_eq!(
+                (
+                    run_label(&batch.run),
+                    outcome(&mut start_rx).as_str(),
+                    outcome(&mut done_rx).as_str(),
+                ),
+                (to, start, done),
+                "{from} + {input}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn panicking_provider_task_reports_typed_failure() {
+        let task: ProviderTask =
+            Box::new(|_, _| async { panic!("provider task panicked") }.boxed());
+
+        let error = run_batch_actor(
+            Arc::new(super::super::super::test_fixtures::NeverCancelled),
+            "s".to_string(),
+            "whispercpp",
+            task,
+        )
+        .await
+        .unwrap_err();
+
+        let crate::Error::BatchFailed(failure) = error else {
+            panic!("expected a batch failure, got {error:?}");
+        };
+        assert_eq!(
+            failure.code(),
+            crate::BatchErrorCode::ProgressiveStartFailed
+        );
+        assert_eq!(failure.kind(), crate::BatchFailureKind::Internal);
     }
 }
