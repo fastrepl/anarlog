@@ -495,7 +495,11 @@ impl PersistenceGroup {
             let group = self.clone();
             async move {
                 if member.persistence.admission.phase() == Phase::Accepting {
-                    return member.persistence.flush_with_timeout(timeout).await;
+                    member.persistence.flush_with_timeout(timeout).await?;
+                    // Retiring during that flush can leave deltas behind its barrier; drain them.
+                    if member.persistence.admission.phase() == Phase::Accepting {
+                        return Ok(());
+                    }
                 }
                 let result = member.persistence.drain_with_timeout(timeout).await;
                 drop(group.prune());
