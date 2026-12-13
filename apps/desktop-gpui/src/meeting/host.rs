@@ -243,6 +243,10 @@ impl MeetingHost {
                 let handle = cx
                     .open_window(options, |window, cx| {
                         crate::platform::windows::configure_floating_panel(window);
+                        // GPUI records a light/dark switch without redrawing the window.
+                        window
+                            .observe_window_appearance(|window, _| window.refresh())
+                            .detach();
                         let bar = cx.new(|cx| FloatingBar::new(state, cx));
                         if expanded {
                             bar.update(cx, |bar, cx| bar.set_expanded(true, cx));

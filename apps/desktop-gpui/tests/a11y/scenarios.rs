@@ -1446,6 +1446,47 @@ fn a_standalone_note_window_locks_with_the_app() {
     assert!(!title(&tree), "{}", tree.outline());
 }
 
+/// GPUI records a live light/dark switch without asking the desktop for a frame, so pages and
+/// standalone notes kept the old theme until something else redrew them.
+#[test]
+fn every_window_redraws_when_the_desktop_turns_dark() {
+    let app = Harness::start();
+    app.settle();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    // The harness draws only the main window on its own.
+    app.window_tree(note);
+    let wakes = |window| app.platform.window(window).borrow().frame_wakes.get();
+    let (main_before, note_before) = (wakes(main), wakes(note));
+
+    app.platform.set_appearance(gpui::WindowAppearance::Dark);
+    app.platform.dispatcher.run_until_parked();
+
+    assert!(
+        wakes(main) > main_before,
+        "the main window asks for a frame"
+    );
+    assert!(
+        wakes(note) > note_before,
+        "the note window asks for a frame"
+    );
+}
+
 #[test]
 fn notes_stay_read_only_while_a_slow_quit_drain_finishes() {
     let app = Harness::start();
