@@ -348,13 +348,27 @@ pub fn bubbles_for_locale(
             // Every voice takes a number in first-heard order, the microphone included, so
             // remote voices keep the transcript tab's numbers.
             let number = labeler.unknown_speaker_number(&anonymous(&segment.key));
-            let microphone_self = segment.key.channel == ChannelProfile::DirectMic
-                && speaker_context.as_ref().is_none_or(|context| {
+            // The note's own verdict on a stored word wins; only words it has not stored yet fall
+            // back to the microphone evidence of their moment.
+            let owner_at = |start_ms: i64, end_ms: i64| {
+                speaker_context.as_ref().is_none_or(|context| {
                     context.owner_microphone_at(
-                        live_started_at.saturating_add(segment.start_ms),
-                        live_started_at.saturating_add(segment.end_ms),
+                        live_started_at.saturating_add(start_ms),
+                        live_started_at.saturating_add(end_ms),
                     )
-                });
+                })
+            };
+            let microphone_self = segment.key.channel == ChannelProfile::DirectMic
+                && if segment.words.is_empty() {
+                    owner_at(segment.start_ms, segment.end_ms)
+                } else {
+                    segment.words.iter().all(|word| {
+                        word.id
+                            .as_deref()
+                            .and_then(|id| speakers?.microphone_owner.get(id).copied())
+                            .unwrap_or_else(|| owner_at(word.start_ms, word.end_ms))
+                    })
+                };
             // A bubble takes a hand-assigned name only when the note gives it to all of its
             // words, a partial word following the word before it; a bubble the note splits
             // between speakers names no one.
@@ -1236,8 +1250,11 @@ mod tests {
                 &["So", "yes"],
             );
             Arc::get_mut(&mut leading_partial).unwrap().words[1].id = Some("wf".into());
+            let mut microphone =
+                segment("a", ChannelProfile::DirectMic, None, (0, 900), &["Hello"]);
+            Arc::get_mut(&mut microphone).unwrap().words[0].id = Some("wa".into());
             meeting.segments = Arc::from([
-                segment("a", ChannelProfile::DirectMic, None, (0, 900), &["Hello"]),
+                microphone,
                 assigned,
                 segment(
                     "c",
@@ -1378,6 +1395,38 @@ mod tests {
                 "Speaker 2",
             ],
         );
+
+        // On a call the note names only the microphone's dominant voice; a guest the saved
+        // transcript leaves anonymous is not the user while it is captioned either.
+        sql(
+            r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":10000,"active_call":true,"calendar_call":false,"mic_isolated":false,"shared_microphone":false,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
+        );
+        sql(
+            r#"UPDATE transcripts SET words_json = json_insert(words_json,
+                '$[#]', json('{"id":"wo1","text":"one","start_ms":6000,"end_ms":6100,"channel":0}'),
+                '$[#]', json('{"id":"wo2","text":"two","start_ms":6100,"end_ms":6200,"channel":0}'),
+                '$[#]', json('{"id":"wo3","text":"three","start_ms":6200,"end_ms":6300,"channel":0}'),
+                '$[#]', json('{"id":"wo4","text":"four","start_ms":6300,"end_ms":6400,"channel":0}'),
+                '$[#]', json('{"id":"wo5","text":"five","start_ms":6400,"end_ms":6500,"channel":0}'),
+                '$[#]', json('{"id":"wo6","text":"six","start_ms":6500,"end_ms":6600,"channel":0}'),
+                '$[#]', json('{"id":"wo7","text":"seven","start_ms":6600,"end_ms":6700,"channel":0}'),
+                '$[#]', json('{"id":"wo8","text":"eight","start_ms":6700,"end_ms":6800,"channel":0}'),
+                '$[#]', json('{"id":"wo9","text":"nine","start_ms":6800,"end_ms":6900,"channel":0}')),
+              speaker_hints_json = '[{"id":"wa:provider_speaker_index","word_id":"wa","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":1}"},{"id":"wo1:provider_speaker_index","word_id":"wo1","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo2:provider_speaker_index","word_id":"wo2","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo3:provider_speaker_index","word_id":"wo3","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo4:provider_speaker_index","word_id":"wo4","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo5:provider_speaker_index","word_id":"wo5","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo6:provider_speaker_index","word_id":"wo6","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo7:provider_speaker_index","word_id":"wo7","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo8:provider_speaker_index","word_id":"wo8","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo9:provider_speaker_index","word_id":"wo9","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"}]',
+              content_revision = content_revision + 1 WHERE id = 't'"#,
+        );
+        settle(
+            cx,
+            [
+                "Speaker 1",
+                "Speaker 2",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        assert_eq!(selves(cx), [false; 6]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

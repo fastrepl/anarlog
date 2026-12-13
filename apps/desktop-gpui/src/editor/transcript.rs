@@ -1472,13 +1472,22 @@ fn merge(
         .flat_map(|segment| segment.words.iter().filter_map(|word| word.id.as_deref()))
         .collect();
     // Words already stored keep the speaker the stored transcript resolved for them.
-    let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str, bool)> = HashMap::new();
+    let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str, bool, bool)> = HashMap::new();
+    // Rows the user spoke, named or inferred from the microphone, so no other voice takes their
+    // label even when no "This is me" contact marks them as self.
+    let mut owner_rows: HashSet<String> = HashSet::new();
     for segment in stored {
         let is_self = is_self_segment(segment, self_identity);
+        let owner = is_self || speaker::owns_microphone(segment);
+        if owner {
+            owner_rows.insert(segment.id.clone());
+        }
         for word in &segment.words {
             if let Some(id) = word.id.as_deref() {
-                stored_word_speakers
-                    .insert(id, (&segment.key, segment.speaker_label.as_str(), is_self));
+                stored_word_speakers.insert(
+                    id,
+                    (&segment.key, segment.speaker_label.as_str(), is_self, owner),
+                );
             }
         }
     }
@@ -1523,48 +1532,56 @@ fn merge(
         })
     };
     for segment in live {
-        let fallback_label =
-            |rows: &[Row], labeler: &mut SpeakerLabeler, owner: bool| -> (SharedString, bool) {
-                if segment.key.channel == ChannelProfile::DirectMic
-                    && segment.key.speaker_human_id.is_none()
-                    && owner
-                    && let Some(identity) = self_identity
-                {
-                    return (
-                        SharedString::from(identity.label().to_owned()),
-                        identity.human_id.is_some(),
-                    );
-                }
-                if let Some(human_id) = segment.key.speaker_human_id.as_deref()
-                    && let Some(identity) = self_identity
-                    && identity.human_id.as_deref() == Some(human_id)
-                {
-                    return (SharedString::from(identity.label().to_owned()), true);
-                }
-                if segment.key.channel == ChannelProfile::RemoteParty
-                    && segment.key.speaker_human_id.is_none()
-                    && let Some(remote) = sole_remote
-                {
-                    return (SharedString::from(remote.name.clone()), false);
-                }
-                rows.iter()
-                    .find(|row| row.key == segment.key && !row.is_self)
-                    .map(|row| (row.label.clone(), false))
-                    .unwrap_or_else(|| {
-                        (
-                            format!("Speaker {}", labeler.unknown_speaker_number(&segment.key))
-                                .into(),
-                            false,
-                        )
-                    })
-            };
+        let fallback_label = |rows: &[Row],
+                              owner_rows: &HashSet<String>,
+                              labeler: &mut SpeakerLabeler,
+                              owner: bool|
+         -> (SharedString, bool, bool) {
+            if segment.key.channel == ChannelProfile::DirectMic
+                && segment.key.speaker_human_id.is_none()
+                && owner
+                && let Some(identity) = self_identity
+            {
+                return (
+                    SharedString::from(identity.label().to_owned()),
+                    identity.human_id.is_some(),
+                    true,
+                );
+            }
+            if let Some(human_id) = segment.key.speaker_human_id.as_deref()
+                && let Some(identity) = self_identity
+                && identity.human_id.as_deref() == Some(human_id)
+            {
+                return (SharedString::from(identity.label().to_owned()), true, true);
+            }
+            if segment.key.channel == ChannelProfile::RemoteParty
+                && segment.key.speaker_human_id.is_none()
+                && let Some(remote) = sole_remote
+            {
+                return (SharedString::from(remote.name.clone()), false, false);
+            }
+            rows.iter()
+                .find(|row| row.key == segment.key && !owner_rows.contains(&row.id))
+                .map(|row| (row.label.clone(), false, false))
+                .unwrap_or_else(|| {
+                    (
+                        format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into(),
+                        false,
+                        false,
+                    )
+                })
+        };
         let transcript = row_transcript(&segment.words, word_transcripts, live_transcript);
         if segment.words.is_empty() {
-            let (label, is_self) = fallback_label(
+            let (label, is_self, owner) = fallback_label(
                 &rows,
+                &owner_rows,
                 &mut labeler,
                 microphone_owner(segment.start_ms, segment.end_ms),
             );
+            if owner {
+                owner_rows.insert(segment.id.clone());
+            }
             rows.push(Row {
                 id: segment.id.clone(),
                 transcript,
@@ -1577,47 +1594,56 @@ fn merge(
             });
             continue;
         }
-        let mut runs: Vec<(SegmentKey, SharedString, bool, Vec<SegmentWord>)> = Vec::new();
-        let mut cached_fallback: [Option<(SharedString, bool)>; 2] = [None, None];
+        let mut runs: Vec<(SegmentKey, SharedString, bool, bool, Vec<SegmentWord>)> = Vec::new();
+        let mut cached_fallback: [Option<(SharedString, bool, bool)>; 2] = [None, None];
         for word in &segment.words {
             let resolved = word
                 .id
                 .as_deref()
                 .and_then(|id| stored_word_speakers.get(id))
-                .map(|(key, label, is_self)| {
+                .map(|(key, label, is_self, owner)| {
                     (
                         (*key).clone(),
                         SharedString::from((*label).to_owned()),
                         *is_self,
+                        *owner,
                     )
                 });
             let owner = microphone_owner(word.start_ms, word.end_ms);
             let mut fallback = |rows: &[Row], labeler: &mut SpeakerLabeler| {
-                let (label, is_self) = cached_fallback[usize::from(owner)]
-                    .get_or_insert_with(|| fallback_label(rows, labeler, owner))
+                let (label, is_self, run_owner) = cached_fallback[usize::from(owner)]
+                    .get_or_insert_with(|| fallback_label(rows, &owner_rows, labeler, owner))
                     .clone();
-                (segment.key.clone(), label, is_self)
+                (segment.key.clone(), label, is_self, run_owner)
             };
-            let (key, label, is_self) = match resolved {
+            let (key, label, is_self, run_owner) = match resolved {
                 Some(found) => found,
                 None if !word.is_final => runs
                     .last()
-                    .filter(|(_, _, is_self, _)| !*is_self || owner)
-                    .map(|(key, label, is_self, _)| (key.clone(), label.clone(), *is_self))
+                    .filter(|(_, _, _, run_owner, _)| !*run_owner || owner)
+                    .map(|(key, label, is_self, run_owner, _)| {
+                        (key.clone(), label.clone(), *is_self, *run_owner)
+                    })
                     .unwrap_or_else(|| fallback(&rows, &mut labeler)),
                 None => fallback(&rows, &mut labeler),
             };
             match runs.last_mut() {
-                Some((last_key, last_label, last_is_self, words))
-                    if *last_key == key && *last_label == label && *last_is_self == is_self =>
+                Some((last_key, last_label, last_is_self, last_owner, words))
+                    if *last_key == key
+                        && *last_label == label
+                        && *last_is_self == is_self
+                        && *last_owner == run_owner =>
                 {
                     words.push(word.clone());
                 }
-                _ => runs.push((key, label, is_self, vec![word.clone()])),
+                _ => runs.push((key, label, is_self, run_owner, vec![word.clone()])),
             }
         }
         if runs.len() == 1 {
-            let (key, label, is_self, words) = runs.into_iter().next().unwrap();
+            let (key, label, is_self, owner, words) = runs.into_iter().next().unwrap();
+            if owner {
+                owner_rows.insert(segment.id.clone());
+            }
             rows.push(Row {
                 id: segment.id.clone(),
                 transcript,
@@ -1629,7 +1655,7 @@ fn merge(
                 text: segment.text.clone(),
             });
         } else {
-            for (index, (key, label, is_self, words)) in runs.into_iter().enumerate() {
+            for (index, (key, label, is_self, owner, words)) in runs.into_iter().enumerate() {
                 let start_ms = words.first().map_or(segment.start_ms, |w| w.start_ms);
                 let text = words
                     .iter()
@@ -1638,12 +1664,16 @@ fn merge(
                     .collect::<Vec<_>>()
                     .join(" ");
                 let run_transcript = row_transcript(&words, word_transcripts, live_transcript);
+                let id = if index == 0 {
+                    segment.id.clone()
+                } else {
+                    format!("{}:{index}", segment.id)
+                };
+                if owner {
+                    owner_rows.insert(id.clone());
+                }
                 rows.push(Row {
-                    id: if index == 0 {
-                        segment.id.clone()
-                    } else {
-                        format!("{}:{index}", segment.id)
-                    },
+                    id,
                     transcript: run_transcript,
                     key,
                     label,
@@ -7576,6 +7606,67 @@ mod tests {
             });
             assert_eq!(live_labels, stored, "first interval shared: {first_shared}");
         }
+
+        // Without "This is me", a later shared microphone still never joins the headset's row.
+        futures::executor::block_on(
+            ops::submit(&runtime, Write::SetSelfHuman(None))
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        sql(
+            &runtime,
+            format!(
+                r#"UPDATE sessions SET metadata_json = '{{"speaker_context":{{"intervals":[{},{}]}}}}' WHERE id = 's'"#,
+                interval(10000, 11000, false),
+                interval(11000, 13000, true),
+            )
+            .leak(),
+        );
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET words_json = '[{"id":"w1","text":"Headset.","start_ms":0,"end_ms":100,"channel":0}]', content_revision = 5 WHERE id = 't'"#,
+        );
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, cx| {
+                view.self_identity.human_id.is_none()
+                    && view
+                        .speaker_context
+                        .as_ref()
+                        .is_some_and(|context| !context.intervals[0].shared_microphone)
+                    && labels(view, None, cx) == ["You"]
+            })
+        });
+        let mic_segment = |id: &str, word: SegmentWord| {
+            Arc::new(LiveTranscriptSegment {
+                id: id.into(),
+                key: SegmentKey {
+                    channel: ChannelProfile::DirectMic,
+                    speaker_index: None,
+                    speaker_human_id: None,
+                },
+                start_ms: word.start_ms,
+                end_ms: word.end_ms,
+                text: word.text.clone(),
+                words: vec![word],
+            })
+        };
+        let mut live_meeting = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
+        live_meeting.segments = Arc::from([
+            mic_segment("live-headset", mic_word(Some("w1"), "Headset.", 0, true)),
+            mic_segment("live-shared", mic_word(None, "Shared.", 1500, true)),
+        ]);
+        let live_labels = view.read_with(cx, |view, cx| labels(view, Some(&live_meeting), cx));
+        sql(
+            &runtime,
+            r#"UPDATE transcripts SET words_json = '[{"id":"w1","text":"Headset.","start_ms":0,"end_ms":100,"channel":0},{"id":"w2","text":" Shared.","start_ms":1500,"end_ms":1600,"channel":0}]', content_revision = 6 WHERE id = 't'"#,
+        );
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, cx| {
+                labels(view, None, cx) == ["You", "Speaker 1"]
+            })
+        });
+        assert_eq!(live_labels, ["You", "Speaker 1"]);
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

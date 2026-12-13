@@ -33,6 +33,9 @@ pub struct NoteSpeakers {
     /// Hand-assigned words and the speaker the note shows for them, by word id, with whether
     /// that speaker is the user.
     pub assigned: HashMap<String, (SharedString, bool)>,
+    /// Stored unassigned microphone words, by word id, with whether the note took the user to
+    /// speak them.
+    pub microphone_owner: HashMap<String, bool>,
     /// The "This is me" contact's name.
     pub self_name: Option<SharedString>,
     /// The captures' microphone evidence, deciding whether microphone voices are the user's.
@@ -44,8 +47,15 @@ pub struct NoteSpeakers {
 impl NoteSpeakers {
     fn from_transcript(transcript: SessionTranscript) -> Self {
         let mut assigned = HashMap::new();
+        let mut microphone_owner = HashMap::new();
         for segment in &transcript.segments {
             let Some(human_id) = segment.key.speaker_human_id.as_deref() else {
+                if segment.key.channel == anlg_transcript::ChannelProfile::DirectMic {
+                    let owner = super::speaker::owns_microphone(segment);
+                    for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
+                        microphone_owner.insert(id.clone(), owner);
+                    }
+                }
                 continue;
             };
             let label = SharedString::from(segment.speaker_label.clone());
@@ -59,6 +69,7 @@ impl NoteSpeakers {
                 .sole_remote
                 .map(|remote| SharedString::from(remote.name)),
             assigned,
+            microphone_owner,
             self_name: transcript.self_identity.name.map(SharedString::from),
             speaker_intervals: transcript
                 .speaker_context
