@@ -61,7 +61,6 @@ pub struct OpenSettingsPage(pub &'static str);
 /// Settings' Restart for a downloaded update, which installs it like the tray's.
 pub struct RestartToUpdate;
 
-type ProNotice = (u64, crate::workspace::resource_list::WarningToast);
 type ReferralState = Result<cloud::Referrals, String>;
 
 pub struct ProductPane {
@@ -84,14 +83,12 @@ pub struct ProductPane {
     onboarding: Option<Entity<OnboardingView>>,
     onboarding_root: Option<Entity<crate::i18n::LocalizedRoot<OnboardingView>>>,
     notice: String,
-    pro_notice: Option<ProNotice>,
     insights: Option<(String, Entity<insights::InsightsView>)>,
     imports: Option<(Entity<local::imports_view::ImportsView>, Subscription)>,
     crm: Option<Entity<crm::CrmView>>,
     /// The signed-in account's referral summary: loading, failed, or loaded.
     referrals: Option<(Arc<str>, Option<ReferralState>)>,
     referral_copied: bool,
-    pro_notices: u64,
     last_pro_notice: Option<std::time::Instant>,
     _search_subscription: Subscription,
     service_subscription: Option<Subscription>,
@@ -178,13 +175,11 @@ impl ProductPane {
             onboarding: None,
             onboarding_root: None,
             notice: String::new(),
-            pro_notice: None,
             insights: None,
             imports: None,
             crm: None,
             referrals: None,
             referral_copied: false,
-            pro_notices: 0,
             last_pro_notice: None,
             _search_subscription: subscription,
             service_subscription: None,
@@ -523,8 +518,6 @@ impl ProductPane {
     /// `useNotifyPlanRequired`: a six-second warning toast whose Upgrade opens checkout.
     /// Presses within 400 ms of the last one are ignored, like `PlanGate`.
     pub(crate) fn notify_plan_required(&mut self, cx: &mut Context<Self>) {
-        const TOTAL: u64 = 6_000;
-        const TICK: u64 = 100;
         let now = std::time::Instant::now();
         if self
             .last_pro_notice
@@ -540,51 +533,16 @@ impl ProductPane {
                 ("feature", serde_json::json!("pro_plan")),
             ],
         );
-        self.pro_notices += 1;
-        let id = self.pro_notices;
-        self.pro_notice = Some((
-            id,
-            crate::workspace::resource_list::WarningToast {
-                message: crate::i18n::t("This requires Anarlog Pro", cx),
-                action: crate::i18n::t("Upgrade", cx),
-                remaining_ms: TOTAL,
-                total_ms: TOTAL,
-                paused: false,
+        let pane = cx.entity().downgrade();
+        account::plan_required_toast(
+            move |_, cx| {
+                let _ = pane.update(cx, |this, cx| this.upgrade_to_pro(cx));
             },
-        ));
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(TICK))
-                    .await;
-                let open = this.update(cx, |this, cx| {
-                    let Some((_, toast)) = this
-                        .pro_notice
-                        .as_mut()
-                        .filter(|(current, _)| *current == id)
-                    else {
-                        return false;
-                    };
-                    if !toast.paused {
-                        toast.remaining_ms = toast.remaining_ms.saturating_sub(TICK);
-                        if toast.remaining_ms == 0 {
-                            this.pro_notice = None;
-                        }
-                        cx.notify();
-                    }
-                    this.pro_notice.is_some()
-                });
-                if !matches!(open, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.notify();
+            cx,
+        );
     }
 
     fn upgrade_to_pro(&mut self, cx: &mut Context<Self>) {
-        self.pro_notice = None;
         crate::telemetry::track(
             "upgrade_clicked",
             &[
@@ -609,32 +567,6 @@ impl ProductPane {
             .detach();
         }
         cx.notify();
-    }
-
-    fn pro_toast(
-        &self,
-        window: &Window,
-        colors: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let (_, toast) = self.pro_notice.as_ref()?;
-        Some(toast.render(
-            [
-                Box::new(cx.listener(|this, _, _, cx| this.upgrade_to_pro(cx))),
-                Box::new(cx.listener(|this, _, _, cx| {
-                    this.pro_notice = None;
-                    cx.notify();
-                })),
-                Box::new(cx.listener(|this, _, _, cx| {
-                    if let Some((_, toast)) = &mut this.pro_notice {
-                        toast.paused = !toast.paused;
-                    }
-                    cx.notify();
-                })),
-            ],
-            window,
-            *colors,
-        ))
     }
 }
 
@@ -1011,7 +943,6 @@ impl Render for ProductPane {
         let sidebar = self.sidebar(&colors, window, cx);
         let page = self.page(&colors, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
-        let toast = self.pro_toast(window, &colors, cx);
         div()
             .relative()
             .size_full()
@@ -1049,7 +980,6 @@ impl Render for ProductPane {
                     ),
             )
             .children(dialog)
-            .children(toast)
     }
 }
 

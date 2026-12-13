@@ -1,7 +1,7 @@
 //! The automations route: `AutomationsNav` in the left panel and `AutomationsContent`
 //! (the overview, a starter's details, or a workflow's builder) in the main surface.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{collections::HashMap, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
@@ -39,7 +39,6 @@ use crate::{
     },
 };
 
-const PRO_REQUIRED: &str = "This requires Anarlog Pro";
 const STARTER_MENU: &str = "starter";
 
 pub enum AutomationsEvent {
@@ -82,20 +81,6 @@ enum Tone {
     Error,
 }
 
-/// A success or error toast of the app toaster, with its auto-dismiss countdown.
-struct Toast {
-    tone: Tone,
-    message: SharedString,
-    remaining_ms: u64,
-    total_ms: u64,
-    paused: bool,
-}
-
-enum Notice {
-    Plan(list::WarningToast),
-    Toast(Toast),
-}
-
 pub struct AutomationsView {
     runtime: RuntimeHandle,
     settings: Arc<Settings>,
@@ -116,8 +101,6 @@ pub struct AutomationsView {
     filenames: HashMap<Arc<str>, (Entity<TextInput>, Subscription)>,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
-    notice: Option<(u64, Notice)>,
-    notices: u64,
     cancel: CancellationToken,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -175,8 +158,6 @@ impl AutomationsView {
             filenames: HashMap::new(),
             sharing: None,
             shared_library,
-            notice: None,
-            notices: 0,
             cancel: CancellationToken::new(),
             focus: cx.focus_handle(),
             _subscriptions: vec![subscription, locale_subscription],
@@ -677,69 +658,23 @@ impl AutomationsView {
     }
 
     fn toast(&mut self, tone: Tone, message: impl Into<SharedString>, cx: &mut Context<Self>) {
-        let total = if tone == Tone::Success { 3_000 } else { 5_000 };
-        self.show_notice(
-            Notice::Toast(Toast {
-                tone,
-                message: message.into(),
-                remaining_ms: total,
-                total_ms: total,
-                paused: false,
-            }),
-            cx,
-        );
+        match tone {
+            Tone::Success => crate::application::toasts::success(message, cx),
+            Tone::Error => crate::application::toasts::error(message, cx),
+        }
     }
 
     /// `useNotifyPlanRequired`: a six-second warning toast with Upgrade.
     fn notify_pro(&mut self, cx: &mut Context<Self>) {
-        self.show_notice(
-            Notice::Plan(list::WarningToast {
-                message: crate::i18n::t(PRO_REQUIRED, cx),
-                action: crate::i18n::t("Upgrade", cx),
-                remaining_ms: 6_000,
-                total_ms: 6_000,
-                paused: false,
-            }),
+        let view = cx.entity().downgrade();
+        crate::product::account::plan_required_toast(
+            move |_, cx| {
+                let _ = view.update(cx, |_, cx| {
+                    cx.emit(AutomationsEvent::Product(ProductRoute::Billing))
+                });
+            },
             cx,
         );
-    }
-
-    fn show_notice(&mut self, notice: Notice, cx: &mut Context<Self>) {
-        const TICK: u64 = 100;
-        self.notices += 1;
-        let id = self.notices;
-        self.notice = Some((id, notice));
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(TICK))
-                    .await;
-                let open = this.update(cx, |this, cx| {
-                    let Some((_, notice)) =
-                        this.notice.as_mut().filter(|(current, _)| *current == id)
-                    else {
-                        return false;
-                    };
-                    let (remaining, paused) = match notice {
-                        Notice::Plan(toast) => (&mut toast.remaining_ms, toast.paused),
-                        Notice::Toast(toast) => (&mut toast.remaining_ms, toast.paused),
-                    };
-                    if !paused {
-                        *remaining = remaining.saturating_sub(TICK);
-                        if *remaining == 0 {
-                            this.notice = None;
-                        }
-                        cx.notify();
-                    }
-                    this.notice.is_some()
-                });
-                if !matches!(open, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.notify();
     }
 
     fn filename_input(
@@ -3332,174 +3267,12 @@ impl AutomationsView {
             colors,
         )
     }
-
-    fn render_notice(
-        &self,
-        window: &Window,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
-        let (_, notice) = self.notice.as_ref()?;
-        let dismiss = cx.listener(|this, _, _, cx| {
-            this.notice = None;
-            cx.notify();
-        });
-        let pause = cx.listener(|this, _, _, cx| {
-            match &mut this.notice {
-                Some((_, Notice::Plan(toast))) => toast.paused = !toast.paused,
-                Some((_, Notice::Toast(toast))) => toast.paused = !toast.paused,
-                None => {}
-            }
-            cx.notify();
-        });
-        Some(match notice {
-            Notice::Plan(toast) => toast.render(
-                [
-                    Box::new(cx.listener(|this, _, _, cx| {
-                        this.notice = None;
-                        cx.emit(AutomationsEvent::Product(ProductRoute::Billing));
-                        cx.notify();
-                    })),
-                    Box::new(dismiss),
-                    Box::new(pause),
-                ],
-                window,
-                colors,
-            ),
-            Notice::Toast(toast) => toast.render(pause, window, colors, cx),
-        })
-    }
 }
 
 #[derive(Clone)]
 enum FolderTarget {
     Starter,
     Step(Arc<str>, Arc<str>),
-}
-
-impl Toast {
-    fn render(
-        &self,
-        on_pause: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
-        window: &Window,
-        colors: Theme,
-        cx: &gpui::App,
-    ) -> AnyElement {
-        let (icon, color, bar): (SharedString, Hsla, Hsla) = match self.tone {
-            Tone::Success => (
-                "product/CheckmarkCircle02Icon.svg".into(),
-                rgb(if is_dark(window) { 0x34d399 } else { 0x059669 }).into(),
-                rgb(0x10b981).into(),
-            ),
-            Tone::Error => (
-                catalog_icons::path("AlertCircleIcon"),
-                colors.destructive,
-                colors.destructive,
-            ),
-        };
-        let seconds = self.remaining_ms.div_ceil(1000);
-        let progress = self.remaining_ms as f32 / self.total_ms.max(1) as f32;
-        deferred(
-            div()
-                .id("app-toast")
-                .absolute()
-                .bottom(px(16.))
-                .right(px(16.))
-                .w(px(320.))
-                .rounded(radius::XL)
-                .overflow_hidden()
-                .border_1()
-                .border_color(colors.border.opacity(0.7))
-                .bg(colors.popover)
-                .text_color(colors.popover_foreground)
-                .shadow_md()
-                .occlude()
-                .child(
-                    div()
-                        .min_h(px(44.))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .size(px(32.))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(svg().path(icon).size(px(16.)).text_color(color)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .line_height(px(20.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(self.message.clone()),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("toast-timer")
-                        .relative()
-                        .min_h(px(32.))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .border_t_1()
-                        .border_color(colors.border.opacity(0.6))
-                        .bg(colors.muted.opacity(0.5))
-                        .text_size(px(11.))
-                        .text_color(colors.muted_foreground)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(colors.muted))
-                        .on_click(on_pause)
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(3.))
-                                .child(if self.paused {
-                                    "Timer paused"
-                                } else {
-                                    "Closing in"
-                                })
-                                .child(
-                                    div()
-                                        .text_color(colors.foreground)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(seconds.to_string()),
-                                )
-                                .child(if seconds == 1 { "second" } else { "seconds" }),
-                        )
-                        .child(
-                            div()
-                                .text_color(colors.foreground)
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .child(crate::i18n::t(
-                                    if self.paused { "Resume" } else { "Pause" },
-                                    cx,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .bottom_0()
-                                .h(px(2.))
-                                .w(gpui::relative(progress))
-                                .bg(bar),
-                        ),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element()
-    }
 }
 
 impl Drop for AutomationsView {
@@ -3517,7 +3290,6 @@ impl Render for AutomationsView {
             Some(Selection::Starter(id)) => self.render_starter(*id, window, cx),
             Some(selection) => self.render_workflow(selection, window, cx),
         };
-        let notice = self.render_notice(window, colors, cx);
         div()
             .id("automations")
             .relative()
@@ -3536,7 +3308,6 @@ impl Render for AutomationsView {
                 }),
             )
             .child(content)
-            .children(notice)
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))
             })
