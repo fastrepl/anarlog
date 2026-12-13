@@ -630,8 +630,7 @@ mod test {
         assert!(task.is_finished());
     }
 
-    #[tokio::test]
-    async fn two_progressive_runs_complete_concurrently() {
+    async fn openai_fixture() -> (tempfile::NamedTempFile, String, tokio::task::JoinHandle<()>) {
         let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
         let spec = hound::WavSpec {
             channels: 1,
@@ -654,13 +653,19 @@ mod test {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (source, format!("http://{address}/v1"), server)
+    }
+
+    #[tokio::test]
+    async fn two_progressive_runs_complete_concurrently() {
+        let (source, base_url, server) = openai_fixture().await;
 
         let run = || {
             run_progressive_batch(
                 Arc::new(super::super::super::test_fixtures::NeverCancelled),
                 super::super::super::test_fixtures::params(
                     super::super::super::BatchProvider::OpenAI,
-                    &format!("http://{address}/v1"),
+                    &base_url,
                     source.path().to_str().unwrap(),
                 ),
                 owhisper_interface::ListenParams::default(),
@@ -676,6 +681,73 @@ mod test {
                 "hello"
             );
         }
+    }
+
+    struct SlowStart;
+
+    #[ractor::async_trait]
+    impl Actor for SlowStart {
+        type Msg = BatchMsg;
+        type State = Option<oneshot::Sender<()>>;
+        type Arguments = oneshot::Sender<()>;
+
+        async fn pre_start(
+            &self,
+            _myself: ActorRef<BatchMsg>,
+            ended: oneshot::Sender<()>,
+        ) -> Result<Self::State, ActorProcessingErr> {
+            Ok(Some(ended))
+        }
+
+        async fn handle(
+            &self,
+            _myself: ActorRef<BatchMsg>,
+            message: BatchMsg,
+            ended: &mut Self::State,
+        ) -> Result<(), ActorProcessingErr> {
+            match message {
+                BatchMsg::Started(reply) => {
+                    let late = PROVIDER_RESPONSE_ACK_TIMEOUT + Duration::from_millis(200);
+                    tokio::time::sleep(late).await;
+                    let _ = reply.send(());
+                }
+                BatchMsg::StreamResponse { reply, .. } => {
+                    let _ = reply.send(());
+                }
+                BatchMsg::StreamEnded => {
+                    if let Some(ended) = ended.take() {
+                        let _ = ended.send(());
+                    }
+                }
+                _ => {}
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_late_start_acknowledgement_still_streams_to_the_end() {
+        let (source, base_url, server) = openai_fixture().await;
+        let (ended_tx, ended_rx) = oneshot::channel();
+        let (actor, _) = Actor::spawn(None, SlowStart, ended_tx).await.unwrap();
+        let (_shutdown_tx, shutdown_rx) = oneshot::channel();
+        let job = ProviderJob {
+            provider: ProgressiveProvider::OpenAI,
+            file_path: source.path().to_str().unwrap().to_string(),
+            base_url,
+            api_key: String::new(),
+            listen_params: owhisper_interface::ListenParams::default(),
+        };
+
+        run_provider_task(job, actor.clone(), shutdown_rx).await;
+        let ended = tokio::time::timeout(Duration::from_secs(5), ended_rx).await;
+        actor.stop(None);
+        server.abort();
+
+        assert!(
+            matches!(ended, Ok(Ok(()))),
+            "the actor must receive StreamEnded"
+        );
     }
 
     fn run_label(run: &Run) -> &'static str {
