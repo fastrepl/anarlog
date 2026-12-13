@@ -648,20 +648,12 @@ impl Auth {
         let refresh_token = match &pending.redeemed {
             Some(redeemed) if redeemed.code == code => redeemed.refresh_token.clone(),
             _ => {
-                let exchange = self
-                    .transport
-                    .send(
-                        Method::POST,
-                        self.transport
-                            .config
-                            .web
-                            .join("/api/desktop-auth/token")
-                            .map_err(|_| failure("Invalid auth endpoint"))?,
-                        None,
-                        Some(&json!({"code": code, "code_verifier": pending.verifier})),
-                        &[],
-                    )
-                    .await?;
+                let transport = &self.transport;
+                let url = transport.config.web.join("/api/desktop-auth/token");
+                let url = url.map_err(|_| failure("Invalid auth endpoint"))?;
+                let body = json!({"code": code, "code_verifier": pending.verifier});
+                let exchange = transport.send(Method::POST, url, None, Some(&body), &[]);
+                let exchange = exchange.await?;
                 if exchange.status == StatusCode::BAD_REQUEST {
                     return Err(failure(
                         "Sign-in code expired or was already used. Start sign-in again",
