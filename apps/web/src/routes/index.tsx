@@ -8,7 +8,7 @@ import {
   DEFAULT_DESKTOP_SCHEME,
   desktopSchemeSchema,
 } from "@/functions/desktop-flow";
-import { getGitHubStats } from "@/functions/github";
+import { getGitHubStars } from "@/functions/github";
 import {
   ROOT_DESCRIPTION,
   getCanonicalUrl,
@@ -97,13 +97,7 @@ export const Route = createFileRoute("/")({
     });
   },
   component: Component,
-  loader: async () => {
-    const githubStats = await getGitHubStats();
-
-    return {
-      githubStars: githubStats.stars ?? 8466,
-    };
-  },
+  loader: async () => ({ githubStars: await getGitHubStars() }),
   head: () => ({
     links: [{ rel: "canonical", href: getCanonicalUrl() }],
     scripts: [
@@ -133,6 +127,8 @@ function Component() {
   const { githubStars } = Route.useLoaderData();
 
   return (
-    <HomePage formattedGithubStars={githubStars.toLocaleString("en-US")} />
+    <HomePage
+      formattedGithubStars={githubStars?.toLocaleString("en-US") ?? null}
+    />
   );
 }

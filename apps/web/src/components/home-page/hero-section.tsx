@@ -29,7 +29,7 @@ import { useAnalytics } from "@/providers/posthog";
 export function HeroSection({
   formattedGithubStars,
 }: {
-  formattedGithubStars: string;
+  formattedGithubStars: string | null;
 }) {
   return (
     <section
@@ -64,7 +64,11 @@ export function HeroSection({
                 className="shrink-0"
                 aria-hidden="true"
               />
-              <span>{formattedGithubStars} stars</span>
+              <span>
+                {formattedGithubStars
+                  ? `${formattedGithubStars} stars`
+                  : "GitHub"}
+              </span>
             </a>
           </div>
         </div>
