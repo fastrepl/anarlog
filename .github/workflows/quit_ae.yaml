@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   experiment:
-    if: ${{ github.head_ref == 'test/quit-ae-throwaway' }}
+    if: ${{ false }}
     runs-on: macos-26
     timeout-minutes: 20
     steps:
@@ -16,3 +16,59 @@ jobs:
           persist-credentials: false
       - working-directory: .github/scripts/aex
         run: bash run.sh
+  bench:
+    if: ${{ github.head_ref == 'test/quit-ae-throwaway' }}
+    runs-on: macos-26
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        label: [fix, main]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      LABEL: ${{ matrix.label }}
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-macos
+          save-if: false
+      - working-directory: .
+        run: cp .github/scripts/aex/ae_bench.py /tmp/ae_bench.py
+      - name: bench
+        env:
+          RUNS: "10"
+        run: |
+          git fetch -q origin "refs/heads/test/quit-ae-$LABEL"
+          git checkout -q --detach FETCH_HEAD
+          git log -1 --oneline
+          git submodule update --init --recursive -q
+          rm -f target/debug/desktop-gpui
+          cargo build --locked 2>&1 | tail -20
+          app="/tmp/bench/Anarlog Bench.app"
+          mkdir -p "$app/Contents/MacOS"
+          cp target/debug/desktop-gpui "$app/Contents/MacOS/desktop-gpui"
+          cat > "$app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>so.anarlog.quitbench</string>
+          <key>CFBundleExecutable</key><string>desktop-gpui</string>
+          <key>CFBundleName</key><string>Anarlog Bench</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>0.0.0</string>
+          <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+          python3 /tmp/ae_bench.py "$app" "$LABEL" | tee /tmp/ae.txt
+          sed -n '/^## /,$p' /tmp/ae.txt >> "$GITHUB_STEP_SUMMARY"
