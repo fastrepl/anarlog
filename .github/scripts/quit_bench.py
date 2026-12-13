@@ -72,6 +72,9 @@ def run_one(entry, scenario, i):
         print("\n".join(lines[-40:]))
         return result
     time.sleep(2.0)
+    # Every entry point starts from the same state: the app frontmost, as a user quitting it.
+    subprocess.run([AEQUIT, str(proc.pid), "activate"], capture_output=True, text=True)
+    time.sleep(0.5)
     tmp = os.path.join(work, "trigger.tmp")
     with open(tmp, "w") as f:
         f.write(f"{entry} {scenario}\n")
@@ -86,8 +89,6 @@ def run_one(entry, scenario, i):
         out = subprocess.run([AEQUIT, str(proc.pid)], capture_output=True, text=True)
         t0 = float(out.stdout.strip() or now_ms())
     elif entry == "keystroke":
-        subprocess.run([AEQUIT, str(proc.pid), "activate"], capture_output=True, text=True)
-        time.sleep(0.5)
         t0 = now_ms()
         out = subprocess.run(["osascript", "-e",
                               'tell application "System Events" to keystroke "q" using command down'],
