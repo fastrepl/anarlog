@@ -667,6 +667,35 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
     .unwrap();
     assert_eq!(upload_jobs, 1);
 
+    // Enabling again after a terminal upload failure (e.g. quota) retries with a fresh job.
+    sqlx::query(
+        "UPDATE attachment_transfer_jobs SET phase = 'failed', last_error = 'HTTP 507'
+         WHERE attachment_id = 'att-local' AND direction = 'upload'",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+    assert!(
+        set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-local", true)
+            .await
+            .unwrap()
+    );
+    let upload_phases: Vec<String> = sqlx::query_scalar(
+        "SELECT phase FROM attachment_transfer_jobs
+         WHERE attachment_id = 'att-local' AND direction = 'upload' ORDER BY phase",
+    )
+    .fetch_all(db.pool())
+    .await
+    .unwrap();
+    assert_eq!(upload_phases, ["completed", "queued"]);
+    sqlx::query(
+        "UPDATE attachment_transfer_jobs SET phase = 'completed'
+         WHERE attachment_id = 'att-local' AND direction = 'upload'",
+    )
+    .execute(db.pool())
+    .await
+    .unwrap();
+
     // Simulate uploaded attachment, then disable cloud sync.
     sqlx::query(
         "UPDATE session_attachments
