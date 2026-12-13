@@ -21,15 +21,14 @@ export function useNoteDraft(sessionId: string, data: SessionDetail | null) {
         showToast({
           id: `note-conflict-${sessionId}`,
           tone: "warning",
-          title: "Note updated on another device",
-          description: "Your edits are saved in version history.",
+          title: "Updated on another device",
+          description: "Your edits are in version history",
         }),
       onError: (error, patch) => {
         showToast({
           id: `note-save-error-${sessionId}`,
           tone: "error",
           title: "Couldn’t save note",
-          description: "Your latest edits could not be saved.",
         });
         captureOperationalError(error, {
           operation: "session_note_save",

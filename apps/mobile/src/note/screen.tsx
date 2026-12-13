@@ -195,9 +195,7 @@ export function NoteScreen({
       });
       Alert.alert(
         "Couldn’t attach file",
-        error instanceof Error
-          ? error.message
-          : "The selected file could not be attached.",
+        error instanceof Error ? error.message : undefined,
       );
       return null;
     }

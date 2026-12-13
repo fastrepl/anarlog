@@ -102,8 +102,8 @@ function VersionHistory({
       {(history.error || restore.error) && (
         <Text accessibilityRole="alert" style={styles.error}>
           {restore.error
-            ? "Couldn’t restore this version. Try again."
-            : "Couldn’t load earlier versions. Close and try again."}
+            ? "Couldn’t restore version"
+            : "Couldn’t load versions"}
         </Text>
       )}
       <FlatList
@@ -121,7 +121,8 @@ function VersionHistory({
           <View style={styles.row}>
             <View style={styles.rowCopy}>
               <Text style={styles.rowTitle}>
-                {item.label} · {relativeLabel(item.at)}
+                {item.label}{" "}
+                <Text style={styles.rowTime}>{relativeLabel(item.at)}</Text>
               </Text>
               <Text numberOfLines={2} style={styles.rowPreview}>
                 {item.preview || "Empty note"}
@@ -157,6 +158,7 @@ const useStyles = createStyleHook((Colors) => ({
   },
   rowCopy: { flex: 1 },
   rowTitle: { ...Typography.captionStrong, color: Colors.ink },
+  rowTime: { ...Typography.meta, color: Colors.muted },
   rowPreview: {
     marginTop: Spacing.xs,
     ...Typography.caption,

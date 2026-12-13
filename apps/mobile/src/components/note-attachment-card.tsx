@@ -91,8 +91,8 @@ const useStyles = createStyleHook((Colors) => ({
     color: Colors.ink,
   },
   description: {
-    marginTop: 2,
-    ...Typography.caption,
+    marginTop: Spacing.xxs,
+    ...Typography.meta,
     color: Colors.muted,
   },
   error: {
