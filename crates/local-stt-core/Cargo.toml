@@ -5,9 +5,6 @@ edition = "2024"
 
 [features]
 default = []
-specta = ["dep:specta"]
 
 [dependencies]
 anlg-local-model = { workspace = true }
-serde = { workspace = true }
-specta = { workspace = true, optional = true }

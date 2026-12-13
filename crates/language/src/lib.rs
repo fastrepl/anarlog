@@ -128,12 +128,6 @@ fn titlecase(part: &str) -> String {
     }
 }
 
-impl specta::Type for Language {
-    fn inline(_: &mut specta::TypeCollection, _: specta::Generics) -> specta::DataType {
-        specta::DataType::Primitive(specta::datatype::PrimitiveType::String)
-    }
-}
-
 impl Default for Language {
     fn default() -> Self {
         Self::new(ISO639::En)

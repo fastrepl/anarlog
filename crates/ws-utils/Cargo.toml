@@ -15,4 +15,3 @@ futures-util = { workspace = true }
 pin-project = { workspace = true }
 tokio = { workspace = true }
 tokio-util = { workspace = true }
-tracing = { workspace = true }

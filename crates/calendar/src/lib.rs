@@ -27,7 +27,6 @@ pub fn start(runtime: impl runtime::CalendarRuntime) {
 use chrono::{DateTime, Utc};
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProviderConnectionIds {
     pub provider: CalendarProviderType,
     pub connection_ids: Vec<String>,

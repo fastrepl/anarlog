@@ -18,7 +18,6 @@ whichlang = { workspace = true, optional = true }
 
 schemars = { workspace = true }
 serde = { workspace = true }
-specta = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
 
 [dev-dependencies]

@@ -25,7 +25,6 @@ pub const DEFAULT_COLLECTION_NAME: &str = "default";
 pub const DEFAULT_INDEX_PATH: &str = "search_index";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SearchDocument {
     pub id: String,
     pub doc_type: String,
@@ -38,21 +37,18 @@ pub struct SearchDocument {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Snippet {
     pub fragment: String,
     pub highlights: Vec<HighlightRange>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct HighlightRange {
     pub start: usize,
     pub end: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SearchHit {
     pub score: f32,
     pub document: SearchDocument,
@@ -61,14 +57,12 @@ pub struct SearchHit {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SearchResult {
     pub hits: Vec<SearchHit>,
     pub count: usize,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CreatedAtFilter {
     pub gte: Option<i64>,
     pub lte: Option<i64>,
@@ -78,7 +72,6 @@ pub struct CreatedAtFilter {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SearchFilters {
     pub created_at: Option<CreatedAtFilter>,
     pub doc_type: Option<String>,
@@ -86,7 +79,6 @@ pub struct SearchFilters {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SearchOptions {
     pub fuzzy: Option<bool>,
     pub distance: Option<u8>,
@@ -100,7 +92,6 @@ fn default_limit() -> usize {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SearchRequest {
     pub query: String,
     #[serde(default)]

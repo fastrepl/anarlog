@@ -16,7 +16,7 @@ const MAX_HOOKS_PER_EVENT: usize = 32;
 const MAX_CONCURRENT_HOOKS: usize = 4;
 const MAX_HOOK_OUTPUT_BYTES: usize = 1024 * 1024;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct HookResult {
     pub command: String,
     pub success: bool,

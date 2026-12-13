@@ -1,15 +1,7 @@
 pub use anlg_language::PARAKEET_TDT_V3_LANGUAGE_CODES as PARAKEET_V3_LANGS;
 
 #[derive(
-    Debug,
-    Clone,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    strum::Display,
-    Eq,
-    Hash,
-    PartialEq,
+    Debug, Clone, serde::Serialize, serde::Deserialize, strum::Display, Eq, Hash, PartialEq,
 )]
 pub enum AmModel {
     #[serde(rename = "am-parakeet-v2")]

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::meeting_speakers::{MeetingSpeakerEvidence, NamedVoice, VoiceKey, VoiceWord};
 use crate::{ChannelProfile, RenderTranscriptHuman, RenderedTranscriptSegment, SegmentWord};
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct SpeakerContext {
     pub intervals: Vec<SpeakerContextInterval>,
     /// Platform evidence per capture of this session. Malformed entries are dropped on read.
@@ -15,7 +15,7 @@ pub struct SpeakerContext {
     pub meetings: Vec<MeetingSpeakerEvidence>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SpeakerContextInterval {
     pub start_ms: i64,
     pub end_ms: i64,
@@ -28,7 +28,7 @@ pub struct SpeakerContextInterval {
     pub participants: Vec<RenderTranscriptHuman>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpeakerResolutionReason {
     PersonalMicrophone,
@@ -41,7 +41,7 @@ pub enum SpeakerResolutionReason {
     MeetingOneOnOne,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProvisionalSpeakerLabel {
     pub name: String,
     pub human_id: Option<String>,

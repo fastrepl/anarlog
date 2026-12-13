@@ -5,7 +5,7 @@ use crate::{
     SpeakerLabeler, WordState, build_segments, render_speaker_label,
 };
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RenderTranscriptWordInput {
     pub id: String,
     pub text: String,
@@ -18,26 +18,26 @@ pub struct RenderTranscriptWordInput {
     pub synthetic_timing: Option<SyntheticTiming>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SyntheticTiming {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chunk_start_ms: Option<f64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RenderTranscriptHuman {
     pub human_id: String,
     pub name: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RenderTranscriptInput {
     pub started_at: Option<i64>,
     pub words: Vec<RenderTranscriptWordInput>,
     pub assignments: Vec<IdentityAssignment>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RenderTranscriptRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaker_context: Option<crate::SpeakerContext>,
@@ -49,7 +49,7 @@ pub struct RenderTranscriptRequest {
     pub humans: Vec<RenderTranscriptHuman>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RenderedTranscriptSegment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisional_speaker: Option<crate::ProvisionalSpeakerLabel>,
