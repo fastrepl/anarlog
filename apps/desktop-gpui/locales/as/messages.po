@@ -71,21 +71,6 @@ msgstr ""
 msgid "{0} pending edits"
 msgstr ""
 
-#. placeholder {0}: parked.tooLarge
-#: src/settings/sync/health.tsx
-msgid "{0} records are too large to apply"
-msgstr ""
-
-#. placeholder {0}: parked.pendingUpdate
-#: src/settings/sync/health.tsx
-msgid "{0} records are waiting for an app update"
-msgstr ""
-
-#. placeholder {0}: seconds(item)
-#: src/dictation/recovery.tsx
-msgid "{0} s"
-msgstr ""
-
 #. placeholder {0}: Math.round((percentage ?? 0) * 100)
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "{0}% complete"
@@ -95,29 +80,12 @@ msgstr ""
 msgid "{absDays} days ago"
 msgstr ""
 
-#: src/settings/sync/health.tsx
-msgid "{conflictedNotes} notes have a version from another device"
-msgstr ""
-
 #: src/settings/stats/badge-collection.tsx
 msgid "{count} of {total} collected"
 msgstr ""
 
-#: src/settings/stats/index.tsx
-msgid "{date}. Conversations: {count}"
-msgstr ""
-
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 msgid "{entryCount} selected"
-msgstr ""
-
-#. placeholder {0}: formatLanguageList(unsupportedLanguages)
-#: src/settings/ai/stt/select.tsx
-msgid "{model} can't transcribe {0}. Try another model or change your spoken languages."
-msgstr ""
-
-#: src/settings/ai/stt/select.tsx
-msgid "{model} can't transcribe all selected languages together. Try another model or use fewer spoken languages."
 msgstr ""
 
 #: src/sidebar/timeline/utils/index.ts
@@ -128,24 +96,12 @@ msgstr ""
 msgid "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
 msgstr ""
 
-#: src/composer/index.tsx
-msgid "{primaryModifier} ↩ to send"
-msgstr ""
-
 #: src/settings/general/billing.tsx
 msgid "{remaining} days left"
 msgstr ""
 
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "{title} deleted"
-msgstr ""
-
-#: src/settings/general/billing.tsx
-msgid "{trialDaysRemaining} day left"
-msgstr ""
-
-#: src/settings/general/billing.tsx
-msgid "{trialDaysRemaining} days left"
 msgstr ""
 
 #: src/settings/stats/badge-collection.tsx
@@ -213,10 +169,6 @@ msgstr ""
 msgid "A dated Notion update with the meeting summary."
 msgstr ""
 
-#: src/sidebar/folder-name-dialog.tsx
-msgid "A folder with this name already exists."
-msgstr ""
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "A guest can access one shared item for free. Add them to your Team when they need more."
 msgstr ""
@@ -277,12 +229,6 @@ msgstr ""
 msgid "Access settings could not be loaded."
 msgstr ""
 
-#: src/session-sharing/access-management.tsx
-#: src/session-sharing/index.tsx
-#: src/session-sharing/management-panel.tsx
-msgid "Access updated."
-msgstr ""
-
 #: src/onboarding/permissions.tsx
 #: src/settings/general/permissions.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -302,16 +248,6 @@ msgstr ""
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 msgid "Action"
-msgstr ""
-
-#: src/settings/team/index.tsx
-msgid "Actions"
-msgstr ""
-
-#. placeholder {0}: invitation.email
-#. placeholder {0}: member.email
-#: src/settings/team/index.tsx
-msgid "Actions for {0}"
 msgstr ""
 
 #: src/settings/stats/index.tsx
@@ -346,15 +282,6 @@ msgstr ""
 msgid "Add {0} account"
 msgstr ""
 
-#. placeholder {0}: formatLanguageList(needsSystemSettings)
-#: src/settings/ai/stt/select.tsx
-msgid "Add {0} in System Settings > General > Language & Region to transcribe with {model}, or choose another model."
-msgstr ""
-
-#: src/settings/dictionary/replacements.tsx
-msgid "Add {term}"
-msgstr ""
-
 #: src/resource-sharing/library.tsx
 msgid "Add a copy"
 msgstr ""
@@ -365,10 +292,6 @@ msgstr ""
 
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "Add a payment method before it ends to keep using Pro without an interruption."
-msgstr ""
-
-#: src/sidebar/folder-materials.tsx
-msgid "Add a syllabus or PDF for this folder"
 msgstr ""
 
 #: src/settings/automations/index.tsx
@@ -387,10 +310,6 @@ msgstr ""
 msgid "Add Anarlog Camera to macOS"
 msgstr ""
 
-#: src/settings/automations/index.tsx
-msgid "Add and configure at least one action first."
-msgstr ""
-
 #: src/onboarding/calendar.tsx
 msgid "Add another account"
 msgstr ""
@@ -405,10 +324,6 @@ msgstr ""
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Add at least one configured action before enabling."
-msgstr ""
-
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Add at least one example summary."
 msgstr ""
 
 #: src/settings/general/camera-watermark.tsx
@@ -427,10 +342,6 @@ msgstr ""
 msgid "Add email"
 msgstr ""
 
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Add example"
-msgstr ""
-
 #: src/folders/folder-editor.tsx
 msgid "Add file"
 msgstr ""
@@ -438,10 +349,6 @@ msgstr ""
 #: src/settings/general/spoken-languages.tsx
 msgid "Add language"
 msgstr "ভাষা যোগ কৰক"
-
-#: src/sidebar/folder-materials.tsx
-msgid "Add material"
-msgstr ""
 
 #: src/automations/starters.tsx
 msgid "Add meeting decisions and follow-ups to a Notion project."
@@ -481,10 +388,6 @@ msgstr ""
 #: src/settings/developers/skills.tsx
 msgid "Add skill to…"
 msgstr ""
-
-#: src/settings/general/spoken-languages.tsx
-msgid "Add spoken language"
-msgstr "কথিত ভাষা যোগ কৰক"
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Add step"
@@ -582,10 +485,6 @@ msgstr ""
 msgid "Always on Top"
 msgstr ""
 
-#: src/shared/control.tsx
-msgid "An unexpected error occurred."
-msgstr ""
-
 #: src/settings/appearance/app-icon.tsx
 msgid "Anagram"
 msgstr ""
@@ -633,16 +532,8 @@ msgstr ""
 msgid "Anarlog CLI"
 msgstr ""
 
-#: src/session/components/note-input/enhanced/enhance-error.tsx
-msgid "Anarlog could not generate this summary because you were not signed in. Sign in, then try again."
-msgstr ""
-
 #: src/shared-notes/index.tsx
 msgid "Anarlog could not read the local shared-note cache."
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Anarlog could not start cloud sync on this device."
 msgstr ""
 
 #: src/settings/sync/index.tsx
@@ -673,10 +564,6 @@ msgstr ""
 msgid "Anarlog needs microphone and system audio to transcribe your meetings, plus Accessibility to read meeting controls, visible chat."
 msgstr ""
 
-#: src/settings/general/primary-recording-device.tsx
-msgid "Anarlog Pro coordinates recording across your devices."
-msgstr ""
-
 #. placeholder {0}: statuses[0].displayName
 #: src/settings/developers/skills.tsx
 msgid "Anarlog skill added to {0}"
@@ -695,14 +582,6 @@ msgstr ""
 msgid "Anarlog will keep retrying."
 msgstr ""
 
-#: src/settings/sync/index.tsx
-msgid "Anarlog will retry automatically."
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Anarlog will retry automatically. This does not affect your notes."
-msgstr ""
-
 #: src/onboarding/index.tsx
 msgid "Anarlog will sync your calendar to get meeting reminders"
 msgstr ""
@@ -715,18 +594,9 @@ msgstr ""
 msgid "Anyone with the link"
 msgstr ""
 
-#: src/session-sharing/index.tsx
-#: src/session-sharing/management-panel.tsx
-msgid "Anyone with the link can view. Link copied."
-msgstr ""
-
 #: src/settings/ai/shared/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "API Key"
-msgstr ""
-
-#: src/settings/ai/shared/provider-selection-prompt.ts
-msgid "API key saved"
 msgstr ""
 
 #: src/sidebar/settings-nav-groups.ts
@@ -755,10 +625,6 @@ msgstr ""
 msgid "Apple Calendar access is off"
 msgstr ""
 
-#: src/main/windows-title-bar.tsx
-msgid "Application menu"
-msgstr ""
-
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "Apply to all"
 msgstr ""
@@ -779,46 +645,18 @@ msgstr ""
 msgid "Approve Anarlog Camera in System Settings under Login Items & Extensions."
 msgstr ""
 
-#: src/composer/index.tsx
-msgid "Ask Anarlog AI anything"
-msgstr ""
-
-#: src/shared/chat-cta.tsx
-msgid "Ask Anarlog anything"
-msgstr ""
-
 #: src/chat/components/input/index.tsx
 #: src/shared/chat-cta.tsx
 msgid "Ask anything"
-msgstr ""
-
-#: src/settings/general/primary-recording-device.tsx
-msgid "Ask each meeting"
 msgstr ""
 
 #: src/task/resource-view.tsx
 msgid "Assignees:"
 msgstr ""
 
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Attach Markdown or text"
-msgstr ""
-
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Attach up to three past summaries you like. Anarlog will learn how you prefer meeting notes to be structured and written."
-msgstr ""
-
-#: src/session-sharing/attachment-management.ts
-msgid "Attachment settings updated."
-msgstr ""
-
 #: src/settings/general/index.tsx
 #: src/settings/general/permissions.tsx
 msgid "Audio"
-msgstr ""
-
-#: src/session/components/note-input/transcript/screens/empty.tsx
-msgid "Audio available"
 msgstr ""
 
 #: src/settings/general/audio-settings.tsx
@@ -842,10 +680,6 @@ msgstr ""
 msgid "Authorize access in your browser, then return to Anarlog."
 msgstr ""
 
-#: src/templates/auto-form.tsx
-msgid "Auto summary format"
-msgstr ""
-
 #: src/calendar/components/event-chip.tsx
 msgid "Auto-add"
 msgstr ""
@@ -865,10 +699,6 @@ msgstr ""
 
 #: src/calendar/components/event-chip.tsx
 msgid "Automatically put all future instances of this recurring meeting into a folder."
-msgstr ""
-
-#: src/settings/automations/index.tsx
-msgid "Automation actions"
 msgstr ""
 
 #: src/automations/actions.ts
@@ -929,10 +759,6 @@ msgstr ""
 msgid "Based on the conversation so far, suggest a few questions I could ask next."
 msgstr ""
 
-#: src/settings/ai/stt/select.tsx
-msgid "Best for this Mac"
-msgstr ""
-
 #: src/chat/components/body/empty.tsx
 msgid "Beta"
 msgstr ""
@@ -963,20 +789,12 @@ msgstr ""
 msgid "Bounce app icon"
 msgstr ""
 
-#: src/settings/appearance/theme.tsx
-msgid "Bright canvas"
-msgstr ""
-
 #: src/onboarding/index.tsx
 msgid "Bring your meeting history"
 msgstr ""
 
 #: src/instruction/index.tsx
 msgid "Browser handoff not working? Paste the callback link instead"
-msgstr ""
-
-#: src/settings/stats/insights.tsx
-msgid "Busiest day"
 msgstr ""
 
 #: src/calendar/components/event-chip.tsx
@@ -990,10 +808,6 @@ msgstr ""
 
 #: src/onboarding/index.tsx
 msgid "Calendar connected"
-msgstr ""
-
-#: src/settings/team/index.tsx
-msgid "Calendar-scheduled capture jobs. Canceling stops the bot from joining."
 msgstr ""
 
 #: src/settings/general/camera-watermark.tsx
@@ -1010,10 +824,6 @@ msgstr ""
 
 #: src/session-sharing/access-management.tsx
 msgid "Can edit"
-msgstr ""
-
-#: src/settings/ai/stt/select.tsx
-msgid "Can transcribe while the meeting is happening."
 msgstr ""
 
 #: src/session-sharing/access-management.tsx
@@ -1037,10 +847,6 @@ msgstr ""
 #: src/sidebar/folder-name-dialog.tsx
 #: src/templates/auto-format-examples-dialog.tsx
 msgid "Cancel"
-msgstr ""
-
-#: src/settings/team/index.tsx
-msgid "Cancel bot"
 msgstr ""
 
 #: src/session/components/outer-header/metadata/date.tsx
@@ -1124,14 +930,6 @@ msgstr ""
 msgid "Change speaker"
 msgstr ""
 
-#: src/session/components/note-input/transcript/renderer/selection-menu.tsx
-msgid "Change speaker from here"
-msgstr ""
-
-#: src/settings/team/index.tsx
-msgid "Change workspace logo"
-msgstr ""
-
 #: src/settings/sync/index.tsx
 msgid "Changes stay on this device until you resume sync."
 msgstr ""
@@ -1161,10 +959,6 @@ msgstr ""
 msgid "Checking installed meeting assistants…"
 msgstr ""
 
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Checking migration..."
-msgstr ""
-
 #: src/onboarding/account/after-login.tsx
 msgid "Checking trial eligibility..."
 msgstr ""
@@ -1191,28 +985,12 @@ msgstr ""
 msgid "Choose a channel"
 msgstr ""
 
-#: src/settings/general/primary-recording-device.tsx
-msgid "Choose a device"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Choose a device below to replace. This device will continue automatically."
-msgstr ""
-
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Choose a file format and what to include."
 msgstr ""
 
-#: src/settings/automations/google-drive-config.tsx
-msgid "Choose a folder in your browser…"
-msgstr ""
-
 #: src/settings/automations/index.tsx
 msgid "Choose a Google Drive folder first."
-msgstr ""
-
-#: src/settings/ai/llm/select.tsx
-msgid "Choose a language model for summaries and chat."
 msgstr ""
 
 #: src/settings/automations/index.tsx
@@ -1239,24 +1017,12 @@ msgstr ""
 msgid "Choose a transcription model"
 msgstr ""
 
-#: src/settings/ai/stt/select.tsx
-msgid "Choose a transcription model to start listening."
-msgstr ""
-
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Choose an AI model before generating a format."
-msgstr ""
-
 #: src/settings/automations/index.tsx
 msgid "Choose an export folder first."
 msgstr ""
 
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Choose at least one section to export."
-msgstr ""
-
-#: src/templates/template-icon-picker.tsx
-msgid "Choose custom color"
 msgstr ""
 
 #: src/settings/automations/starter-config.tsx
@@ -1273,10 +1039,6 @@ msgstr ""
 msgid "Choose folder"
 msgstr ""
 
-#: src/folders/folder-editor.tsx
-msgid "Choose folder icon"
-msgstr ""
-
 #: src/settings/automations/google-drive-config.tsx
 msgid "Choose Google Drive folder"
 msgstr ""
@@ -1289,28 +1051,8 @@ msgstr ""
 msgid "Choose how long recordings stay on this device."
 msgstr ""
 
-#: src/templates/template-icon-picker.tsx
-msgid "Choose template icon"
-msgstr ""
-
 #: src/settings/team/index.tsx
 msgid "Claim email domain"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Clean Up"
-msgstr ""
-
-#: src/settings/dictation-engine.tsx
-msgid "Clean up dictation"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Clean up legacy files?"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Cleaning up..."
 msgstr ""
 
 #: src/contacts/related-notes.tsx
@@ -1322,10 +1064,6 @@ msgstr ""
 #: src/templates/template-icon-picker.tsx
 #: src/templates/template-sidebar.tsx
 msgid "Clear search"
-msgstr ""
-
-#: src/settings/ai/stt/local-file-model.tsx
-msgid "Clear selected model"
 msgstr ""
 
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
@@ -1342,20 +1080,12 @@ msgstr ""
 msgid "Click here, then use your dictation shortcut."
 msgstr ""
 
-#: src/shared/ui/resource-list/preview-header.tsx
-msgid "Clone"
-msgstr ""
-
 #: src/changelog/index.tsx
 #: src/main/windows-title-bar.tsx
 #: src/main/windows-window-controls.tsx
 #: src/session/components/note-input/search/bar.tsx
 #: src/shared/open-note-dialog.tsx
 msgid "Close"
-msgstr ""
-
-#: src/changelog/index.tsx
-msgid "Close changelog"
 msgstr ""
 
 #: src/chat/components/toolbar-controls.tsx
@@ -1411,19 +1141,7 @@ msgid "Cloud sync complete"
 msgstr ""
 
 #: src/settings/sync/index.tsx
-msgid "Cloud sync delayed"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Cloud sync resumes after this meeting finishes processing."
-msgstr ""
-
-#: src/settings/sync/index.tsx
 msgid "Cloud sync resumes when the current activity finishes."
-msgstr ""
-
-#: src/session-sharing/comments.tsx
-msgid "Collaborator"
 msgstr ""
 
 #: src/automations/starters.tsx
@@ -1444,10 +1162,6 @@ msgstr ""
 msgid "Collected badges stay yours on this device, even when you delete a note or take a break. Imported transcripts count; the welcome demo doesn't."
 msgstr ""
 
-#: src/settings/appearance/theme.tsx
-msgid "Color theme"
-msgstr ""
-
 #: src/automations/starters.tsx
 msgid "Combine metadata, summary, notes, and transcript."
 msgstr ""
@@ -1458,22 +1172,6 @@ msgstr ""
 
 #: src/session-sharing/comments.tsx
 msgid "Comment"
-msgstr ""
-
-#: src/session-sharing/comments.tsx
-msgid "Comment is too long."
-msgstr ""
-
-#: src/session-sharing/comments.tsx
-msgid "Comment on selected text"
-msgstr ""
-
-#: src/session-sharing/comments.tsx
-msgid "Comment on the selected text…"
-msgstr ""
-
-#: src/task/resource-view.tsx
-msgid "commented on"
 msgstr ""
 
 #: src/task/resource-view.tsx
@@ -1512,18 +1210,6 @@ msgstr ""
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Completion sound"
-msgstr ""
-
-#: src/composer/index.tsx
-msgid "Composer"
-msgstr ""
-
-#: src/composer/index.tsx
-msgid "Configure a chat model in Settings"
-msgstr ""
-
-#: src/composer/index.tsx
-msgid "Configure a chat model to use the quick composer."
 msgstr ""
 
 #: src/settings/ai/llm/configure.tsx
@@ -1584,38 +1270,12 @@ msgstr ""
 msgid "Connect Google Calendar"
 msgstr ""
 
-#: src/settings/automations/google-drive-config.tsx
-msgid "Connect Google Drive"
-msgstr ""
-
-#: src/auth/connect-local-library-dialog.tsx
-#: src/auth/context.tsx
-msgid "Connect library"
-msgstr ""
-
-#: src/settings/automations/starter-config.tsx
-msgid "Connect Linear"
-msgstr ""
-
-#: src/settings/automations/starter-config.tsx
-msgid "Connect Notion"
-msgstr ""
-
 #: src/crm/enrich-contact.tsx
 msgid "Connect one in Settings"
 msgstr ""
 
 #: src/onboarding/calendar.tsx
 msgid "Connect Outlook"
-msgstr ""
-
-#: src/session-sharing/delivery-panel.tsx
-#: src/settings/automations/starter-config.tsx
-msgid "Connect Slack"
-msgstr ""
-
-#: src/session-sharing/delivery-panel.tsx
-msgid "Connect Slack to choose a channel for this recap."
 msgstr ""
 
 #: src/instruction/index.tsx
@@ -1636,25 +1296,12 @@ msgstr ""
 msgid "Connected and working"
 msgstr ""
 
-#. placeholder {0}: subscriptionProvider.displayName
-#: src/settings/ai/shared/index.tsx
-msgid "Connected with your {0} subscription."
-msgstr ""
-
-#: src/settings/ai/shared/index.tsx
-msgid "Connected with your existing subscription."
-msgstr ""
-
 #: src/settings/sync/index.tsx
 msgid "Connecting"
 msgstr ""
 
 #: src/settings/sync/index.tsx
 msgid "Connecting — waiting for this device to finish"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Connecting automatically"
 msgstr ""
 
 #: src/settings/sync/index.tsx
@@ -1700,10 +1347,6 @@ msgid "Conversations"
 msgstr ""
 
 #: src/settings/stats/insights.tsx
-msgid "Conversations by weekday"
-msgstr ""
-
-#: src/settings/stats/insights.tsx
 msgid "Conversations per active day"
 msgstr ""
 
@@ -1723,14 +1366,6 @@ msgstr ""
 #: src/settings/developers/cloud-api.tsx
 #: src/settings/developers/webhooks.tsx
 msgid "Copy"
-msgstr ""
-
-#: src/settings/developers/cloud-api.tsx
-msgid "Copy {label} URL"
-msgstr ""
-
-#: src/dictation/recovery.tsx
-msgid "Copy and remove"
 msgstr ""
 
 #: src/settings/developers/cli.tsx
@@ -1768,28 +1403,8 @@ msgstr ""
 msgid "Could not check the CLI: {0}"
 msgstr ""
 
-#: src/settings/ai/stt/local-file-model.tsx
-msgid "Could not clear the selected model"
-msgstr ""
-
-#: src/auth/connect-local-library-dialog.tsx
-msgid "Could not connect this library. Your local notes are unchanged. Try again."
-msgstr ""
-
-#: src/settings/developers/cli.tsx
-msgid "Could not copy the MCP configuration"
-msgstr ""
-
 #: src/session-sharing/management-panel.tsx
 msgid "Could not copy the share link."
-msgstr ""
-
-#: src/settings/dictation.tsx
-msgid "Could not copy the transcript. Select the text above to copy it."
-msgstr ""
-
-#: src/settings/developers/clipboard.ts
-msgid "Could not copy to clipboard"
 msgstr ""
 
 #: src/session/hooks/useCreatePreMeetingBrief.ts
@@ -1804,10 +1419,6 @@ msgstr ""
 msgid "Could not create this invitation."
 msgstr ""
 
-#: src/automations/actions.ts
-msgid "Could not delete the automation"
-msgstr ""
-
 #: src/session/hooks/useDeleteSession.ts
 msgid "Could not delete this note. Please try again."
 msgstr ""
@@ -1818,30 +1429,6 @@ msgstr ""
 
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Could not export. Check the export location in Settings and try again."
-msgstr ""
-
-#: src/session/insights/past-notes.ts
-msgid "Could not generate meeting insights. Try again."
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Could not identify this device. Try again."
-msgstr ""
-
-#: src/session-sharing/delivery-panel.tsx
-msgid "Could not load Slack channels. Reconnect Slack and try again."
-msgstr ""
-
-#: src/settings/sync/log.tsx
-msgid "Could not load sync logs."
-msgstr ""
-
-#: src/settings/general/storage/data-location.tsx
-msgid "Could not load the data folder"
-msgstr ""
-
-#: src/settings/general/storage/data-location.tsx
-msgid "Could not load the notes database folder"
 msgstr ""
 
 #: src/settings/team/index.tsx
@@ -1861,28 +1448,8 @@ msgstr ""
 msgid "Could not publish the desktop edits. Check the latest web copy and try again."
 msgstr ""
 
-#: src/crm/enrich-contact.tsx
-msgid "Could not reach the CRM"
-msgstr ""
-
-#: src/auth/connect-local-library-dialog.tsx
-msgid "Could not read the local library"
-msgstr ""
-
-#: src/auth/connect-local-library-dialog.tsx
-msgid "Could not read the local library. Close this dialog and try again."
-msgstr ""
-
-#: src/automations/actions.ts
-msgid "Could not remove the automation"
-msgstr ""
-
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "Could not restore deleted note"
-msgstr ""
-
-#: src/settings/general/primary-recording-device.tsx
-msgid "Could not save primary device. Try again."
 msgstr ""
 
 #: src/settings/automations/index.tsx
@@ -1895,10 +1462,6 @@ msgstr ""
 
 #: src/sidebar/folder-name-dialog.tsx
 msgid "Could not save the folder."
-msgstr ""
-
-#: src/session-sharing/delivery-management.ts
-msgid "Could not send the meeting notes to Slack."
 msgstr ""
 
 #: src/session-sharing/index.tsx
@@ -1921,10 +1484,6 @@ msgstr ""
 msgid "Could not transcribe voice input"
 msgstr ""
 
-#: src/session-sharing/attachment-management.ts
-msgid "Could not update attachment sharing."
-msgstr ""
-
 #: src/session-sharing/management-panel.tsx
 msgid "Could not update general access."
 msgstr ""
@@ -1932,11 +1491,6 @@ msgstr ""
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 msgid "Could not update the automation"
-msgstr ""
-
-#: src/settings/automations/starter-config.tsx
-#: src/settings/general/storage/export-location.tsx
-msgid "Could not update the export folder"
 msgstr ""
 
 #: src/session/components/outer-header/metadata/date.tsx
@@ -1955,10 +1509,6 @@ msgstr ""
 msgid "Couldn’t check availability. You can still try Save."
 msgstr ""
 
-#: src/settings/referrals.tsx
-msgid "Couldn't copy the invite link. Try again."
-msgstr ""
-
 #: src/settings/stats/badge-collection.tsx
 msgid "Couldn't load your badges. Reopen this page to try again."
 msgstr ""
@@ -1969,10 +1519,6 @@ msgstr ""
 
 #: src/settings/general/account-profile.tsx
 msgid "Couldn't load your profile. Reopen this page to try again."
-msgstr ""
-
-#: src/settings/general/account.tsx
-msgid "Couldn't open connected accounts. Try again."
 msgstr ""
 
 #: src/auth/context.tsx
@@ -2085,10 +1631,6 @@ msgstr ""
 msgid "Current domain"
 msgstr ""
 
-#: src/settings/general/billing.tsx
-msgid "Current plan"
-msgstr ""
-
 #: src/templates/template-sidebar.tsx
 msgid "Customized"
 msgstr ""
@@ -2122,10 +1664,6 @@ msgstr ""
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Date and time are required"
-msgstr ""
-
-#: src/settings/stats/date-range.tsx
-msgid "Date range"
 msgstr ""
 
 #: src/settings/general/camera-watermark.tsx
@@ -2195,10 +1733,6 @@ msgstr ""
 msgid "Delete folder"
 msgstr ""
 
-#: src/settings/ai/stt/select.tsx
-msgid "Delete model"
-msgstr ""
-
 #: src/sidebar/timeline/item.tsx
 msgid "Delete Note"
 msgstr ""
@@ -2223,17 +1757,8 @@ msgstr ""
 msgid "Deny"
 msgstr ""
 
-#: src/settings/ai/shared/model-combobox.tsx
-#: src/settings/ai/stt/select.tsx
-msgid "Deprecated"
-msgstr ""
-
 #: src/templates/template-form.tsx
 msgid "Describe the template purpose..."
-msgstr ""
-
-#: src/session-sharing/management-panel.tsx
-msgid "Desktop edits published. Sharing resumed."
 msgstr ""
 
 #: src/settings/general/notification.tsx
@@ -2309,10 +1834,6 @@ msgstr ""
 msgid "Dismiss"
 msgstr ""
 
-#: src/settings/dictionary/replacements.tsx
-msgid "Dismiss {term}"
-msgstr ""
-
 #: src/main/windows-title-bar.tsx
 #: src/settings/imports/index.tsx
 msgid "Documentation"
@@ -2350,10 +1871,6 @@ msgstr ""
 msgid "Downloading Anarlog {0}{progress}"
 msgstr ""
 
-#: src/sidebar/toast/registry.tsx
-msgid "Downloading model"
-msgstr ""
-
 #: src/settings/automations/index.tsx
 #: src/settings/automations/workflow-builder.tsx
 #: src/sidebar/automations.tsx
@@ -2385,10 +1902,6 @@ msgstr ""
 msgid "Dusk"
 msgstr ""
 
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Each example must be 12,000 characters or fewer."
-msgstr ""
-
 #: src/session/components/version-history-dialog.tsx
 msgid "Earlier versions of this note, newest first."
 msgstr ""
@@ -2402,10 +1915,6 @@ msgstr ""
 
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Edit date"
-msgstr ""
-
-#: src/settings/dictation-engine.tsx
-msgid "Edit selected text by voice"
 msgstr ""
 
 #: src/crm/enrich-contact.tsx
@@ -2447,11 +1956,6 @@ msgstr ""
 
 #: src/settings/developers/webhooks.tsx
 msgid "Enable"
-msgstr ""
-
-#. placeholder {0}: permissionName.toLowerCase()
-#: src/onboarding/permissions.tsx
-msgid "Enable {0}"
 msgstr ""
 
 #: src/settings/developers/cloud-api.tsx
@@ -2502,10 +2006,6 @@ msgstr ""
 msgid "Enrich contact from CRM"
 msgstr ""
 
-#: src/settings/ai/stt/select.tsx
-msgid "Enter a model identifier"
-msgstr ""
-
 #: src/session/components/outer-header/metadata/date.tsx
 msgid "Enter a valid date and time"
 msgstr ""
@@ -2523,16 +2023,8 @@ msgstr ""
 msgid "Enter your API key"
 msgstr ""
 
-#: src/settings/ai/shared/index.tsx
-msgid "Enter your API key (optional)"
-msgstr ""
-
 #: src/settings/general/e2ee-setup.tsx
 msgid "Enter your saved recovery key when another approved device is unavailable."
-msgstr ""
-
-#: src/composer/index.tsx
-msgid "Esc to dismiss"
 msgstr ""
 
 #: src/settings/general/notification.tsx
@@ -2570,18 +2062,6 @@ msgstr ""
 
 #: src/settings/general/default-share-access.tsx
 msgid "Everyone in the workspace"
-msgstr ""
-
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Example summary"
-msgstr ""
-
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Examples are used only to improve this format. They are not saved or reused for future meetings."
-msgstr ""
-
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Examples must be Markdown or plain text files."
 msgstr ""
 
 #: src/settings/general/notification.tsx
@@ -2623,10 +2103,6 @@ msgstr ""
 msgid "Extended through {end} when this reward was applied."
 msgstr ""
 
-#: src/onboarding/calendar.tsx
-msgid "Failed to load Google Calendar"
-msgstr ""
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/settings/todo/provider-content.tsx
 msgid "Failed to load integration status"
@@ -2636,20 +2112,12 @@ msgstr ""
 msgid "Failed to load issue"
 msgstr ""
 
-#: src/onboarding/calendar.tsx
-msgid "Failed to load Outlook Calendar"
-msgstr ""
-
 #: src/task/resource-view.tsx
 msgid "Failed to load pull request"
 msgstr ""
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Familiar Face"
-msgstr ""
-
-#: src/templates/details.tsx
-msgid "Favorite template"
 msgstr ""
 
 #: src/settings/appearance/app-icon.tsx
@@ -2689,10 +2157,6 @@ msgstr ""
 msgid "Finish checkout in your browser to unlock more, then return to Anarlog."
 msgstr ""
 
-#: src/settings/referrals.tsx
-msgid "Finish in your browser, then return to Anarlog."
-msgstr ""
-
 #: src/settings/general/account.tsx
 msgid "Finish sign-in"
 msgstr ""
@@ -2728,14 +2192,6 @@ msgid "Folder access controls and reusable sharing are included with Pro."
 msgstr ""
 
 #: src/folders/folder-editor.tsx
-msgid "Folder actions"
-msgstr ""
-
-#: src/session/folder-instructions.tsx
-msgid "Folder context"
-msgstr ""
-
-#: src/folders/folder-editor.tsx
 #: src/sidebar/folder-name-dialog.tsx
 msgid "Folder name"
 msgstr ""
@@ -2752,10 +2208,6 @@ msgstr ""
 msgid "Food & Drink"
 msgstr ""
 
-#: src/settings/general/notification.tsx
-msgid "For enabled notifications"
-msgstr ""
-
 #: src/settings/general/audio-settings.tsx
 msgid "Forever"
 msgstr ""
@@ -2767,10 +2219,6 @@ msgstr ""
 #: src/settings/referrals.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Free months earned"
-msgstr ""
-
-#: src/onboarding/account/before-login.tsx
-msgid "Free Pro with a work email"
 msgstr ""
 
 #: src/templates/template-icon-picker.tsx
@@ -2827,10 +2275,6 @@ msgstr ""
 msgid "Get started"
 msgstr ""
 
-#: src/sidebar/timeline/index.tsx
-msgid "Go back to now"
-msgstr ""
-
 #: src/main/windows-title-bar.tsx
 #: src/sidebar/custom-sidebar-header.tsx
 msgid "Go home"
@@ -2838,18 +2282,6 @@ msgstr ""
 
 #: src/shared/open-note-dialog.tsx
 msgid "Go to"
-msgstr ""
-
-#: src/shared/control.tsx
-msgid "Go to Home"
-msgstr ""
-
-#: src/onboarding/shared.tsx
-msgid "Go to next section"
-msgstr ""
-
-#: src/onboarding/shared.tsx
-msgid "Go to previous section"
 msgstr ""
 
 #: src/chat/components/body/index.tsx
@@ -2873,20 +2305,8 @@ msgstr ""
 msgid "Got it"
 msgstr ""
 
-#: src/sidebar/note-filter-menu.tsx
-msgid "Grouping"
-msgstr ""
-
-#: src/sidebar/note-filter-menu.tsx
-msgid "Grouping, {groupingLabel}"
-msgstr ""
-
 #: src/resource-sharing/share-dialog.tsx
 msgid "Guest access"
-msgstr ""
-
-#: src/resource-sharing/share-dialog.tsx
-msgid "Guest email"
 msgstr ""
 
 #: src/resource-sharing/share-dialog.tsx
@@ -2934,10 +2354,6 @@ msgstr ""
 msgid "Hi, I'm Anarlog AI. Set up a language model and I'll be ready to help."
 msgstr ""
 
-#: src/sidebar/timeline/index.tsx
-msgid "Hide Deleted Events"
-msgstr ""
-
 #: src/settings/automations/index.tsx
 msgid "Hide preview"
 msgstr ""
@@ -2948,10 +2364,6 @@ msgstr ""
 
 #: src/main/windows-title-bar.tsx
 msgid "Hide Sidebar"
-msgstr ""
-
-#: src/settings/sync/log.tsx
-msgid "Hide sync log"
 msgstr ""
 
 #: src/settings/ai/llm/select.tsx
@@ -2979,10 +2391,6 @@ msgstr ""
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "How to get a Kimi Code key"
-msgstr ""
-
-#: src/contacts/humans.tsx
-msgid "Human"
 msgstr ""
 
 #: src/settings/general/e2ee-setup.tsx
@@ -3026,14 +2434,6 @@ msgstr ""
 msgid "Imports"
 msgstr ""
 
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Improve format"
-msgstr ""
-
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Improve summary format"
-msgstr ""
-
 #: src/templates/auto-form.tsx
 msgid "Improve with examples"
 msgstr ""
@@ -3042,16 +2442,8 @@ msgstr ""
 msgid "in {absDays} days"
 msgstr ""
 
-#: src/sidebar/timeline/upcoming-meeting.ts
-msgid "In {minutes}m {seconds}s"
-msgstr ""
-
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {months} months"
-msgstr ""
-
-#: src/sidebar/timeline/upcoming-meeting.ts
-msgid "In {totalSeconds}s"
 msgstr ""
 
 #: src/sidebar/timeline/utils/index.ts
@@ -3087,10 +2479,6 @@ msgstr ""
 msgid "Install"
 msgstr ""
 
-#: src/settings/sync/index.tsx
-msgid "Install Anarlog and sign in with this account on the new device. Keep this device online and the new device will connect automatically."
-msgstr ""
-
 #: src/settings/developers/skills.tsx
 msgid "Install to all agents"
 msgstr ""
@@ -3119,10 +2507,6 @@ msgstr ""
 msgid "Invitations"
 msgstr ""
 
-#: src/session-sharing/invitation-management.ts
-msgid "Invitations sent."
-msgstr ""
-
 #: src/resource-sharing/share-dialog.tsx
 #: src/session-sharing/invite-recipients.tsx
 msgid "Invite"
@@ -3138,31 +2522,8 @@ msgstr ""
 msgid "Invite friends"
 msgstr ""
 
-#: src/settings/referrals.tsx
-msgid "Invite link copied"
-msgstr ""
-
-#: src/session-sharing/draft-panel.tsx
-#: src/session-sharing/management-panel.tsx
-msgid "Invite people"
-msgstr ""
-
-#: src/session-sharing/draft-panel.tsx
-#: src/session-sharing/management-panel.tsx
-msgid "Invite people to this note."
-msgstr ""
-
 #: src/settings/team/index.tsx
 msgid "Invite teammates, share notes across the workspace, and manage who has access. Your personal notes stay private."
-msgstr ""
-
-#: src/settings/team/index.tsx
-msgid "Invite teammates, share notes across the workspace, and manage who has access. Your personal notes stay private. Pending invitations are free. New members are billed from when they join."
-msgstr ""
-
-#. placeholder {0}: sent.length
-#: src/session-sharing/invitation-management.ts
-msgid "Invited {0}. Could not invite {failed}. Try again."
 msgstr ""
 
 #. placeholder {0}: invitation.invitedByEmail
@@ -3196,10 +2557,6 @@ msgstr ""
 #: src/settings/team/email-auto-join.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Join automatically with a work email"
-msgstr ""
-
-#: src/session/components/outer-header/index.tsx
-msgid "Join meeting and record"
 msgstr ""
 
 #: src/onboarding/final.tsx
@@ -3240,20 +2597,8 @@ msgstr ""
 msgid "Keep this version"
 msgstr ""
 
-#: src/settings/dictation-engine.tsx
-msgid "Keep unsent dictations"
-msgstr ""
-
-#: src/auth/connect-local-library-dialog.tsx
-msgid "Keep using locally"
-msgstr ""
-
 #: src/settings/sync/index.tsx
 msgid "Keep your recovery key saved somewhere safe. You can still use it if another synced device is unavailable."
-msgstr ""
-
-#: src/dictation/recovery.tsx
-msgid "Kept on this device for 24 hours. Anarlog never inserts these by itself."
 msgstr ""
 
 #: src/settings/developers/cloud-api.tsx
@@ -3268,10 +2613,6 @@ msgstr ""
 #: src/sidebar/settings-nav-groups.ts
 msgid "Language & Region"
 msgstr "ভাষা আৰু অঞ্চল"
-
-#: src/settings/dictation.tsx
-msgid "Language & transcription"
-msgstr ""
 
 #: src/sidebar/toast/registry.tsx
 msgid "Language model needed"
@@ -3305,23 +2646,9 @@ msgstr ""
 msgid "Last run failed {relative}: {0}"
 msgstr ""
 
-#. placeholder {0}: formatDistanceToNow(new Date(device.lastSeenAt))
-#: src/settings/sync/index.tsx
-msgid "Last seen {0}"
-msgstr ""
-
-#. placeholder {0}: formatDistanceToNow( new Date(status.last_sync_at_ms), { addSuffix: true }, )
-#: src/settings/sync/index.tsx
-msgid "Last synced {0}"
-msgstr ""
-
 #. placeholder {0}: apiKey.last_used_at.slice(0, 10)
 #: src/settings/developers/api-key-row.tsx
 msgid "Last used {0}"
-msgstr ""
-
-#: src/settings/dictation-engine.tsx
-msgid "Learn from your corrections"
 msgstr ""
 
 #: src/chat/components/message/error.tsx
@@ -3350,10 +2677,6 @@ msgstr ""
 
 #: src/session-sharing/attachment-controls.tsx
 msgid "Let people with access play the recording."
-msgstr ""
-
-#: src/auth/connect-local-library-dialog.tsx
-msgid "Library connected, but sync could not restart. Try again in sync settings."
 msgstr ""
 
 #: src/settings/appearance/theme.tsx
@@ -3395,10 +2718,6 @@ msgstr ""
 msgid "Little steps worth keeping. Collect them at your own pace."
 msgstr ""
 
-#: src/settings/ai/stt/select.tsx
-msgid "Live"
-msgstr ""
-
 #: src/settings/dictation.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Live transcript preview"
@@ -3406,10 +2725,6 @@ msgstr ""
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Living Library"
-msgstr ""
-
-#: src/templates/auto-form.tsx
-msgid "Loading Auto format..."
 msgstr ""
 
 #: src/calendar/components/calendar-selection.tsx
@@ -3421,45 +2736,12 @@ msgstr ""
 msgid "Loading channels…"
 msgstr ""
 
-#: src/settings/developers/cloud-api.tsx
-msgid "Loading Cloud API access"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Loading devices"
-msgstr ""
-
 #: src/edit/tab-content.tsx
 msgid "Loading edit…"
 msgstr ""
 
-#: src/settings/ai/shared/model-combobox.tsx
-msgid "Loading models..."
-msgstr ""
-
-#: src/settings/team/index.tsx
-msgid "Loading scheduled captures…"
-msgstr ""
-
-#: src/settings/general/index.tsx
-#: src/settings/hydration-boundary.tsx
-msgid "Loading settings"
-msgstr ""
-
-#: src/settings/sync/log.tsx
-msgid "Loading sync logs"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Loading sync settings"
-msgstr ""
-
 #: src/settings/automations/starter-config.tsx
 msgid "Loading teams…"
-msgstr ""
-
-#: src/settings/referrals.tsx
-msgid "Loading your account..."
 msgstr ""
 
 #: src/settings/stats/badge-collection.tsx
@@ -3499,20 +2781,8 @@ msgstr ""
 msgid "Low"
 msgstr ""
 
-#: src/settings/appearance/theme.tsx
-msgid "Low-light canvas"
-msgstr ""
-
-#: src/settings/dictation-engine.tsx
-msgid "Lower other audio while dictating"
-msgstr ""
-
 #: src/settings/general/camera-watermark.tsx
 msgid "macOS asks you to approve the camera once."
-msgstr ""
-
-#: src/settings/ai/shared/index.tsx
-msgid "macOS cannot access your login Keychain. Repairing briefly locks it and asks for your Mac password before Anarlog retries this API key."
 msgstr ""
 
 #: src/auth/cloudsync-keychain-repair.tsx
@@ -3575,14 +2845,6 @@ msgstr ""
 msgid "Match case"
 msgstr ""
 
-#: src/session/components/note-input/search/bar.tsx
-msgid "Match whole word"
-msgstr ""
-
-#: src/settings/appearance/theme.tsx
-msgid "Match your device"
-msgstr ""
-
 #: src/crm/enrich-contact.tsx
 msgid "Matched in {provider}; nothing new to add."
 msgstr ""
@@ -3626,10 +2888,6 @@ msgstr ""
 msgid "Meeting chat"
 msgstr ""
 
-#: src/onboarding/permissions.tsx
-msgid "Meeting details access turned on"
-msgstr ""
-
 #: src/automations/starters.tsx
 msgid "Meeting ends"
 msgstr ""
@@ -3649,13 +2907,6 @@ msgstr ""
 #: src/session-sharing/delivery-management.ts
 #: src/session-sharing/index.tsx
 msgid "Meeting note sent."
-msgstr ""
-
-#. placeholder {0}: actionResult.channelName
-#. placeholder {0}: channel.name
-#: src/session-sharing/delivery-management.ts
-#: src/session-sharing/index.tsx
-msgid "Meeting notes sent to #{0}."
 msgstr ""
 
 #: src/session-sharing/delivery-management.ts
@@ -3707,10 +2958,6 @@ msgstr ""
 msgid "Merged"
 msgstr ""
 
-#: src/composer/index.tsx
-msgid "Message Anarlog AI"
-msgstr ""
-
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Metadata"
 msgstr ""
@@ -3723,25 +2970,9 @@ msgstr ""
 msgid "Microphone"
 msgstr ""
 
-#: src/onboarding/permissions.tsx
-msgid "Microphone access turned on"
-msgstr ""
-
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Microphone detection"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Migration complete"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Migration needs attention"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Migration status unavailable"
 msgstr ""
 
 #: src/main/windows-window-controls.tsx
@@ -3755,14 +2986,6 @@ msgstr ""
 #: src/settings/ai/llm/select.tsx
 #: src/settings/ai/stt/select.tsx
 msgid "Model being used"
-msgstr ""
-
-#: src/settings/ai/stt/context.tsx
-msgid "Model download couldn’t start"
-msgstr ""
-
-#: src/contexts/notifications.tsx
-msgid "Model downloaded"
 msgstr ""
 
 #: src/session/components/note-input/enhanced/streaming.tsx
@@ -3824,18 +3047,6 @@ msgstr ""
 
 #: src/settings/automations/workflow-builder.tsx
 msgid "Needs setup"
-msgstr ""
-
-#: src/settings/dictation-engine.tsx
-msgid "Never read these apps"
-msgstr ""
-
-#: src/settings/dictation-engine.tsx
-msgid "Never read these websites"
-msgstr ""
-
-#: src/sidebar/automations.tsx
-msgid "New automation"
 msgstr ""
 
 #: src/chat/components/toolbar-controls.tsx
@@ -3923,20 +3134,12 @@ msgstr ""
 msgid "No channel selected yet."
 msgstr ""
 
-#: src/templates/details.tsx
-msgid "No community templates available"
-msgstr ""
-
 #: src/task/resource-view.tsx
 msgid "No content."
 msgstr ""
 
 #: src/crm/enrich-contact.tsx
 msgid "No CRM connected."
-msgstr ""
-
-#: src/settings/crm/index.tsx
-msgid "No CRM integrations are available yet."
 msgstr ""
 
 #: src/task/resource-view.tsx
@@ -3953,10 +3156,6 @@ msgstr ""
 
 #: src/templates/template-icon-picker.tsx
 msgid "No emoji found"
-msgstr ""
-
-#: src/sidebar/timeline/utils/index.ts
-msgid "No folder"
 msgstr ""
 
 #: src/settings/automations/starter-config.tsx
@@ -3991,14 +3190,6 @@ msgstr ""
 msgid "No imports yet."
 msgstr ""
 
-#: src/sidebar/timeline/index.tsx
-msgid "No items today"
-msgstr ""
-
-#: src/settings/dictionary/index.tsx
-msgid "No match"
-msgstr ""
-
 #: src/crm/enrich-contact.tsx
 msgid "No matching contact found in {providers}."
 msgstr ""
@@ -4010,14 +3201,6 @@ msgstr "কোনো মিল থকা ভাষা পোৱা নগ'ল"
 
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 msgid "No matching people"
-msgstr ""
-
-#: src/settings/ai/shared/model-combobox.tsx
-msgid "No models available."
-msgstr ""
-
-#: src/settings/ai/shared/model-combobox.tsx
-msgid "No models ready to use."
 msgstr ""
 
 #: src/settings/automations/starter-config.tsx
@@ -4059,20 +3242,12 @@ msgstr ""
 msgid "No results found."
 msgstr ""
 
-#: src/sidebar/shared-notes.tsx
-msgid "No shared notes"
-msgstr ""
-
 #: src/settings/stats/insights.tsx
 msgid "No single busiest day"
 msgstr ""
 
 #: src/chat/components/input/use-dictation.ts
 msgid "No speech detected"
-msgstr ""
-
-#: src/dictation/recovery.tsx
-msgid "No speech was detected in this recording."
 msgstr ""
 
 #: src/settings/sync/log.tsx
@@ -4091,10 +3266,6 @@ msgstr ""
 msgid "No transcript available"
 msgstr ""
 
-#: src/settings/team/index.tsx
-msgid "No upcoming bots."
-msgstr ""
-
 #: src/settings/general/camera-watermark.tsx
 msgid "None"
 msgstr ""
@@ -4106,10 +3277,6 @@ msgstr ""
 #: src/settings/ai/shared/index.tsx
 #: src/settings/crm/index.tsx
 msgid "Not connected"
-msgstr ""
-
-#: src/settings/general/camera-watermark.tsx
-msgid "Not included in this build."
 msgstr ""
 
 #: src/settings/developers/cli.tsx
@@ -4181,17 +3348,8 @@ msgstr ""
 msgid "Notion update"
 msgstr ""
 
-#: src/sidebar/timeline/index.tsx
-#: src/sidebar/timeline/upcoming-meeting.ts
-msgid "Now"
-msgstr ""
-
 #: src/templates/template-icon-picker.tsx
 msgid "Objects"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Older files that differ from your current data were kept as recovery copies. No action is required."
 msgstr ""
 
 #: src/contacts/related-notes.tsx
@@ -4208,14 +3366,6 @@ msgstr ""
 msgid "On-device transcription, recordings, and your own keys."
 msgstr ""
 
-#: src/settings/dictation-engine.tsx
-msgid "One app name or bundle ID per line"
-msgstr ""
-
-#: src/settings/dictation-engine.tsx
-msgid "One domain per line, like bank.example"
-msgstr ""
-
 #: src/folders/folder-editor.tsx
 #: src/settings/general/default-share-access.tsx
 msgid "Only me"
@@ -4229,22 +3379,9 @@ msgstr ""
 msgid "Only public repositories are supported."
 msgstr ""
 
-#. placeholder {0}: (config.filterLabel ?? "repository").toLowerCase()
-#: src/settings/todo/provider-content.tsx
-msgid "Only sync items from this {0}."
-msgstr ""
-
 #: src/calendar/components/apple/permission.tsx
 #: src/task/resource-view.tsx
 msgid "Open"
-msgstr ""
-
-#. placeholder {0}: permissionName.toLowerCase()
-#. placeholder {0}: title.toLowerCase()
-#: src/calendar/components/apple/permission.tsx
-#: src/onboarding/permissions.tsx
-#: src/settings/general/permissions.tsx
-msgid "Open {0} settings"
 msgstr ""
 
 #: src/chat/components/body/empty.tsx
@@ -4255,10 +3392,6 @@ msgstr ""
 #: src/onboarding/final.tsx
 #: src/services/enhancer/summary-notification.ts
 msgid "Open Anarlog"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Open Anarlog on an existing synced device signed in to the same account. This device will connect automatically."
 msgstr ""
 
 #: src/sidebar/timeline/index.tsx
@@ -4295,16 +3428,8 @@ msgstr ""
 msgid "Open meeting"
 msgstr ""
 
-#: src/task/resource-view.tsx
-msgid "Open on GitHub"
-msgstr ""
-
 #: src/crm/enrich-contact.tsx
 msgid "Open record"
-msgstr ""
-
-#: src/settings/todo/github.tsx
-msgid "Open repository on GitHub"
 msgstr ""
 
 #: src/calendar/components/apple/permission.tsx
@@ -4324,10 +3449,6 @@ msgstr ""
 msgid "Open web copy"
 msgstr ""
 
-#: src/settings/ai/llm/subscriptions/connect.tsx
-msgid "Opening sign-in…"
-msgstr ""
-
 #: src/imports/screen.tsx
 #: src/session-sharing/index.tsx
 #: src/session/components/note-input/enhanced/enhance-error.tsx
@@ -4335,29 +3456,11 @@ msgstr ""
 msgid "Opening…"
 msgstr ""
 
-#. placeholder {0}: accessibilityGuidance.paneTitle ?? "Privacy"
-#: src/onboarding/permissions.tsx
-msgid "Opens System Settings and guides you to add Anarlog to the {0} list"
-msgstr ""
-
-#. placeholder {0}: accessibilityGuidance.paneTitle ?? "Privacy"
-#: src/settings/general/permissions.tsx
-msgid "Opens System Settings and guides you to add Anarlog to the {0} list."
-msgstr ""
-
 #: src/calendar/components/apple/permission.tsx
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/settings/ai/shared/index.tsx
 #: src/settings/todo/provider-content.tsx
 msgid "or"
-msgstr ""
-
-#: src/sidebar/note-filter-menu.tsx
-msgid "Ordering"
-msgstr ""
-
-#: src/sidebar/note-filter-menu.tsx
-msgid "Ordering, {orderingLabel}"
 msgstr ""
 
 #: src/contacts/details.tsx
@@ -4372,16 +3475,8 @@ msgstr ""
 msgid "Original offer: {amount} off your subscription after your friend's first payment."
 msgstr ""
 
-#: src/dictation/recovery.tsx
-msgid "Other apps"
-msgstr ""
-
 #: src/session/components/version-history-dialog.tsx
 msgid "Other device's version"
-msgstr ""
-
-#: src/settings/general/permissions.tsx
-msgid "Others"
 msgstr ""
 
 #: src/settings/stats/index.tsx
@@ -4396,10 +3491,6 @@ msgstr ""
 msgid "Ownership transfer Pending. Current ownership and permissions remain unchanged until the proposed owner accepts."
 msgstr ""
 
-#: src/shared/control.tsx
-msgid "Page not found"
-msgstr ""
-
 #: src/session/components/note-input/transcript/renderer/speaker-assign.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Participants"
@@ -4407,14 +3498,6 @@ msgstr ""
 
 #: src/main/windows-title-bar.tsx
 msgid "Paste"
-msgstr ""
-
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Paste a past summary you like..."
-msgstr ""
-
-#: src/settings/ai/llm/subscriptions/connect.tsx
-msgid "Paste an API key from your Kimi Code membership."
 msgstr ""
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
@@ -4476,11 +3559,6 @@ msgstr ""
 msgid "Permissions"
 msgstr ""
 
-#. placeholder {0}: member.email
-#: src/settings/team/index.tsx
-msgid "Permissions for {0}"
-msgstr ""
-
 #: src/onboarding/index.tsx
 msgid "Permissions granted"
 msgstr ""
@@ -4514,10 +3592,6 @@ msgstr ""
 msgid "Plans"
 msgstr ""
 
-#: src/session/components/note-input/transcript/renderer/selection-menu.tsx
-msgid "Play from here"
-msgstr ""
-
 #: src/settings/team/index.tsx
 msgid "Policies"
 msgstr ""
@@ -4535,20 +3609,8 @@ msgstr ""
 msgid "Post recording disclosure in meeting chat"
 msgstr ""
 
-#: src/session-sharing/delivery-panel.tsx
-msgid "Post the meeting summary to a channel you can access."
-msgstr ""
-
 #: src/automations/starters.tsx
 msgid "Post to a channel"
-msgstr ""
-
-#: src/session/components/outer-header/overflow/export-modal.tsx
-msgid "Preparing transcript..."
-msgstr ""
-
-#: src/settings/dictation-shortcut.tsx
-msgid "Preparing…"
 msgstr ""
 
 #: src/settings/dictation-shortcut.tsx
@@ -4578,11 +3640,6 @@ msgstr ""
 
 #: src/settings/team/index.tsx
 msgid "Primary owner"
-msgstr ""
-
-#: src/settings/general/primary-recording-device.tsx
-#: src/sidebar/settings-nav-groups.ts
-msgid "Primary recording device"
 msgstr ""
 
 #: src/settings/general/app-settings.tsx
@@ -4629,16 +3686,8 @@ msgstr ""
 msgid "Re-transcribe"
 msgstr ""
 
-#: src/session/components/note-input/transcript/screens/empty.tsx
-msgid "Re-transcribe this audio, or upload a transcript file."
-msgstr ""
-
 #: src/session/components/note-input/transcript/actions.ts
 msgid "Re-transcription failed"
-msgstr ""
-
-#: src/onboarding/permissions.tsx
-msgid "Read meeting controls and visible chat"
 msgstr ""
 
 #: src/settings/general/notification.tsx
@@ -4681,11 +3730,6 @@ msgstr ""
 msgid "Recent CloudSync entries from the app log."
 msgstr ""
 
-#: src/session-sharing/delivery-panel.tsx
-#: src/settings/team/index.tsx
-msgid "Recipient email"
-msgstr ""
-
 #: src/calendar/components/oauth/provider-content.tsx
 #: src/calendar/components/sidebar.tsx
 #: src/settings/crm/index.tsx
@@ -4694,14 +3738,6 @@ msgstr ""
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Reconnect Google Drive"
-msgstr ""
-
-#: src/settings/automations/starter-config.tsx
-msgid "Reconnect Linear"
-msgstr ""
-
-#: src/settings/automations/starter-config.tsx
-msgid "Reconnect Notion"
 msgstr ""
 
 #: src/calendar/components/oauth/status.tsx
@@ -4713,11 +3749,6 @@ msgstr ""
 #. placeholder {0}: config.displayName
 #: src/calendar/components/oauth/provider-content.tsx
 msgid "Reconnect required for {0} Calendar"
-msgstr ""
-
-#: src/session-sharing/delivery-panel.tsx
-#: src/settings/automations/starter-config.tsx
-msgid "Reconnect Slack"
 msgstr ""
 
 #: src/calendar/components/calendar-selection.tsx
@@ -4733,17 +3764,9 @@ msgstr ""
 msgid "Recording not found. It may have been deleted."
 msgstr ""
 
-#: src/dictation/recovery.tsx
-msgid "Recording not transcribed yet."
-msgstr ""
-
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Recording status prompts"
-msgstr ""
-
-#: src/services/meeting-capture-stop.tsx
-msgid "Recording stopped"
 msgstr ""
 
 #: src/main/windows-title-bar.tsx
@@ -4756,10 +3779,6 @@ msgstr ""
 
 #: src/settings/referrals.tsx
 msgid "Refresh"
-msgstr ""
-
-#: src/settings/general/billing.tsx
-msgid "Refresh billing status"
 msgstr ""
 
 #: src/calendar/components/calendar-selection.tsx
@@ -4780,11 +3799,6 @@ msgstr ""
 
 #: src/contacts/related-notes.tsx
 msgid "Related Notes"
-msgstr ""
-
-#: src/settings/general/audio-settings.tsx
-#: src/sidebar/settings-nav-groups.ts
-msgid "Remember speakers"
 msgstr ""
 
 #: src/settings/todo/provider-content.tsx
@@ -4816,25 +3830,12 @@ msgstr ""
 msgid "Remove {0} from {workspaceName}? They will lose access to this workspace."
 msgstr ""
 
-#: src/settings/dictionary/replacements.tsx
-msgid "Remove {from}"
-msgstr ""
-
-#: src/settings/dictionary/index.tsx
-msgid "Remove {term}"
-msgstr ""
-
 #: src/settings/automations/index.tsx
 msgid "Remove automation"
 msgstr ""
 
 #: src/contacts/details.tsx
 msgid "Remove email"
-msgstr ""
-
-#. placeholder {0}: index + 1
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "Remove example {0}"
 msgstr ""
 
 #: src/settings/team/index.tsx
@@ -4850,24 +3851,8 @@ msgstr ""
 msgid "Remove photo"
 msgstr ""
 
-#: src/settings/todo/github.tsx
-msgid "Remove repository"
-msgstr ""
-
-#: src/settings/team/index.tsx
-msgid "Remove workspace logo"
-msgstr ""
-
-#: src/sidebar/folder-materials.tsx
-msgid "Rename"
-msgstr ""
-
 #: src/settings/sync/index.tsx
 msgid "Rename device"
-msgstr ""
-
-#: src/sidebar/folder-materials.tsx
-msgid "Rename folder"
 msgstr ""
 
 #: src/settings/sync/index.tsx
@@ -4917,26 +3902,12 @@ msgstr ""
 msgid "Replace with..."
 msgstr ""
 
-#: src/settings/dictionary/replacements.tsx
-msgid "Replacements"
-msgstr ""
-
 #: src/main/windows-title-bar.tsx
 msgid "Report a Bug"
 msgstr ""
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Request"
-msgstr ""
-
-#. placeholder {0}: title.toLowerCase()
-#: src/calendar/components/apple/permission.tsx
-msgid "Request {0}"
-msgstr ""
-
-#. placeholder {0}: title.toLowerCase()
-#: src/settings/general/permissions.tsx
-msgid "Request {0} permission"
 msgstr ""
 
 #: src/settings/team/index.tsx
@@ -4969,11 +3940,6 @@ msgstr ""
 msgid "Resend invite"
 msgstr ""
 
-#: src/calendar/components/apple/permission.tsx
-#: src/settings/ai/shared/index.tsx
-msgid "Reset"
-msgstr ""
-
 #: src/templates/auto-form.tsx
 msgid "Reset to default format"
 msgstr ""
@@ -4999,25 +3965,13 @@ msgstr ""
 msgid "Restart"
 msgstr ""
 
-#: src/shared/control.tsx
-msgid "Restart App"
-msgstr ""
-
 #: src/main/windows-window-controls.tsx
 #: src/session/components/version-history-dialog.tsx
 msgid "Restore"
 msgstr ""
 
-#: src/settings/sync/index.tsx
-msgid "Restoring cloud sync..."
-msgstr ""
-
 #: src/settings/general/billing.tsx
 msgid "Resume"
-msgstr ""
-
-#: src/settings/team/index.tsx
-msgid "Retention (days)"
 msgstr ""
 
 #: src/chat/components/message/error.tsx
@@ -5065,11 +4019,6 @@ msgstr ""
 
 #: src/settings/dictation-shortcut.tsx
 msgid "Right Command"
-msgstr ""
-
-#: src/settings/ai/shared/index.tsx
-#: src/settings/ai/stt/select.tsx
-msgid "Runs after the recording finishes, not during the meeting."
 msgstr ""
 
 #: src/automations/starters.tsx
@@ -5184,10 +4133,6 @@ msgstr ""
 msgid "Search installed apps..."
 msgstr ""
 
-#: src/settings/general/main-language.tsx
-msgid "Search language..."
-msgstr "অন্বেষণ ভাষা..."
-
 #: src/shared/open-note-dialog.tsx
 msgid "Search notes and pages..."
 msgstr ""
@@ -5200,20 +4145,12 @@ msgstr ""
 msgid "Search or create folder"
 msgstr ""
 
-#: src/settings/ai/shared/model-combobox.tsx
-msgid "Search or create new"
-msgstr ""
-
 #: src/settings/todo/github.tsx
 msgid "Search or type owner/repo"
 msgstr ""
 
 #: src/settings/automations/starter-config.tsx
 msgid "Search pages shared with Anarlog…"
-msgstr ""
-
-#: src/settings/ai/shared/provider-search.tsx
-msgid "Search providers"
 msgstr ""
 
 #: src/settings/ai/shared/provider-search.tsx
@@ -5229,10 +4166,6 @@ msgstr ""
 msgid "Search templates..."
 msgstr ""
 
-#: src/settings/general/timezone.tsx
-msgid "Search timezone..."
-msgstr ""
-
 #: src/contacts/related-notes.tsx
 #: src/session/components/note-input/search/bar.tsx
 #: src/settings/general/searchable-select.tsx
@@ -5241,10 +4174,6 @@ msgstr ""
 
 #: src/settings/team/index.tsx
 msgid "Seats"
-msgstr ""
-
-#: src/templates/sections-editor.tsx
-msgid "Section actions"
 msgstr ""
 
 #: src/session/components/folder-picker.tsx
@@ -5281,10 +4210,6 @@ msgstr ""
 msgid "Select day"
 msgstr ""
 
-#: src/settings/general/default-share-access.tsx
-msgid "Select default sharing"
-msgstr ""
-
 #: src/session/components/folder-picker.tsx
 msgid "Select folder"
 msgstr ""
@@ -5301,16 +4226,8 @@ msgstr ""
 msgid "Select timezone"
 msgstr ""
 
-#: src/settings/general/searchable-select.tsx
-msgid "Select..."
-msgstr ""
-
 #: src/session-sharing/delivery-panel.tsx
 msgid "Send"
-msgstr ""
-
-#: src/contacts/organization-details.tsx
-msgid "Send email"
 msgstr ""
 
 #: src/chat/components/input/index.tsx
@@ -5329,10 +4246,6 @@ msgstr ""
 msgid "Send the summary in the email. Replies go directly to you."
 msgstr ""
 
-#: src/session-sharing/delivery-panel.tsx
-msgid "Send to Slack"
-msgstr ""
-
 #: src/settings/sync/index.tsx
 msgid "Sending and receiving your latest changes."
 msgstr ""
@@ -5348,14 +4261,6 @@ msgstr ""
 #: src/session/components/title-input.tsx
 #: src/settings/automations/markdown-export-options.tsx
 msgid "Session title"
-msgstr ""
-
-#: src/settings/ai/shared/provider-selection-prompt.ts
-msgid "Set {providerName} as the current provider?"
-msgstr ""
-
-#: src/settings/ai/shared/provider-selection-prompt.ts
-msgid "Set as current"
 msgstr ""
 
 #: src/templates/auto-form.tsx
@@ -5409,11 +4314,6 @@ msgstr ""
 msgid "Share error reports"
 msgstr ""
 
-#: src/session-sharing/index.tsx
-#: src/session-sharing/management-panel.tsx
-msgid "Share link copied."
-msgstr ""
-
 #: src/folders/folder-editor.tsx
 msgid "Share new notes in this folder when their summary is ready. You can still change access on each note."
 msgstr ""
@@ -5465,19 +4365,11 @@ msgid "Shared notes are tied to the account they were shared with."
 msgstr ""
 
 #: src/session/components/note-input/meeting-screen-gallery.tsx
-msgid "Shared screen at {time}"
-msgstr ""
-
-#: src/session/components/note-input/meeting-screen-gallery.tsx
 msgid "Shared screens"
 msgstr ""
 
 #: src/session/components/note-input/header-shared-note.tsx
 msgid "Shared summary"
-msgstr ""
-
-#: src/resource-sharing/library.tsx
-msgid "Shared with me"
 msgstr ""
 
 #: src/shared-notes/index.tsx
@@ -5504,10 +4396,6 @@ msgstr ""
 msgid "Sharing paused to protect your edits"
 msgstr ""
 
-#: src/sidebar/timeline/item.tsx
-msgid "Show All Recurring Events"
-msgstr ""
-
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show app in Dock"
@@ -5523,14 +4411,6 @@ msgstr ""
 
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Show Audio in Folder"
-msgstr ""
-
-#: src/sidebar/timeline/index.tsx
-msgid "Show Deleted Events"
-msgstr ""
-
-#: src/sidebar/timeline/item.tsx
-msgid "Show Event"
 msgstr ""
 
 #: src/settings/general/meeting-settings.tsx
@@ -5562,10 +4442,6 @@ msgstr ""
 msgid "Show Sidebar"
 msgstr ""
 
-#: src/sidebar/timeline/item.tsx
-msgid "Show This Event"
-msgstr ""
-
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show tray icon"
@@ -5585,10 +4461,6 @@ msgstr ""
 msgid "Sign in again"
 msgstr ""
 
-#: src/settings/sync/index.tsx
-msgid "Sign in before enabling encrypted cloud sync"
-msgstr ""
-
 #: src/settings/general/account.tsx
 msgid "Sign in for cloud transcription, AI models, and sharing."
 msgstr ""
@@ -5597,17 +4469,9 @@ msgstr ""
 msgid "Sign in for private repo access."
 msgstr ""
 
-#: src/folders/sidebar.tsx
-msgid "Sign in to add this folder"
-msgstr ""
-
 #: src/settings/general/account.tsx
 #: src/settings/general/billing.tsx
 msgid "Sign in to Anarlog"
-msgstr ""
-
-#: src/settings/general/primary-recording-device.tsx
-msgid "Sign in to choose a primary recording device."
 msgstr ""
 
 #: src/imports/screen.tsx
@@ -5615,25 +4479,12 @@ msgstr ""
 msgid "Sign in to connect"
 msgstr ""
 
-#. placeholder {0}: config.displayName
-#: src/settings/todo/provider-content.tsx
-msgid "Sign in to connect {0}"
-msgstr ""
-
 #: src/settings/crm/index.tsx
 msgid "Sign in to connect a CRM."
 msgstr ""
 
-#: src/calendar/components/oauth/provider-content.tsx
-msgid "Sign in to connect your calendar"
-msgstr ""
-
 #: src/settings/team/index.tsx
 msgid "Sign in to create a shared workspace for your team."
-msgstr ""
-
-#: src/session/components/note-input/enhanced/enhance-error.tsx
-msgid "Sign in to generate this summary"
 msgstr ""
 
 #: src/sidebar/toast/registry.tsx
@@ -5668,33 +4519,9 @@ msgstr ""
 msgid "Sign in to your account"
 msgstr ""
 
-#: src/settings/ai/llm/subscriptions/connect.tsx
-msgid "Sign in with ChatGPT Plus or Pro, then paste the redirect URL from your browser."
-msgstr ""
-
-#: src/settings/ai/llm/subscriptions/connect.tsx
-msgid "Sign in with ChatGPT Plus or Pro. We'll open Anarlog and finish connecting."
-msgstr ""
-
-#: src/settings/ai/llm/subscriptions/connect.tsx
-msgid "Sign in with GitHub Copilot and enter the code below."
-msgstr ""
-
-#: src/settings/ai/llm/subscriptions/connect.tsx
-msgid "Sign in with SuperGrok or X Premium+ and enter the code below."
-msgstr ""
-
-#: src/settings/ai/llm/subscriptions/connect.tsx
-msgid "Sign in with your Claude account. After you authorize, copy the code and we'll finish connecting."
-msgstr ""
-
 #: src/settings/general/account.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Sign out"
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Sign out and sign in again to resume cloud sync."
 msgstr ""
 
 #: src/settings/general/account.tsx
@@ -5717,10 +4544,6 @@ msgstr ""
 
 #: src/settings/appearance/app-icon.tsx
 msgid "Sketch"
-msgstr ""
-
-#: src/settings/developers/skills.tsx
-msgid "Skill installed"
 msgstr ""
 
 #: src/onboarding/shared.tsx
@@ -5764,10 +4587,6 @@ msgstr ""
 msgid "Something went wrong"
 msgstr ""
 
-#: src/session/components/note-input/enhanced/enhance-error.tsx
-msgid "Something went wrong while generating the summary."
-msgstr ""
-
 #: src/sidebar/note-filter-menu.tsx
 msgid "Sort notes"
 msgstr ""
@@ -5781,32 +4600,8 @@ msgstr ""
 msgid "Sound"
 msgstr ""
 
-#: src/session/components/note-input/enhanced/enhance-error.tsx
-msgid "Source: {provider} (AI model provider)"
-msgstr ""
-
-#: src/session/components/note-input/enhanced/enhance-error.tsx
-msgid "Source: AI model provider"
-msgstr ""
-
-#: src/session/components/note-input/enhanced/enhance-error.tsx
-msgid "Source: Anarlog"
-msgstr ""
-
-#: src/session/components/note-input/enhanced/enhance-error.tsx
-msgid "Source: OpenRouter (AI routing service)"
-msgstr ""
-
-#: src/session/components/note-input/enhanced/enhance-error.tsx
-msgid "Source: OpenRouter or the AI model provider"
-msgstr ""
-
 #: src/settings/general/notification.tsx
 msgid "Sparkle"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "SQLite migration verification is incomplete"
 msgstr ""
 
 #: src/settings/automations/workflow-builder.tsx
@@ -5859,11 +4654,6 @@ msgstr ""
 msgid "Start writing..."
 msgstr ""
 
-#: src/settings/ai/stt/select.tsx
-#: src/sidebar/toast/registry.tsx
-msgid "Starting"
-msgstr ""
-
 #: src/services/event-notification/index.ts
 msgid "Starting in {minutesUntil} minutes"
 msgstr ""
@@ -5874,10 +4664,6 @@ msgstr ""
 
 #: src/settings/dictation.tsx
 msgid "Starting microphone…"
-msgstr ""
-
-#: src/sidebar/toast/registry.tsx
-msgid "Starting transcription..."
 msgstr ""
 
 #: src/chat/components/input/index.tsx
@@ -5926,10 +4712,6 @@ msgstr ""
 msgid "Stop transcription"
 msgstr ""
 
-#: src/chat/components/input/index.tsx
-msgid "Stop voice input"
-msgstr ""
-
 #: src/settings/general/meeting-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Stop when meeting ends"
@@ -5966,10 +4748,6 @@ msgstr ""
 
 #: src/session-sharing/invite-recipients.tsx
 msgid "Suggested attendees"
-msgstr ""
-
-#: src/settings/dictionary/replacements.tsx
-msgid "Suggested from your corrections"
 msgstr ""
 
 #: src/session/components/note-input/raw.tsx
@@ -6010,16 +4788,8 @@ msgstr ""
 msgid "Sunday"
 msgstr ""
 
-#: src/settings/dictionary/replacements.tsx
-msgid "Swap a spoken phrase for the text you want, like \"my email\" for your address. Not applied when editing a selection."
-msgstr ""
-
 #: src/settings/general/camera-watermark.tsx
 msgid "Switch my camera automatically"
-msgstr ""
-
-#: src/settings/general/billing.tsx
-msgid "Switch to Pro"
 msgstr ""
 
 #: src/templates/template-icon-picker.tsx
@@ -6057,14 +4827,6 @@ msgstr ""
 msgid "Sync status unavailable"
 msgstr ""
 
-#: src/auth/connect-local-library-dialog.tsx
-msgid "Sync this local library with {email}?"
-msgstr ""
-
-#: src/settings/general/account.tsx
-msgid "Sync your changes before signing out."
-msgstr ""
-
 #: src/session/components/version-history-dialog.tsx
 #: src/settings/sync/index.tsx
 msgid "Synced"
@@ -6083,10 +4845,6 @@ msgstr ""
 #: src/settings/general/permissions.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "System audio"
-msgstr ""
-
-#: src/onboarding/permissions.tsx
-msgid "System audio enabled"
 msgstr ""
 
 #: src/settings/appearance/sidebar-item-fields.tsx
@@ -6131,12 +4889,6 @@ msgstr ""
 msgid "Teams"
 msgstr ""
 
-#: src/templates/auto-form.tsx
-#: src/templates/details.tsx
-#: src/templates/template-form.tsx
-msgid "Template actions"
-msgstr ""
-
 #: src/templates/sections-editor.tsx
 msgid "Template content with Jinja2: {{ variable }}, {% if condition %}"
 msgstr ""
@@ -6161,16 +4913,8 @@ msgstr ""
 msgid "Test failed ({0})"
 msgstr ""
 
-#: src/settings/automations/index.tsx
-msgid "Test runs are not available yet."
-msgstr ""
-
 #: src/shared-notes/index.tsx
 msgid "The link may have expired or its access may have changed."
-msgstr ""
-
-#: src/services/meeting-capture-stop.tsx
-msgid "The meeting app closed."
 msgstr ""
 
 #: src/settings/referrals.tsx
@@ -6181,14 +4925,6 @@ msgstr ""
 msgid "The note may have been unshared or moved out of a workspace you can access."
 msgstr ""
 
-#: src/shared/control.tsx
-msgid "The page you're looking for doesn't exist."
-msgstr ""
-
-#: src/services/meeting-capture-stop.tsx
-msgid "The recording reached the 12-hour limit."
-msgstr ""
-
 #: src/sidebar/toast/registry.tsx
 msgid "The update download failed"
 msgstr ""
@@ -6196,10 +4932,6 @@ msgstr ""
 #: src/settings/appearance/theme.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Theme"
-msgstr ""
-
-#: src/settings/automations/workflow-builder.tsx
-msgid "Then"
 msgstr ""
 
 #: src/settings/team/index.tsx
@@ -6223,20 +4955,12 @@ msgstr ""
 msgid "This device"
 msgstr ""
 
-#: src/settings/sync/index.tsx
-msgid "This device's clock is wrong. Fix the date and time, and sync will continue automatically."
-msgstr ""
-
 #: src/edit/tab-content.tsx
 msgid "This edit is no longer pending."
 msgstr ""
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "This guest needs Team access"
-msgstr ""
-
-#: src/session/components/outer-header/index.tsx
-msgid "This is a prerecorded demo, so your camera stays off. Click Join & record to see Anarlog in action."
 msgstr ""
 
 #: src/settings/sync/index.tsx
@@ -6255,30 +4979,12 @@ msgstr ""
 msgid "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
 msgstr ""
 
-#: src/store/zustand/listener/general-live.ts
-msgid "This recording follows your Mac's default microphone. To select a different microphone, stop and start a new recording."
-msgstr ""
-
-#: src/chat/components/session-provider.tsx
-msgid "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."
-msgstr ""
-
-#: src/settings/plan-gate.tsx
-msgid "This requires Anarlog Enterprise"
-msgstr ""
-
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Pro"
 msgstr ""
 
 #: src/settings/sync/index.tsx
 msgid "This version can no longer sync. Your notes stay on this device, and changes made here will sync after you update."
-msgstr ""
-
-#. placeholder {0}: status.fileCount
-#. placeholder {1}: formatBytes(status.totalBytes)
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "This will remove {0} legacy files and free {1}. Your app data will not be affected because the migration to SQLite is complete."
 msgstr ""
 
 #: src/settings/todo/index.tsx
@@ -6304,10 +5010,6 @@ msgstr ""
 
 #: src/sidebar/timeline/utils/index.ts
 msgid "Tomorrow"
-msgstr ""
-
-#: src/dictation/recovery.tsx
-msgid "Transcribe"
 msgstr ""
 
 #: src/chat/components/input/index.tsx
@@ -6337,10 +5039,6 @@ msgstr ""
 
 #: src/sidebar/toast/registry.tsx
 msgid "Transcription provider needed"
-msgstr ""
-
-#: src/sidebar/toast/registry.tsx
-msgid "Transcription unavailable"
 msgstr ""
 
 #: src/templates/template-icon-picker.tsx
@@ -6375,14 +5073,6 @@ msgstr ""
 msgid "Try dictation"
 msgstr ""
 
-#: src/chat/components/input/use-dictation.ts
-msgid "Try speaking a little closer to the microphone."
-msgstr ""
-
-#: src/session/components/outer-header/index.tsx
-msgid "Try the demo"
-msgstr ""
-
 #: src/automations/starters.tsx
 msgid "Turn action items into Linear issues"
 msgstr ""
@@ -6399,10 +5089,6 @@ msgstr ""
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
 msgstr ""
 
-#: src/settings/dictionary/replacements.tsx
-msgid "Type"
-msgstr ""
-
 #: src/settings/appearance/app-icon.tsx
 msgid "Typewriter Key"
 msgstr ""
@@ -6413,10 +5099,6 @@ msgstr ""
 
 #: src/settings/developers/cli.tsx
 msgid "Unavailable"
-msgstr ""
-
-#: src/settings/general/primary-recording-device.tsx
-msgid "Unavailable device"
 msgstr ""
 
 #: src/main/windows-title-bar.tsx
@@ -6440,10 +5122,6 @@ msgstr ""
 msgid "unknown error"
 msgstr ""
 
-#: src/lock/screen.tsx
-msgid "Unlock"
-msgstr ""
-
 #: src/session/components/outer-header/overflow/lock-note.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Unlock Note"
@@ -6455,10 +5133,6 @@ msgstr ""
 
 #: src/resource-sharing/share-dialog.tsx
 msgid "Unlock the Team library"
-msgstr ""
-
-#: src/settings/ai/shared/index.tsx
-msgid "Unlock your login Keychain in the macOS prompt. Anarlog will retry saving this API key automatically."
 msgstr ""
 
 #: src/contacts/details.tsx
@@ -6473,10 +5147,6 @@ msgstr ""
 
 #: src/contacts/contact-page-header.tsx
 msgid "Unpin"
-msgstr ""
-
-#: src/dictation/recovery.tsx
-msgid "Unsent dictations"
 msgstr ""
 
 #: src/onboarding/account/after-login.tsx
@@ -6514,10 +5184,6 @@ msgstr ""
 msgid "Untitled template"
 msgstr ""
 
-#: src/settings/team/index.tsx
-msgid "Upcoming bot attendance"
-msgstr ""
-
 #: src/services/event-notification/index.ts
 msgid "Upcoming Event"
 msgstr ""
@@ -6540,14 +5206,6 @@ msgstr ""
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Updating a note replaces the Google document's content, including edits made in Google Docs. Changing formats keeps previously exported files."
-msgstr ""
-
-#: src/session-sharing/access-management.tsx
-msgid "Updating access"
-msgstr ""
-
-#: src/session-sharing/attachment-controls.tsx
-msgid "Updating audio sharing"
 msgstr ""
 
 #: src/settings/plan-gate.tsx
@@ -6630,18 +5288,9 @@ msgstr ""
 msgid "Use files"
 msgstr ""
 
-#: src/settings/general/index.tsx
-#: src/sidebar/settings-nav-groups.ts
-msgid "Use main language for summaries"
-msgstr ""
-
 #: src/settings/sync/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Use recovery key instead"
-msgstr ""
-
-#: src/onboarding/permissions.tsx
-msgid "Use system audio to capture other speakers"
 msgstr ""
 
 #: src/automations/starters.tsx
@@ -6664,10 +5313,6 @@ msgstr ""
 msgid "Use Touch ID or enter your password to view."
 msgstr ""
 
-#: src/settings/dictation-engine.tsx
-msgid "Use what's on screen"
-msgstr ""
-
 #: src/lock/screen.tsx
 msgid "Use Windows Hello face, PIN, or password to view."
 msgstr ""
@@ -6676,16 +5321,8 @@ msgstr ""
 msgid "Use work email"
 msgstr ""
 
-#: src/onboarding/permissions.tsx
-msgid "Use your microphone to capture your voice"
-msgstr ""
-
 #: src/settings/team/index.tsx
 msgid "Verify domain"
-msgstr ""
-
-#: src/settings/general/storage/legacy-cleanup.tsx
-msgid "Verifying the SQLite migration status"
 msgstr ""
 
 #: src/session/components/outer-header/overflow/index.tsx
@@ -6706,16 +5343,8 @@ msgstr ""
 msgid "View billing"
 msgstr ""
 
-#: src/contacts/organization-details.tsx
-msgid "View LinkedIn profile"
-msgstr ""
-
 #: src/lock/screen.tsx
 msgid "View Note"
-msgstr ""
-
-#: src/settings/sync/log.tsx
-msgid "View sync log"
 msgstr ""
 
 #: src/chat/components/input/use-dictation.ts
@@ -6797,10 +5426,6 @@ msgstr ""
 msgid "When Anarlog records a call in {switchApps}, switch its camera to Anarlog Camera."
 msgstr ""
 
-#: src/settings/dictionary/replacements.tsx
-msgid "When I say"
-msgstr ""
-
 #: src/billing/trial-payment-reminder-dialog.tsx
 msgid "When they start their free trial, yours gets one more month. Up to 3 friends."
 msgstr ""
@@ -6811,10 +5436,6 @@ msgstr ""
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "whisper.cpp models"
-msgstr ""
-
-#: src/settings/dictionary/replacements.tsx
-msgid "Words you fixed after dictating. Add them so dictation spells them right next time."
 msgstr ""
 
 #: src/task/tab-content.tsx
@@ -6837,16 +5458,8 @@ msgstr ""
 msgid "Workspace name"
 msgstr ""
 
-#: src/settings/team/index.tsx
-msgid "Workspace subdomain"
-msgstr ""
-
 #: src/automations/starters.tsx
 msgid "Write to a folder"
-msgstr ""
-
-#: src/settings/general/billing.tsx
-msgid "Yearly · ${yearlyPrice}/yr"
 msgstr ""
 
 #: src/settings/general/billing.tsx
@@ -6870,16 +5483,8 @@ msgstr ""
 msgid "You can undo this action for a short time."
 msgstr ""
 
-#: src/templates/auto-format-examples-dialog.tsx
-msgid "You can use up to three example summaries."
-msgstr ""
-
 #: src/onboarding/account/after-login.tsx
 msgid "You have an active plan"
-msgstr ""
-
-#: src/services/meeting-capture-stop.tsx
-msgid "You signed out or changed accounts."
 msgstr ""
 
 #: src/settings/team/index.tsx
@@ -6923,10 +5528,6 @@ msgstr ""
 msgid "Your busiest weekdays are tied at {peakCount} conversations each in the selected period."
 msgstr ""
 
-#: src/session-sharing/comments.tsx
-msgid "Your comment couldn’t be added. Try again."
-msgstr ""
-
 #: src/settings/stats/insights.tsx
 msgid "Your conversation patterns"
 msgstr ""
@@ -6948,10 +5549,6 @@ msgstr ""
 msgid "Your insights"
 msgstr ""
 
-#: src/auth/context.tsx
-msgid "Your local notes are available. Connect this library to sync with your current account."
-msgstr ""
-
 #: src/billing/trial-ended-dialog.tsx
 msgid "Your notes and recordings are safe. Free local transcription still works. Upgrade anytime to keep Pro features."
 msgstr ""
@@ -6961,32 +5558,12 @@ msgid "Your notes and recordings are safe. Upgrade anytime to keep cloud transcr
 msgstr ""
 
 #: src/settings/sync/index.tsx
-msgid "Your notes remain available locally."
-msgstr ""
-
-#: src/settings/sync/index.tsx
-msgid "Your notes remain available locally. Anarlog will keep retrying."
-msgstr ""
-
-#: src/settings/sync/index.tsx
 msgid "Your notes remain available locally. Try again in a moment."
-msgstr ""
-
-#: src/auth/connect-local-library-dialog.tsx
-msgid "Your personal notes and recordings stay on this device. Sync will connect them to this account and bring in its existing notes. Copies already in your previous account remain there. Team and shared notes stay with their workspace. Reconnect integrations for this account. After connecting, this library requires an app version that supports account switching."
 msgstr ""
 
 #: src/settings/general/billing.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Your plan"
-msgstr ""
-
-#: src/auth/cloudsync.ts
-msgid "Your plan’s sync device limit is reached. Remove another device to sync here."
-msgstr ""
-
-#: src/auth/cloudsync.ts
-msgid "Your plan’s sync device limit is reached. Replace or remove another device to sync here."
 msgstr ""
 
 #: src/billing/trial-payment-reminder-dialog.tsx
