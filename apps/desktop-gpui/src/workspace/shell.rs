@@ -613,7 +613,7 @@ impl WorkspaceView {
             deletions: Vec::new(),
             confirm_delete: None,
             edit_review: None,
-            star_prompt: Default::default(),
+            star_prompt: super::star_prompt::StarPrompt::new(cx),
             automation_client: None,
             subscriptions: vec![
                 open_subscription,

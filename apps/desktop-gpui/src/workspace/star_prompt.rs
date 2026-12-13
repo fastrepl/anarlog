@@ -2,7 +2,7 @@
 //! dismissing it retires it for good, and it never shows while a capture starts, records or
 //! saves.
 
-use gpui::{Context, Window, div, prelude::*, px, svg};
+use gpui::{App, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, svg};
 use serde_json::json;
 
 use super::shell::WorkspaceView;
@@ -32,7 +32,6 @@ const DUE_SQL: &str = "SELECT COUNT(*) >= 3 AS due FROM (
   LIMIT 3
 )";
 
-#[derive(Default)]
 pub(super) struct StarPrompt {
     /// `None` until read; once true it stays so for the launch, until answered.
     due: Option<bool>,
@@ -40,7 +39,22 @@ pub(super) struct StarPrompt {
     shown: bool,
     /// A capture is starting, recording or saving.
     capturing: bool,
+    star: FocusHandle,
+    dismiss: FocusHandle,
     pub(super) watch: desktop_runtime::CancellationToken,
+}
+
+impl StarPrompt {
+    pub(super) fn new(cx: &mut App) -> Self {
+        Self {
+            due: None,
+            shown: false,
+            capturing: false,
+            star: cx.focus_handle().tab_stop(true),
+            dismiss: cx.focus_handle().tab_stop(true),
+            watch: Default::default(),
+        }
+    }
 }
 
 impl WorkspaceView {
@@ -110,6 +124,42 @@ impl WorkspaceView {
                 }
             })
             .detach();
+        cx.notify();
+    }
+
+    /// While the card is on screen, Tab from the workspace reaches Star, then Dismiss, then hands
+    /// the keyboard back; Shift-Tab goes the other way.
+    pub(super) fn tab_through_star_prompt(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        let StarPrompt { star, dismiss, .. } = &self.star_prompt;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || !star.is_rendered(window)
+        {
+            return;
+        }
+        let (first, last) = if modifiers.shift {
+            (dismiss, star)
+        } else {
+            (star, dismiss)
+        };
+        let next = if first.is_focused(window) {
+            last.clone()
+        } else if last.is_focused(window) {
+            self.focus.clone()
+        } else {
+            first.clone()
+        };
+        next.focus(window, cx);
+        cx.stop_propagation();
         cx.notify();
     }
 
@@ -192,6 +242,7 @@ impl WorkspaceView {
                     div()
                         .id("github-star-prompt-star")
                         .debug_selector(|| "github-star-prompt-star".into())
+                        .track_focus(&self.star_prompt.star)
                         .a11y_button(star.text)
                         .a11y_language(star.locale)
                         .flex_shrink_0()
@@ -204,6 +255,12 @@ impl WorkspaceView {
                         .line_height(px(16.))
                         .font_weight(MEDIUM)
                         .cursor_pointer()
+                        .border_1()
+                        .border_color(if self.star_prompt.star.is_focused(window) {
+                            colors.ring
+                        } else {
+                            gpui::transparent_black()
+                        })
                         .bg(colors.foreground)
                         .text_color(colors.background)
                         .hover(|style| style.bg(colors.foreground.opacity(0.9)))
@@ -214,6 +271,7 @@ impl WorkspaceView {
                     div()
                         .id("github-star-prompt-dismiss")
                         .debug_selector(|| "github-star-prompt-dismiss".into())
+                        .track_focus(&self.star_prompt.dismiss)
                         .a11y_button(dismiss.text)
                         .a11y_language(dismiss.locale)
                         .flex_shrink_0()
@@ -223,6 +281,12 @@ impl WorkspaceView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .border_1()
+                        .border_color(if self.star_prompt.dismiss.is_focused(window) {
+                            colors.ring
+                        } else {
+                            gpui::transparent_black()
+                        })
                         .hover(|style| style.bg(colors.accent))
                         .on_click(cx.listener(|this, _, _, cx| this.answer_star_prompt(false, cx)))
                         .child(
@@ -243,7 +307,9 @@ mod tests {
 
     use desktop_runtime::{Profile, Reply, RuntimeHandle, RuntimeState, SessionId};
     use futures::executor::block_on;
-    use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{
+        Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext,
+    };
     use serde_json::{Value, json};
 
     use super::{REPOSITORY, WorkspaceView};
@@ -405,6 +471,68 @@ mod tests {
         workspace.update(cx, |workspace, cx| workspace.set_capturing(false, cx));
         assert!(card(cx));
         shut_down(&runtime, cx);
+    }
+
+    /// Without a mouse, Tab reaches Star and Dismiss from the workspace and back, and Space or
+    /// Enter answers.
+    #[gpui::test]
+    fn star_prompt_answers_from_the_keyboard(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        // Dismiss first: the test platform keeps the last opened URL.
+        for (target, key, opens) in [
+            ("dismiss", "space", None),
+            ("star", "enter", Some(REPOSITORY)),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = start(directory.path());
+            for title in ["Standup", "Planning", "Retro"] {
+                finished(&runtime, title);
+            }
+            let (workspace, cx) = open(cx, &runtime, ready);
+            settle(cx, card);
+            let focused = |cx: &mut VisualTestContext| {
+                workspace.update_in(cx, |workspace, window, _| {
+                    [
+                        ("star", &workspace.star_prompt.star),
+                        ("dismiss", &workspace.star_prompt.dismiss),
+                        ("workspace", &workspace.focus),
+                    ]
+                    .into_iter()
+                    .find(|(_, focus)| focus.is_focused(window))
+                    .map(|(name, _)| name)
+                })
+            };
+            workspace.update_in(cx, |workspace, window, cx| {
+                workspace.focus.focus(window, cx)
+            });
+            for (keys, expected) in [
+                ("tab", "star"),
+                ("tab", "dismiss"),
+                ("tab", "workspace"),
+                ("shift-tab", "dismiss"),
+                ("shift-tab", "star"),
+                ("tab", "dismiss"),
+            ] {
+                cx.simulate_keystrokes(keys);
+                assert_eq!(focused(cx), Some(expected), "{keys}");
+            }
+            if target == "star" {
+                cx.simulate_keystrokes("shift-tab");
+                assert_eq!(focused(cx), Some("star"));
+            }
+            assert!(card(cx));
+            let keystroke = Keystroke::parse(key).unwrap();
+            cx.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            cx.simulate_event(KeyUpEvent { keystroke });
+            assert!(!card(cx), "{target}");
+            assert_eq!(cx.opened_url().as_deref(), opens, "{target}");
+            shut_down(&runtime, cx);
+        }
     }
 
     /// Starring or dismissing the card retires it, and a relaunch doesn't bring it back.
