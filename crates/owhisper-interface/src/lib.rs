@@ -14,13 +14,7 @@ pub use progress::{InferencePhase, InferenceProgress};
 macro_rules! common_derives {
     ($item:item) => {
         #[derive(
-            PartialEq,
-            Debug,
-            Clone,
-            serde::Serialize,
-            serde::Deserialize,
-            specta::Type,
-            schemars::JsonSchema,
+            PartialEq, Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
         )]
         #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
         #[schemars(deny_unknown_fields)]
@@ -98,15 +92,7 @@ common_derives! {
     }
 }
 
-#[derive(
-    PartialEq,
-    Debug,
-    Clone,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    schemars::JsonSchema,
-)]
+#[derive(PartialEq, Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub enum MixedMessage<A, C> {
     Audio(A),

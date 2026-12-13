@@ -415,6 +415,8 @@ pub struct TextInput {
     secret: bool,
     inline: bool,
     breadcrumb: bool,
+    /// Whether a breadcrumb title hands Enter, Tab and the arrows on to the window's editor.
+    editor_keys: bool,
     muted: bool,
     /// Typing, pasting and undo leave the text unchanged; `set_text` still replaces it.
     read_only: bool,
@@ -464,6 +466,7 @@ impl TextInput {
             secret: false,
             inline: false,
             breadcrumb: false,
+            editor_keys: false,
             muted: false,
             read_only: false,
             text_size: px(14.),
@@ -527,7 +530,13 @@ impl TextInput {
     /// Shipping's breadcrumb title: neutral-700 text in light mode, underlined while focused.
     pub fn breadcrumb(mut self) -> Self {
         self.breadcrumb = true;
+        self.editor_keys = true;
         self
+    }
+
+    /// Off where the editor a breadcrumb hands keys to may be off screen.
+    pub fn set_editor_keys(&mut self, editor_keys: bool) {
+        self.editor_keys = self.breadcrumb && editor_keys;
     }
 
     /// Muted text, as for shipping's secondary fields (`text-muted-foreground`).
@@ -679,7 +688,7 @@ impl TextInput {
         }
         let modifiers = event.keystroke.modifiers;
         let plain = !modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
-        if self.breadcrumb && plain {
+        if self.editor_keys && plain {
             match event.keystroke.key.as_str() {
                 "tab" if dispatch_title_to_editor(window, TitleToEditorAction::FocusStart, cx) => {
                     cx.stop_propagation();

@@ -99,8 +99,8 @@ pub(super) fn watch(
 }
 
 /// Installs `AttachmentSyncTrigger` and runs attachment sync passes whenever woken by the trigger
-/// or `interval`, bumping `AttachmentsSynced` whenever uploads, downloads, deletes, or terminal
-/// failures complete.
+/// or `interval`, bumping `AttachmentsSynced` whenever backups are queued or uploads, downloads,
+/// deletes, or terminal failures complete.
 pub(crate) fn watch_passes<V: 'static>(
     interval: Duration,
     cx: &mut Context<V>,
@@ -132,6 +132,7 @@ pub(crate) fn watch_passes<V: 'static>(
                     match run_pass(mode, cancel).await {
                         Ok(report) => {
                             if !report.restored.is_empty()
+                                || report.queued > 0
                                 || report.uploaded > 0
                                 || report.deleted > 0
                                 || report.failed > 0
@@ -140,7 +141,7 @@ pub(crate) fn watch_passes<V: 'static>(
                                     bump_attachments_synced(cx);
                                 });
                             }
-                            if report.processed < MAX_JOBS_PER_PASS {
+                            if report.processed < MAX_JOBS_PER_PASS && report.queued == 0 {
                                 break;
                             }
                         }
@@ -170,4 +171,45 @@ pub(crate) fn watch_passes<V: 'static>(
         }
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use gpui::{AppContext as _, TestAppContext};
+
+    use super::*;
+
+    struct Watcher;
+
+    #[gpui::test]
+    fn a_pass_that_queues_backups_starts_their_uploads_without_waiting(cx: &mut TestAppContext) {
+        let passes = Arc::new(AtomicUsize::new(0));
+        let watcher = cx.new(|_| Watcher);
+        watcher.update(cx, |_, cx| {
+            let passes = passes.clone();
+            watch_passes(
+                Duration::from_secs(20),
+                cx,
+                |_, _| Box::pin(async { Some(AttachmentSyncPassMode::Full) }),
+                |_, _| true,
+                |_, _| Some(CancellationToken::new()),
+                move |_, _| {
+                    let queued = usize::from(passes.fetch_add(1, Ordering::SeqCst) == 0);
+                    Box::pin(async move {
+                        Ok(AttachmentSyncPassReport {
+                            queued,
+                            ..Default::default()
+                        })
+                    })
+                },
+            );
+        });
+        cx.run_until_parked();
+        assert_eq!(passes.load(Ordering::SeqCst), 2);
+    }
 }

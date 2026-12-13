@@ -222,6 +222,8 @@ pub struct NoteView {
     view: Option<NoteTab>,
     /// Every summary editor opened for the shown note, kept until another note shows.
     summary_editors: HashMap<DocumentId, SummaryEditor>,
+    /// Whether the header showed the title input last frame, which keeps it there while typed in.
+    inline_title: bool,
     /// Active read-only lock owners applied to the title and summary editors (and inherited by
     /// summary editors created while paused or closing).
     summary_locks: EditorReadOnlyLocks,
@@ -326,6 +328,8 @@ struct Details {
     event_ended: bool,
     has_transcript: bool,
     summaries: Vec<DocumentSnapshot>,
+    /// Whether a visible summary has content, whose heading is then the note's title.
+    summary_written: bool,
     /// Each visible summary's stored title and template, for its tab.
     summary_meta: HashMap<Arc<str>, (Arc<str>, Arc<str>)>,
     /// The calendar event's title and description, and its participant count, which pick
@@ -408,6 +412,15 @@ fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) ->
         vec![format!("summary:{}", session.0).into()]
     } else {
         ids
+    }
+}
+
+/// Whether a stored summary has content, which its editor shows under the note title.
+fn summary_written(document: &DocumentSnapshot) -> bool {
+    if document.body_format.as_ref() == "markdown" {
+        !document.body.trim().is_empty()
+    } else {
+        first_line_title(&document.body).is_some()
     }
 }
 
@@ -731,6 +744,10 @@ impl NoteView {
         let blur = cx.on_blur(&title.focus_handle(cx), window, |this, _, cx| {
             if this.summary_locks.is_empty() && !this.versions.is_restoring_title() {
                 this.rename(cx);
+                // Other summaries' editors, hidden behind the header's screen, take its new title.
+                if this.inline_title {
+                    this.reopen_retitled_summaries(cx);
+                }
             }
         });
         let uploads = Uploads::global(cx);
@@ -848,6 +865,7 @@ impl NoteView {
             details: Details::default(),
             view: None,
             summary_editors: HashMap::new(),
+            inline_title: false,
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
             details_task: None,
@@ -1466,6 +1484,7 @@ impl NoteView {
         self.details_task = None;
         self.view = None;
         self.summary_editors.clear();
+        self.inline_title = false;
         self.transcript = None;
         self.transcript_events.clear();
         self.transcript_state = (false, false);
@@ -1509,8 +1528,20 @@ impl NoteView {
             });
             self.message.clear();
             self.rename_state = RenameState::Idle;
+            self.reopen_retitled_summaries(cx);
             cx.notify();
         }
+    }
+
+    /// Clean summary editors opened under another title than the input's reopen under it.
+    fn reopen_retitled_summaries(&mut self, cx: &mut Context<Self>) {
+        let title = self.title.read(cx).buffer.text.trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        self.summary_editors.retain(|_, summary| {
+            summary.heading.as_deref() == Some(title.as_str()) || summary.editor.read(cx).is_dirty()
+        });
     }
 
     fn reload_title(&mut self, cx: &mut Context<Self>) {
@@ -1551,6 +1582,7 @@ impl NoteView {
                             this.title.update(cx, |title, cx| {
                                 title.set_text(session.summary.title.to_string(), cx)
                             });
+                            this.reopen_retitled_summaries(cx);
                         }
                         let session = Arc::new(session);
                         this.current = Some(session.clone());
@@ -1795,6 +1827,15 @@ impl NoteView {
             .and_then(|memo| serde_json::from_str::<Value>(memo).ok())
             .unwrap_or_default();
         let folder_path: Arc<str> = row["folder_path"].as_str().unwrap_or_default().into();
+        let summaries: Vec<DocumentSnapshot> = summaries
+            .into_iter()
+            .filter(|row| {
+                row["id"]
+                    .as_str()
+                    .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
+            })
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect();
         self.details = Details {
             folder_icon: (!folder_path.is_empty()).then(|| {
                 row["folder_icon"]
@@ -1825,15 +1866,8 @@ impl NoteView {
                 .is_some_and(|ended| ended <= chrono::Utc::now()),
             has_transcript: row["has_transcript"].as_i64().unwrap_or(0) != 0
                 || row["has_transcript"].as_bool().unwrap_or(false),
-            summaries: summaries
-                .into_iter()
-                .filter(|row| {
-                    row["id"]
-                        .as_str()
-                        .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
-                })
-                .filter_map(|row| serde_json::from_value(row).ok())
-                .collect(),
+            summary_written: summaries.iter().any(summary_written),
+            summaries,
         };
     }
 
@@ -2824,12 +2858,13 @@ impl NoteView {
         }
     }
 
+    /// The summary tab's body, and whether it is the editor, which leads with the note title.
     fn summary_view(
         &mut self,
         id: &Arc<str>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(AnyElement, bool)> {
         let session = self.current.clone()?;
         let colors = theme(window);
         let document = self
@@ -2838,13 +2873,7 @@ impl NoteView {
             .iter()
             .find(|summary| &summary.id.0 == id)
             .cloned();
-        let has_content = document.as_ref().is_some_and(|document| {
-            if document.body_format.as_ref() == "markdown" {
-                !document.body.trim().is_empty()
-            } else {
-                first_line_title(&document.body).is_some()
-            }
-        });
+        let has_content = document.as_ref().is_some_and(summary_written);
         let unwritten = !has_content
             && document
                 .as_ref()
@@ -2858,9 +2887,10 @@ impl NoteView {
             colors,
             cx,
         ) {
-            return Some(state);
+            return Some((state, false));
         }
         let document = document?;
+        let typing_title = self.inline_title && self.title.focus_handle(cx).is_focused(window);
         // A clean editor opened before a generated revision landed reopens on it.
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
@@ -2869,7 +2899,13 @@ impl NoteView {
             {
                 summary.editor.clone()
             }
-            _ => self.open_summary_editor(&session.summary.id, document, title, window, cx),
+            // An editor would take the keyboard and lead with the title before the typing, so
+            // it opens once the title is left.
+            _ if typing_title => return Some((div().flex_1().into_any_element(), false)),
+            _ => {
+                let title = self.title.read(cx).buffer.text.clone();
+                self.open_summary_editor(&session.summary.id, document, title, window, cx)
+            }
         };
         // Render runs again when the editor's background load finishes, so a summary that fails
         // to load, or is left before it loads, is never counted.
@@ -2877,7 +2913,7 @@ impl NoteView {
         {
             crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         }
-        Some(
+        Some((
             div()
                 .debug_selector(|| "summary-editor".into())
                 .flex()
@@ -2886,7 +2922,8 @@ impl NoteView {
                 .min_h_0()
                 .child(editor)
                 .into_any_element(),
-        )
+            true,
+        ))
     }
 
     /// Whether a summary editor has loaded and shows more than the note title. Judged from the
@@ -3698,7 +3735,12 @@ impl NoteView {
             .into_any_element()
     }
 
-    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(
+        &mut self,
+        title_in_body: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         self.ensure_comments_popover(window, cx);
         let colors = theme(window);
         let has_share_comments = self.share_comments.is_some();
@@ -3715,6 +3757,22 @@ impl NoteView {
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
         let breadcrumb = !switcher && self.mode == SessionMode::Inactive && !self.meeting_over();
+        // Without the breadcrumb, the title is edited here unless a summary's heading carries
+        // it: on the Summary tab whenever its editor isn't shown and no heading edit is unsaved,
+        // and on the other tabs until a summary has been written or opened. Typing here keeps
+        // the title here until it loses focus.
+        let inline_title = !breadcrumb
+            && ((self.inline_title && self.title.focus_handle(cx).is_focused(window))
+                || (!title_in_body
+                    && if matches!(current, NoteTab::Summary(_)) {
+                        !self.has_unsaved_summary(cx)
+                    } else {
+                        !self.details.summary_written && self.summary_editors.is_empty()
+                    }));
+        self.inline_title = inline_title;
+        // Only the breadcrumb sits over the memo it hands Enter and the arrows on to.
+        self.title
+            .update(cx, |title, _| title.set_editor_keys(breadcrumb));
         // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
         // `max-w-56`; the input itself draws 14px text.
         let title_width = {
@@ -3754,6 +3812,16 @@ impl NoteView {
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
             .when(switcher, |view| {
                 view.child(self.view_switcher(&tabs, &current, colors, cx))
+            })
+            .when(inline_title, |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .w(title_width)
+                        .when(switcher, |view| view.ml_2())
+                        .child(self.title.clone()),
+                )
             })
             .when(breadcrumb, |view| {
                 view.child(
@@ -4258,8 +4326,15 @@ impl Render for NoteView {
         let ready = self.current.is_some() && !loading;
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        let mut title_in_body = false;
         let body = match &current {
-            NoteTab::Summary(id) if ready => self.summary_view(&id.clone(), window, cx),
+            NoteTab::Summary(id) if ready => {
+                self.summary_view(&id.clone(), window, cx)
+                    .map(|(view, titled)| {
+                        title_in_body = titled;
+                        view
+                    })
+            }
             NoteTab::Transcript if ready => self.current.clone().map(|session| {
                 let runtime = self.runtime.clone();
                 let audio = self.audio.clone();
@@ -4372,7 +4447,9 @@ impl Render for NoteView {
                     cx.stop_propagation();
                 }
             }))
-            .when(ready, |view| view.child(self.header(window, cx)))
+            .when(ready, |view| {
+                view.child(self.header(title_in_body, window, cx))
+            })
             .when(ready, |view| view.child(self.pending_edits.clone()))
             .when(find_shown, |view| {
                 view.child(div().px_3().pt_1().child(self.find.clone()))
@@ -4911,6 +4988,218 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    /// The title lived only in the header breadcrumb, which a note's view tabs replace, so a
+    /// recorded note couldn't be titled until a summary showed the title as its heading.
+    #[gpui::test]
+    fn a_recorded_note_without_a_summary_takes_a_typed_title(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-recorded', ?, ?)",
+            vec![
+                json!(session.0),
+                json!(r#"[{"id":"w-0","text":"Hello","start_ms":0,"end_ms":250,"channel":0}]"#),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some()
+                    && !note.load_phase.is_opening()
+                    && note.details.has_transcript
+            })
+        });
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Retro");
+        assert_eq!(
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone()),
+            "Retro",
+            "the title takes typing before the note has a summary"
+        );
+        cx.simulate_keystrokes("enter");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == "Retro")
+            })
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A summary that finished while the header title was typed in took the keyboard mid-word
+    /// and led with the title from before the typing.
+    #[gpui::test]
+    fn a_summary_finishing_mid_title_leaves_the_typing_in_the_title(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body)
+             VALUES ('summary', ?, 'summary', '', 'prosemirror_json', ?)",
+            vec![
+                json!(session.0),
+                json!(json!({"type": "doc", "content": []}).to_string()),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        cx.update(|window, _| window.activate_window());
+        note.update(cx, |note, cx| note.open(session, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some()
+                    && !note.load_phase.is_opening()
+                    && !note.details.summaries.is_empty()
+            })
+        });
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Ret");
+        // The generation writes the summary between two keystrokes.
+        execute(
+            &runtime,
+            "UPDATE session_documents SET body = ? WHERE id = 'summary'",
+            vec![json!(
+                json!({"type": "doc", "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "Ship it."}]}
+                ]})
+                .to_string()
+            )],
+        );
+        let summary = DocumentId("summary".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.summary_written)
+        });
+        cx.simulate_input("ro");
+        assert_eq!(
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone()),
+            "Retro",
+            "the finished summary doesn't take the title's typing"
+        );
+        cx.simulate_keystrokes("enter");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == "Retro")
+                    && note
+                        .summary_editors
+                        .get(&summary)
+                        .and_then(|summary| summary.editor.read(cx).document_body())
+                        .and_then(|body| first_line_title(&body))
+                        .as_deref()
+                        == Some("Retro")
+            })
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Enter in the header title handed the text after the caret to the window's last editor,
+    /// even a memo hidden behind the Transcript tab.
+    #[gpui::test]
+    fn enter_in_the_header_title_saves_it_whole(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-recorded', ?, ?)",
+            vec![
+                json!(session.0),
+                json!(r#"[{"id":"w-0","text":"Hello","start_ms":0,"end_ms":250,"channel":0}]"#),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        cx.update(|window, _| window.activate_window());
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some()
+                    && !note.load_phase.is_opening()
+                    && note.tabs().contains(&NoteTab::Transcript)
+            })
+        });
+        let init = EditorInit {
+            session_id: session.clone(),
+            document: open.note.clone().unwrap(),
+            return_focus: cx.update(|_, cx| cx.focus_handle()),
+        };
+        let memo = cx.update(|window, cx| {
+            let runtime = runtime.clone();
+            cx.new(|cx| EditorPane::new(LaneContext { runtime }, init, window, cx))
+        });
+        note.update(cx, |note, cx| {
+            note.set_content(&session, memo.clone().into(), cx);
+            note.select_tab(NoteTab::Memos, cx);
+        });
+        settle(cx, |cx| memo.read_with(cx, |memo, _| memo.is_loaded()));
+        let memo_body = memo.read_with(cx, |memo, _| memo.document_body());
+        note.update(cx, |note, cx| note.select_tab(NoteTab::Transcript, cx));
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Retro");
+        cx.simulate_keystrokes("left left enter");
+        assert_eq!(
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone()),
+            "Retro",
+            "the title keeps the text after the caret"
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == "Retro")
+            })
+        });
+        assert_eq!(
+            memo.read_with(cx, |memo, _| memo.document_body()),
+            memo_body,
+            "the hidden memo is unchanged"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     /// A note with a memo and real summaries, shown in a test window.
     struct SummaryFixture {
         runtime: RuntimeHandle,
@@ -5146,6 +5435,117 @@ mod tests {
             revisions.current(&session) > rev_after_summary_edit,
             "summary heading renames must advance share-source EditorRevisions"
         );
+    }
+
+    /// A summary heading saved after a newer title was typed in the header, on another summary's
+    /// screen, renamed the note back to that heading.
+    #[gpui::test]
+    fn an_unsaved_summary_heading_keeps_the_header_title_until_it_saves(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["first"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        cx.update(|window, _| window.activate_window());
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+             VALUES ('second', ?, 'summary', '', 'prosemirror_json', ?, 1)",
+            vec![
+                json!(fixture.open.summary.id),
+                json!(json!({"type": "doc", "content": []}).to_string()),
+            ],
+        );
+        let second = NoteTab::Summary("second".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.tabs().contains(&second))
+        });
+        let title = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone())
+        };
+        let editor = summary_editor(&note, "first", cx);
+        edit_summary(&editor, summary_body("Edited", "Body"), cx);
+        note.update(cx, |note, cx| note.select_tab(second.clone(), cx));
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Pasted");
+        assert_eq!(
+            title(cx),
+            "Old",
+            "the header takes no title while another summary's heading is unsaved"
+        );
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty()) && title(cx) == "Edited"
+        });
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Pasted");
+        let typed = title(cx);
+        assert!(
+            typed.contains("Pasted"),
+            "the header takes the title once it saves"
+        );
+        cx.simulate_keystrokes("enter");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == typed)
+            })
+        });
+    }
+
+    /// A summary opened under a title draft kept showing it after the draft lost to another
+    /// window's rename and the saved title was restored.
+    #[gpui::test]
+    fn restoring_the_saved_title_retitles_a_summary_opened_under_the_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["first"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let session = fixture.open.summary.id.clone();
+        futures::executor::block_on(
+            runtime
+                .rename_session(RenameSession {
+                    base: fixture.open.summary.clone(),
+                    title: "Theirs".into(),
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
+        // A regeneration finishes, so the clean summary reopens under the draft.
+        cx.update(|_, cx| {
+            SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(SummaryEvent::Completed {
+                    session: session.clone(),
+                    document: DocumentId("first".into()),
+                    title: "Old".into(),
+                    named_title: None,
+                })
+            })
+        });
+        let first_line = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId("first".into()))
+                    .and_then(|summary| summary.editor.read(cx).document_body())
+                    .and_then(|body| first_line_title(&body))
+            })
+        };
+        settle(cx, |cx| first_line(cx).as_deref() == Some("Local"));
+        note.update(cx, |note, cx| note.rename(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        note.update(cx, |note, cx| note.restore_title(cx));
+        settle(cx, |cx| first_line(cx).as_deref() == Some("Theirs"));
     }
 
     /// Summary editors once had no attachment service, so local images never resolved, and

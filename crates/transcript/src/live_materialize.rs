@@ -10,7 +10,7 @@ use crate::{FinalizedWord, StoredSpeakerHint, StoredTranscriptWord, batch_refine
 
 const MAX_SEGMENT_GAP_MS: f64 = 3000.0;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StoredLiveTranscriptDelta {
     #[serde(default)]
     pub new_words: Vec<FinalizedWord>,

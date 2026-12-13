@@ -5,13 +5,11 @@ edition = "2024"
 
 [features]
 default = []
-specta = ["dep:specta"]
 
 [dependencies]
 schemars = { workspace = true, features = ["chrono04"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta = { workspace = true, optional = true }
 
 backon = { workspace = true, features = ["std-blocking-sleep"] }
 chrono = { workspace = true, features = ["serde"] }

@@ -8,14 +8,7 @@ use crate::common_derives;
 type HmacSha256 = Hmac<Sha256>;
 
 #[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    Clone,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    schemars::JsonSchema,
+    Debug, Eq, PartialEq, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum WebhookType {
@@ -27,14 +20,7 @@ pub enum WebhookType {
 }
 
 #[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    Clone,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    schemars::JsonSchema,
+    Debug, Eq, PartialEq, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum AuthOperation {

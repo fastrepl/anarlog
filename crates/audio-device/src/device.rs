@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DeviceId(pub String);
 
 impl DeviceId {
@@ -19,7 +19,7 @@ impl std::fmt::Display for DeviceId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AudioDirection {
     Input,
     Output,
@@ -28,7 +28,7 @@ pub enum AudioDirection {
 /// Transport type for audio devices.
 ///
 /// Used to determine device type and priority.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TransportType {
     BuiltIn,
     Usb,
@@ -101,7 +101,7 @@ pub(crate) fn name_suggests_hands_free(name: &str) -> bool {
         || name_lower.contains("hands free")
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioDevice {
     pub id: DeviceId,
     pub name: String,

@@ -46,9 +46,7 @@ pub fn local_model_from_request(base_url: &str, model: &str) -> Option<SoniqoMod
     }
 }
 
-#[derive(
-    Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type, Eq, Hash, PartialEq,
-)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, Eq, Hash, PartialEq)]
 pub enum SoniqoModel {
     #[serde(rename = "soniqo-parakeet-streaming")]
     ParakeetStreaming,

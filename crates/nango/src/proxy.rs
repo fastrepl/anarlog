@@ -8,7 +8,6 @@ pub struct NangoProxy<'a> {
     retries: Option<u32>,
     retry_on: Option<Vec<u16>>,
     base_url_override: Option<String>,
-    decompress: Option<bool>,
 }
 
 impl<'a> NangoProxy<'a> {
@@ -24,7 +23,6 @@ impl<'a> NangoProxy<'a> {
             retries: None,
             retry_on: None,
             base_url_override: None,
-            decompress: None,
         }
     }
 
@@ -43,11 +41,6 @@ impl<'a> NangoProxy<'a> {
         self
     }
 
-    pub fn decompress(mut self, decompress: bool) -> Self {
-        self.decompress = Some(decompress);
-        self
-    }
-
     fn apply_headers(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         apply_proxy_headers(
             builder,
@@ -56,7 +49,6 @@ impl<'a> NangoProxy<'a> {
             self.retries,
             self.retry_on.as_ref(),
             self.base_url_override.as_deref(),
-            self.decompress,
         )
     }
 
@@ -132,7 +124,6 @@ pub struct OwnedNangoProxy {
     retries: Option<u32>,
     retry_on: Option<Vec<u16>>,
     base_url_override: Option<String>,
-    decompress: Option<bool>,
 }
 
 impl OwnedNangoProxy {
@@ -145,7 +136,6 @@ impl OwnedNangoProxy {
             retries: Some(3),
             retry_on: Some(vec![429, 500, 502, 503, 504]),
             base_url_override: None,
-            decompress: None,
         }
     }
 
@@ -167,7 +157,6 @@ impl OwnedNangoProxy {
             self.retries,
             self.retry_on.as_ref(),
             self.base_url_override.as_deref(),
-            self.decompress,
         )
     }
 
@@ -238,7 +227,6 @@ fn apply_proxy_headers(
     retries: Option<u32>,
     retry_on: Option<&Vec<u16>>,
     base_url_override: Option<&str>,
-    decompress: Option<bool>,
 ) -> reqwest::RequestBuilder {
     let mut builder = builder
         .header("Connection-Id", connection_id)
@@ -255,10 +243,6 @@ fn apply_proxy_headers(
 
     if let Some(base_url) = base_url_override {
         builder = builder.header("Base-Url-Override", base_url);
-    }
-
-    if let Some(decompress) = decompress {
-        builder = builder.header("Decompress", decompress.to_string());
     }
 
     builder

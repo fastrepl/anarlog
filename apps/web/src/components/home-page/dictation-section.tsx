@@ -101,9 +101,11 @@ function SpeechFlowVisual() {
         return;
       if (stageRef.current && svgRef.current) {
         const scale = svgRef.current.clientWidth / 1180;
-        const halfWidth = stageRef.current.clientWidth / scale / 2 + 32;
-        const left = Math.min(-80, 590 - halfWidth);
-        const right = Math.max(1180, 590 + halfWidth);
+        const stage = stageRef.current.getBoundingClientRect();
+        const center = stage.left + stage.width / 2;
+        const viewport = document.documentElement.clientWidth;
+        const left = Math.min(-80, 590 - center / scale - 32);
+        const right = Math.max(1180, 590 + (viewport - center) / scale + 32);
         setEdges((previous) =>
           previous.left === left && previous.right === right
             ? previous
@@ -125,6 +127,7 @@ function SpeechFlowVisual() {
     };
     void document.fonts.ready.then(measure);
     const observer = new ResizeObserver(measure);
+    observer.observe(document.documentElement);
     if (svgRef.current) observer.observe(svgRef.current);
     if (stageRef.current) observer.observe(stageRef.current);
     return () => {

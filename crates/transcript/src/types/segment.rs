@@ -1,6 +1,4 @@
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(i32)]
 pub enum ChannelProfile {
     DirectMic = 0,
@@ -19,7 +17,7 @@ impl From<i32> for ChannelProfile {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SegmentKey {
     pub channel: ChannelProfile,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -34,7 +32,7 @@ impl SegmentKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SegmentWord {
     pub text: String,
     pub start_ms: i64,
@@ -45,13 +43,13 @@ pub struct SegmentWord {
     pub id: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Segment {
     pub key: SegmentKey,
     pub words: Vec<SegmentWord>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SegmentBuilderOptions {
     pub max_gap_ms: Option<i64>,
     pub complete_channels: Option<Vec<ChannelProfile>>,

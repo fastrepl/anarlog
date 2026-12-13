@@ -27,7 +27,6 @@ tracing = { workspace = true }
 
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
 
 lazy_static = { workspace = true }

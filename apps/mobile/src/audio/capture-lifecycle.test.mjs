@@ -5,6 +5,9 @@ import {
   beginMobileCapture,
   endMobileCapture,
   getMobileCaptureActive,
+  isMobileSessionCaptureActive,
+  registerMobileCapture,
+  reserveMobileCapture,
   stopMobileCapture,
 } from "./capture-lifecycle.ts";
 
@@ -42,5 +45,96 @@ test("waits for a starting capture to register its stop handler", async () => {
   });
 
   assert.equal(await stopRequested, true);
+  assert.equal(getMobileCaptureActive(), false);
+});
+
+const pending = Symbol("pending");
+const settledOrPending = (promise) =>
+  Promise.race([
+    promise,
+    new Promise((resolve) => setImmediate(() => resolve(pending))),
+  ]);
+
+test("capture transitions: reserve, register and end from each state", async () => {
+  const stopped = [];
+  const stopAs = (name) => async () => {
+    stopped.push(name);
+  };
+  const enter = {
+    none: () => {},
+    reserved: () => reserveMobileCapture("table"),
+    registered: () => registerMobileCapture("table", stopAs("first")),
+  };
+  const act = {
+    reserve: () => reserveMobileCapture("table"),
+    register: () => registerMobileCapture("table", stopAs("second")),
+    end: () => endMobileCapture("table"),
+  };
+  const observe = async () => {
+    if (!isMobileSessionCaptureActive("table")) return "none";
+    const stopping = stopMobileCapture();
+    const outcome = await settledOrPending(stopping);
+    endMobileCapture("table");
+    await stopping;
+    return outcome === pending ? "reserved" : `registered:${stopped.pop()}`;
+  };
+  const table = [
+    ["none", "reserve", "reserved"],
+    ["none", "register", "registered:second"],
+    ["none", "end", "none"],
+    ["reserved", "reserve", "reserved"],
+    ["reserved", "register", "registered:second"],
+    ["reserved", "end", "none"],
+    ["registered", "reserve", "registered:first"],
+    ["registered", "register", "registered:second"],
+    ["registered", "end", "none"],
+  ];
+
+  for (const [from, action, expected] of table) {
+    enter[from]();
+    act[action]();
+    assert.equal(
+      getMobileCaptureActive(),
+      expected !== "none",
+      `${from} + ${action}`,
+    );
+    assert.equal(await observe(), expected, `${from} + ${action}`);
+    assert.equal(getMobileCaptureActive(), false);
+  }
+});
+
+test("end of a reserved session resolves its waiters with null", async () => {
+  const stopped = [];
+  reserveMobileCapture("reserved");
+  const first = stopMobileCapture();
+  const second = stopMobileCapture();
+
+  endMobileCapture("reserved");
+  registerMobileCapture("reserved", async () => {
+    stopped.push("reserved");
+  });
+
+  assert.equal(await first, false);
+  assert.equal(await second, false);
+  assert.deepEqual(stopped, []);
+  endMobileCapture("reserved");
+  assert.equal(getMobileCaptureActive(), false);
+});
+
+test("stop waits for a reserved session's registration", async () => {
+  const stopped = [];
+  reserveMobileCapture("reserved");
+  const stopping = stopMobileCapture();
+
+  assert.equal(await settledOrPending(stopping), pending);
+  assert.deepEqual(stopped, []);
+
+  registerMobileCapture("reserved", async () => {
+    stopped.push("reserved");
+    endMobileCapture("reserved");
+  });
+
+  assert.equal(await stopping, true);
+  assert.deepEqual(stopped, ["reserved"]);
   assert.equal(getMobileCaptureActive(), false);
 });

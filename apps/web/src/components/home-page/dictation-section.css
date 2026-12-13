@@ -5,8 +5,6 @@
   margin-top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  overflow-x: clip;
-  overflow-y: visible;
   isolation: isolate;
 }
 
@@ -17,6 +15,7 @@
   width: min(1360px, 144cqw);
   min-width: 980px;
   overflow: visible;
+  pointer-events: none;
   transform: translate(-50%, -50%);
 }
 
