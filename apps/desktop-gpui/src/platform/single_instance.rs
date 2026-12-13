@@ -119,7 +119,7 @@ mod transport {
         io,
         os::{
             linux::net::SocketAddrExt,
-            unix::net::{SocketAddr, UnixListener as StdUnixListener, UnixStream as StdUnixStream},
+            unix::net::{SocketAddr, UnixListener as StdUnixListener},
         },
         time::Duration,
     };
@@ -134,14 +134,21 @@ mod transport {
         user: u32,
     }
 
-    pub fn address(digest: &str) -> io::Result<SocketAddr> {
+    fn name(digest: &str) -> String {
         let user = nix::unistd::geteuid().as_raw();
-        SocketAddr::from_abstract_name(format!("anarlog-gpui-{user}-{digest}"))
+        format!("anarlog-gpui-{user}-{digest}")
+    }
+
+    pub fn address(digest: &str) -> io::Result<SocketAddr> {
+        SocketAddr::from_abstract_name(name(digest))
     }
 
     pub async fn claim(digest: &str, urls: &[String]) -> io::Result<Option<Listener>> {
         let user = nix::unistd::geteuid().as_raw();
         let address = address(digest)?;
+        // Tokio reads a leading NUL as the abstract namespace and connects without blocking, so a
+        // full queue of launches fails at once instead of outliving the deadline.
+        let path = format!("\0{}", name(digest));
         let deadline = Instant::now() + super::TIMEOUT;
         loop {
             match StdUnixListener::bind_addr(&address) {
@@ -156,9 +163,7 @@ mod transport {
                 Err(error) => return Err(error),
             }
             let handed = timeout_at(deadline, async {
-                let stream = StdUnixStream::connect_addr(&address)?;
-                stream.set_nonblocking(true)?;
-                let stream = UnixStream::from_std(stream)?;
+                let stream = UnixStream::connect(&path).await?;
                 same_user(&stream, user)?;
                 super::forward(stream, urls).await
             })
@@ -171,17 +176,20 @@ mod transport {
             });
             match handed {
                 Ok(()) => return Ok(None),
-                // The serving instance is exiting, or a child it spawned still holds its socket
-                // until it execs. Linux resets a connection whose links were never read, so this
-                // launch serves the profile once the socket closes. A plain end of stream means
-                // the instance read the links and may have opened them, so they aren't sent again.
+                // The serving instance is exiting, a child it spawned still holds its socket until
+                // it execs, or its queue of launches is full. Linux resets a connection whose links
+                // were never read, so this launch serves the profile once the socket closes. A plain
+                // end of stream means the instance read the links and may have opened them, so only
+                // a launch without links, which just shows the window, tries again.
                 Err(error)
-                    if matches!(
+                    if (matches!(
                         error.kind(),
                         io::ErrorKind::ConnectionRefused
                             | io::ErrorKind::ConnectionReset
                             | io::ErrorKind::BrokenPipe
-                    ) && Instant::now() < deadline =>
+                            | io::ErrorKind::WouldBlock
+                    ) || error.kind() == io::ErrorKind::UnexpectedEof && urls.is_empty())
+                        && Instant::now() < deadline =>
                 {
                     sleep(Duration::from_millis(25)).await;
                 }
@@ -420,30 +428,39 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn a_launch_whose_links_an_exiting_instance_read_does_not_send_them_again() {
+    fn a_launch_an_exiting_instance_read_never_resends_links_but_still_opens_a_window() {
         use std::io::Read;
 
-        let digest = format!("read-then-exited-{}", std::process::id());
-        let exiting =
-            std::os::unix::net::UnixListener::bind_addr(&transport::address(&digest).unwrap())
-                .unwrap();
-        // It reads the launch's links, which it may have opened, then quits before answering.
-        let quitting = std::thread::spawn(move || {
-            let (mut stream, _) = exiting.accept().unwrap();
-            let mut length = [0; 4];
-            stream.read_exact(&mut length).unwrap();
-            stream
-                .read_exact(&mut vec![0; u32::from_be_bytes(length) as usize])
-                .unwrap();
-        });
+        let claim_after_read = |name: &str, urls: &[String]| {
+            let digest = format!("{name}-{}", std::process::id());
+            let exiting =
+                std::os::unix::net::UnixListener::bind_addr(&transport::address(&digest).unwrap())
+                    .unwrap();
+            // It reads the launch, which it may have acted on, then quits before answering.
+            let quitting = std::thread::spawn(move || {
+                let (mut stream, _) = exiting.accept().unwrap();
+                let mut length = [0; 4];
+                stream.read_exact(&mut length).unwrap();
+                stream
+                    .read_exact(&mut vec![0; u32::from_be_bytes(length) as usize])
+                    .unwrap();
+            });
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let claimed = runtime
+                .block_on(transport::claim(&digest, urls))
+                .map(|listener| listener.is_some());
+            quitting.join().unwrap();
+            claimed
+        };
 
-        let link = "anarlog-staging://auth/callback?code=test";
-        let runtime = tokio::runtime::Runtime::new().unwrap();
-        let claimed = runtime.block_on(transport::claim(&digest, &[link.into()]));
-        quitting.join().unwrap();
+        let link = "anarlog-staging://auth/callback?code=test".to_string();
         assert!(
-            claimed.is_err(),
+            claim_after_read("links", &[link]).is_err(),
             "a link the exiting instance may have opened is not opened again"
+        );
+        assert!(
+            claim_after_read("plain", &[]).unwrap(),
+            "a plain launch serves the profile once the exiting instance is gone"
         );
     }
 }
