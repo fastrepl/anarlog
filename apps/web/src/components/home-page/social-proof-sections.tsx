@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useId, useState } from "react";
 
 import { ArrowRight, XLogo } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
@@ -197,15 +197,72 @@ function renderPullQuote(quote: string) {
   return quote.split(/(Anarlog)/g).map((part, index) => {
     if (part !== "Anarlog") return part;
 
-    return (
-      <mark
-        key={index}
-        className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613]"
-      >
-        {part}
-      </mark>
-    );
+    return <TestimonialName key={index} name={part} />;
   });
+}
+
+function TestimonialName({ name }: { name: string }) {
+  const tooltipId = useId();
+  const [align, setAlign] = useState<"left" | "right" | null>(null);
+
+  const show = (element: HTMLElement) => {
+    const card = element.closest("article")?.getBoundingClientRect();
+    const word = element.getBoundingClientRect();
+    setAlign(
+      card && word.left + word.width / 2 > card.left + card.width / 2
+        ? "right"
+        : "left",
+    );
+  };
+  const hide = () => setAlign(null);
+
+  return (
+    <span
+      className="relative inline-block"
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") show(event.currentTarget);
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse") hide();
+      }}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === "Escape") hide();
+        if (["Enter", " ", "Escape"].includes(event.key)) {
+          event.stopPropagation();
+        }
+      }}
+    >
+      <button
+        type="button"
+        aria-describedby={tooltipId}
+        onFocus={(event) => show(event.currentTarget)}
+        onBlur={hide}
+        onClick={(event) => {
+          event.currentTarget.focus();
+          show(event.currentTarget);
+        }}
+        className="focus-visible:outline-fg cursor-help rounded-xs [font-family:inherit] focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
+        <mark className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613] underline decoration-dotted underline-offset-4">
+          {name}
+        </mark>
+      </button>
+      <span
+        role="tooltip"
+        id={tooltipId}
+        hidden={align === null}
+        className={cn([
+          "absolute bottom-full z-10 w-max max-w-52 pb-2",
+          align === "right" ? "right-0" : "left-0",
+        ])}
+      >
+        <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
+          {testimonialNameContext}
+        </span>
+      </span>
+    </span>
+  );
 }
 
 function TestimonialTweetCard({
@@ -282,10 +339,6 @@ function TestimonialTweetCard({
             {renderPullQuote(testimonial.quote)}
           </p>
         </blockquote>
-
-        <p className="border-t border-[#ede7dc] pt-3 text-xs leading-5 text-[#756b5d]">
-          {testimonialNameContext}
-        </p>
       </figure>
     </article>
   );
