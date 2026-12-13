@@ -3,9 +3,7 @@ use std::time::Duration;
 
 use owhisper_client::StreamingBatchStream;
 use owhisper_interface::batch_stream::BatchStreamEvent;
-use ractor::{
-    Actor, ActorName, ActorProcessingErr, ActorRef, RpcReplyPort, SpawnErr, rpc::CallResult,
-};
+use ractor::{Actor, ActorProcessingErr, ActorRef, RpcReplyPort, SpawnErr, rpc::CallResult};
 use tracing::Instrument;
 
 use super::super::accumulator::StreamBatchAccumulator;
@@ -174,14 +172,8 @@ impl BatchState {
 
 struct BatchActor;
 
-impl BatchActor {
-    fn name() -> ActorName {
-        "batch_actor".into()
-    }
-}
-
 async fn spawn_batch_actor(args: BatchArgs) -> Result<ActorRef<BatchMsg>, SpawnErr> {
-    let (batch_ref, _) = Actor::spawn(Some(BatchActor::name()), BatchActor, args).await?;
+    let (batch_ref, _) = Actor::spawn(None, BatchActor, args).await?;
     Ok(batch_ref)
 }
 
@@ -594,5 +586,53 @@ mod test {
 
         assert!(shutdown_tx.is_none());
         assert!(task.is_finished());
+    }
+
+    #[tokio::test]
+    async fn two_progressive_runs_complete_concurrently() {
+        let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(source.path(), spec).unwrap();
+        for _ in 0..16_000 {
+            writer.write_sample(1000_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let app = axum::Router::new().fallback(|_audio: axum::body::Bytes| async {
+            (
+                [(axum::http::header::CONTENT_TYPE, "text/event-stream")],
+                "data: {\"type\":\"transcript.text.done\",\"text\":\"hello\"}\n\n",
+            )
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let run = || {
+            run_progressive_batch(
+                Arc::new(super::super::super::test_fixtures::NeverCancelled),
+                super::super::super::test_fixtures::params(
+                    super::super::super::BatchProvider::OpenAI,
+                    &format!("http://{address}/v1"),
+                    source.path().to_str().unwrap(),
+                ),
+                owhisper_interface::ListenParams::default(),
+                ProgressiveProvider::OpenAI,
+            )
+        };
+        let (first, second) = tokio::join!(run(), run());
+        server.abort();
+
+        for output in [first.unwrap(), second.unwrap()] {
+            assert_eq!(
+                output.response.results.channels[0].alternatives[0].transcript,
+                "hello"
+            );
+        }
     }
 }
