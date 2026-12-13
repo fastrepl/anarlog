@@ -52,6 +52,14 @@ on:
 permissions:
   contents: read
 
+env:
+  # Root crates that the nightly workspace run (macos_ci) and the PR lane (root_crates) leave out.
+  ROOT_TEST_EXCLUDES: >-
+    notification-macos tcc notification-linux notification-windows am aec
+    whisper whisper-local whisper-local-model vad vad-masking onnx pyannote-local
+    bundle host intercept frontmatter audio audio-device transcribe-whisper-local
+    device-monitor local-llm-core mobile-bridge db-core
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   # Main runs finish so the gpui caches get saved. A run cancelled while it uploads a cache leaves
@@ -197,6 +205,55 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
 
+  root_crates_changes:
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.affected.outputs.packages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The PR's merge commit and its base, so HEAD^1..HEAD is exactly the PR's change.
+          fetch-depth: 2
+      - id: affected
+        shell: bash
+        env:
+          # cargo metadata --no-deps reads only manifests, so the runner's stable toolchain will do.
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          packages=$(git diff --name-only --no-renames HEAD^1 HEAD | python3 .github/scripts/affected_root_crates.py)
+          echo "packages=$packages" | tee -a "$GITHUB_OUTPUT"
+
+  # The root crates a PR changes, and every root crate that depends on them. Without this they
+  # first run their tests in the nightly macos_ci, after the PR has merged.
+  root_crates:
+    needs: root_crates_changes
+    if: ${{ needs.root_crates_changes.outputs.packages != '' }}
+    runs-on: macos-26
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: $/.github/actions/install_desktop_deps
+        with:
+          target: macos
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: macos
+      - run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      - env:
+          PACKAGES: ${{ needs.root_crates_changes.outputs.packages }}
+        run: |
+          packages=()
+          for package in $PACKAGES; do packages+=(--package "$package"); done
+          cargo test --locked --no-fail-fast "${packages[@]}"
+
   js_ci:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
     runs-on: ubuntu-24.04
@@ -250,31 +307,9 @@ jobs:
       # The workspace run below excludes audio; its meeting contract tests are pure.
       - run: cargo test --locked -p audio --lib
       - run: |
-          cargo test --locked --workspace \
-            --exclude notification-macos \
-            --exclude tcc \
-            --exclude notification-linux \
-            --exclude notification-windows \
-            --exclude am \
-            --exclude aec \
-            --exclude whisper \
-            --exclude whisper-local \
-            --exclude whisper-local-model \
-            --exclude vad \
-            --exclude vad-masking \
-            --exclude onnx \
-            --exclude pyannote-local \
-            --exclude bundle \
-            --exclude host \
-            --exclude intercept \
-            --exclude frontmatter \
-            --exclude audio \
-            --exclude audio-device \
-            --exclude transcribe-whisper-local \
-            --exclude device-monitor \
-            --exclude local-llm-core \
-            --exclude mobile-bridge \
-            --exclude db-core
+          excludes=()
+          for package in $ROOT_TEST_EXCLUDES; do excludes+=(--exclude "$package"); done
+          cargo test --locked --workspace "${excludes[@]}"
 
   windows_ci:
     if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_call' }}
@@ -377,6 +412,8 @@ jobs:
       - gpui_macos
       - gpui_linux
       - gpui_windows
+      - root_crates_changes
+      - root_crates
       - js_ci
       - macos_ci
       - windows_ci
