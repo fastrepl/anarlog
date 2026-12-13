@@ -127,8 +127,9 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// While the card is on screen, Tab from the workspace reaches Star, then Dismiss, then hands
-    /// the keyboard back; Shift-Tab goes the other way.
+    /// While the card is on screen, Tab from the workspace's own focus reaches Star, then Dismiss,
+    /// then hands the keyboard back; Shift-Tab goes the other way. Tab that bubbles up from
+    /// anything else, such as the search dialog covering the card, is left alone.
     pub(super) fn tab_through_star_prompt(
         &mut self,
         event: &KeyDownEvent,
@@ -155,8 +156,10 @@ impl WorkspaceView {
             last.clone()
         } else if last.is_focused(window) {
             self.focus.clone()
-        } else {
+        } else if self.focus.is_focused(window) {
             first.clone()
+        } else {
+            return;
         };
         next.focus(window, cx);
         cx.stop_propagation();
@@ -482,7 +485,7 @@ mod tests {
     }
 
     /// Without a mouse, Tab reaches Star and Dismiss from the workspace and back, and Space or
-    /// Enter answers.
+    /// Enter answers. Tab inside the search dialog never reaches the card behind it.
     #[gpui::test]
     fn star_prompt_answers_from_the_keyboard(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
@@ -511,6 +514,14 @@ mod tests {
                     .map(|(name, _)| name)
                 })
             };
+            workspace.update_in(cx, |workspace, window, cx| {
+                workspace.show_picker(window, cx)
+            });
+            assert!(card(cx));
+            cx.simulate_keystrokes("tab");
+            assert_eq!(focused(cx), None, "Tab stays in the search dialog");
+            cx.simulate_keystrokes("escape");
+            assert!(!workspace.read_with(cx, |workspace, _| workspace.picker_open));
             workspace.update_in(cx, |workspace, window, cx| {
                 workspace.focus.focus(window, cx)
             });
