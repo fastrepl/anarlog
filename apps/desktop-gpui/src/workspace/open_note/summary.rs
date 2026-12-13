@@ -4600,4 +4600,320 @@ mod tests {
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
+
+    enum Script {
+        Fail,
+        Text(&'static str),
+        Hang(std::sync::mpsc::Sender<()>),
+        /// Holds the database worker until `release`, so the summary save stays queued.
+        Gated {
+            runtime: RuntimeHandle,
+            entered: std::sync::mpsc::Sender<()>,
+            release: futures::channel::oneshot::Receiver<()>,
+            streamed: std::sync::mpsc::Sender<()>,
+        },
+    }
+
+    struct Scripted(Mutex<VecDeque<Script>>);
+
+    impl crate::meeting::ai::ProviderAdapter for Scripted {
+        fn stream(
+            &self,
+            _request: crate::meeting::ai::Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            Result<futures::stream::BoxStream<'static, Result<crate::meeting::ai::ProviderEvent>>>,
+        > {
+            use futures::StreamExt;
+
+            let script = self
+                .0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("scripted provider");
+            Box::pin(async move {
+                match script {
+                    Script::Fail => Err(failure("provider failed")),
+                    Script::Text(text) => Ok(futures::stream::once(async move {
+                        Ok(crate::meeting::ai::ProviderEvent::Text(text.into()))
+                    })
+                    .boxed()),
+                    Script::Hang(entered) => {
+                        let _ = entered.send(());
+                        Ok(futures::stream::pending().boxed())
+                    }
+                    Script::Gated {
+                        runtime,
+                        entered,
+                        release,
+                        streamed,
+                    } => {
+                        let _gate = runtime
+                            .submit(move |_| async move {
+                                let _ = entered.send(());
+                                let _ = release.await;
+                                Ok(())
+                            })
+                            .unwrap();
+                        Ok(futures::stream::once(async move {
+                            let _ = streamed.send(());
+                            Ok(crate::meeting::ai::ProviderEvent::Text(
+                                "# Saved during the pause".into(),
+                            ))
+                        })
+                        .boxed())
+                    }
+                }
+            })
+        }
+    }
+
+    /// Session `s1` with an eligible transcript and an empty summary `d1`, summarized by `scripts`.
+    fn summary_fixture(
+        cx: &mut gpui::TestAppContext,
+        scripts: impl FnOnce(&RuntimeHandle) -> Vec<Script>,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        gpui::Entity<SummaryJobs>,
+        Arc<Mutex<Vec<SummaryEvent>>>,
+    ) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("summary.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let words: Vec<Value> = "We agreed to ship the pricing page next week after legal review. "
+            .repeat(4)
+            .split_whitespace()
+            .enumerate()
+            .map(|(index, word)| {
+                json!({
+                    "id": format!("w-{index}"),
+                    "text": word,
+                    "start_ms": index as i64 * 100,
+                    "end_ms": index as i64 * 100 + 80,
+                    "channel": 0,
+                })
+            })
+            .collect();
+        for (query, params) in [
+            (
+                "INSERT INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+                vec![],
+            ),
+            (
+                "INSERT INTO sessions(id,title) VALUES ('s1', 'Sync')",
+                vec![],
+            ),
+            (
+                "INSERT INTO transcripts(id,session_id,words_json) VALUES ('t1', 's1', ?)",
+                vec![json!(json!(words).to_string())],
+            ),
+            (
+                "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES ('d1', 's1', 'summary', '', 'Summary', 'prosemirror_json', ?)",
+                vec![json!(json!({"type": "doc", "content": []}).to_string())],
+            ),
+        ] {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+            Arc::new(Scripted(Mutex::new(scripts(&runtime).into())));
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let jobs = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai,
+                context: context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            let jobs = SummaryJobs::global(cx);
+            let events = events.clone();
+            cx.subscribe(&jobs, move |_, event, _| {
+                events.lock().unwrap().push(event.clone());
+            })
+            .detach();
+            jobs
+        });
+        (dir, runtime, jobs, events)
+    }
+
+    fn settle(
+        cx: &mut gpui::TestAppContext,
+        mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+    ) {
+        for _ in 0..1000 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if ready(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("summary jobs did not settle");
+    }
+
+    #[gpui::test]
+    fn retry_of_failed_auto_keeps_trigger(cx: &mut gpui::TestAppContext) {
+        let (_dir, runtime, jobs, _events) = summary_fixture(cx, |_| vec![Script::Fail]);
+        let session = SessionId("s1".into());
+        let auto = SummaryTrigger::Auto { if_empty: true };
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                let outcome = jobs.generate(runtime.clone(), session.clone(), None, None, auto, cx);
+                assert!(outcome.is_started());
+            });
+        });
+        settle(cx, |cx| {
+            cx.read(|cx| jobs.read(cx).failed(&session).is_some())
+        });
+
+        let retry =
+            cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.take_error_target(&session, cx)));
+        assert_eq!(retry, Some((None, auto)));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn paused_generation_completion_emits_once(cx: &mut gpui::TestAppContext) {
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (streamed_tx, streamed_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = futures::channel::oneshot::channel();
+        let (_dir, runtime, jobs, events) = summary_fixture(cx, |runtime| {
+            vec![Script::Gated {
+                runtime: runtime.clone(),
+                entered: entered_tx,
+                release: release_rx,
+                streamed: streamed_tx,
+            }]
+        });
+        let session = SessionId("s1".into());
+        let document = Some(DocumentId("d1".into()));
+        let generate = |trigger, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                jobs.update(cx, |jobs, cx| {
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        document.clone(),
+                        None,
+                        trigger,
+                        cx,
+                    )
+                })
+            })
+        };
+        assert!(generate(SummaryTrigger::Manual, cx).is_started());
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        streamed_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        for _ in 0..10 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        // Writers pause while the save is queued and resume before it lands; a newer run on the
+        // same note then starts behind it.
+        let _drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        assert!(generate(SummaryTrigger::ManualIfUnwritten, cx).is_started());
+        let _ = release_tx.send(());
+
+        let completions = || {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, SummaryEvent::Completed { session: id, .. } if id == &session))
+                .count()
+        };
+        settle(cx, |cx| {
+            completions() > 0 && cx.read(|cx| !jobs.read(cx).has_job(&session))
+        });
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(completions(), 1);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn poll_runs_only_while_a_job_runs(cx: &mut gpui::TestAppContext) {
+        let (first_tx, first_rx) = std::sync::mpsc::channel();
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+        let (_dir, runtime, jobs, _events) = summary_fixture(cx, |_| {
+            vec![
+                Script::Hang(first_tx),
+                Script::Text("# Finished summary"),
+                Script::Hang(paused_tx),
+            ]
+        });
+        let session = SessionId("s1".into());
+        let state = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                let jobs = jobs.read(cx);
+                (jobs.has_job(&session), jobs.poll.is_some())
+            })
+        };
+        let start = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                jobs.update(cx, |jobs, cx| {
+                    let target = Some(DocumentId("d1".into()));
+                    jobs.start_manual_for_test(runtime.clone(), session.clone(), target, cx)
+                })
+            })
+        };
+
+        assert!(start(cx));
+        first_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(state(cx), (true, true));
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.cancel_session(&session, cx)));
+        assert_eq!(state(cx), (false, false));
+
+        assert!(start(cx));
+        assert_eq!(state(cx), (true, true));
+        settle(cx, |cx| !state(cx).0);
+        assert_eq!(state(cx), (false, false));
+
+        assert!(start(cx));
+        paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        assert_eq!(state(cx), (false, false));
+        futures::executor::block_on(drain);
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        cx.run_until_parked();
+        assert_eq!(state(cx), (false, false));
+
+        cx.update(|cx| cx.remove_global::<AiViewServices>());
+        assert!(!start(cx));
+        assert_eq!(state(cx), (false, false));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
 }
