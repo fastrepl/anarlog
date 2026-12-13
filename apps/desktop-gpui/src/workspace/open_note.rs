@@ -3742,9 +3742,12 @@ impl NoteView {
         self.title
             .update(cx, |title, _| title.set_editor_keys(breadcrumb));
         // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
-        // `max-w-56`; the input itself draws 14px text.
+        // `max-w-56`; the input itself draws 14px semibold text.
         let title_width = {
-            let font = window.text_style().font();
+            let font = gpui::Font {
+                weight: gpui::FontWeight::SEMIBOLD,
+                ..window.text_style().font()
+            };
             let measure = |text: &str| {
                 let run = gpui::TextRun {
                     len: text.len(),
