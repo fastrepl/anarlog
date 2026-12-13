@@ -325,7 +325,7 @@ pub(super) struct Lifecycle {
     /// Where the downloaded update waits for the next launch (`updater::pending`).
     pending_dir: PathBuf,
     /// The last save or removal of the pending update; each waits for the one before it.
-    pending_task: Option<futures::future::Shared<Task<()>>>,
+    pending_task: Option<Task<()>>,
     /// The "Stop recording and quit?" alert while it is open.
     quit_confirm: Option<Task<()>>,
     /// Quit hid every window while a recording finalizes.
@@ -1182,12 +1182,8 @@ impl ApplicationView {
     }
 
     /// Keeps the downloaded update on disk, so the next launch installs it before its window
-    /// opens unless Restart installs it first. A download that finishes once quit has begun
-    /// isn't kept, so no save outlives the quit; the next run downloads it again.
-    pub(super) fn save_pending_update(&mut self, cx: &mut Context<Self>) {
-        if self.closing || self.drained {
-            return;
-        }
+    /// opens unless Restart installs it first.
+    fn save_pending_update(&mut self, cx: &mut Context<Self>) {
         let Some(update) = self.lifecycle.ready.clone() else {
             return;
         };
@@ -1212,42 +1208,15 @@ impl ApplicationView {
         self.pending_update_task(cx, move || pending::clear(&dir));
     }
 
-    /// Before quit exits: every save asked for so far finishes, also across a refused quit, and a
-    /// kept download is dropped when the stored setting turns automatic updates off, even before
-    /// the settings observer has run. A library too busy to answer within 2 seconds keeps it.
-    pub(super) fn settle_pending_update(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let previous = self.lifecycle.pending_task.clone();
-        let dir = self.lifecycle.pending_dir.clone();
-        let runtime = self.runtime.clone();
-        let executor = cx.background_executor().clone();
-        cx.background_executor().spawn(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
-            if pending::find(&dir).is_none() {
-                return;
-            }
-            let timeout = executor.timer(Duration::from_secs(2));
-            let read = std::pin::pin!(crate::meeting::config::preferences(&runtime));
-            if let futures::future::Either::Left((Ok(settings), _)) =
-                futures::future::select(read, std::pin::pin!(timeout)).await
-                && settings.value("automatic_updates") == &Value::Bool(false)
-            {
-                pending::clear(&dir);
-            }
-        })
-    }
-
     /// Saves and removals run in the order they were asked for, so the last one wins.
     fn pending_update_task(&mut self, cx: &mut Context<Self>, run: impl FnOnce() + Send + 'static) {
         let previous = self.lifecycle.pending_task.take();
-        let task = cx.background_executor().spawn(async move {
+        self.lifecycle.pending_task = Some(cx.background_executor().spawn(async move {
             if let Some(previous) = previous {
                 previous.await;
             }
             run();
-        });
-        self.lifecycle.pending_task = Some(futures::FutureExt::shared(task));
+        }));
     }
 }
 
@@ -6029,139 +5998,6 @@ mod tests {
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
-    }
-
-    #[gpui::test]
-    fn quit_waits_for_a_download_still_being_kept_for_the_next_launch(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let fixture = open_app_with_detached_note(cx);
-        let dir = cx.read(|cx| fixture.app_entity.read(cx).lifecycle.pending_dir.clone());
-        let (release_tx, release_rx) = futures::channel::oneshot::channel::<()>();
-        cx.update(|cx| {
-            fixture.app_entity.update(cx, |app, cx| {
-                let dir = dir.clone();
-                let save = cx.background_executor().spawn(async move {
-                    let _ = release_rx.await;
-                    pending::save(&dir, "9.9.9", b"package").unwrap();
-                });
-                app.lifecycle.pending_task = Some(futures::FutureExt::shared(save));
-                app.request_quit(cx);
-            });
-        });
-        for _ in 0..100 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            !cx.read(|cx| fixture.app_entity.read(cx).drained),
-            "quit must not exit while the download is still being saved"
-        );
-
-        release_tx.send(()).unwrap();
-        wait_until(cx, |cx| {
-            cx.read(|cx| {
-                let app = fixture.app_entity.read(cx);
-                app.drained || !app.closing
-            })
-        });
-        assert!(cx.read(|cx| fixture.app_entity.read(cx).drained));
-        assert_eq!(
-            pending::find(&dir).map(|(version, _)| version).as_deref(),
-            Some("9.9.9")
-        );
-        let _ = cx.update(|cx| {
-            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
-        });
-    }
-
-    #[gpui::test]
-    fn a_retried_quit_still_waits_for_a_download_save_that_outlived_the_first(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let fixture = open_app_with_detached_note(cx);
-        let dir = cx.read(|cx| fixture.app_entity.read(cx).lifecycle.pending_dir.clone());
-        let (release_tx, release_rx) = futures::channel::oneshot::channel::<()>();
-        cx.update(|cx| {
-            fixture.app_entity.update(cx, |app, cx| {
-                let dir = dir.clone();
-                let save = cx.background_executor().spawn(async move {
-                    let _ = release_rx.await;
-                    pending::save(&dir, "9.9.9", b"package").unwrap();
-                });
-                app.lifecycle.pending_task = Some(futures::FutureExt::shared(save));
-                app.request_quit(cx);
-            });
-        });
-        cx.run_until_parked();
-        cx.executor().advance_clock(Duration::from_secs(11));
-        cx.run_until_parked();
-        assert!(
-            !cx.read(|cx| fixture.app_entity.read(cx).closing),
-            "a save past the drain cap refuses the first quit"
-        );
-
-        cx.update(|cx| {
-            fixture
-                .app_entity
-                .update(cx, |app, cx| app.request_quit(cx))
-        });
-        for _ in 0..100 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(
-            !cx.read(|cx| fixture.app_entity.read(cx).drained),
-            "the retry must still wait for the save"
-        );
-        release_tx.send(()).unwrap();
-        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
-        assert_eq!(
-            pending::find(&dir).map(|(version, _)| version).as_deref(),
-            Some("9.9.9")
-        );
-        let _ = cx.update(|cx| {
-            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
-        });
-    }
-
-    #[gpui::test]
-    fn quit_drops_a_kept_download_once_automatic_updates_are_stored_off(
-        cx: &mut gpui::TestAppContext,
-    ) {
-        let fixture = open_app_with_detached_note(cx);
-        let dir = cx.read(|cx| fixture.app_entity.read(cx).lifecycle.pending_dir.clone());
-        pending::save(&dir, "9.9.9", b"package").unwrap();
-        // Stored but not yet seen by the settings observer, as when quit follows the toggle.
-        futures::executor::block_on(
-            fixture
-                .runtime
-                .submit(|services| async move {
-                    sqlx::query(
-                        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('automatic_updates', 'false')",
-                    )
-                    .execute(services.db.pool())
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| ServiceError::Failed(error.to_string().into()))
-                })
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        cx.update(|cx| {
-            fixture
-                .app_entity
-                .update(cx, |app, cx| app.request_quit(cx))
-        });
-        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
-        assert!(
-            pending::find(&dir).is_none(),
-            "a download kept with automatic updates off must not install at the next launch"
-        );
-        let _ = cx.update(|cx| {
-            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
-        });
     }
 
     #[cfg(target_os = "windows")]

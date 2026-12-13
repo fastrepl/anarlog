@@ -604,15 +604,9 @@ impl ApplicationView {
                                     automation.set_preferences(snapshot.clone())
                                 });
                                 this.schedule_preferences(snapshot.clone(), cx);
-                                let was_automatic = this.notifications.automatic_updates();
                                 this.notifications.preferences = Some(snapshot);
-                                match this.notifications.automatic_updates() {
-                                    Some(false) => this.clear_pending_update(cx),
-                                    // A download made while they were off is kept for the next launch.
-                                    Some(true) if was_automatic == Some(false) => {
-                                        this.save_pending_update(cx)
-                                    }
-                                    _ => {}
+                                if this.notifications.automatic_updates() == Some(false) {
+                                    this.clear_pending_update(cx);
                                 }
                                 this.sync_floating_bar(cx);
                             }
