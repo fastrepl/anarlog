@@ -22,6 +22,29 @@ pub fn async_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
     command(program).into()
 }
 
+/// Whether to run `test`, named by its full path, here: false once a new process of this test
+/// binary ran it alone and it passed. A process another test spawns holds copies of this
+/// process's descriptors until it execs, so a file lock or socket this test closes can outlive it.
+#[cfg(test)]
+pub fn alone(test: &str) -> bool {
+    const ALONE: &str = "ANLG_TEST_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let output = command(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env(ALONE, "1")
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
 /// Writes an executable script from a child process. A process another test spawns holds
 /// copies of this process's descriptors until it execs, so a script written here could still
 /// be open for writing when the test runs it, and running it would fail with ETXTBSY.

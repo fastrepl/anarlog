@@ -303,6 +303,12 @@ mod tests {
 
     #[test]
     fn a_later_launch_hands_its_link_to_the_running_instance_and_exits() {
+        // The listener must close when the running instance drops, not when a spawned copy execs.
+        if !crate::platform::process::alone(
+            "platform::single_instance::tests::a_later_launch_hands_its_link_to_the_running_instance_and_exits",
+        ) {
+            return;
+        }
         let profile = tempfile::tempdir().unwrap();
         let events = NativeEvents::default();
         let running = {
