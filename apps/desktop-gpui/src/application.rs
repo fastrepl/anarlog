@@ -2369,6 +2369,8 @@ impl ApplicationView {
         let drain_chat = cx
             .try_global::<crate::meeting::ai_view::AiViewServices>()
             .map(|ai| ai.ai.pause_chat());
+        // An import writes its file in place, so it stops and cleans up before the process exits.
+        let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
@@ -2393,31 +2395,30 @@ impl ApplicationView {
                 // timeout) stops the quit: dropping the template save would cancel it, and its
                 // failed edits restore only from it.
                 let mut saved = Vec::new();
-                if drain_summaries.is_some() || drain_chat.is_some() {
-                    // A summary saves only once it is complete, so one still generating is abandoned.
-                    let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
-                    let drain = futures::future::join(
-                        async move {
-                            if let Some(drain_summaries) = drain_summaries {
-                                futures::future::select(drain_summaries, summary_cap).await;
-                            }
-                        },
-                        async move {
-                            if let Some(drain_chat) = drain_chat {
-                                drain_chat.await;
-                            }
-                        },
-                    );
-                    let drain = std::pin::pin!(drain);
-                    let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
-                    if matches!(
-                        futures::future::select(drain, timeout).await,
-                        futures::future::Either::Right(_)
-                    ) {
-                        saved.push(Err(ServiceError::Failed(
-                            "Summary generation did not stop in time; retry quitting.".into(),
-                        )));
-                    }
+                // A summary saves only once it is complete, so one still generating is abandoned.
+                let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
+                let drain = futures::future::join3(
+                    drain_imports,
+                    async move {
+                        if let Some(drain_summaries) = drain_summaries {
+                            futures::future::select(drain_summaries, summary_cap).await;
+                        }
+                    },
+                    async move {
+                        if let Some(drain_chat) = drain_chat {
+                            drain_chat.await;
+                        }
+                    },
+                );
+                let drain = std::pin::pin!(drain);
+                let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
+                if matches!(
+                    futures::future::select(drain, timeout).await,
+                    futures::future::Either::Right(_)
+                ) {
+                    saved.push(Err(ServiceError::Failed(
+                        "A chat reply or attachment import did not stop in time; retry quitting.".into(),
+                    )));
                 }
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
                 for flush in notes { saved.push(flush.await); }
@@ -2521,6 +2522,7 @@ impl ApplicationView {
                     if release_writer_pause_on_abort && this.writers_paused {
                         this.resume_writers(cx);
                     } else if !this.writers_paused {
+                        crate::editor::AttachmentService::resume_imports(&this.editor_vault);
                         this.background_cancel = desktop_runtime::CancellationToken::new();
                         if let Some(ai) = cx.try_global::<crate::meeting::ai_view::AiViewServices>()
                         {
@@ -3407,6 +3409,62 @@ mod attachment_pause_tests {
         assert_eq!(row_count, 0);
 
         let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_an_in_flight_import_to_clean_up_before_the_process_exits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault);
+        let (staged_tx, staged_rx) = mpsc::channel::<PathBuf>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        cx.spawn(async move |_| {
+            let _ = service
+                .import_bytes_with_stage_barrier_for_test(
+                    session_id,
+                    "staged.bin".into(),
+                    b"written in place".to_vec(),
+                    staged_tx,
+                    release_rx,
+                )
+                .await;
+        })
+        .detach();
+        cx.run_until_parked();
+        let staged_path = staged_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // Held past the runtime's 4 s + 1 s service grace, which would abort the import mid-file.
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.request_quit(cx)));
+        let held = std::time::Instant::now() + Duration::from_millis(5_500);
+        while std::time::Instant::now() < held {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !cx.read(|cx| app_entity.read(cx).drained),
+            "quit must not finish while an import is still writing its file"
+        );
+
+        release_tx.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !cx.read(|cx| app_entity.read(cx).drained) {
+            assert!(std::time::Instant::now() < deadline, "quit never drained");
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !staged_path.exists(),
+            "the cancelled import must remove its file before quit exits"
+        );
     }
 
     #[gpui::test]
