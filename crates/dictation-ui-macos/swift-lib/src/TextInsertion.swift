@@ -73,6 +73,30 @@ private final class DictationTarget {
     focused(in: AXUIElementCreateSystemWide()).0
   }
 
+  private func frontmostOtherApp() -> pid_t? {
+    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+      pid != ProcessInfo.processInfo.processIdentifier
+    else { return nil }
+    return pid
+  }
+
+  /// Chromium and Electron build their tree only once an assistive app asks, and a web view can
+  /// answer before its focused field exists. `AXManualAccessibility` asks without the window
+  /// animation and placement side effects of `AXEnhancedUserInterface`.
+  private func focusedWakingTree(_ pid: pid_t) -> AXUIElement? {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    for attempt in 0..<4 {
+      if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
+      if let element = focused(in: app, timeout: 0.5).0 ?? focusedElement(),
+        acceptsText(element) || isSecure(element)
+      {
+        return element
+      }
+    }
+    return nil
+  }
+
   func isSecure(_ element: AXUIElement) -> Bool {
     string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
   }
@@ -97,7 +121,11 @@ private final class DictationTarget {
     let (systemFocus, error) = focused(in: AXUIElementCreateSystemWide())
     // The API's own refusal decides, not AXIsProcessTrusted(), which macOS 27 can answer wrongly.
     if error == .apiDisabled { return "access" }
-    guard let field = systemFocus else { return "none" }
+    var field = systemFocus
+    if field.map({ !acceptsText($0) && !isSecure($0) }) ?? true, let pid = frontmostOtherApp() {
+      field = focusedWakingTree(pid) ?? field
+    }
+    guard let field else { return "none" }
     if isSecure(field) { return "secure" }
     guard acceptsText(field) else { return "none" }
     token = UUID().uuidString
@@ -202,10 +230,30 @@ private final class DictationTarget {
     return setSelectedText(element, text)
   }
 
+  /// Web editors can acknowledge a selected-text write without changing their document.
+  private func isWebEditor(_ element: AXUIElement) -> Bool {
+    var node = element
+    for _ in 0..<128 {
+      switch string(node, kAXRoleAttribute) {
+      case "AXWebArea": return true
+      case kAXWindowRole, kAXApplicationRole: return false
+      default: break
+      }
+      var parent: CFTypeRef?
+      guard
+        AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success,
+        let parent, CFGetTypeID(parent) == AXUIElementGetTypeID()
+      else { return false }
+      node = unsafeBitCast(parent, to: AXUIElement.self)
+    }
+    return false
+  }
+
   /// Replaces the selection, or inserts at the caret, without touching the clipboard. Never
   /// sent where the selected text isn't settable: macOS 27 AppKit answers success there and
-  /// changes nothing.
+  /// changes nothing. Web editors get the paste instead.
   private func setSelectedText(_ element: AXUIElement, _ text: String) -> DirectWrite {
+    guard !isWebEditor(element) else { return .refused }
     var settable = DarwinBoolean(false)
     guard
       AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable)
@@ -335,6 +383,9 @@ private final class DictationTarget {
       return
         "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
     case .refused: break
+    }
+    guard isFocused(token) else {
+      return "The focused text field changed. Copy your last dictation from Settings > Dictation."
     }
     switch startPaste(text) {
     case .success: return ""
