@@ -1876,6 +1876,22 @@ AudioOnlyLost + LiveAfterBatch -> AudioOnly { setup: Provider, lost: Some(500) }
 AudioOnlyLost + AudioLost -> AudioOnly { setup: Provider, lost: Some(500) }, repair complete
 AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair complete";
         assert_eq!(table.join("\n"), expected);
+
+        // Reconnecting after a fallback goes live and keeps the repair the fallback left; a report
+        // the listener never sends keeps the mode but still records its error.
+        let activities = Activities::default();
+        let mut active =
+            sync_listening_state(SessionId("note".into()), "cap", &activities).take_front();
+        active.apply_active_event(Live, Batch, timeout(), true);
+        active.apply_active_event(Live, Live, None, true);
+        assert!(matches!(active.transcription, Transcription::Live));
+        assert!(active.repair_progress.is_incomplete());
+        let mut active =
+            sync_listening_state(SessionId("other".into()), "cap", &activities).take_front();
+        active.apply_active_event(Live, Live, None, true);
+        active.apply_active_event(Live, Live, timeout(), true);
+        assert!(matches!(active.transcription, Transcription::Live));
+        assert!(active.error.is_some() && active.repair_progress.is_incomplete());
     }
 
     /// An earlier recording that fails while it saves in the background keeps the failure to
