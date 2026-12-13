@@ -641,6 +641,8 @@ fn settings_pages(
     runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
+    // Windows draws the app's menu bar above Settings.
+    let chrome = if cfg!(target_os = "windows") { 40. } else { 0. };
     for page in [
         "account",
         "billing",
@@ -661,8 +663,16 @@ fn settings_pages(
     ] {
         open(cx, window, Route::Settings(page.into()));
         capture(cx, window, out, &format!("settings-{page}"));
+        if page == "meetings" {
+            click(cx, window, 100., chrome + 75.);
+            capture(cx, window, out, "settings-search-focused");
+            click(cx, window, 600., chrome + 23.);
+        }
         if page == "ai" {
             provider_menus(cx, window, runtime, out);
+            click(cx, window, 774., chrome + 230.);
+            capture(cx, window, out, "settings-provider-search-focused");
+            click(cx, window, 600., chrome + 23.);
         }
     }
 }

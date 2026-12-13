@@ -621,34 +621,8 @@ impl ProductPane {
             )
             .child(crate::platform::windows::title_area());
         let search = div().pb_2().flex_shrink_0().child(
-            div()
-                .h(px(32.))
+            controls::search_field(focused, self.search.clone(), colors)
                 .w_full()
-                .px_3()
-                .flex()
-                .items_center()
-                .gap_2()
-                .rounded(radius::FULL)
-                .border_1()
-                .border_color(colors.border)
-                .bg(if focused {
-                    colors.accent
-                } else {
-                    colors.accent.opacity(0.5)
-                })
-                .text_sm()
-                .child(controls::icon("Search01Icon.svg", 16., muted))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(20.))
-                        .line_height(px(20.))
-                        .flex()
-                        .items_center()
-                        .overflow_hidden()
-                        .child(self.search.clone()),
-                )
                 .when(searching, |view| {
                     view.child(
                         div()
