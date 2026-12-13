@@ -140,7 +140,6 @@ impl Watch {
                 Off
             }
             (mode, E::Poll(reason)) => mode.max(Polling(reason)),
-            (mode, E::Synced { orphaned: true }) => mode.max(Polling(DeviceListStale)),
             (Polling(DeviceListStale), E::Synced { .. }) => Polling(StateUnavailable),
             (Polling(StateUnavailable), E::StateRead) => Listening,
             (mode, E::StateRead | E::Synced { .. }) => mode,
@@ -720,20 +719,6 @@ mod tests {
     }
 
     #[test]
-    fn orphaned_unregister_keeps_polling_until_resync() {
-        let (ctx, _) = test_context();
-
-        ctx.require_device_listener_context_retention();
-        ctx.disable_polling_fallback();
-        assert!(ctx.polling_fallback_active());
-
-        ctx.set_device_list_stale(false);
-        ctx.disable_polling_fallback();
-        assert!(!ctx.polling_fallback_active());
-        assert!(ctx.device_listener_context_retention_required());
-    }
-
-    #[test]
     fn watch_mode_transitions_never_drop_a_stickier_poll_reason_or_leave_off() {
         use ContextRetention::*;
         use PollReason::*;
@@ -756,15 +741,15 @@ mod tests {
         let table = [
             (
                 listen,
-                [listen, unread, stale, failed, listen, stale, listen, Off],
+                [listen, unread, stale, failed, listen, listen, listen, Off],
             ),
             (
                 unread,
-                [listen, unread, stale, failed, unread, stale, unread, Off],
+                [listen, unread, stale, failed, unread, unread, unread, Off],
             ),
             (
                 stale,
-                [stale, stale, stale, failed, unread, stale, stale, Off],
+                [stale, stale, stale, failed, unread, unread, stale, Off],
             ),
             (
                 failed,
