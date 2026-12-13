@@ -960,6 +960,7 @@ impl Render for Contacts {
                         _ => crate::i18n::t("Select a person to view details", cx),
                     },
                 ))
+                .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };
         div()

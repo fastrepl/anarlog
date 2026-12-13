@@ -1046,7 +1046,9 @@ impl Render for ProductPane {
                             .pt_6()
                             .pb_10()
                             .child(page),
-                    ),
+                    )
+                    // The page starts in the macOS title bar under its own title.
+                    .children(crate::platform::windows::title_bar_strip(cx)),
             )
             .children(dialog)
             .children(toast)
