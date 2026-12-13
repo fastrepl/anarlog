@@ -4594,7 +4594,6 @@ mod tests {
             runtime: RuntimeHandle,
             entered: std::sync::mpsc::Sender<()>,
             release: futures::channel::oneshot::Receiver<()>,
-            streamed: std::sync::mpsc::Sender<()>,
         },
     }
 
@@ -4631,7 +4630,6 @@ mod tests {
                         runtime,
                         entered,
                         release,
-                        streamed,
                     } => {
                         let _gate = runtime
                             .submit(move |_| async move {
@@ -4641,7 +4639,6 @@ mod tests {
                             })
                             .unwrap();
                         Ok(futures::stream::once(async move {
-                            let _ = streamed.send(());
                             Ok(crate::meeting::ai::ProviderEvent::Text(
                                 "# Saved during the pause".into(),
                             ))
@@ -4787,14 +4784,12 @@ mod tests {
     #[gpui::test]
     fn paused_generation_completion_emits_once(cx: &mut gpui::TestAppContext) {
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
-        let (streamed_tx, streamed_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = futures::channel::oneshot::channel();
         let (_dir, runtime, jobs, events) = summary_fixture(cx, |runtime| {
             vec![Script::Gated {
                 runtime: runtime.clone(),
                 entered: entered_tx,
                 release: release_rx,
-                streamed: streamed_tx,
             }]
         });
         let session = SessionId("s1".into());
@@ -4815,11 +4810,7 @@ mod tests {
         };
         assert!(generate(SummaryTrigger::Manual, cx).is_started());
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        streamed_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        for _ in 0..10 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        settle(cx, |_| runtime.metrics().queued > 0);
 
         // Writers pause while the save is queued and resume before it lands; a newer run on the
         // same note then starts behind it.
