@@ -18,6 +18,7 @@ use super::{
     menu::EditorRequest,
 };
 use crate::contracts::{EditorInit, LaneContext};
+use crate::test_support::wait_until;
 
 /// The editor beside a draggable timeline note, inside a parent that records the drops the
 /// editor leaves to it (as the note does for a recording).
@@ -112,16 +113,11 @@ fn frame(cx: &mut VisualTestContext) {
 /// Draws, then runs foreground work until `done`, letting the runtime's replies land.
 #[track_caller]
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(20) {
+    wait_until(cx.executor(), "the editor settle", || {
         frame(cx);
         cx.run_until_parked();
-        if done(cx) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("editor did not settle within {:?}", start.elapsed());
+        done(cx)
+    });
 }
 
 fn body(editor: &Entity<EditorPane>, cx: &mut VisualTestContext) -> Value {

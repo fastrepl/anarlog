@@ -325,6 +325,7 @@ mod tests {
 
     use super::{REPOSITORY, WorkspaceView};
     use crate::contracts::LaneContext;
+    use crate::test_support::wait_until;
 
     fn start(directory: &Path) -> (RuntimeHandle, Reply<()>) {
         let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -380,21 +381,10 @@ mod tests {
         };
         let (workspace, cx) =
             cx.add_window_view(|window, cx| WorkspaceView::new(lane, ready, window, cx));
-        settle(cx, |cx| {
+        wait_until(cx.executor(), "the star prompt's due state load", || {
             workspace.read_with(cx, |workspace, _| workspace.star_prompt.due.is_some())
         });
         (workspace, cx)
-    }
-
-    fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
-        for _ in 0..2000 {
-            cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("timed out");
     }
 
     fn card(cx: &mut VisualTestContext) -> bool {
@@ -409,7 +399,9 @@ mod tests {
         std::thread::spawn(move || {
             let _ = done.send(block_on(runtime.shutdown()));
         });
-        settle(cx, |_| result.try_recv().is_ok_and(|result| result.is_ok()));
+        wait_until(cx.executor(), "the runtime shut down", || {
+            result.try_recv().is_ok_and(|result| result.is_ok())
+        });
     }
 
     /// Typed notes, the onboarding demo, deleted meetings, a recording still running and a summary
@@ -467,7 +459,7 @@ mod tests {
         assert!(!card(cx));
 
         finished(&runtime, "Retro");
-        settle(cx, card);
+        wait_until(cx.executor(), "the star prompt card", || card(cx));
 
         workspace.update(cx, |workspace, cx| {
             workspace.set_recording(SessionId(recording.as_str().into()), true, cx)
@@ -501,7 +493,7 @@ mod tests {
                 finished(&runtime, title);
             }
             let (workspace, cx) = open(cx, &runtime, ready);
-            settle(cx, card);
+            wait_until(cx.executor(), "the star prompt card", || card(cx));
             let focused = |cx: &mut VisualTestContext| {
                 workspace.update_in(cx, |workspace, window, _| {
                     [

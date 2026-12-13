@@ -17,6 +17,8 @@ pub mod shipping_store;
 mod shipping_webview;
 pub mod startup_timing;
 pub mod telemetry;
+#[cfg(test)]
+mod test_support;
 pub mod ui;
 pub mod workspace;
 pub mod zoom;

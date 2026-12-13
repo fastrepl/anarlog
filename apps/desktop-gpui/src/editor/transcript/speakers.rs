@@ -1020,6 +1020,7 @@ pub(super) fn track_assignment(scope: &'static str, word_count: usize, created_s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::wait_until;
 
     fn person(id: &str, name: &str, email: &str) -> Person {
         Person {
@@ -1112,19 +1113,16 @@ mod tests {
         futures::executor::block_on(reply.receive()).unwrap()
     }
 
+    #[track_caller]
     fn settle(
         cx: &mut gpui::VisualTestContext,
         done: &dyn Fn(&mut gpui::VisualTestContext) -> bool,
     ) {
-        for _ in 0..400 {
+        wait_until(cx.executor(), "the speaker picker settle", || {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("speaker picker test did not settle");
+            done(cx)
+        });
     }
 
     #[gpui::test]
