@@ -2725,6 +2725,8 @@ impl Render for ApplicationView {
         let instruction_active =
             !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
         let gate_active = startup_active || lock_gate.is_some() || instruction_active;
+        self.toasts
+            .update(cx, |toasts, cx| toasts.set_hidden(gate_active, cx));
         let was_gated = std::mem::replace(&mut self.gate_active, gate_active);
         let gate_entered = !was_gated && gate_active;
         let gate_cleared = was_gated && !gate_active;

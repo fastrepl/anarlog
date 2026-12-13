@@ -26,8 +26,8 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
 #[derive(Default)]
 pub(super) struct Notifications {
     preferences: Option<Arc<Snapshot>>,
-    /// The notice on screen.
-    shown: Option<Notice>,
+    /// The notice on screen: its toast id and presentation.
+    shown: Option<(String, String)>,
     session_dismissed: HashSet<String>,
     /// Permanent dismissals and day snoozes; `None` until read.
     stored: Option<Stored>,
@@ -453,10 +453,8 @@ impl Notifications {
 
     /// A notice whose toast timed out stays away for the session, like a dismissed one, so its
     /// next change, such as a download's progress, doesn't bring it back.
-    fn forget_timed_out(&mut self, showing: impl FnOnce(&str) -> bool) {
-        if let Some(shown) = self.shown.take_if(|shown| !showing(&shown.id)) {
-            self.session_dismissed.insert(shown.dismissal);
-        }
+    fn timed_out(&mut self, dismissal: String) {
+        self.session_dismissed.insert(dismissal);
     }
 
     fn current(&self, notices: Vec<Notice>, now: i64) -> Option<Notice> {
@@ -680,22 +678,21 @@ impl ApplicationView {
 
     /// Shows, replaces or removes the registry's toast after a render that changed it.
     pub(super) fn sync_notice(&mut self, window: &Window, cx: &mut Context<Self>) {
-        self.notifications
-            .forget_timed_out(|id| toasts::is_showing(id, cx));
         let notice = self.notice(cx);
-        if self.notifications.shown.as_ref().map(Notice::presentation)
-            == notice.as_ref().map(Notice::presentation)
-        {
+        let presentation = notice.as_ref().map(Notice::presentation);
+        if self.notifications.shown.as_ref().map(|(_, shown)| shown) == presentation.as_ref() {
             return;
         }
-        let previous = std::mem::replace(&mut self.notifications.shown, notice.clone());
+        let previous = self.notifications.shown.take();
+        self.notifications.shown = notice
+            .as_ref()
+            .zip(presentation)
+            .map(|(notice, presentation)| (notice.id.clone(), presentation));
         cx.defer_in(window, move |this, _, cx| {
-            if let Some(previous) = previous
-                && notice
-                    .as_ref()
-                    .is_none_or(|notice| notice.id != previous.id)
+            if let Some((id, _)) = previous
+                && notice.as_ref().is_none_or(|notice| notice.id != id)
             {
-                toasts::dismiss(&previous.id, cx);
+                toasts::dismiss(&id, cx);
             }
             if let Some(notice) = notice {
                 toasts::show(this.notice_toast(notice, cx), cx);
@@ -757,9 +754,18 @@ impl ApplicationView {
                 let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
             });
         }
-        toast.on_dismiss(move |_, cx| {
-            let _ = view.update(cx, |this, cx| this.dismiss_notice(&notice, cx));
-        })
+        let dismissal = notice.dismissal.clone();
+        let timed_out = view.clone();
+        toast
+            .on_dismiss(move |_, cx| {
+                let _ = view.update(cx, |this, cx| this.dismiss_notice(&notice, cx));
+            })
+            .on_timeout(move |cx| {
+                let _ = timed_out.update(cx, |this, cx| {
+                    this.notifications.timed_out(dismissal.clone());
+                    cx.notify();
+                });
+            })
     }
 
     /// A recording that can't start until a setting changes gets a toast that opens it.
@@ -1045,13 +1051,8 @@ mod tests {
         // A notice whose toast timed out stays away for the session, whatever its lifecycle,
         // and the next one takes its place.
         for next in [Some("sign-in-benefits"), Some("missing-stt"), None] {
-            notifications.shown = notifications.current(notices.clone(), now);
-            notifications.forget_timed_out(|_| true);
-            assert!(
-                notifications.shown.is_some(),
-                "a showing toast stays current"
-            );
-            notifications.forget_timed_out(|_| false);
+            let shown = notifications.current(notices.clone(), now).unwrap();
+            notifications.timed_out(shown.dismissal);
             assert_eq!(
                 notifications
                     .current(notices.clone(), now)

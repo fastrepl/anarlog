@@ -963,9 +963,9 @@ fn toasts(
             "toast-gauge",
             Toast::info("Note deleted")
                 .id("undo")
-                .sticky()
+                .duration(Duration::from_secs(5))
                 .dismissible(false)
-                .gauge(std::time::Instant::now(), Duration::from_secs(5))
+                .gauge()
                 .action("Undo", |_, _| {}),
         ),
         (

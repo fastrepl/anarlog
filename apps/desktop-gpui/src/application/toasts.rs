@@ -9,8 +9,8 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt, App, AppContext, Context, ElementId, Entity, FontWeight, Global, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    Animation, AnimationExt, App, AppContext, Context, ElementId, Entity, FontWeight, Global,
+    HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder, px, relative,
     rgb,
 };
@@ -39,6 +39,7 @@ pub enum Tone {
 }
 
 type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
+type TimeoutHandler = Rc<dyn Fn(&mut App)>;
 
 #[derive(Clone)]
 struct ToastAction {
@@ -59,8 +60,9 @@ pub struct Toast {
     duration: Option<Duration>,
     dismissible: bool,
     action_dismisses: bool,
-    gauge: Option<(Instant, Duration)>,
+    gauge: bool,
     on_dismiss: Option<Handler>,
+    on_timeout: Option<TimeoutHandler>,
 }
 
 impl Toast {
@@ -77,8 +79,9 @@ impl Toast {
             duration,
             dismissible: true,
             action_dismisses: true,
-            gauge: None,
+            gauge: false,
             on_dismiss: None,
+            on_timeout: None,
         }
     }
 
@@ -161,8 +164,7 @@ impl Toast {
     }
 
     /// `duration: Infinity`: the toast stays until dismissed. Toasts time out by default; only
-    /// an error or a required action with no other surface in the app opts out, or a toast its
-    /// owner ends on its own clock, like Undo.
+    /// an error or a required action with no other surface in the app opts out.
     pub fn sticky(mut self) -> Self {
         self.duration = None;
         self
@@ -181,15 +183,21 @@ impl Toast {
         self
     }
 
-    /// The undo toast's draining bar along the bottom edge.
-    pub fn gauge(mut self, started: Instant, total: Duration) -> Self {
-        self.gauge = Some((started, total));
+    /// Shows the timer as Undo's draining bar along the bottom edge instead of the footer.
+    pub fn gauge(mut self) -> Self {
+        self.gauge = true;
         self
     }
 
     /// Runs when the user dismisses the toast with its Dismiss button.
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
+        self
+    }
+
+    /// Runs when the toast's timer runs out, not when it is dismissed, replaced or acted on.
+    pub fn on_timeout(mut self, handler: impl Fn(&mut App) + 'static) -> Self {
+        self.on_timeout = Some(Rc::new(handler));
         self
     }
 
@@ -218,15 +226,15 @@ impl Item {
     }
 
     fn has_details(&self) -> bool {
-        self.toast.duration.is_some()
-            || self.toast.description.is_some()
-            || self.toast.gauge.is_some()
+        self.toast.duration.is_some() || self.toast.description.is_some() || self.toast.gauge
     }
 }
 
 pub struct Toasts {
     items: Vec<Item>,
     hovered: bool,
+    /// Behind the main window's startup, lock or hand-off screen.
+    hidden: bool,
     ticker: Option<Task<()>>,
 }
 
@@ -239,6 +247,7 @@ pub fn install(cx: &mut App) -> Entity<Toasts> {
     let toasts = cx.new(|_| Toasts {
         items: Vec::new(),
         hovered: false,
+        hidden: false,
         ticker: None,
     });
     cx.set_global(ToastStore(toasts.clone()));
@@ -314,12 +323,12 @@ impl Toasts {
         self.run_timers(now);
     }
 
-    /// Runs every timer except while the pointer is over the stack, and those paused from their
-    /// footer or already leaving.
+    /// Runs every timer except while the pointer is over the stack or the stack is hidden, and
+    /// those paused from their footer or already leaving.
     fn run_timers(&mut self, now: Instant) {
-        let hovered = self.hovered;
+        let held = self.hovered || self.hidden;
         for item in &mut self.items {
-            let run = !hovered && !item.paused && item.leaving.is_none();
+            let run = !held && !item.paused && item.leaving.is_none();
             match item.deadline {
                 Some(deadline) if !run => {
                     item.remaining = Some(deadline.saturating_duration_since(now));
@@ -334,6 +343,24 @@ impl Toasts {
     fn hover(&mut self, hovered: bool, now: Instant) {
         self.hovered = hovered;
         self.run_timers(now);
+    }
+
+    /// A hidden stack loses its hover listener without a leave event, so it starts unhovered.
+    fn hide(&mut self, hidden: bool, now: Instant) {
+        self.hidden = hidden;
+        if hidden {
+            self.hovered = false;
+        }
+        self.run_timers(now);
+    }
+
+    /// The main window hides the stack behind its startup, lock and hand-off screens, where no
+    /// toast should time out unseen.
+    pub(crate) fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
+        if self.hidden != hidden {
+            self.hide(hidden, Instant::now());
+            self.watch(cx);
+        }
     }
 
     fn dismiss(&mut self, id: &str, now: Instant) -> bool {
@@ -351,16 +378,24 @@ impl Toasts {
         }
     }
 
-    /// Starts expired toasts leaving and drops those whose exit finished.
-    fn expire(&mut self, now: Instant) {
+    /// Starts expired toasts leaving and drops those whose exit finished. Returns the expired
+    /// toasts' timeout handlers.
+    fn expire(&mut self, now: Instant) -> Vec<TimeoutHandler> {
+        let mut timed_out = Vec::new();
         for item in &mut self.items {
             if item.leaving.is_none() && item.deadline.is_some_and(|deadline| deadline <= now) {
                 item.deadline = None;
                 item.leaving = Some(now);
+                timed_out.extend(item.toast.on_timeout.clone());
             }
         }
         self.items
             .retain(|item| item.leaving.is_none_or(|left| now < left + EXIT));
+        // The last card left without a leave event from under a resting pointer.
+        if self.items.is_empty() {
+            self.hovered = false;
+        }
+        timed_out
     }
 
     fn toggle_timer(&mut self, id: &str, now: Instant) {
@@ -389,16 +424,24 @@ impl Toasts {
                 cx.background_executor()
                     .timer(Duration::from_millis(100))
                     .await;
-                let busy = this.update(cx, |this, cx| {
-                    this.expire(Instant::now());
+                let Ok((busy, timed_out)) = this.update(cx, |this, cx| {
+                    let timed_out = this.expire(Instant::now());
                     cx.notify();
                     let busy = this.busy();
                     if !busy {
                         this.ticker = None;
                     }
-                    busy
+                    (busy, timed_out)
+                }) else {
+                    break;
+                };
+                // Outside the store's update: handlers may post or dismiss toasts.
+                cx.update(|cx| {
+                    for handler in timed_out {
+                        handler(cx);
+                    }
                 });
-                if !busy.unwrap_or(false) {
+                if !busy {
                     break;
                 }
             }
@@ -420,6 +463,19 @@ impl Toasts {
     }
 }
 
+/// What's left of a showing toast's timer, held while the pointer rests on the stack.
+pub(crate) fn time_left(id: &str, cx: &App) -> Option<Duration> {
+    let store = cx.try_global::<ToastStore>()?;
+    store
+        .0
+        .read(cx)
+        .items
+        .iter()
+        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
+        .and_then(|item| item.remaining(Instant::now()))
+}
+
+#[cfg(test)]
 pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
     cx.try_global::<ToastStore>().is_some_and(|store| {
         store
@@ -540,19 +596,25 @@ impl Toasts {
         let expanded = item.expanded && !behind;
         let remaining = item.remaining(now);
         let color = tone_color(toast.tone, &colors);
-        // The kind's colour as a bar beside the text, like Upcoming's events; it pulses while
-        // a loading toast's work runs.
-        let bar = div().w(px(3.)).flex_none().rounded(radius::FULL).bg(color);
-        let bar = if toast.loading {
-            bar.with_animation(
+        // The kind's colour as a bar beside the text, like Upcoming's events. A loading toast's
+        // bar pulses in length, so its colour keeps full contrast.
+        let fill = div().w_full().h_full().rounded(radius::FULL).bg(color);
+        let fill = if toast.loading {
+            fill.with_animation(
                 ElementId::Name(format!("toast-pulse-{id}").into()),
                 Animation::new(Duration::from_millis(1_200)).repeat(),
-                |bar, delta| bar.opacity(0.4 + 0.6 * (delta * 2. - 1.).abs()),
+                |fill, delta| fill.h(relative(0.4 + 0.6 * (delta * 2. - 1.).abs())),
             )
             .into_any_element()
         } else {
-            bar.into_any_element()
+            fill.into_any_element()
         };
+        let bar = div()
+            .w(px(3.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(fill);
         let toggle = {
             let id = id.clone();
             cx.listener(move |this: &mut Self, _, _, cx| {
@@ -612,79 +674,84 @@ impl Toasts {
                 );
             }
         }
-        let gauge = toast.gauge.filter(|_| expanded).map(|(started, total)| {
-            let left = total.saturating_sub(now.saturating_duration_since(started));
-            left.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON)
-        });
-        let footer = remaining.filter(|_| expanded).map(|remaining| {
-            let total = toast.duration.unwrap_or(remaining).as_secs_f32();
-            let progress = (remaining.as_secs_f32() / total.max(f32::EPSILON)).clamp(0., 1.);
-            let seconds = remaining.as_millis().div_ceil(1_000);
-            let paused = item.paused;
-            let id = id.clone();
-            div()
-                .id(SharedString::from(format!("toast-timer-{id}")))
-                .w_full()
-                .min_h(px(32.))
-                .px(px(10.))
-                .py(px(6.))
-                .when(gauge.is_none(), |view| view.rounded_b(radius::XL - px(1.)))
-                .flex()
-                .flex_col()
-                .gap(px(5.))
-                .border_t_1()
-                .border_color(colors.border.opacity(0.6))
-                .bg(colors.muted.opacity(0.5))
-                .text_color(colors.muted_foreground)
-                .text_size(px(11.))
-                .line_height(px(16.5))
-                .cursor_pointer()
-                .hover(|style| style.bg(colors.muted))
-                .a11y_button(if paused {
-                    "Resume timer"
-                } else {
-                    "Pause timer"
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_timer(&id, Instant::now());
-                    this.watch(cx);
-                    cx.notify();
-                }))
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(3.))
-                                .child(if paused { "Timer paused" } else { "Closing in" })
-                                .child(
-                                    div()
-                                        .text_color(colors.foreground)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(seconds.to_string()),
-                                )
-                                .child(if seconds == 1 { "second" } else { "seconds" }),
-                        )
-                        .child(
-                            div()
-                                .text_color(colors.foreground)
-                                .font_weight(MEDIUM)
-                                .child(crate::i18n::t(if paused { "Resume" } else { "Pause" }, cx)),
-                        ),
-                )
-                .child(progress_track(
-                    progress,
-                    2.,
-                    colors.border.opacity(0.4),
-                    color,
-                ))
-        });
+        let gauge = remaining
+            .zip(toast.duration)
+            .filter(|_| toast.gauge && expanded)
+            .map(|(left, total)| left.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON));
+        let footer = remaining
+            .filter(|_| expanded && !toast.gauge)
+            .map(|remaining| {
+                let total = toast.duration.unwrap_or(remaining).as_secs_f32();
+                let progress = (remaining.as_secs_f32() / total.max(f32::EPSILON)).clamp(0., 1.);
+                let seconds = remaining.as_millis().div_ceil(1_000);
+                let paused = item.paused;
+                let id = id.clone();
+                div()
+                    .id(SharedString::from(format!("toast-timer-{id}")))
+                    .w_full()
+                    .min_h(px(32.))
+                    .px(px(10.))
+                    .py(px(6.))
+                    .when(gauge.is_none(), |view| view.rounded_b(radius::XL - px(1.)))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.))
+                    .border_t_1()
+                    .border_color(colors.border.opacity(0.6))
+                    .bg(colors.muted.opacity(0.5))
+                    .text_color(colors.muted_foreground)
+                    .text_size(px(11.))
+                    .line_height(px(16.5))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(colors.muted))
+                    .a11y_button(if paused {
+                        "Resume timer"
+                    } else {
+                        "Pause timer"
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_timer(&id, Instant::now());
+                        this.watch(cx);
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(3.))
+                                    .child(if paused { "Timer paused" } else { "Closing in" })
+                                    .child(
+                                        div()
+                                            .text_color(colors.foreground)
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .child(seconds.to_string()),
+                                    )
+                                    .child(if seconds == 1 { "second" } else { "seconds" }),
+                            )
+                            .child(
+                                div()
+                                    .text_color(colors.foreground)
+                                    .font_weight(MEDIUM)
+                                    .child(crate::i18n::t(
+                                        if paused { "Resume" } else { "Pause" },
+                                        cx,
+                                    )),
+                            ),
+                    )
+                    .child(progress_track(
+                        progress,
+                        2.,
+                        colors.border.opacity(0.4),
+                        color,
+                    ))
+            });
         let scale = (1. - depth as f32 * STACK_SCALE_STEP).max(0.88);
         let width = (window.viewport_size().width - px(32.)).min(px(WIDTH));
         let card = div()
@@ -834,7 +901,7 @@ impl Render for Toasts {
         let stacked = count > 1 && !self.hovered;
         if self.items[start..]
             .iter()
-            .any(|item| item.toast.gauge.is_some() || item.deadline.is_some())
+            .any(|item| item.deadline.is_some())
         {
             window.request_animation_frame();
         }
@@ -858,6 +925,8 @@ impl Render for Toasts {
                         .flex_col()
                         .when(!stacked, |stack| stack.gap(px(8.)))
                         .occlude()
+                        // Typing doesn't release a resting pointer's hold on the timers.
+                        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             if this.hovered != *hovered {
                                 this.hover(*hovered, Instant::now());
@@ -879,6 +948,7 @@ mod tests {
         Toasts {
             items: Vec::new(),
             hovered: false,
+            hidden: false,
             ticker: None,
         }
     }
@@ -933,7 +1003,7 @@ mod tests {
     }
 
     #[test]
-    fn toasts_time_out_by_default_and_hold_while_hovered() {
+    fn toasts_time_out_by_default_and_hold_while_hovered_or_hidden() {
         let start = Instant::now();
         let at = |seconds: u64| start + Duration::from_secs(seconds);
         let showing = |toasts: &Toasts| {
@@ -945,9 +1015,20 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let mut toasts = store();
-        toasts.insert(Toast::info("Updated to Anarlog 2.0.14").id("info"), start);
+        toasts.insert(
+            Toast::info("Updated to Anarlog 2.0.14")
+                .id("info")
+                .on_timeout(|_| {}),
+            start,
+        );
         toasts.insert(Toast::loading("Downloading (10%)").id("download"), start);
-        toasts.insert(Toast::error("Quit paused").id("opt-out").sticky(), start);
+        toasts.insert(
+            Toast::error("Quit paused")
+                .id("opt-out")
+                .sticky()
+                .on_timeout(|_| {}),
+            start,
+        );
 
         // Nothing times out while the pointer rests on the stack, from 1 s to 30 s.
         toasts.hover(true, at(1));
@@ -957,14 +1038,36 @@ mod tests {
 
         // Then each runs out the 3 s it had left; new progress didn't restart the download's.
         toasts.hover(false, at(30));
-        toasts.expire(at(32));
+        assert!(toasts.expire(at(32)).is_empty());
         assert_eq!(showing(&toasts), ["info", "download", "opt-out"]);
-        toasts.expire(at(33));
+        assert_eq!(
+            toasts.expire(at(33)).len(),
+            1,
+            "info's timeout handler runs"
+        );
         assert_eq!(
             showing(&toasts),
             ["opt-out"],
             "a sticky toast outlasts every timer"
         );
+
+        // Behind the lock screen nothing times out unseen.
+        toasts.hide(true, at(33));
+        toasts.insert(Toast::success("Saved").id("saved"), at(33));
+        toasts.expire(at(60));
+        assert_eq!(showing(&toasts), ["opt-out", "saved"]);
+        toasts.hide(false, at(60));
+        toasts.expire(at(63));
+        assert_eq!(showing(&toasts), ["opt-out"]);
+
+        // Dismissing the last card under the pointer runs no timeout handler and leaves no hold
+        // on the next toast.
+        toasts.hover(true, at(63));
+        assert!(toasts.dismiss("opt-out", at(63)));
+        assert!(toasts.expire(at(64)).is_empty());
+        toasts.insert(Toast::success("Copied").id("copied"), at(64));
+        toasts.expire(at(67));
+        assert!(showing(&toasts).is_empty());
     }
 
     #[test]
