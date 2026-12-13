@@ -7,10 +7,8 @@ use gpui::{
 };
 use serde_json::Value;
 
-use super::{
-    SharingCloud,
-    popover::{button, icon},
-};
+use super::{SharingCloud, popover::icon};
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     editor::{
         EditorPane,
@@ -931,7 +929,8 @@ impl Render for CommentsPopover {
                         )
                         .child(
                             div().flex().items_center().justify_end().gap_2().child(
-                                button("comment-submit", true, !submitting, colors)
+                                Button::new("comment-submit", ButtonVariant::Primary, &colors)
+                                    .disabled(submitting)
                                     .h(px(28.))
                                     .px_3()
                                     .text_xs()
