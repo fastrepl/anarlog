@@ -391,7 +391,6 @@ impl Transcription {
 
 /// What the listener reports: the requested and current mode with why live degraded, or the
 /// capture millisecond the audio source went away (`None` once it is back).
-#[derive(Debug)]
 enum Listener {
     Mode(TranscriptionMode, TranscriptionMode, Option<DegradedError>),
     Source(Option<u64>),
@@ -573,8 +572,8 @@ impl ActiveCapture {
                     degraded,
                 }
             }
-            (_, signal) => {
-                tracing::warn!(?signal, "ignored a listener mode it never reports");
+            (_, Mode(requested, current, _)) => {
+                tracing::warn!(?requested, ?current, "ignored an impossible listener mode");
                 return;
             }
         };
