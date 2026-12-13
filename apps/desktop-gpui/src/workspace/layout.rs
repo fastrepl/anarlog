@@ -461,7 +461,12 @@ impl Render for WorkspaceView {
             .children(crate::chat::overlay(
                 &self.chat,
                 &route,
-                Some(new_note),
+                // A note page leaves the bar to Ask anything; ⌘N and the menu still make a note.
+                if matches!(route, Route::Session(_)) {
+                    None
+                } else {
+                    Some(new_note)
+                },
                 window,
                 cx,
             ));
