@@ -35,6 +35,13 @@ impl gpui::Global for ProviderServices {}
 /// Asks for the on-device model with this id to be downloaded.
 pub struct DownloadModel(pub String);
 
+/// Counts transcription picks across Settings, so a model picked to download in a Settings that
+/// has since closed is saved only if nothing was picked after it.
+#[derive(Default)]
+struct TranscriptionPicks(u64);
+
+impl gpui::Global for TranscriptionPicks {}
+
 impl gpui::EventEmitter<DownloadModel> for ProviderView {}
 
 /// Shipping's `BillingProvider` runs `configurePaidSettings` each time the account turns paid,
@@ -846,7 +853,11 @@ impl ProviderView {
         if !active.is_empty() {
             self.ensure_models(active, false, cx);
         }
-        self.restore(cx);
+        // A model picked to download keeps its provider until the download ends.
+        if self.downloading.is_none() {
+            self.restore_choice(cx);
+        }
+        self.restore_card(cx);
     }
 
     /// Checks for newer model lists while a list is on screen, at most once a day.
@@ -1392,9 +1403,8 @@ impl ProviderView {
     fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
         let provider = self.provider();
         self.model_menu = false;
-        // A new pick replaces one still downloading.
         if self.downloading.as_ref() != Some(&model) {
-            self.downloading = None;
+            self.replace_pending_pick(cx);
         }
         if self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file" {
             self.choose_model_file(cx);
@@ -1404,6 +1414,15 @@ impl ProviderView {
             self.use_model(provider, model, cx);
         }
         cx.notify();
+    }
+
+    /// A pick replaces a model still downloading from an earlier one, here or in a Settings
+    /// that has since closed.
+    fn replace_pending_pick(&mut self, cx: &mut Context<Self>) {
+        self.downloading = None;
+        if self.kind == ProviderKind::Stt {
+            cx.default_global::<TranscriptionPicks>().0 += 1;
+        }
     }
 
     fn use_model(&mut self, provider: String, model: String, cx: &mut Context<Self>) {
@@ -1427,6 +1446,7 @@ impl ProviderView {
         if self.download_percent(&model).is_none() {
             cx.emit(DownloadModel(model.clone()));
         }
+        let pick = cx.default_global::<TranscriptionPicks>().0;
         let on_device = self.services.on_device.clone();
         let runtime = self.services.runtime.clone();
         let mut statements = self.snapshot.as_ref().and_then(|snapshot| {
@@ -1491,6 +1511,8 @@ impl ProviderView {
                 // stored choice this view read, so they roll back if another was saved since.
                 if !open
                     && installed
+                    && cx.update(|cx| cx.try_global::<TranscriptionPicks>().map(|picks| picks.0))
+                        == Some(pick)
                     && let Some(statements) = statements.take()
                     && let Ok(reply) = runtime.submit(move |services| async move {
                         services
@@ -1501,7 +1523,9 @@ impl ProviderView {
                         Ok(())
                     })
                 {
-                    let _ = reply.receive().await;
+                    if let Err(error) = reply.receive().await {
+                        tracing::warn!(%error, "a downloaded transcription model was not saved");
+                    }
                     return;
                 }
                 if installed || failed.is_some() || gave_up {
@@ -1590,7 +1614,7 @@ impl ProviderView {
         // While a save is in flight the stored choice is about to change, so picking it again
         // is a new choice to queue, not a no-op.
         if provider == current && self.operation.is_none() {
-            self.downloading = None;
+            self.replace_pending_pick(cx);
             self.restore(cx);
             self.ensure_models(provider.to_owned(), false, cx);
             cx.notify();
@@ -1603,8 +1627,7 @@ impl ProviderView {
             cx.notify();
             return;
         }
-        // A new provider replaces a model picked to download.
-        self.downloading = None;
+        self.replace_pending_pick(cx);
         let model = self.next_model(provider, cx);
         // Without a downloaded model, Whisper uses the user's own file, as 1.4's BYO-model did.
         let own_file =
@@ -6385,6 +6408,91 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn the_last_model_picked_to_download_wins_across_closed_settings(cx: &mut TestAppContext) {
+        let mut fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        let reopen = |fixture: &mut Fixture, cx: &mut TestAppContext| {
+            let services = fixture.services.clone();
+            drop(std::mem::replace(
+                &mut fixture.view,
+                cx.new(|cx| ProviderView::new(services, cx)),
+            ));
+            fixture.settle(cx);
+        };
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+        reopen(&mut fixture, cx);
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-streaming".into(), cx)
+        });
+        reopen(&mut fixture, cx);
+
+        // Batch, picked first, finishes first; Streaming, picked last, is the one saved.
+        let install = |fixture: &Fixture, model: &str, cx: &mut TestAppContext| {
+            fixture
+                .on_device
+                .lock()
+                .unwrap()
+                .installed_stt_models
+                .insert(model.into());
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+            for _ in 0..100 {
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        install(&fixture, "soniqo-parakeet-batch", cx);
+        install(&fixture, "soniqo-parakeet-streaming", cx);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-streaming"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_model_picked_to_download_survives_leaving_and_reopening_ai(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+
+        // Coming back to AI selects its kind and refreshes, as the page change does.
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Stt, cx);
+            view.refresh(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(
+            fixture.view.read_with(cx, |view, _| view.provider()),
+            "soniqo"
+        );
+
+        fixture
+            .on_device
+            .lock()
+            .unwrap()
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        fixture.settle(cx);
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),

@@ -483,9 +483,9 @@ impl ProductPane {
         }
         if let Some((view, _)) = self.local_models.take() {
             view.update(cx, |view, cx| view.suspend(cx));
-            // Advanced's Use saves the transcription model itself, so the picker reloads.
-            if let Some(transcription) = self.providers.first() {
-                transcription.update(cx, |view, cx| view.refresh(cx));
+            // Advanced's Use and Start save the model themselves, so the pickers reload.
+            for view in &self.providers {
+                view.update(cx, |view, cx| view.refresh(cx));
             }
             return;
         }
@@ -615,11 +615,15 @@ impl ProductPane {
         let query = self.search.read(cx).buffer.text.clone();
         let page = self.active;
         let locale = crate::i18n::current_locale(cx);
-        if page.id == "ai"
-            && navigation::matches(page, &query, locale)
-            && let Some(tab) = navigation::ai_tab(&query, locale)
-        {
-            self.set_ai_tab(tab, cx);
+        if page.id == "ai" && navigation::matches(page, &query, locale) {
+            match navigation::ai_tab(&query, locale) {
+                Some(tab) => self.set_ai_tab(tab, cx),
+                // Rows both provider tabs hold aren't in Advanced.
+                None if self.ai_tab == navigation::AiTab::Advanced => {
+                    self.set_ai_tab(navigation::AiTab::Transcription, cx)
+                }
+                None => {}
+            }
         }
         if !navigation::opens_advanced(page, &query, locale) {
             return;
@@ -1220,6 +1224,7 @@ mod tests {
             ("reasoning effort", navigation::AiTab::Summaries),
             ("vocabulary", navigation::AiTab::Transcription),
             ("local models", navigation::AiTab::Advanced),
+            ("your own providers", navigation::AiTab::Transcription),
         ] {
             pane.update(cx, |pane, cx| {
                 pane.search
