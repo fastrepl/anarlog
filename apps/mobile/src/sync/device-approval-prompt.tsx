@@ -161,7 +161,7 @@ function DeviceApprovalSheet({
                 Check the code
               </Text>
               <Text style={styles.body}>
-                {`Check that ${name} shows this code.`}
+                {`${name} should show this code.`}
               </Text>
               <Text
                 accessibilityLabel={verify.data.code.split("").join(" ")}
@@ -170,21 +170,19 @@ function DeviceApprovalSheet({
               >
                 {formatDeviceEnrollmentCode(verify.data.code)}
               </Text>
-              <Text style={styles.body}>Only approve if the codes match.</Text>
+              <Text style={styles.body}>Approve only if it matches.</Text>
             </View>
           ) : (
             <View style={styles.header}>
               <Text accessibilityRole="header" style={styles.title}>
-                {unverified
-                  ? "Couldn’t verify this device"
-                  : "Approve new device?"}
+                {unverified ? "Couldn’t verify device" : "Approve new device?"}
               </Text>
               <Text style={styles.body}>
                 {verify.isPending
-                  ? `Waiting for ${name} to show its code…`
+                  ? `Waiting for ${name}…`
                   : verify.error
                     ? unverified
-                      ? `Deny this request and start again on ${name}.`
+                      ? `Deny it and try again on ${name}.`
                       : verify.error.message
                     : `${label} asked to sync at ${new Date(
                         device.createdAt,
@@ -307,10 +305,8 @@ const useStyles = createStyleHook((Colors) => ({
     color: Colors.muted,
   },
   code: {
-    ...Typography.largeTitle,
+    ...Typography.code,
     color: Colors.ink,
-    fontVariant: ["tabular-nums"],
-    letterSpacing: 4,
     paddingVertical: Spacing.sm,
     textAlign: "center",
   },

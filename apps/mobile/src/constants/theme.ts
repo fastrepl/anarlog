@@ -97,6 +97,13 @@ function withSans<T extends Record<string, object>>(styles: T) {
 export const Typography = {
   ...withSans(DesignTypography),
   meta: { ...DesignTypography.caption, fontFamily: MonoFont },
+  // Verification codes: mono so each digit reads on its own; Geist Mono ships up to 500.
+  code: {
+    ...DesignTypography.largeTitle,
+    fontFamily: MonoFont,
+    fontWeight: "500" as const,
+    letterSpacing: 0,
+  },
 };
 export const ControlSize = DesignControl;
 
