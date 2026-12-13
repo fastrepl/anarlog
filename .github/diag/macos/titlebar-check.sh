@@ -40,6 +40,28 @@ pointer screen | tee -a "$log"
 read -r vx vy vw vh < <(pointer screen | awk '$1 == "screen" && $2 == 0 {print $9, $10, $11, $12}')
 note "visible frame of the main screen: $vx,$vy ${vw}x$vh"
 
+# Harness self-test: the same synthetic double-click on a TextEdit document's native title bar.
+echo "title-bar double-click self-test" >"$out/selftest.txt"
+open -a TextEdit "$out/selftest.txt"
+sleep 4
+te() { osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to $1" 2>>"$out/osascript.err"; }
+te "set position of window 1 to {$((vx + 100)), $((vy + 100))}" >/dev/null
+te "set size of window 1 to {700, 500}" >/dev/null
+sleep 1
+read -r ax0 ay0 aw0 ah0 < <(te 'get {position, size} of window 1' | tr -d ' ' | tr ',' ' ' | awk '{printf "%d %d %d %d\n", $1, $2, $3, $4}')
+pointer double $((ax0 + aw0 * 8 / 10)) $((ay0 + 14))
+sleep 2.5
+read -r ax1 ay1 aw1 ah1 < <(te 'get {position, size} of window 1' | tr -d ' ' | tr ',' ' ' | awk '{printf "%d %d %d %d\n", $1, $2, $3, $4}')
+screencapture -x "$out/selftest-textedit-screen.png" || true
+detail="double-clicked TextEdit's title bar at ($((ax0 + aw0 * 8 / 10)),$((ay0 + 14))): window $ax0,$ay0 ${aw0}x$ah0 -> $ax1,$ay1 ${aw1}x$ah1"
+if ((aw1 != aw0 || ah1 != ah0)); then
+  check selftest-native-double-click PASS "$detail"
+else
+  check selftest-native-double-click FAIL "$detail"
+fi
+osascript -e 'tell application "TextEdit" to quit saving no' 2>>"$out/osascript.err" || true
+sleep 2
+
 mount=$(mktemp -d)
 hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" >/dev/null
 source_app=$(find "$mount" -maxdepth 1 -name '*.app' -print -quit)
@@ -98,8 +120,9 @@ tell application "System Events" to tell (first process whose unix id is $pid)
     set e to item k of els
     try
       if (description of e) contains "$1" or (name of e) contains "$1" then
+        set label to (role of e) & " '" & (description of e) & "'"
         perform action "AXPress" of e
-        return "pressed " & (role of e) & " '" & (description of e) & "'"
+        return "pressed #" & k & " " & label
       end if
     end try
   end repeat
@@ -315,7 +338,9 @@ esac
 check zoom "$verdict" "expected $expected; $detail"
 
 frontmost
-if row_point unzoom-before; then
+if ((x3 == x2 && y3 == y2 && w3 == w2 && h3 == h2)); then
+  check zoom-restore SKIP "the first double-click left the window at $x2,$y2 ${w2}x$h2, so there is nothing to restore"
+elif row_point unzoom-before; then
   shot unzoom-before
   pointer double "$gx" "$gy"
   sleep 2.5
@@ -386,6 +411,32 @@ if ((x9 == x8 && y9 == y8 && w9 == w8 && h9 == h8)); then
   check title-drag-select PASS "window did not move; $detail"
 else
   check title-drag-select FAIL "window moved by ($((x9 - x8)),$((y9 - y8))); $detail"
+fi
+
+# The same drag-select on the title while it isn't focused: Escape, then a click in the note body.
+frontmost
+osascript -e 'tell application "System Events" to key code 53' 2>>"$out/osascript.err"
+sleep 1
+read -r x10 y10 w10 h10 < <(frame)
+pointer click $((x10 + w10 / 2)) $((y10 + h10 * 6 / 10))
+sleep 1
+title_field title-blurred || { shot title-missing; finish 1; }
+sx=$((tx + 6))
+ex=$((tx + (tw > 152 ? 146 : tw - 6)))
+sy=$((ty + th / 2))
+shot select-unfocused-before
+read -r x10 y10 w10 h10 < <(frame)
+pointer drag "$sx" "$sy" "$ex" "$sy" 16
+sleep 1.5
+read -r x11 y11 w11 h11 < <(frame)
+blurred_line=$title_line
+title_field title-selected-unfocused
+shot select-unfocused-after
+detail="dragged ($sx,$sy) -> ($ex,$sy) inside the unfocused title field $tx,$ty ${tw}x$th: window $x10,$y10 ${w10}x$h10 -> $x11,$y11 ${w11}x$h11; before [$blurred_line] after [$title_line]"
+if ((x11 == x10 && y11 == y10 && w11 == w10 && h11 == h10)); then
+  check title-drag-select-unfocused PASS "window did not move; $detail"
+else
+  check title-drag-select-unfocused FAIL "window moved by ($((x11 - x10)),$((y11 - y10))); $detail"
 fi
 
 finish 0

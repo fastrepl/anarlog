@@ -2,7 +2,7 @@
 
 gap.py point <dump.tsv>          logs the row's elements and gaps, then POINT x y gap-width row-height
 gap.py title <dump.tsv>          TITLE x y w h focused=<0|1> value=<...> selected=<...>
-gap.py row <dump.tsv> <prefix>   ROW x y w h for the first button whose description starts with prefix
+gap.py row <dump.tsv> <text>     ROW x y w h for the first button whose description contains text
 """
 
 import sys
