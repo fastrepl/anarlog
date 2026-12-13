@@ -262,6 +262,8 @@ pub struct NoteView {
     versions: versions::Versions,
     /// Shown in its own window, which has no "Open in New Window" and clears the traffic lights.
     standalone: bool,
+    /// In the main window on macOS, the header is the title bar and starts with this.
+    title_bar: Option<AnyView>,
     /// Shipping's ⌘F / ⌘H find & replace bar over the shown tab.
     find: Entity<FindBar>,
     /// The open note's pre-meeting brief sources, and a brief being written.
@@ -897,6 +899,7 @@ impl NoteView {
             pending_edits,
             versions: Default::default(),
             standalone: false,
+            title_bar: None,
             find: cx.new(FindBar::new),
             brief: None,
             brief_job: brief::BriefJob::default(),
@@ -914,6 +917,10 @@ impl NoteView {
 
     pub fn set_standalone(&mut self) {
         self.standalone = true;
+    }
+
+    pub(super) fn set_title_bar(&mut self, leading: AnyView) {
+        self.title_bar = Some(leading);
     }
 
     /// Shipping's `SessionShareButton` toggles its popover under the button.
@@ -3327,7 +3334,7 @@ impl NoteView {
             .a11y_group(gpui::Role::TabList, views_label.text)
             .a11y_language(views_label.locale)
             .flex()
-            .flex_shrink_0()
+            .min_w_0()
             .h(px(28.))
             .p(px(2.))
             .gap(px(2.))
@@ -3454,7 +3461,8 @@ impl NoteView {
                     .px(px(10.))
                     .rounded(radius::FULL)
                     .flex()
-                    .flex_shrink_0()
+                    // The open tab's label truncates before the header's buttons are pushed out.
+                    .when(!active, |view| view.flex_shrink_0())
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
@@ -3796,11 +3804,17 @@ impl NoteView {
             let untitled = crate::i18n::t("Untitled", cx);
             (measure(&title).max(measure(untitled)) + px(2.)).min(px(224.))
         };
-        div()
+        let in_title_bar = self.title_bar.is_some();
+        let compact_folder = self.compact_folder;
+        let entity = cx.entity().downgrade();
+        let header = div()
+            .relative()
             .flex()
-            .h(px(48.))
-            .flex_shrink_0()
-            .pb(px(2.))
+            .when_else(
+                in_title_bar,
+                |header| header.flex_1().min_w_0().h_full(),
+                |header| header.h(px(48.)).flex_shrink_0().pb(px(2.)),
+            )
             // A standalone window's header starts after the macOS traffic lights.
             .pl(if self.standalone && cfg!(target_os = "macos") {
                 crate::zoom::window_controls_gutter(cx) + px(4.)
@@ -3811,6 +3825,28 @@ impl NoteView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
+            // The folder chip collapses to its icon when the header, which shares the macOS title
+            // bar with the traffic lights and back/home, runs short.
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let compact = bounds.size.width < px(480.);
+                        if compact != compact_folder {
+                            window.defer(cx, move |_, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    if this.compact_folder != compact {
+                                        this.compact_folder = compact;
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .when(switcher, |view| {
                 view.child(self.view_switcher(&tabs, &current, colors, cx))
             })
@@ -3847,8 +3883,8 @@ impl NoteView {
                         ),
                 )
             })
-            // A standalone window's header is its macOS title bar.
-            .child(if self.standalone {
+            // A standalone window's header is its macOS title bar, as is the main window's there.
+            .child(if self.standalone || in_title_bar {
                 crate::platform::windows::title_area()
             } else {
                 div().flex_1().min_w_0()
@@ -3910,6 +3946,7 @@ impl NoteView {
                         let more = crate::i18n::t_resolved("More", cx);
                         div()
                             .id("note-more")
+                            .debug_selector(|| "note-more".into())
                             .a11y_button(more.text)
                             .a11y_language(more.locale)
                             .aria_expanded(self.menu)
@@ -3949,7 +3986,11 @@ impl NoteView {
                                 }),
                             )
                     }),
-            )
+            );
+        match &self.title_bar {
+            Some(leading) => super::sidebar::title_bar(leading, header, cx).into_any_element(),
+            None => header.into_any_element(),
+        }
     }
 
     fn menu(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3962,7 +4003,11 @@ impl NoteView {
             .a11y_group(gpui::Role::Menu, more.text)
             .a11y_language(more.locale)
             .absolute()
-            .top(px(39.))
+            // Just under the More button, centred in the header.
+            .top(match self.title_bar {
+                Some(_) => super::sidebar::title_bar_height(cx) / 2. + px(16.),
+                None => px(39.),
+            })
             .right(px(8.))
             .w(px(224.))
             .occlude()
@@ -4316,13 +4361,23 @@ impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
-            return gate;
+            return match &self.title_bar {
+                Some(leading) => div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(super::sidebar::title_bar(
+                        leading,
+                        crate::platform::windows::title_area(),
+                        cx,
+                    ))
+                    .child(gate),
+                None => gate,
+            };
         }
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
         let colors = theme(window);
-        let compact_folder = self.compact_folder;
-        let entity = cx.entity().downgrade();
         let loading = self.load_phase.is_opening();
         let ready = self.current.is_some() && !loading;
         let tabs = self.tabs();
@@ -4451,31 +4506,21 @@ impl Render for NoteView {
             .when(ready, |view| {
                 view.child(self.header(title_in_body, window, cx))
             })
+            .when_some(
+                self.title_bar.as_ref().filter(|_| !ready),
+                |view, leading| {
+                    view.child(super::sidebar::title_bar(
+                        leading,
+                        crate::platform::windows::title_area(),
+                        cx,
+                    ))
+                },
+            )
             .when(ready, |view| view.child(self.pending_edits.clone()))
             .when(find_shown, |view| {
                 view.child(div().px_3().pt_1().child(self.find.clone()))
             })
             .when(loading, |view| view.child(loading_skeleton(colors)))
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let compact = bounds.size.width < px(480.);
-                        if compact != compact_folder {
-                            window.defer(cx, move |_, cx| {
-                                let _ = entity.update(cx, |this, cx| {
-                                    if this.compact_folder != compact {
-                                        this.compact_folder = compact;
-                                        cx.notify();
-                                    }
-                                });
-                            });
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
             .when(!self.message.is_empty(), |view| {
                 let rename_error = self.rename_state.is_failed();
                 view.child(
@@ -4767,6 +4812,100 @@ mod tests {
         assert!(
             summary.size.height > px(200.),
             "summary editor collapsed to {summary:?}"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// On macOS the header shares the title bar with the traffic lights and back/home, which left a
+    /// long summary tab and folder pushing More out of the main window at its minimum width.
+    #[gpui::test]
+    fn the_title_bar_header_keeps_more_in_a_minimum_width_window(cx: &mut gpui::TestAppContext) {
+        struct Leading;
+        impl Render for Leading {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex_shrink_0().w(px(126.))
+            }
+        }
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        let body = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Hire two engineers."}]}
+        ]})
+        .to_string();
+        let words = json!([{"text": "Hello"}]).to_string();
+        let id = session.clone();
+        let insert = runtime
+            .submit(move |services| async move {
+                for (sql, params) in [
+                    (
+                        "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                         VALUES ('planning-summary', ?, 'summary', 'Leadership offsite planning and hiring review', 'prosemirror_json', ?, 0)",
+                        vec![json!(id), json!(body)],
+                    ),
+                    (
+                        "INSERT INTO transcripts (id, session_id, words_json) VALUES ('planning-transcript', ?, ?)",
+                        vec![json!(id), json!(words)],
+                    ),
+                    (
+                        "UPDATE sessions SET folder_path = 'Clients/Northwind enterprise renewals' WHERE id = ?",
+                        vec![json!(id)],
+                    ),
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(|error| {
+                            desktop_runtime::ServiceError::Failed(error.to_string().into())
+                        })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(insert.receive()).unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let leading = cx.new(|_| Leading);
+        note.update(cx, |note, cx| {
+            note.set_title_bar(leading.into());
+            note.open(session, cx);
+        });
+        cx.simulate_resize(gpui::size(px(500.), px(600.)));
+        let mut settled = false;
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            settled = note.read_with(cx, |note, _| {
+                note.tabs().len() == 3 && !note.details.folder.is_empty()
+            });
+            if settled {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(settled, "the note opens with three tabs and a folder");
+        // The folder chip's size follows the header's measured width on the next frame.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        assert!(
+            more.right() <= px(500.),
+            "More overflows the window: {more:?}"
         );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
