@@ -1453,7 +1453,12 @@ impl Dictation {
                                 left,
                                 ..
                             } => {
-                                let inserted = insert_in_app(window, &focus, &left, &text, cx);
+                                let overlay = match &this.overlay {
+                                    OverlayState::Open { window, .. } => Some((*window).into()),
+                                    OverlayState::Closed => None,
+                                };
+                                let inserted =
+                                    insert_in_app(window, &focus, &left, overlay, &text, cx);
                                 this.services.runtime.spawn(async move { inserted })
                             }
                         })
@@ -1771,14 +1776,19 @@ fn insert_in_app(
     window: AnyWindowHandle,
     focus: &WeakFocusHandle,
     left: &AtomicBool,
+    overlay: Option<AnyWindowHandle>,
     text: &str,
     cx: &mut App,
 ) -> Result<()> {
     insertion::validate(text)?;
     let typed = window.update(cx, |_, window, cx| {
-        let focus = focus.upgrade().filter(|focus| {
-            !left.load(Ordering::SeqCst) && window.is_window_active() && focus.is_focused(window)
-        })?;
+        // Some compositors (KWin on Wayland) activate the dictation panel itself; Anarlog is
+        // still frontmost and the field keeps its focus in its window.
+        let active = window.is_window_active()
+            || overlay.is_some_and(|overlay| cx.active_window() == Some(overlay));
+        let focus = focus
+            .upgrade()
+            .filter(|focus| !left.load(Ordering::SeqCst) && active && focus.is_focused(window))?;
         Some(TypeDictation::send(
             Some(text.to_owned()),
             &focus,
@@ -2917,7 +2927,12 @@ mod tests {
         cx: &mut gpui::TestAppContext,
         field: impl FnOnce(&mut Context<crate::ui::input::TextInput>) -> crate::ui::input::TextInput
         + 'static,
-        while_held: impl FnOnce(&mut gpui::TestAppContext, AnyWindowHandle, &gpui::FocusHandle),
+        while_held: impl FnOnce(
+            &mut gpui::TestAppContext,
+            AnyWindowHandle,
+            &gpui::FocusHandle,
+            Option<AnyWindowHandle>,
+        ),
     ) -> (String, Option<SharedString>, usize) {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -3015,7 +3030,11 @@ mod tests {
                 status.phase == Phase::Recording || status.error.is_some()
             })
         });
-        while_held(cx, field.into(), &focus);
+        let overlay = dictation.read_with(cx, |this, _| match &this.overlay {
+            OverlayState::Open { window, .. } => Some((*window).into()),
+            OverlayState::Closed => None,
+        });
+        while_held(cx, field.into(), &focus, overlay);
         cx.run_until_parked();
         dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Released, cx));
         settle_until(cx, "dictation did not settle back to Idle", |cx| {
@@ -3036,7 +3055,7 @@ mod tests {
         let (typed, error, platform_calls) = dictate_into_anarlog_field(
             cx,
             |cx| crate::ui::input::TextInput::new("", cx),
-            |_, _, _| {},
+            |_, _, _, _| {},
         );
         assert_eq!(typed, "Hello from dictation");
         assert_eq!(error, None);
@@ -3048,7 +3067,7 @@ mod tests {
         let (typed, error, platform_calls) = dictate_into_anarlog_field(
             cx,
             |cx| crate::ui::input::TextInput::new("", cx).secret(),
-            |_, _, _| {},
+            |_, _, _, _| {},
         );
         assert_eq!(typed, "");
         assert_eq!(error.as_deref(), Some(NO_FIELD_ERROR));
@@ -3062,7 +3081,7 @@ mod tests {
         let (typed, error, _) = dictate_into_anarlog_field(
             cx,
             |cx| crate::ui::input::TextInput::new("", cx),
-            |cx, window, focus| {
+            |cx, window, focus, _| {
                 cx.update(|cx| {
                     cx.update_window(window, |_, window, cx| window.blur(cx))
                         .unwrap()
@@ -3085,7 +3104,7 @@ mod tests {
         let (typed, error, _) = dictate_into_anarlog_field(
             cx,
             |cx| crate::ui::input::TextInput::new("", cx),
-            |cx, window, _| {
+            |cx, window, _, _| {
                 let other = cx.add_window(|_, cx| crate::ui::input::TextInput::new("", cx));
                 cx.update(|cx| {
                     cx.update_window(other.into(), |_, window, _| window.activate_window())
@@ -3103,13 +3122,32 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_field_is_typed_into_when_the_compositor_activates_the_dictation_panel(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (typed, error, _) = dictate_into_anarlog_field(
+            cx,
+            |cx| crate::ui::input::TextInput::new("", cx),
+            |cx, _, _, overlay| {
+                let overlay = overlay.expect("the dictation panel is open while recording");
+                cx.update(|cx| {
+                    cx.update_window(overlay, |_, window, _| window.activate_window())
+                        .unwrap()
+                });
+            },
+        );
+        assert_eq!(error, None);
+        assert_eq!(typed, "Hello from dictation");
+    }
+
+    #[gpui::test]
     fn a_field_whose_window_stops_taking_input_during_dictation_is_not_typed_into(
         cx: &mut gpui::TestAppContext,
     ) {
         let (typed, error, _) = dictate_into_anarlog_field(
             cx,
             |cx| crate::ui::input::TextInput::new("", cx),
-            |cx, window, _| {
+            |cx, window, _, _| {
                 cx.update(|cx| crate::ui::a11y::set_window_input_blocked(window, true, cx))
             },
         );
