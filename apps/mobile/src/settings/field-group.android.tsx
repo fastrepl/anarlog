@@ -43,7 +43,7 @@ function Section({
     <Column spacing={Spacing.sm} modifiers={[fillMaxWidth()]}>
       {title && (
         <Text
-          textStyle={{ ...Typography.section, color: Colors.muted }}
+          textStyle={{ ...Typography.groupLabel, color: Colors.muted }}
           style={{ paddingHorizontal: Spacing.compact }}
         >
           {title}
@@ -51,14 +51,15 @@ function Section({
       )}
       {rows.length > 0 && (
         <Column
-          spacing={Spacing.compact}
+          spacing={Spacing.xs}
           modifiers={[fillMaxWidth()]}
           style={{
             backgroundColor: Colors.surface,
             borderColor: Colors.border,
             borderWidth: StyleSheet.hairlineWidth,
             borderRadius: Radius.card,
-            padding: Spacing.compact,
+            paddingHorizontal: Spacing.compact,
+            paddingVertical: Spacing.sm,
           }}
         >
           {rows}

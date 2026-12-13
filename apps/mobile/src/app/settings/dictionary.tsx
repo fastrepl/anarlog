@@ -73,11 +73,11 @@ export default function DictionarySettings() {
         title={`${preferences.personalization_dictionary_terms.length} terms`}
       >
         {preferences.personalization_dictionary_terms.length === 0 ? (
-          <Text>Your dictionary is empty.</Text>
+          <Text variant="detail">Your dictionary is empty.</Text>
         ) : (
           preferences.personalization_dictionary_terms.map((term) => (
             <Row key={term} alignment="center">
-              <Text>{term}</Text>
+              <Text variant="label">{term}</Text>
               <Spacer flexible />
               <Button
                 label="Remove"

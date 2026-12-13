@@ -28,7 +28,7 @@ export function RecoveryKeyEntry() {
   }
   return (
     <>
-      <Text>
+      <Text variant="detail">
         Enter your saved recovery key when another approved device is
         unavailable.
       </Text>

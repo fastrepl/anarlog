@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { FlatList, Pressable, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/context";
@@ -42,6 +42,7 @@ export default function RecordingStorageScreen() {
         <IconButton
           accessibilityLabel="Back"
           icon="back"
+          iconSize={22}
           onPress={() => router.back()}
         />
         <Text style={styles.title}>Saved recordings</Text>
@@ -52,7 +53,7 @@ export default function RecordingStorageScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.list}
         ListEmptyComponent={
-          <Text style={styles.copy}>
+          <Text style={[styles.copy, styles.empty]}>
             {recordings.error
               ? "Could not load recordings."
               : recordings.data
@@ -68,9 +69,14 @@ export default function RecordingStorageScreen() {
               router.push({ pathname: "/note/[id]", params: { id: item.id } })
             }
           >
-            <Text style={styles.title}>{item.title.trim() || "Untitled"}</Text>
+            <Text style={styles.rowTitle}>
+              {item.title.trim() || "Untitled"}
+            </Text>
             <Text style={styles.copy}>
-              {formatStorageBytes(item.size_bytes)} ·{" "}
+              <Text style={styles.meta}>
+                {formatStorageBytes(item.size_bytes)}
+              </Text>
+              {" · "}
               {item.availability === "present"
                 ? "On this device"
                 : "Not downloaded"}
@@ -94,16 +100,19 @@ const useStyles = createStyleHook((Colors) => ({
   },
   title: { ...Typography.section, color: Colors.ink },
   copy: { ...Typography.caption, color: Colors.muted },
+  meta: Typography.meta,
+  empty: { paddingHorizontal: Spacing.compact },
   spacer: { width: ControlSize.default, height: ControlSize.default },
-  list: { padding: Spacing.md, gap: Spacing.md },
+  list: { paddingHorizontal: Spacing.md, paddingBottom: Spacing.lg },
   row: {
-    padding: Spacing.md,
-    backgroundColor: Colors.surface,
-    borderRadius: Radius.card,
+    minHeight: ControlSize.row,
+    justifyContent: "center",
+    gap: Spacing.xs,
+    paddingHorizontal: Spacing.compact,
+    paddingVertical: Spacing.sm,
+    borderRadius: Radius.row,
     borderCurve: CornerCurve.squircle,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-    gap: Spacing.sm,
   },
+  rowTitle: { ...Typography.label, color: Colors.ink },
   pressed: { backgroundColor: Colors.accentSurface },
 }));

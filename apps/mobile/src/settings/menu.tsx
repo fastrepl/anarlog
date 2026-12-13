@@ -3,8 +3,10 @@ import { Children, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { Card } from "@/components/ui/card";
-import { Spacing, Typography } from "@/constants/theme";
+import { ControlSize, Spacing, Typography } from "@/constants/theme";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
+
+const ICON_BOX = 24;
 
 export function SettingsMenuGroup({ children }: { children: ReactNode }) {
   const styles = useStyles();
@@ -61,19 +63,18 @@ const useStyles = createStyleHook((Colors) => ({
   row: {
     flexDirection: "row",
     alignItems: "center",
-    minHeight: 64,
+    minHeight: ControlSize.row,
     paddingHorizontal: Spacing.compact,
-    paddingVertical: Spacing.compact,
+    paddingVertical: Spacing.sm,
     gap: Spacing.compact,
   },
   pressed: { backgroundColor: Colors.accentSurface },
-  icon: { width: 24, height: 24 },
+  icon: { width: ICON_BOX, height: ICON_BOX },
   chevron: { width: 16, height: 20 },
-  title: { ...Typography.bodyStrong, flex: 1, color: Colors.ink },
+  title: { ...Typography.label, flex: 1, color: Colors.ink },
   separator: {
     height: StyleSheet.hairlineWidth,
     backgroundColor: Colors.border,
-    marginLeft: Spacing.compact * 2 + 24,
-    marginRight: Spacing.compact,
+    marginLeft: Spacing.compact * 2 + ICON_BOX,
   },
 }));

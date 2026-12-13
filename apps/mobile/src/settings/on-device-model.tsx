@@ -68,27 +68,33 @@ export function OnDeviceModel() {
   return (
     <>
       <Row alignment="center">
-        <Text>Model</Text>
+        <Text variant="label">Model</Text>
         <Spacer flexible />
-        <Text>Apple speech</Text>
+        <Text variant="detail">Apple speech</Text>
       </Row>
       {assets.isPending ? (
-        <Text>Checking the speech model…</Text>
+        <Text variant="detail">Checking the speech model…</Text>
       ) : assets.error ? (
         <Button label="Try again" onPress={() => void assets.refetch()} />
       ) : (
         <>
           <Text
+            variant="detail"
             textStyle={
               assets.data.status === "unsupported"
-                ? { color: Colors.destructive }
+                ? { color: Colors.alertForeground }
                 : undefined
             }
           >
             {describeModel(assets.data, language, auth.billing.isPro)}
           </Text>
           {error && assets.data.status === "not_installed" && (
-            <Text textStyle={{ color: Colors.destructive }}>{error}</Text>
+            <Text
+              variant="detail"
+              textStyle={{ color: Colors.alertForeground }}
+            >
+              {error}
+            </Text>
           )}
           {assets.data.status === "not_installed" && (
             <Row>

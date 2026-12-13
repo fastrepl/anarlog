@@ -94,22 +94,15 @@ export default function SyncSettings() {
           />
         )}
         {auth.billing.isPro && presentation.detail && (
-          <Text>{presentation.detail}</Text>
+          <Text variant="detail">{presentation.detail}</Text>
         )}
         {verification && (
           <>
-            <Text
-              textStyle={{
-                fontSize: 34,
-                fontWeight: "700",
-                letterSpacing: 4,
-                textAlign: "center",
-              }}
-            >
+            <Text variant="code" textStyle={{ textAlign: "center" }}>
               {formatDeviceEnrollmentCode(verification.code)}
             </Text>
             {verification.finishing ? (
-              <Text>Finishing setup…</Text>
+              <Text variant="detail">Finishing setup…</Text>
             ) : (
               <>
                 {!verification.confirmed && (
@@ -137,6 +130,7 @@ export default function SyncSettings() {
                 ? "No completed sync in this session"
                 : new Date(snapshot.lastSyncAtMs).toLocaleString()
             }
+            mono={snapshot.lastSyncAtMs !== null}
           />
         )}
         {auth.billing.isPro && snapshot.phase === "ready" && (
@@ -188,23 +182,23 @@ export default function SyncSettings() {
         <FieldGroup.Section title="Sync health">
           {health.conflictedNotes > 0 && (
             <SettingsRow
-              title={`${health.conflictedNotes} ${
-                health.conflictedNotes === 1 ? "note has" : "notes have"
-              } a version from another device`}
+              title="Notes with a version from another device"
+              value={String(health.conflictedNotes)}
+              mono
             />
           )}
           {health.awaitingUpdate > 0 && (
             <SettingsRow
-              title={`${health.awaitingUpdate} ${
-                health.awaitingUpdate === 1 ? "record is" : "records are"
-              } waiting for an app update`}
+              title="Waiting for an app update"
+              value={String(health.awaitingUpdate)}
+              mono
             />
           )}
           {health.tooLarge > 0 && (
             <SettingsRow
-              title={`${health.tooLarge} ${
-                health.tooLarge === 1 ? "record is" : "records are"
-              } too large to apply`}
+              title="Too large to apply"
+              value={String(health.tooLarge)}
+              mono
             />
           )}
           {health.conflictedNotes > 0 && (
@@ -225,10 +219,12 @@ export default function SyncSettings() {
               ? `${data.local_count} · ${formatStorageBytes(data.local_bytes)}`
               : "Loading…"
           }
+          mono={Boolean(data)}
         />
         <SettingsRow
           title={auth.billing.isPro ? "Waiting to back up" : "Not backed up"}
           value={data ? String(data.pending_count) : "Loading…"}
+          mono={Boolean(data)}
         />
         <SettingsRow
           title="Saved recordings"
@@ -245,10 +241,10 @@ export default function SyncSettings() {
       {!auth.bypass && auth.billing.isPro && (
         <FieldGroup.Section title="Connected devices">
           {devices.data && (
-            <Text>{`${devices.data.devices.length} ${devices.data.devices.length === 1 ? "device" : "devices"} connected`}</Text>
+            <Text variant="meta">{`${devices.data.devices.length} ${devices.data.devices.length === 1 ? "device" : "devices"} connected`}</Text>
           )}
           {devices.isPending ? (
-            <Text>Loading devices…</Text>
+            <Text variant="detail">Loading devices…</Text>
           ) : devices.error ? (
             <Button label="Try again" onPress={() => void devices.refetch()} />
           ) : (

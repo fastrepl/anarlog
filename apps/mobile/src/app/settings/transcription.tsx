@@ -32,7 +32,7 @@ export default function TranscriptionSettings() {
       </FieldGroup.Section>
       <FieldGroup.Section title="Language">
         <Row alignment="center">
-          <Text>Main language</Text>
+          <Text variant="label">Main language</Text>
           <Spacer flexible />
           <Picker
             selectedValue={preferences.ai_language}
@@ -61,6 +61,7 @@ export default function TranscriptionSettings() {
               ? `${preferences.personalization_dictionary_terms.length} terms`
               : undefined
           }
+          mono
           onPress={() => router.push("/settings/dictionary")}
         />
         <FieldGroup.SectionFooter>

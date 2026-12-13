@@ -241,19 +241,22 @@ export function SubscriptionConnect({
   const done = poll.data === true || complete.isSuccess;
   return (
     <Column spacing={12}>
-      <Text>{`Use your ${name} subscription for summaries. Sign in once on this device.`}</Text>
+      <Text variant="detail">{`Use your ${name} subscription for summaries. Sign in once on this device.`}</Text>
       {session && !done && !poll.error ? (
         <>
           {session.kind === "device" ? (
-            <Text>{`Enter this code in ${name}: ${session.userCode}`}</Text>
+            <>
+              <Text variant="detail">{`Enter this code in ${name}`}</Text>
+              <Text variant="code">{session.userCode}</Text>
+            </>
           ) : (
-            <Text>
+            <Text variant="detail">
               Approve access in your browser, then paste the authorization code
               here.
             </Text>
           )}
           {provider === "chatgpt" && (
-            <Text>
+            <Text variant="detail">
               Enable device code login in ChatGPT Settings → Security if
               prompted.
             </Text>
@@ -285,7 +288,7 @@ export function SubscriptionConnect({
               />
             </>
           ) : (
-            <Text>
+            <Text variant="detail">
               Waiting for approval… After approving, return here to finish
               connecting.
             </Text>
@@ -323,7 +326,7 @@ export function SubscriptionConnect({
         />
       )}
       {done && (
-        <Text>{`${name} connected. Choose it as your summary provider above.`}</Text>
+        <Text variant="detail">{`${name} connected. Choose it as your summary provider above.`}</Text>
       )}
       {connected && (
         <Row>
@@ -341,7 +344,7 @@ export function SubscriptionConnect({
         </Row>
       )}
       {(error || verificationError) && (
-        <Text textStyle={{ color: Colors.destructive }}>
+        <Text variant="detail" textStyle={{ color: Colors.alertForeground }}>
           {error?.message ?? verificationError}
         </Text>
       )}

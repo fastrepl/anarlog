@@ -43,7 +43,7 @@ export function SyncLog() {
             </Text>
           </FieldGroup.SectionFooter>
           {entries.length === 0 ? (
-            <Text>No sync activity yet.</Text>
+            <Text variant="detail">No sync activity yet.</Text>
           ) : (
             entries.map(({ atMs, status }, index) => {
               const presentation = syncStatusPresentation(
@@ -58,7 +58,9 @@ export function SyncLog() {
               return (
                 <SettingsRow
                   key={`${atMs}-${index}`}
-                  title={`${new Date(atMs).toLocaleString()} · ${presentation.healthy ? "Synced" : presentation.title}`}
+                  title={presentation.healthy ? "Synced" : presentation.title}
+                  value={new Date(atMs).toLocaleString()}
+                  mono
                   description={[
                     presentation.detail ?? presentation.description,
                     `Background sync: ${status.running ? "running" : "stopped"}.`,

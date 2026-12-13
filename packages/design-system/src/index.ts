@@ -134,4 +134,5 @@ export const DesignControl = {
   large: 52,
   listening: 72,
   editorAccessory: 52,
+  row: 54,
 } as const;

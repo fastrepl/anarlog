@@ -79,6 +79,7 @@ export function SettingsPage({
 export function SettingsRow({
   title,
   value,
+  mono,
   description,
   icon,
   onPress,
@@ -86,12 +87,14 @@ export function SettingsRow({
 }: {
   title: string;
   value?: string;
+  mono?: boolean;
   description?: string;
   icon?: IconName;
   onPress?: () => void;
   testID?: string;
 }) {
   const Colors = useColors();
+  const valueVariant = mono ? "meta" : "detail";
   return (
     <ListItem
       onPress={onPress}
@@ -99,7 +102,13 @@ export function SettingsRow({
       leading={
         icon ? <Icon name={icon} size={20} color={Colors.muted} /> : undefined
       }
-      supportingText={description ?? (onPress ? value : undefined)}
+      supportingText={
+        description ? (
+          <NativeText variant="detail">{description}</NativeText>
+        ) : onPress && value ? (
+          <NativeText variant={valueVariant}>{value}</NativeText>
+        ) : undefined
+      }
       trailing={
         onPress ? (
           <Icon
@@ -111,11 +120,11 @@ export function SettingsRow({
             color={Colors.muted}
           />
         ) : value ? (
-          <NativeText textStyle={{ color: Colors.muted }}>{value}</NativeText>
+          <NativeText variant={valueVariant}>{value}</NativeText>
         ) : undefined
       }
     >
-      <NativeText>{title}</NativeText>
+      <NativeText variant="label">{title}</NativeText>
     </ListItem>
   );
 }
@@ -125,7 +134,10 @@ export function SettingsError({ error }: { error: unknown }) {
   if (!error) return null;
   return (
     <FieldGroup.SectionFooter>
-      <NativeText textStyle={{ color: Colors.destructive }}>
+      <NativeText
+        variant="detail"
+        textStyle={{ color: Colors.alertForeground }}
+      >
         Could not complete this change. Please try again.
       </NativeText>
     </FieldGroup.SectionFooter>

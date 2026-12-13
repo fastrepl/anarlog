@@ -46,6 +46,7 @@ export default function HelpSettings() {
         <SettingsRow
           title="Version"
           value={Constants.expoConfig?.version ?? "Unknown"}
+          mono={Boolean(Constants.expoConfig?.version)}
         />
       </FieldGroup.Section>
     </SettingsPage>

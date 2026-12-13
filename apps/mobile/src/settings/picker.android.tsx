@@ -47,7 +47,7 @@ function SettingsPicker<T extends string | number>({
           alignment="center"
           spacing={Spacing.sm}
           modifiers={[
-            defaultMinSize({ minHeight: ControlSize.default }),
+            defaultMinSize({ minHeight: ControlSize.row }),
             ...(testID ? [testIDModifier(testID)] : []),
           ]}
         >
