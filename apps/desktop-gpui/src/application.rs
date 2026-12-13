@@ -2018,7 +2018,18 @@ impl ApplicationView {
 
     /// Live recording markers and the floating bar follow the live meeting.
     fn live_changed(&mut self, cx: &mut Context<Self>) {
-        for (session, active) in self.meeting_host.recording_changes(cx) {
+        let changes = self.meeting_host.recording_changes(cx);
+        if !changes.is_empty() {
+            let recording = changes
+                .iter()
+                .find(|(_, active)| *active)
+                .map(|(session, _)| session.clone());
+            let runtime = self.runtime.clone();
+            self.meeting_host.live().clone().update(cx, |live, cx| {
+                live.follow_note_speakers(&runtime, recording, cx)
+            });
+        }
+        for (session, active) in changes {
             if !active
                 && let Some((_, stop)) = self.welcome_demo.take_if(|(demo, _)| *demo == session)
             {
