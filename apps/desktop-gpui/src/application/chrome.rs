@@ -15,6 +15,10 @@ use crate::{
     workspace::navigation::Route,
 };
 
+/// Linux desktops keep app menus out of the window, so its title row carries only the workspace
+/// controls and the window buttons; Windows draws the menus as an in-window menu bar.
+pub(super) const DRAWS_MENUS: bool = !cfg!(target_os = "linux");
+
 #[derive(Default)]
 pub(super) struct Chrome {
     menu: Option<usize>,
@@ -228,7 +232,8 @@ impl ApplicationView {
             self.close_main(window, cx);
             return true;
         }
-        if key.modifiers.alt
+        if DRAWS_MENUS
+            && key.modifiers.alt
             && let Some(index) = ["f", "e", "v", "h"]
                 .iter()
                 .position(|letter| *letter == key.key)
@@ -283,14 +288,26 @@ impl ApplicationView {
         }))
     }
 
-    pub(super) fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// None when the row would stay empty: on Linux under a desktop-drawn title bar while a page
+    /// without the workspace's top row is open.
+    pub(super) fn title_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let buttons = window_buttons(window, cx);
+        let draws_title_bar = buttons.is_some();
+        if !DRAWS_MENUS
+            && !draws_title_bar
+            && (self.product.is_some() || !self.workspace.read(cx).has_toolbar())
+        {
+            return None;
+        }
         let colors = theme(window);
         let leading = self.toolbar(window, cx);
         let menu_bar = self.chrome.menu_bar.clone();
-        let buttons = window_buttons(window, cx);
-        let draws_title_bar = buttons.is_some();
         let [start, end] = buttons.unwrap_or_default();
-        div()
+        let bar = div()
             .h(px(40.))
             .flex_shrink_0()
             .flex()
@@ -307,54 +324,58 @@ impl ApplicationView {
             .when_some(leading, |bar, leading| {
                 bar.child(div().ml_2().child(leading))
             })
-            .child(
-                div()
-                    .relative()
-                    .ml_2()
-                    .flex()
-                    .child(
-                        canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
-                            .absolute()
-                            .size_full(),
-                    )
-                    .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
-                        let label = crate::i18n::t_resolved(label, cx);
-                        div()
-                            .id(("application-menu", index))
-                            .a11y_button(label.text)
-                            .a11y_language(label.locale)
-                            .w(px(46.))
-                            .h(px(28.))
-                            .rounded(radius::FULL)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .when(self.chrome.menu == Some(index), |view| {
-                                view.bg(colors.accent).text_color(colors.foreground)
-                            })
-                            .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if this.chrome.menu == Some(index) {
-                                    this.close_menu(window, cx);
-                                } else {
-                                    this.open_menu(index, window, cx);
-                                }
-                            }))
-                            .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                if *hovered
-                                    && this.chrome.menu.is_some()
-                                    && this.chrome.menu != Some(index)
-                                {
-                                    this.open_menu(index, window, cx);
-                                }
-                            }))
-                            .child(label.text)
-                    })),
-            )
+            .when(DRAWS_MENUS, |bar| {
+                bar.child(
+                    div()
+                        .relative()
+                        .ml_2()
+                        .flex()
+                        .child(
+                            canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
+                                .absolute()
+                                .size_full(),
+                        )
+                        .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
+                            let label = crate::i18n::t_resolved(label, cx);
+                            div()
+                                .id(("application-menu", index))
+                                .a11y_button(label.text)
+                                .a11y_language(label.locale)
+                                .w(px(46.))
+                                .h(px(28.))
+                                .rounded(radius::FULL)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .when(self.chrome.menu == Some(index), |view| {
+                                    view.bg(colors.accent).text_color(colors.foreground)
+                                })
+                                .hover(|style| {
+                                    style.bg(colors.accent).text_color(colors.foreground)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.prevent_default()
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if this.chrome.menu == Some(index) {
+                                        this.close_menu(window, cx);
+                                    } else {
+                                        this.open_menu(index, window, cx);
+                                    }
+                                }))
+                                .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                    if *hovered
+                                        && this.chrome.menu.is_some()
+                                        && this.chrome.menu != Some(index)
+                                    {
+                                        this.open_menu(index, window, cx);
+                                    }
+                                }))
+                                .child(label.text)
+                        })),
+                )
+            })
             .child(if draws_title_bar {
                 div()
                     .flex_1()
@@ -390,7 +411,8 @@ impl ApplicationView {
                 } else {
                     bar.child(self.window_button_group(end, window, cx))
                 }
-            })
+            });
+        Some(bar)
     }
 
     fn window_button_group(

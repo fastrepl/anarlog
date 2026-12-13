@@ -65,6 +65,14 @@ pub const PAGES: &[Page] = &[
             "Export location",
             "About",
             "What's new",
+            #[cfg(target_os = "linux")]
+            "Documentation",
+            #[cfg(target_os = "linux")]
+            "Report a Bug",
+            #[cfg(target_os = "linux")]
+            "Suggest a Feature",
+            #[cfg(target_os = "linux")]
+            "Quit Anarlog",
         ],
         false,
     ),

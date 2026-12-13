@@ -2818,7 +2818,7 @@ impl Render for ApplicationView {
                     }
                 }))
                 .when(self.has_window_chrome(), |view| {
-                    view.child(self.title_bar(window, cx))
+                    view.children(self.title_bar(window, cx))
                 })
                 .child(
                     div()

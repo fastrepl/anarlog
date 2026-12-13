@@ -2219,7 +2219,7 @@ fn decorate(
     state.controls = controls;
 }
 
-/// The title row's window buttons around its first and last menus, left to right.
+/// The title row's window buttons around the sidebar toggle, left to right.
 #[cfg(target_os = "linux")]
 fn title_row(app: &Harness) -> Vec<String> {
     app.tree()
@@ -2228,7 +2228,7 @@ fn title_row(app: &Harness) -> Vec<String> {
         .into_iter()
         .filter(|button| button.raw().bounds().is_some_and(|bounds| bounds.y1 <= 40.))
         .map(|button| button.label().to_owned())
-        .filter(|label| ["Minimize", "Maximize", "Close", "File", "Help"].contains(&label.as_str()))
+        .filter(|label| ["Minimize", "Maximize", "Close", "Hide sidebar"].contains(&label.as_str()))
         .collect()
 }
 
@@ -2247,17 +2247,17 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
         (
             WindowButtonLayout::parse("appmenu:close").unwrap(),
             all,
-            vec!["File", "Help", "Close"],
+            vec!["Hide sidebar", "Close"],
         ),
         (
             WindowButtonLayout::parse("close,minimize,maximize:").unwrap(),
             all,
-            vec!["Close", "Minimize", "Maximize", "File", "Help"],
+            vec!["Close", "Minimize", "Maximize", "Hide sidebar"],
         ),
         (
             WindowButtonLayout::linux_default(),
             all,
-            vec!["File", "Help", "Minimize", "Maximize", "Close"],
+            vec!["Hide sidebar", "Minimize", "Maximize", "Close"],
         ),
         (
             WindowButtonLayout::linux_default(),
@@ -2266,7 +2266,7 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
                 maximize: false,
                 ..all
             },
-            vec!["File", "Help", "Close"],
+            vec!["Hide sidebar", "Close"],
         ),
     ];
     for (layout, controls, expected) in cases {
@@ -2302,16 +2302,16 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
     let window = app.platform.window(app.window.into());
 
     decorate(&app, Decorations::Server, gnome, WindowControls::default());
-    assert_eq!(title_row(&app), ["File", "Help"]);
-    let help = app
+    assert_eq!(title_row(&app), ["Hide sidebar"]);
+    let toggle = app
         .tree()
-        .find(Role::Button, "Help")
+        .find(Role::Button, "Hide sidebar")
         .raw()
         .bounds()
         .unwrap();
-    let beside_menus = gpui::point(gpui::px(help.x1 as f32 + 24.), gpui::px(20.));
-    press(beside_menus, MouseButton::Left);
-    press(beside_menus, MouseButton::Right);
+    let beside_toggle = gpui::point(gpui::px(toggle.x1 as f32 + 24.), gpui::px(20.));
+    press(beside_toggle, MouseButton::Left);
+    press(beside_toggle, MouseButton::Right);
     assert_eq!(window.borrow().moves, 0);
     assert_eq!(window.borrow().window_menu, None);
 
@@ -2323,9 +2323,96 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
         gnome,
         WindowControls::default(),
     );
-    assert_eq!(title_row(&app), ["File", "Help", "Close"]);
-    press(beside_menus, MouseButton::Left);
+    assert_eq!(title_row(&app), ["Hide sidebar", "Close"]);
+    press(beside_toggle, MouseButton::Left);
     assert_eq!(window.borrow().moves, 1);
-    press(beside_menus, MouseButton::Right);
-    assert_eq!(window.borrow().window_menu, Some(beside_menus));
+    press(beside_toggle, MouseButton::Right);
+    assert_eq!(window.borrow().window_menu, Some(beside_toggle));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
+    use gpui::{Decorations, WindowButtonLayout, WindowControls};
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    decorate(
+        &app,
+        Decorations::Server,
+        WindowButtonLayout::parse("appmenu:close").unwrap(),
+        WindowControls::default(),
+    );
+    let tree = app.tree();
+    for menu in ["File", "Edit", "View", "Help"] {
+        assert!(
+            tree.try_find(Role::Button, menu).is_none(),
+            "{menu}: {}",
+            tree.outline()
+        );
+    }
+    app.keys(&["alt-f"]);
+    assert!(app.tree().try_find(Role::Menu, "File").is_none());
+
+    // The shortcuts the menus listed still act from the keyboard.
+    app.keys(&["ctrl-\\"]);
+    app.tree().find(Role::Button, "Show sidebar");
+    app.keys(&["ctrl-\\"]);
+    app.tree().find(Role::Button, "Hide sidebar");
+    app.keys(&["ctrl-n"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+    app.keys(&["ctrl-,"]);
+    assert_eq!(current_route(&app), Route::settings("app"));
+
+    // Settings leaves no empty row under a desktop-drawn title bar.
+    let back = app
+        .tree()
+        .find(Role::Button, "Go home")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(back.y0 < 40., "{back:?}");
+
+    // Help's links and Quit open from About, at the end of General; a window tall enough for the
+    // whole page keeps them clear of the notice in the corner.
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(910.), gpui::px(1600.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+    for (row, url) in [
+        ("Documentation", "https://docs.anarlog.so"),
+        ("Report a Bug", "https://anarlog.so/discord"),
+        ("Suggest a Feature", "https://anarlog.so/discord"),
+    ] {
+        app.press(
+            app.tree()
+                .find(Role::Group, row)
+                .find(Role::Button, "Open")
+                .id,
+        );
+        assert_eq!(
+            app.platform.opened_urls.borrow().last().map(String::as_str),
+            Some(url),
+            "{row}"
+        );
+    }
+
+    // Quit, for desktops that show no tray icon, dispatches Ctrl+Q's action.
+    let quits = std::rc::Rc::new(std::cell::Cell::new(0));
+    app.app.update(|cx| {
+        let quits = quits.clone();
+        cx.on_action(move |_: &desktop_gpui::native_events::Quit, _| quits.set(quits.get() + 1));
+    });
+    app.press(
+        app.tree()
+            .find(Role::Group, "Quit Anarlog")
+            .find(Role::Button, "Quit")
+            .id,
+    );
+    assert_eq!(quits.get(), 1);
 }
