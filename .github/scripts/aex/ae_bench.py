@@ -117,7 +117,7 @@ def prompted(i, label):
     clicked, t_click = "none", None
     end = time.time() + 30
     while time.time() < end and quit.poll() is None:
-        r = subprocess.run(["osascript", "-e", CLICK, str(proc.pid), label], capture_output=True, text=True, timeout=20)
+        r = subprocess.run(["/tmp/aeclick", str(proc.pid), "keep" if label == "Keep Recording" else "stop"], capture_output=True, text=True, timeout=20)
         if DIAG:
             d = subprocess.run(["osascript", "-e", DUMP, str(proc.pid)], capture_output=True, text=True, timeout=20)
             print(f"DIAG t+{round(ms() - t0)} click=[{r.stdout.strip()}|{r.stderr.strip()}] dump=[{d.stdout.strip()}|{d.stderr.strip()}]", flush=True)

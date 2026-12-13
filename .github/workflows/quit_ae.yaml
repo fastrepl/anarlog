@@ -17,7 +17,7 @@ jobs:
       - working-directory: .github/scripts/aex
         run: bash run.sh
   bench:
-    if: ${{ github.head_ref == 'test/quit-ae-throwaway' }}
+    if: ${{ false }}
     runs-on: macos-26
     timeout-minutes: 120
     strategy:
@@ -82,3 +82,31 @@ jobs:
             /tmp/diag-*.png
             /tmp/bench/
           retention-days: 2
+  rerun:
+    if: ${{ github.head_ref == 'test/quit-ae-throwaway' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: bench-fix
+          path: /tmp/art
+          run-id: 49159849382
+          github-token: ${{ github.token }}
+      - name: bench
+        env:
+          RUNS: "10"
+          AE_TIMEOUT: "60"
+        run: |
+          app="/tmp/art/bench/Anarlog Bench.app"
+          chmod +x "$app/Contents/MacOS/desktop-gpui"
+          /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
+          swiftc -O -o /tmp/aeclick .github/scripts/aex/aeclick.swift
+          python3 .github/scripts/aex/ae_bench.py "$app" fix | tee /tmp/ae.txt
+          sed -n '/^## /,$p' /tmp/ae.txt >> "$GITHUB_STEP_SUMMARY"
