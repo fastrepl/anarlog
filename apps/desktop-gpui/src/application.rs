@@ -4191,7 +4191,7 @@ mod attachment_pause_tests {
             })
         });
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
-        while capture.active_capture().is_some() {
+        while capture.take_update(u64::MAX).phase == Phase::Listening {
             assert!(
                 std::time::Instant::now() < deadline,
                 "the deleted note kept recording"
@@ -4199,7 +4199,7 @@ mod attachment_pause_tests {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(10));
         }
-        assert_ne!(settled(&capture).0, Phase::Listening);
+        assert!(capture.active_capture().is_none());
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 
