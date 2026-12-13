@@ -333,6 +333,47 @@ pub enum Verdict {
     Stop,
 }
 
+/// The listening recording's auto-stop.
+pub struct Recording {
+    pub session: SessionId,
+    /// Apps whose reported call ended and has not started again.
+    pub ended_calls: Vec<String>,
+    /// Kept by a check that keeps recording, so a weaker stop still cannot replace it.
+    pub stop: Option<Pending>,
+    /// The latest confirmation; a result for an earlier one is stale.
+    pub attempt: u64,
+}
+
+pub enum Event<'a> {
+    PhaseChanged,
+    MicStarted(&'a [MicApp]),
+    MicStopped(&'a [MicApp]),
+    /// A read of the session's reported calls, and whether automatic stop is on.
+    Calls(&'a SessionId, CallChanges, bool),
+    /// The microphone and call snapshot for an attempt, `None` where it could not be read.
+    Checked(u64, Option<Vec<MicApp>>, Option<Vec<String>>),
+    Inspected(u64, Option<Vec<Inspection>>),
+    /// An action on a "Did your meeting end?" prompt, and whether it stops listening.
+    Prompt(&'a str, bool),
+    Disabled,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Effect {
+    Confirm(u64),
+    Inspect(u64),
+    Prompt(Pending),
+    Stop(SessionId),
+}
+
+impl Recording {
+    pub fn confirm(&mut self, pending: Pending) -> Option<Effect> {
+        self.attempt += 1;
+        self.stop = Some(pending);
+        Some(Effect::Confirm(self.attempt))
+    }
+}
+
 /// One live "Did your meeting end?" key per session; a new trigger or a new recording
 /// invalidates it, so a late countdown cannot stop the wrong capture.
 #[derive(Default)]
