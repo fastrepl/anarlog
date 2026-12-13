@@ -33,12 +33,14 @@ export function SessionCard({
   showTags,
   onPress,
   onDelete,
+  plain = false,
 }: {
   session: TimelineSession;
   showFolder: boolean;
   showTags: boolean;
   onPress: () => void;
   onDelete?: () => void;
+  plain?: boolean;
 }) {
   const styles = useStyles();
   const Colors = useColors();
@@ -67,7 +69,7 @@ export function SessionCard({
       testID="note-card"
       style={({ pressed }) => [
         styles.card,
-        onDelete && styles.swipeable,
+        !plain && styles.onCanvas,
         { width },
         pressed && styles.cardPressed,
       ]}
@@ -170,7 +172,7 @@ const useStyles = createStyleHook((Colors) => ({
     borderCurve: CornerCurve.squircle,
     overflow: "hidden",
   },
-  swipeable: {
+  onCanvas: {
     backgroundColor: Colors.background,
   },
   cardPressed: {

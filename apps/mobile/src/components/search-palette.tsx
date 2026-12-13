@@ -209,6 +209,7 @@ export function SearchPalette({
                       onOpenSession(item);
                     }}
                     onDelete={() => onDeleteSession(item)}
+                    plain
                   />
                 )}
               />
