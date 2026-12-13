@@ -169,6 +169,34 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       - run: cargo build --locked
 
+  gpui_windows:
+    if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
+    runs-on: windows-latest
+    # Windows code in the desktop app otherwise first compiles in the nightly or at release.
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - run: rustup show
+      # Same toolchain cleanup as gpui_macos, so every Windows runner shares one cache key.
+      - run: |
+          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          rustup toolchain uninstall stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
+
   js_ci:
     if: ${{ !startsWith(github.head_ref || '', 'blog/') }}
     runs-on: ubuntu-24.04
@@ -348,6 +376,7 @@ jobs:
     needs:
       - gpui_macos
       - gpui_linux
+      - gpui_windows
       - js_ci
       - macos_ci
       - windows_ci
