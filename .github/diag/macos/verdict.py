@@ -4,11 +4,10 @@
   verdict.py ab <control-dir> <candidate-dir>                  a Markdown A/B table of both runs' checks.txt
                                                                and build.txt; exit 1 unless both are as expected
 
-ANAR-106 run: both builds carry the reland. The control is the first Settings PR
-(fastrepl/anarlog#8818, the aligned header, with "Manage local models" and no AI tabs) and the
-candidate the top of its stack (fastrepl/anarlog#8827, with AI's tabs). Both are expected to pass
-everything except the informational checks, which are reported without judging: the control has
-no Summaries and chat tab to click.
+ANAR-96 run: both builds carry the title-bar reland and the note header's folder link. The control
+is main 3661e2b2e with fastrepl/anarlog#8813, and the candidate adds the title-bar spacing change
+(fix/title-bar-spacing). Both are expected to pass everything except the Settings stack's checks
+(ANAR-106), which need that stack and are reported without judging.
 """
 
 import pathlib
@@ -40,6 +39,8 @@ CHECKS = [
     "standalone-drag",
     "standalone-zoom",
     "standalone-zoom-restore",
+    # The note header's folder link, sidebar hidden.
+    "breadcrumb-click",
     # A folder page, sidebar shown, then the sidebar toggle.
     "folder-drag",
     "folder-zoom",
@@ -63,13 +64,16 @@ CHECKS = [
     # A press on a control in the band must not move the window.
     "settings-button-no-drag",
 ]
-INFO_ON_CONTROL = {"settings-tab-click"}
+INFO = {
+    "settings-header-drag",
+    "settings-providers-drag-select",
+    "settings-tab-click",
+    "settings-back-click",
+}
 
 
 def expected(target, name):
-    if target == "control" and name in INFO_ON_CONTROL:
-        return "INFO"
-    return "PASS"
+    return "INFO" if name in INFO else "PASS"
 
 
 def matches(target, name, status):

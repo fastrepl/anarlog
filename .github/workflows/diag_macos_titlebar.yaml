@@ -1,21 +1,21 @@
-# Diagnostic only (diag/titlebar-reland-verify): builds the macOS desktop app from a control and a
+# Diagnostic only (diag/titlebar-spacing-verify, from diag/titlebar-reland-verify): builds the macOS desktop app from a control and a
 # candidate ref on the runner, with no secrets and no signing identity, installs each build and
 # drives its title-bar row (fastrepl/anarlog#8785 and its reland). Uploads only the diag artifacts.
 name: diag_macos_titlebar
 on:
   push:
-    branches: [diag/titlebar-reland-verify]
+    branches: [diag/titlebar-spacing-verify]
     paths: [.github/workflows/diag_macos_titlebar.yaml, .github/diag/macos/**]
 permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # ANAR-106: ea9abb0f8 is the head of feat/local-models-under-advanced (#8827, the top of the
-  # Settings stack on the reland), pinned so build_sha.py checks it.
-  CANDIDATE_REF: ea9abb0f85885afd13c2e3b44dca43ae1b7b6bc1
-  # The control build: 5b5b457c8, the head of feat/settings-toolbar-titles (#8818, the aligned
-  # Settings header on the reland), which should pass the same checks.
-  CONTROL_REF: 5b5b457c8271b27cee9f4240fcdb10b6cd76e696
+  # ANAR-96: befb0e86d is fix/title-bar-spacing (62a87ac9b) merged onto the control, pinned so
+  # build_sha.py checks it.
+  CANDIDATE_REF: befb0e86d2a7c6b04a664df78ebcea4e7195b600
+  # The control build: main 3661e2b2e with fastrepl/anarlog#8813 (its head ab3f0e707), which
+  # carries the title-bar reland and the header's folder link.
+  CONTROL_REF: ab3f0e70707c6fc12ef4b77032326079f713a6c8
 jobs:
   check:
     strategy:

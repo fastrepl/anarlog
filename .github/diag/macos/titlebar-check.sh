@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Drives the macOS title-bar row of an installed desktop build (fastrepl/anarlog#8785 and its
 # reland): drags, double-clicks, clicks and drag-selects in the note page's header with the sidebar
-# hidden and shown, in the note's own window, on a folder page and on What's new, plus drags from
+# hidden and shown, in the note's own window, the header's folder link, on a folder page and on
+# What's new (shot in light and dark appearance), plus drags from
 # the top of Settings, Contacts (with a contact shown, then with none) and Automations. Logs the
 # window frame and the row's AX elements around each step, screenshots each one, writes
-# checks.txt, and exits with verdict.py's judgement for the target (control is expected to fail
-# only the drag-select checks).
+# checks.txt, and exits with verdict.py's judgement for the target (both are expected to pass).
 #
 #   titlebar-check.sh <dmg> <out-dir> <fixtures-dir> <control|candidate>
 set -uo pipefail
@@ -150,6 +150,18 @@ shot() {
   rect=$(se "get {position, size} of $win" | tr -d ' ')
   echo "$name window position,size: $rect" | tee -a "$out/windows.txt"
   [[ -n "$rect" ]] && screencapture -x -o -R"$rect" "$out/$name.png" || true
+}
+# Switches the system to dark (true) or light (false) appearance; the app follows it live.
+appearance() {
+  osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1" 2>>"$out/osascript.err"
+  sleep 2
+}
+# Shots the window as <name> in light appearance, then as <name>-dark.
+shot_themes() {
+  shot "$1"
+  appearance true
+  shot "$1-dark"
+  appearance false
 }
 # Presses (AXPress) the first element of the window whose name or description is $1, or contains
 # it with "contains" as $2.
@@ -622,7 +634,7 @@ fi
 sleep 2
 ax_dump note-full full
 note "windows after opening the note: $(se 'count windows')"
-shot note-open
+shot_themes note-open
 
 # 1. The note page with the sidebar hidden (opening a note hides it).
 drag_check drag row_point
@@ -677,7 +689,7 @@ sidebar_checks=(sidebar-note-drag sidebar-top-row-drag sidebar-gutter-drag sideb
 show_sidebar || show_sidebar
 if wait_for 'Hide sidebar' 3 note-sidebar; then
   ax_dump note-sidebar-full full
-  shot note-sidebar
+  shot_themes note-sidebar
   drag_check sidebar-note-drag main_point
   show_sidebar
   drag_check sidebar-top-row-drag sidebar_point
@@ -730,7 +742,7 @@ if [[ -n "$note_window" ]]; then
     sleep 2
   done
   ax_dump standalone-full full
-  shot standalone
+  shot_themes standalone
   blur
   select_check standalone-title-drag-select-unfocused title_field
   click_title standalone-title-click
@@ -755,11 +767,42 @@ else
   skip_all "the note's own window did not open" "${standalone_checks[@]}"
 fi
 
-# 4. A folder page with the sidebar shown, then the sidebar toggle in the title-bar row.
+# 4. The note header's folder link with the sidebar hidden, which opens the folder's page and
+# leaves the window where it is. Then a folder page with the sidebar shown, then the sidebar toggle
+# in the title-bar row.
 folder_checks=(folder-drag folder-zoom folder-zoom-restore folder-name-drag-select sidebar-toggle-hide sidebar-toggle-show)
 use_window ""
 frontmost
 place $((vx + 20)) $((vy + 20)) "$sw" "$sh"
+if has 'Hide sidebar'; then
+  note "AX press 'Hide sidebar': $(ax_press 'Hide sidebar')"
+  sleep 1
+fi
+read -r bx by bw bh < <(frame)
+if ! title_field breadcrumb-note >/dev/null; then
+  shot breadcrumb-click-no-note
+  check breadcrumb-click SKIP "the main window does not show the note"
+elif ! element breadcrumb-click-before "$folder_name" || ((ex_y > by + 60)); then
+  shot breadcrumb-click-no-link
+  check breadcrumb-click SKIP "no '$folder_name' element in the title-bar row"
+else
+  cx=$((ex_x + ex_w / 2))
+  cy=$((ex_y + ex_h / 2))
+  shot breadcrumb-click-before
+  pointer click "$cx" "$cy"
+  sleep 2
+  read -r x1 y1 w1 h1 < <(frame)
+  shot breadcrumb-click-after
+  detail="clicked '$folder_name' at ($cx,$cy) ($ex_x,$ex_y ${ex_w}x$ex_h): window $bx,$by ${bw}x$bh -> $x1,$y1 ${w1}x$h1"
+  if [[ "$x1 $y1 $w1 $h1" != "$bx $by $bw $bh" ]]; then
+    check breadcrumb-click FAIL "window moved; $detail"
+    place "$bx" "$by" "$bw" "$bh"
+  elif ! folder_field breadcrumb-click-after >/dev/null; then
+    check breadcrumb-click FAIL "window did not move but the folder page did not open; $detail"
+  else
+    check breadcrumb-click PASS "window did not move and the folder page opened; $detail"
+  fi
+fi
 if has 'Show sidebar'; then
   note "AX press 'Show sidebar': $(ax_press 'Show sidebar')"
   sleep 1
@@ -782,6 +825,7 @@ if [[ -n "$opened" ]]; then
   select_check folder-name-drag-select folder_field
   toggle_check sidebar-toggle-hide 'Hide sidebar' 'Show sidebar'
   ax_dump folder-sidebar-hidden full
+  shot_themes folder-sidebar-hidden
   toggle_check sidebar-toggle-show 'Show sidebar' 'Hide sidebar'
 else
   skip_all "the $folder_name folder page did not open (no '$folder_name' text field)" "${folder_checks[@]}"
@@ -801,7 +845,7 @@ if has 'Hide sidebar'; then
   sleep 1
 fi
 ax_dump whatsnew-full full
-shot whatsnew-open
+shot_themes whatsnew-open
 if folder_field whatsnew-not-folder >/dev/null || title_field whatsnew-not-note >/dev/null; then
   skip_all "What's new did not replace the previous page" whatsnew-drag whatsnew-zoom whatsnew-zoom-restore
 else
