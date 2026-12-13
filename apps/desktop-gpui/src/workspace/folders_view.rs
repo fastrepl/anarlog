@@ -885,14 +885,13 @@ impl FoldersView {
                     .when_else(
                         title_bar.is_some(),
                         |header| header.flex_1().min_w_0().h_full(),
-                        |header| header.h(px(48.)).flex_shrink_0(),
+                        |header| header.h(px(48.)).flex_shrink_0().pl_3(),
                     )
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_3()
                     .pr_1()
-                    .pl_3()
                     .child(
                         div()
                             .flex_1()

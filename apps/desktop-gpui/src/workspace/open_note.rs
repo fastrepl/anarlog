@@ -3862,9 +3862,12 @@ impl NoteView {
                 |header| header.flex_1().min_w_0().h_full(),
                 |header| header.h(px(48.)).flex_shrink_0().pb(px(2.)),
             )
-            // A standalone window's header starts after the macOS traffic lights.
+            // A standalone window's header starts after the macOS traffic lights, where the main
+            // window's first control does; `TitleBarLeading` insets one in the title bar.
             .pl(if self.standalone && cfg!(target_os = "macos") {
-                crate::zoom::window_controls_gutter(cx) + px(4.)
+                crate::zoom::window_controls_gutter(cx)
+            } else if in_title_bar {
+                px(0.)
             } else {
                 px(12.)
             })
