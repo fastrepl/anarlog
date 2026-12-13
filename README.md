@@ -52,7 +52,7 @@ anarlog is an open-source alternative to Granola. It takes notes in your meeting
 
 Every release, with a SHA-256 checksum for each build, is on [GitHub Releases](https://github.com/fastrepl/anarlog/releases/latest).
 
-Built-in on-device transcription needs a supported Apple Silicon Mac. On Intel Macs, Windows, and Linux, use a local transcription server or a provider you choose.
+Live on-device transcription (Soniqo, Apple Speech) needs a supported Apple Silicon Mac. Built-in Whisper models also transcribe on your device on Apple Silicon, Windows, and Linux (x86-64 needs a CPU with AVX2), in batches rather than live. On Intel Macs, use a local transcription server or a provider you choose.
 
 ### APT repository (Debian and Ubuntu)
 
@@ -89,10 +89,10 @@ Linux and Windows results, the test fixture, and caveats are in [Rebuilding Anar
 ## Why anarlog
 
 - **No bot joins your call.** anarlog captures audio directly on your device. Nothing appears in the participant list.
-- **Local when you choose it.** On supported Apple Silicon Macs, built-in transcription models run on-device. Local Intelligence providers such as Ollama or LM Studio keep summaries and chat on your computer too.
+- **Local when you choose it.** Built-in transcription models run on-device: live on supported Apple Silicon Macs, and Whisper in batches on Apple Silicon, Windows, and Linux. Local model servers such as Ollama or LM Studio keep summaries and chat on your computer too.
 - **Your data, in a format you can read.** Notes and transcripts live in local SQLite, recordings are local files, and you can export Markdown whenever you want.
 - **Bring your own AI.** Use your own API key with a supported provider, or any OpenAI-compatible local server.
-- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features, and Anarlog Cloud runs in the US. CloudSync is on by default for Pro and starts once encryption setup finishes; you can turn it off in **Settings → Sync**.
+- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features, and Anarlog Cloud runs in the US. CloudSync is on by default for Pro and starts once encryption setup finishes; you can turn it off in **Settings → Notes and sync**.
 - **MIT-licensed.** Fork it, audit it, or build it yourself.
 
 ## What runs where
@@ -103,23 +103,23 @@ Linux and Windows results, the test fixture, and caveats are in [Rebuilding Anar
 | Transcription                | Your device with an on-device model or local server, or the provider you select                                                                                                                                                                                                                                                                                                                                            |
 | Notes and transcript storage | Local SQLite plus local files                                                                                                                                                                                                                                                                                                                                                                                              |
 | AI summaries and chat        | Your choice: local model, your own API key, or optional Anarlog Cloud (US)                                                                                                                                                                                                                                                                                                                                                 |
-| Sync                         | Local only without Pro. With Pro, CloudSync is on by default and starts once encryption setup finishes; turn it off in **Settings → Sync**                                                                                                                                                                                                                                                                                 |
+| Sync                         | Local only without Pro. With Pro, CloudSync is on by default and starts once encryption setup finishes; turn it off in **Settings → Notes and sync**                                                                                                                                                                                                                                                                       |
 | Sharing                      | Only when you share, or set a folder to share new notes. A note share sends the title, meeting time, participants, and summary, keeps the summary updated while shared, and adds the recording only if you turn on **Share audio**. A folder share sends its instructions and every note inside it (the summary, or the note text when there is none), without recordings. See [Sharing](https://docs.anarlog.so/sharing). |
 
 ## How AI works
 
 anarlog keeps audio transcription separate from the language model used for summaries and chat. You can change either one without changing the other.
 
-| Stage                                       | App setting       | Anarlog Cloud (optional, runs in the US)                                                                                                                                    | Local or bring your own                                                                                   |
-| ------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Audio → transcript                          | **Transcription** | Managed **Pro (Cloud)** prefers Soniox 6 for live and batch transcription, with Deepgram Nova 3 as primary fallback and other eligible fallbacks based on language and mode. | Soniqo or Apple Speech on supported Apple Silicon Macs, or your selected transcription provider and model |
-| Transcript + memo → summary, title, or chat | **Intelligence**  | Managed **Auto** (also shown as Pro (Cloud)) currently uses the latest Claude Sonnet alias through OpenRouter.                                                              | Your selected API, subscription, OpenAI-compatible server such as Ollama, or eligible Apple Intelligence  |
+| Stage                                       | App setting                 | Anarlog Cloud (optional, runs in the US)                                                                                                                                     | Local or bring your own                                                                                                                                                |
+| ------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Audio → transcript                          | **AI → Transcription**      | Managed **Pro (Cloud)** prefers Soniox 6 for live and batch transcription, with Deepgram Nova 3 as primary fallback and other eligible fallbacks based on language and mode. | Soniqo or Apple Speech (live) on supported Apple Silicon Macs, Whisper (batch) on Apple Silicon, Windows, and Linux, or your selected transcription provider and model |
+| Transcript + memo → summary, title, or chat | **AI → Summaries and chat** | Managed **Auto** (also shown as Pro (Cloud)) currently uses the latest Claude Sonnet alias through OpenRouter.                                                               | Your selected API, subscription, OpenAI-compatible server such as Ollama, or eligible Apple Intelligence                                                               |
 
-Your selected provider and model, or the managed route, are always visible under **Settings → Transcription** and **Settings → Intelligence**. Read [Models and providers](https://docs.anarlog.so/models-and-providers) for the current routes, local model list, and privacy boundaries.
+Your selected provider and model, or the managed route, are always visible under **Settings → AI**. Read [Models and providers](https://docs.anarlog.so/models-and-providers) for the current routes, local model list, and privacy boundaries.
 
 ## CLI and MCP
 
-The `anarlog` command is a CLI and a local MCP server in one executable. It reads the desktop app's local database, so agents can search and read your meetings without a cloud account. Install it from **Settings → Developers** in direct-download builds of the desktop app. The Mac App Store build doesn't include it, so build it from source there:
+The `anarlog` command is a CLI and a local MCP server in one executable. It reads the desktop app's local database, so agents can search and read your meetings without a cloud account. Install it from **Settings → Integrations** (under **Advanced**, then **CLI & MCP**) in direct-download builds of the desktop app. The Mac App Store build doesn't include it, so build it from source there:
 
 ```bash
 cargo install --locked --path apps/cli
