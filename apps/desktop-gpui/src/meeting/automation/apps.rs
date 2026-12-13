@@ -1,7 +1,11 @@
 //! Shipping's `stt/meeting-apps.ts`: how a microphone app is named and drawn in the
 //! "meeting detected" notification, including the meeting platform a browser call is on.
 
-use std::{collections::HashSet, path::Path, sync::OnceLock};
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+    sync::OnceLock,
+};
 
 use anlg_notification_interface::NotificationIcon;
 use regex::Regex;
@@ -323,6 +327,58 @@ pub fn canonical_ids(ids: impl IntoIterator<Item = String>) -> Vec<String> {
         }
     }
     merged
+}
+
+/// Turns the detector's per-process microphone changes into changes of the apps they belong to.
+/// The detector reports only the processes that started or stopped, so an app starts with its
+/// first process on the microphone and stops with its last: one Teams helper stopping while
+/// another process of Teams still holds the microphone changes nothing.
+#[derive(Default)]
+pub struct MicActivity {
+    active: HashMap<String, HashSet<String>>,
+}
+
+impl MicActivity {
+    /// The apps that just came onto the microphone.
+    pub fn started(&mut self, apps: impl IntoIterator<Item = MicApp>) -> Vec<MicApp> {
+        let mut started: Vec<MicApp> = Vec::new();
+        for app in apps {
+            let raw = app.id.clone();
+            let app = canonical(app);
+            let processes = self.active.entry(app.id.clone()).or_default();
+            let first = processes.is_empty();
+            processes.insert(raw);
+            if first && !started.iter().any(|known| known.id == app.id) {
+                started.push(app);
+            }
+        }
+        started
+    }
+
+    /// The apps whose last process left the microphone. A process stopping that was never
+    /// reported starting (the detector seeds what already runs) still stops its app when no
+    /// other process of that app is known to be on the microphone.
+    pub fn stopped(&mut self, apps: impl IntoIterator<Item = MicApp>) -> Vec<MicApp> {
+        let mut stopped: Vec<MicApp> = Vec::new();
+        for app in apps {
+            let raw = app.id.clone();
+            let app = canonical(app);
+            let last = match self.active.get_mut(&app.id) {
+                Some(processes) => {
+                    processes.remove(&raw);
+                    processes.is_empty()
+                }
+                None => true,
+            };
+            if last {
+                self.active.remove(&app.id);
+                if !stopped.iter().any(|known| known.id == app.id) {
+                    stopped.push(app);
+                }
+            }
+        }
+        stopped
+    }
 }
 
 pub fn display_name(app: &MicApp) -> String {
@@ -786,6 +842,36 @@ mod tests {
                 MicApp::new("com.apple.TelephonyUtilities.callservicesd", "x"),
             ]
         );
+    }
+
+    #[test]
+    fn a_teams_helper_stopping_keeps_teams_on_the_microphone_until_its_last_process_leaves() {
+        let teams = MicApp::new("com.microsoft.teams2", "Microsoft Teams");
+        let host = MicApp::new(
+            "com.microsoft.teams2.modulehost",
+            "Microsoft Teams ModuleHost",
+        );
+        let zoom = MicApp::new("us.zoom.xos", "zoom.us");
+        let mut activity = MicActivity::default();
+        assert_eq!(
+            activity.started([teams.clone(), host.clone()]),
+            std::slice::from_ref(&teams)
+        );
+        // A partial stop changes nothing.
+        assert_eq!(activity.stopped([host.clone()]), []);
+        // A handoff between Teams' processes keeps Teams active without a second start.
+        assert_eq!(activity.started([host.clone()]), []);
+        assert_eq!(activity.stopped([teams.clone()]), []);
+        assert_eq!(
+            activity.started([zoom.clone()]),
+            std::slice::from_ref(&zoom)
+        );
+        assert_eq!(
+            activity.stopped([host.clone(), zoom.clone()]),
+            [teams.clone(), zoom]
+        );
+        // A process the detector seeded without a start still stops its app.
+        assert_eq!(activity.stopped([host]), [teams]);
     }
 
     #[test]

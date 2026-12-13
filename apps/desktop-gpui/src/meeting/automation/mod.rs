@@ -1020,17 +1020,36 @@ impl Platform for NativePlatform {
             .ok()
             .map(|path| path.to_string_lossy().into_owned());
         let convert = move |apps: Vec<anlg_detect::InstalledApp>| -> Vec<MicApp> {
-            apps::canonical_apps(
-                apps.into_iter()
-                    .filter(|app| app.id != own_pid && Some(&app.id) != own_exe.as_ref())
-                    .map(|app| MicApp::new(app.id, app.name)),
-            )
+            apps.into_iter()
+                .filter(|app| app.id != own_pid && Some(&app.id) != own_exe.as_ref())
+                .map(|app| MicApp::new(app.id, app.name))
+                .collect()
         };
+        // The detector reports processes; helpers count as their app only while it has no
+        // other process on the microphone.
+        let activity = std::sync::Mutex::new(apps::MicActivity::default());
         let mut detector = anlg_detect::Detector::default();
         detector.start(anlg_detect::new_callback(move |event| {
+            let activity = || {
+                activity
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            };
             let signal = match event {
-                anlg_detect::DetectEvent::MicStarted(apps) => Signal::MicStarted(convert(apps)),
-                anlg_detect::DetectEvent::MicStopped(apps) => Signal::MicStopped(convert(apps)),
+                anlg_detect::DetectEvent::MicStarted(apps) => {
+                    let started = activity().started(convert(apps));
+                    if started.is_empty() {
+                        return;
+                    }
+                    Signal::MicStarted(started)
+                }
+                anlg_detect::DetectEvent::MicStopped(apps) => {
+                    let stopped = activity().stopped(convert(apps));
+                    if stopped.is_empty() {
+                        return;
+                    }
+                    Signal::MicStopped(stopped)
+                }
                 #[cfg(target_os = "macos")]
                 anlg_detect::DetectEvent::SleepStateChanged { value } => Signal::Sleep(value),
             };
