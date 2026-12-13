@@ -1374,6 +1374,45 @@ async fn a_stale_store_read_never_replaces_a_newer_session() {
 }
 
 #[tokio::test]
+async fn a_renewal_that_keeps_its_refresh_token_stays_saved() {
+    let server = MockServer::start().await;
+    let store = Arc::new(HeldSessionRead::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    // Supabase renews the access token and hands back the same refresh token.
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    auth.lease(ACCOUNT, false).await.unwrap();
+
+    // The renewal was saved, so a lease that needs no refresh serves it without the store.
+    store.held.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::select! {
+        lease = auth.lease(ACCOUNT, false) => {
+            assert_eq!(lease.unwrap().access_token().unwrap(), "renewed-token");
+        }
+        _ = store.reading.notified() => panic!("a saved renewal is settled with the store again"),
+    }
+}
+
+#[tokio::test]
 async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
