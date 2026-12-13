@@ -14,6 +14,8 @@ use crate::error::Error;
 const AZURE_MIN_SPEAKERS: u32 = 2;
 const AZURE_MAX_SPEAKERS: u32 = 35;
 const AZURE_DEFAULT_MAX_SPEAKERS: u32 = 8;
+// Azure documents 500 phrases as a phrase list's limit; MAI-Transcribe-2.5 takes up to 10,000 words.
+const AZURE_MAX_PHRASES: usize = 500;
 
 #[derive(Clone, Default)]
 pub struct AzureSpeechAdapter;
@@ -88,14 +90,34 @@ async fn do_transcribe_file(
 }
 
 fn transcription_definition(params: &ListenParams) -> serde_json::Value {
-    if let Some(model) = params
+    let mut definition = match params
         .model
         .as_deref()
         .filter(|model| model.starts_with("MAI-Transcribe"))
     {
-        return mai_transcribe_definition(model, params);
+        Some(model) => mai_transcribe_definition(model, params),
+        None => azure_transcribe_definition(params),
+    };
+    let phrases = phrase_list(params);
+    if !phrases.is_empty() {
+        definition["phraseList"] = serde_json::json!({ "phrases": phrases });
     }
+    definition
+}
 
+/// The meeting's terms (title, participants, dictionary) bias recognition through the phrase
+/// list, which fast transcription supports for Azure Transcribe and MAI-Transcribe alike.
+fn phrase_list(params: &ListenParams) -> Vec<&str> {
+    params
+        .keywords
+        .iter()
+        .map(|keyword| keyword.trim())
+        .filter(|keyword| !keyword.is_empty())
+        .take(AZURE_MAX_PHRASES)
+        .collect()
+}
+
+fn azure_transcribe_definition(params: &ListenParams) -> serde_json::Value {
     let locales = params
         .languages
         .iter()
@@ -377,6 +399,42 @@ mod tests {
                 },
                 "diarization": { "enabled": true }
             })
+        );
+    }
+
+    #[test]
+    fn meeting_terms_go_in_the_phrase_list_for_every_model() {
+        let params = |model: Option<&str>, keywords: &[&str]| ListenParams {
+            model: model.map(str::to_string),
+            keywords: keywords.iter().map(|keyword| keyword.to_string()).collect(),
+            ..ListenParams::default()
+        };
+        let terms = &["Anarlog", "  Q4 roadmap ", " "];
+
+        for model in [None, Some("fast-transcription"), Some("MAI-Transcribe-2.5")] {
+            assert_eq!(
+                transcription_definition(&params(model, terms))["phraseList"],
+                serde_json::json!({ "phrases": ["Anarlog", "Q4 roadmap"] }),
+                "model: {model:?}"
+            );
+            assert!(
+                transcription_definition(&params(model, &[" "]))
+                    .get("phraseList")
+                    .is_none(),
+                "model: {model:?}"
+            );
+        }
+
+        let many: Vec<String> = (0..AZURE_MAX_PHRASES + 10)
+            .map(|index| format!("term {index}"))
+            .collect();
+        let definition = transcription_definition(&ListenParams {
+            keywords: many,
+            ..ListenParams::default()
+        });
+        assert_eq!(
+            definition["phraseList"]["phrases"].as_array().map(Vec::len),
+            Some(AZURE_MAX_PHRASES)
         );
     }
 
