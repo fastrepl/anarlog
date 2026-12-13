@@ -96,6 +96,9 @@ jobs:
         run: |
           rustup show
           cargo test --locked -p transcribe-core
+      # No workspace test run enables detect's mic feature, so its macOS tests run here.
+      - working-directory: .
+        run: cargo test --locked -p detect --lib --features mic,list
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
       # cargo test already links the real app binary, which the package's integration tests need,
       # but with dev-dependency features on (gpui test-support, hyper full). Check the shipping
