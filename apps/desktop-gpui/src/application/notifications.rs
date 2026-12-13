@@ -643,9 +643,17 @@ impl ApplicationView {
     }
 
     /// The registry's notice for the current state; `None` before preferences load and while
-    /// onboarding, quitting or updating.
+    /// onboarding, quitting, updating or a gate that draws no toasts is up.
     fn notice(&mut self, cx: &mut Context<Self>) -> Option<Notice> {
         if self.closing || self.writers_paused {
+            return None;
+        }
+        // The startup notice, the lock screen and the browser hand-off replace the toast stack,
+        // where a notice's timeout would run unseen.
+        if super::startup::is_active(cx)
+            || super::lock::is_gated(cx)
+            || self.instruction.read(cx).is_active()
+        {
             return None;
         }
         let snapshot = self.notifications.preferences.clone()?;
