@@ -406,6 +406,36 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     assert!(behind.y1 <= front.y0, "the hovered stack fans out");
 }
 
+/// macOS draws no title bar, so the sidebar's top row and the row beside it stand in for one:
+/// a double-click on their empty space does what the system's title-bar setting says, and one
+/// on the sidebar toggle only presses it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
+    let app = Harness::start();
+    let toggle = app
+        .tree()
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(center(toggle));
+    app.tree().find(Role::Button, "Hide sidebar");
+    assert_eq!(app.title_bar_double_clicks(), 0);
+
+    let beside = |x: f64| gpui::point(gpui::px(x as f32), center(toggle).y);
+    app.double_click(beside(toggle.x1 + 40.));
+    assert_eq!(app.title_bar_double_clicks(), 1);
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
+    assert_eq!(app.title_bar_double_clicks(), 2);
+}
+
 fn current_route(app: &Harness) -> Route {
     app.app.update(|cx| {
         app.window

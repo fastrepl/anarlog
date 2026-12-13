@@ -26,6 +26,9 @@ use gpui::{
 
 #[derive(Default)]
 pub struct WindowState {
+    /// Double-clicks the app passed on to the macOS title bar's action.
+    #[cfg(target_os = "macos")]
+    pub title_bar_double_clicks: usize,
     pub tree: Option<accesskit::TreeUpdate>,
     pub callbacks: Option<A11yCallbacks>,
     /// What the desktop decorates the window with and which controls it supports.
@@ -442,6 +445,11 @@ impl PlatformWindow for Window {
     fn minimize(&self) {}
 
     fn zoom(&self) {}
+
+    #[cfg(target_os = "macos")]
+    fn titlebar_double_click(&self, _: bool, _: bool) {
+        self.state.borrow_mut().title_bar_double_clicks += 1;
+    }
 
     fn toggle_fullscreen(&self) {}
 

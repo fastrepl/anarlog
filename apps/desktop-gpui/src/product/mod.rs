@@ -704,7 +704,8 @@ impl ProductPane {
                                 style.text_color(colors.foreground)
                             }),
                     ),
-            );
+            )
+            .child(crate::platform::windows::title_area());
         let search = div().pb_2().flex_shrink_0().child(
             div()
                 .h(px(32.))

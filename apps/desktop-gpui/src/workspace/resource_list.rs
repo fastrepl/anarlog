@@ -211,13 +211,14 @@ pub fn sidebar_header(
         .pl(crate::zoom::window_controls_gutter(cx))
         .pt(crate::zoom::window_controls_top(cx))
         .child(
-            div().flex_1().min_w_0().flex().items_center().child(
+            div().flex_shrink_0().flex().items_center().child(
                 ghost_icon_button(id, "ArrowLeft02Icon", colors)
                     .a11y_button(go_home.text)
                     .a11y_language(go_home.locale)
                     .on_click(on_back),
             ),
         )
+        .child(crate::platform::windows::title_area())
         .child(
             div()
                 .ml_1()

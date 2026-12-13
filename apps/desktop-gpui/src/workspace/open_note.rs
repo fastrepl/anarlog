@@ -3779,7 +3779,12 @@ impl NoteView {
                         ),
                 )
             })
-            .child(div().flex_1().min_w_0())
+            // A standalone window's header is its macOS title bar.
+            .child(if self.standalone {
+                crate::platform::windows::title_area()
+            } else {
+                div().flex_1().min_w_0()
+            })
             .child(
                 div()
                     .flex()

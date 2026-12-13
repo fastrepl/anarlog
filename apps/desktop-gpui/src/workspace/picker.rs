@@ -827,9 +827,11 @@ impl Render for NotePicker {
                     .left_0()
                     .right_0()
                     .h(top)
-                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    .on_mouse_down(MouseButton::Left, |event, window, cx| {
                         cx.stop_propagation();
-                        crate::platform::windows::start_window_move(window);
+                        if !crate::platform::windows::title_bar_double_click(event, window) {
+                            crate::platform::windows::start_window_move(window);
+                        }
                     }),
             )
             .child(

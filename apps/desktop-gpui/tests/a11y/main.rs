@@ -416,6 +416,45 @@ impl Harness {
         self.settle();
     }
 
+    /// Two clicks at `position` close enough together to count as a double-click.
+    #[cfg(target_os = "macos")]
+    pub fn double_click(&self, position: gpui::Point<gpui::Pixels>) {
+        let modifiers = gpui::Modifiers::default();
+        self.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        })]);
+        for click_count in [1, 2] {
+            self.pointer([
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count,
+                }),
+            ]);
+        }
+    }
+
+    /// Double-clicks any window passed on to the macOS title bar's action.
+    #[cfg(target_os = "macos")]
+    pub fn title_bar_double_clicks(&self) -> usize {
+        self.platform
+            .windows
+            .borrow()
+            .iter()
+            .map(|(_, state)| state.borrow().title_bar_double_clicks)
+            .sum()
+    }
+
     /// The pointer moving to `position` and clicking there, hit-tested like a real click.
     pub fn click(&self, position: gpui::Point<gpui::Pixels>) {
         let modifiers = gpui::Modifiers::default();
