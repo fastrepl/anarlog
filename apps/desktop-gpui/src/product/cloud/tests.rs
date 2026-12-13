@@ -1412,6 +1412,55 @@ async fn a_renewal_that_keeps_its_refresh_token_stays_saved() {
     }
 }
 
+#[tokio::test]
+async fn an_unsaved_renewal_is_kept_over_another_apps_copy_of_it() {
+    let server = MockServer::start().await;
+    let store = Arc::new(LockedSession::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let mut renewed = session(now() + 3600, "renewed-token");
+    renewed["refresh_token"] = json!("rotated-refresh");
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    store.lock(true);
+    auth.lease(ACCOUNT, false).await.unwrap();
+
+    // Another app saved its own copy of the renewal: the same refresh token, but another access
+    // token whose expiry need not be on this device's clock.
+    let mut copy = session(now() + 3600, "copy-token");
+    copy["refresh_token"] = json!("rotated-refresh");
+    store
+        .0
+        .write("test:session".into(), Zeroizing::new(copy.to_string()))
+        .await
+        .unwrap();
+    store.lock(false);
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+}
+
 /// A secure store that can't remove the pending sign-in, and whose session reads find `stale`
 /// while it is set, as Linux's plaintext fallback does while the keyring can't be read.
 #[derive(Default)]

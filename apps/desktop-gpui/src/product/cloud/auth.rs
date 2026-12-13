@@ -315,7 +315,9 @@ impl Account {
                 if token.is_some_and(|token| account.spent.iter().any(|spent| **spent == token)) {
                     return Ok((!account.saved).then(|| account.session.clone()));
                 }
-                if adopt || token == account.session.refresh_token() {
+                if !account.saved && token == account.session.refresh_token() {
+                    account.saved = true;
+                } else if adopt {
                     (account.session, account.saved) = (stored, true);
                 }
             }
@@ -501,13 +503,11 @@ impl Auth {
 
     /// Exchanges a refresh token with Supabase for a session, or `None` when Supabase refuses it.
     async fn renew(&self, refresh_token: &str) -> Result<Option<Session>> {
-        let config = &self.transport.config;
-        let url = config
-            .supabase
-            .join("/auth/v1/token?grant_type=refresh_token");
+        let supabase = &self.transport.config.supabase;
+        let url = supabase.join("/auth/v1/token?grant_type=refresh_token");
         let url = url.map_err(|_| failure("Invalid auth route"))?;
         let body = json!({"refresh_token": refresh_token});
-        let headers = [("apikey", config.anon_key.clone())];
+        let headers = [("apikey", self.transport.config.anon_key.clone())];
         let response = self
             .transport
             .send(Method::POST, url, None, Some(&body), &headers);
