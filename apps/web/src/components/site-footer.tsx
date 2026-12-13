@@ -51,7 +51,13 @@ const footerGroups = [
   },
 ];
 
-export function SiteFooter({ client }: { client?: "ios" }) {
+export function SiteFooter({
+  client,
+  className,
+}: {
+  client?: "ios";
+  className?: string;
+}) {
   const { data: user } = useQuery({
     queryKey: ["auth-user"],
     queryFn: () => fetchUser(),
@@ -65,7 +71,7 @@ export function SiteFooter({ client }: { client?: "ios" }) {
       : footerGroups;
 
   return (
-    <footer className="relative overflow-hidden">
+    <footer className={cn(["relative overflow-hidden", className])}>
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
