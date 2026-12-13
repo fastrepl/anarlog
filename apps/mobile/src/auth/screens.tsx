@@ -504,7 +504,7 @@ const useStyles = createStyleHook((Colors) => ({
     marginBottom: Spacing.md,
     paddingVertical: Spacing.xs,
     ...Typography.label,
-    color: Colors.muted,
+    color: Colors.ink,
     textDecorationLine: "underline",
   },
   usageDataRow: {
@@ -523,7 +523,7 @@ const useStyles = createStyleHook((Colors) => ({
   },
   usageDataCaption: {
     ...Typography.caption,
-    color: Colors.muted,
+    color: Colors.ink,
   },
   signInMethodList: {
     gap: Spacing.sm,
