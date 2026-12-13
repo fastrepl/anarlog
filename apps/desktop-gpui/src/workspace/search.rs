@@ -35,23 +35,93 @@ pub struct Note {
 /// The lowercase words, space-separated, that a query's words must prefix to find a note by its
 /// participants' names and emails: each name word and its parts, and each email whole and by the
 /// parts of its local part. "jane", "doe" and "jane.d" find jane.doe@example.com; "example" doesn't.
+/// Hangul is kept as typed jamo (see `push_typed`).
 pub fn participant_words(people: &str) -> Arc<str> {
     let people = people.to_lowercase();
     let mut words = String::with_capacity(people.len() * 2);
     let separator = |c: char| !c.is_alphanumeric();
     for word in people.split_whitespace() {
-        words.push_str(word);
+        push_typed(&mut words, word);
         words.push(' ');
         let local = word.split_once('@').map_or(word, |(local, _)| local);
         if local.contains(separator) {
             for part in local.split(separator).filter(|part| !part.is_empty()) {
-                words.push_str(part);
+                push_typed(&mut words, part);
                 words.push(' ');
             }
         }
     }
     words.pop();
     words.into()
+}
+
+const INITIALS: [char; 19] = [
+    'ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅉ', 'ㅊ', 'ㅋ',
+    'ㅌ', 'ㅍ', 'ㅎ',
+];
+const VOWELS: [char; 21] = [
+    'ㅏ', 'ㅐ', 'ㅑ', 'ㅒ', 'ㅓ', 'ㅔ', 'ㅕ', 'ㅖ', 'ㅗ', 'ㅘ', 'ㅙ', 'ㅚ', 'ㅛ', 'ㅜ', 'ㅝ', 'ㅞ',
+    'ㅟ', 'ㅠ', 'ㅡ', 'ㅢ', 'ㅣ',
+];
+const FINALS: [char; 27] = [
+    'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ',
+    'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ',
+];
+
+/// Appends `text` with each Hangul syllable spelled as the jamo a two-set keyboard types for it,
+/// so a syllable the input method is still composing (미, 민, 민ㅅ on the way to 민수) is part of
+/// the finished name. Decomposed (conjoining) jamo are spelled the same way.
+fn push_typed(out: &mut String, text: &str) {
+    if text.is_ascii() {
+        out.push_str(text);
+        return;
+    }
+    for c in text.chars() {
+        let code = u32::from(c) as usize;
+        match code {
+            0xAC00..=0xD7A3 => {
+                let syllable = code - 0xAC00;
+                out.push(INITIALS[syllable / 588]);
+                push_jamo(out, VOWELS[syllable % 588 / 28]);
+                if !syllable.is_multiple_of(28) {
+                    push_jamo(out, FINALS[syllable % 28 - 1]);
+                }
+            }
+            0x1100..=0x1112 => out.push(INITIALS[code - 0x1100]),
+            0x1161..=0x1175 => push_jamo(out, VOWELS[code - 0x1161]),
+            0x11A8..=0x11C2 => push_jamo(out, FINALS[code - 0x11A8]),
+            _ => push_jamo(out, c),
+        }
+    }
+}
+
+/// Splits compound vowels and final consonant clusters into the two keys that type them.
+fn push_jamo(out: &mut String, c: char) {
+    let keys = match c {
+        'ㄳ' => "ㄱㅅ",
+        'ㄵ' => "ㄴㅈ",
+        'ㄶ' => "ㄴㅎ",
+        'ㄺ' => "ㄹㄱ",
+        'ㄻ' => "ㄹㅁ",
+        'ㄼ' => "ㄹㅂ",
+        'ㄽ' => "ㄹㅅ",
+        'ㄾ' => "ㄹㅌ",
+        'ㄿ' => "ㄹㅍ",
+        'ㅀ' => "ㄹㅎ",
+        'ㅄ' => "ㅂㅅ",
+        'ㅘ' => "ㅗㅏ",
+        'ㅙ' => "ㅗㅐ",
+        'ㅚ' => "ㅗㅣ",
+        'ㅝ' => "ㅜㅓ",
+        'ㅞ' => "ㅜㅔ",
+        'ㅟ' => "ㅜㅣ",
+        'ㅢ' => "ㅡㅣ",
+        _ => {
+            out.push(c);
+            return;
+        }
+    };
+    out.push_str(keys);
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -156,7 +226,16 @@ pub fn rows_for_locale(
         .collect::<Vec<_>>();
     // Shipping matches note titles against the untrimmed query.
     let lower = query.to_lowercase();
-    let query_words = lower.split_whitespace().collect::<Vec<_>>();
+    // Hangul matches anywhere in a name, since Korean names have no space before the given name.
+    let query_words = lower
+        .split_whitespace()
+        .map(|word| {
+            let mut typed = String::new();
+            push_typed(&mut typed, word);
+            let hangul = typed.chars().any(|c| ('ㄱ'..='ㅣ').contains(&c));
+            (typed, hangul)
+        })
+        .collect::<Vec<_>>();
     let untitled = crate::i18n::t_static(locale, "Untitled").to_lowercase();
     let matches = |note: &&Note| {
         empty
@@ -165,10 +244,15 @@ pub fn rows_for_locale(
             } else {
                 note.title.to_lowercase().contains(&lower)
             }
-            || query_words.iter().all(|query| {
-                note.participants
-                    .split(' ')
-                    .any(|word| word.starts_with(query))
+            || query_words.iter().all(|(query, hangul)| {
+                note.participants.split(' ').any(|word| {
+                    word.starts_with(query.as_str())
+                        || (*hangul
+                            && word
+                                .split_once('@')
+                                .map_or(word, |(local, _)| local)
+                                .contains(query.as_str()))
+                })
             })
     };
     let recent = recent
@@ -445,6 +529,59 @@ mod tests {
             assert_eq!(titles(query), ["Customer call"], "{query}");
         }
         for query in ["ana", "example", "dana priya"] {
+            assert!(titles(query).is_empty(), "{query}");
+        }
+    }
+
+    /// Korean names are written without a space, so prefix matching missed a given name inside
+    /// one, and a syllable still being composed matched nothing until it was finished.
+    #[test]
+    fn hangul_queries_match_inside_a_participant_name_while_latin_stays_prefix_only() {
+        let notes = [
+            Note {
+                participants: participant_words("김민수 minsu@example.com"),
+                ..note("kim", "Weekly product sync")
+            },
+            Note {
+                participants: participant_words("정왕범 wb@회사.한국"),
+                ..note("jung", "Customer call")
+            },
+            Note {
+                participants: participant_words("Dana Whitfield"),
+                ..note("dana", "Hiring debrief")
+            },
+            Note {
+                // 한지우 decomposed, as some macOS sources store it.
+                participants: participant_words(
+                    "\u{1112}\u{1161}\u{11ab}\u{110c}\u{1175}\u{110b}\u{116e}",
+                ),
+                ..note("han", "Design review")
+            },
+        ];
+        let titles = |query: &str| {
+            rows(&notes, &[], query)
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Note { note, .. } => Some(note.title.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for query in [
+            "민수",
+            "김민",
+            "미",
+            "민",
+            "민ㅅ",
+            "\u{1106}\u{1175}\u{11ab}",
+        ] {
+            assert_eq!(titles(query), ["Weekly product sync"], "{query}");
+        }
+        for query in ["왕", "오", "와", "wb@회", "wb@회사.한국"] {
+            assert_eq!(titles(query), ["Customer call"], "{query}");
+        }
+        assert_eq!(titles("지우"), ["Design review"]);
+        for query in ["수민", "ana", "itfield", "회사", "한국"] {
             assert!(titles(query).is_empty(), "{query}");
         }
     }
