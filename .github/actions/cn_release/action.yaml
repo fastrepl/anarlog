@@ -4,31 +4,10 @@ description: Run the project-pinned CrabNebula CLI for a release operation
 inputs:
   raw:
     description: "raw"
-    required: false
-    default: ""
+    required: true
   key:
     description: "key"
     required: true
-  cmd:
-    description: "cmd"
-    required: false
-  app:
-    description: "app"
-    required: false
-  channel:
-    description: "channel"
-    required: false
-  working-directory:
-    description: "working-directory"
-    required: false
-  framework:
-    description: "framework"
-    required: false
-    default: ""
-  version:
-    description: "version"
-    required: false
-    default: ""
 
 outputs:
   raw:
@@ -50,13 +29,13 @@ runs:
     - id: install
       uses: ./.github/actions/cn_install
     - id: raw
-      if: inputs.raw != ''
       shell: bash
       env:
         CLI_PATH: ${{ steps.install.outputs.path }}
         CN_API_KEY: ${{ inputs.key }}
         RAW_COMMAND: ${{ inputs.raw }}
       run: |
+        [[ -n "$RAW_COMMAND" ]] || { echo "::error::cn_release needs a raw command"; exit 1; }
         read -r -a arguments <<< "$RAW_COMMAND"
         stdout=$("$CLI_PATH" "${arguments[@]}")
         printf '%s\n' "$stdout"
@@ -65,34 +44,3 @@ runs:
           printf '%s\n' "$stdout"
           echo "CN_OUTPUT_EOF"
         } >> "$GITHUB_OUTPUT"
-    - if: inputs.raw == '' && inputs.framework == 'tauri'
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        APP: ${{ inputs.app }}
-        CHANNEL: ${{ inputs.channel }}
-        CLI_PATH: ${{ steps.install.outputs.path }}
-        CMD: ${{ inputs.cmd }}
-        CN_API_KEY: ${{ inputs.key }}
-      run: |
-        arguments=(release "$CMD" "$APP" --framework tauri)
-        if [[ -n "$CHANNEL" ]]; then
-          arguments+=(--channel "$CHANNEL")
-        fi
-        "$CLI_PATH" "${arguments[@]}"
-    - if: inputs.raw == '' && inputs.framework != 'tauri'
-      shell: bash
-      working-directory: ${{ inputs.working-directory }}
-      env:
-        APP: ${{ inputs.app }}
-        CHANNEL: ${{ inputs.channel }}
-        CLI_PATH: ${{ steps.install.outputs.path }}
-        CMD: ${{ inputs.cmd }}
-        CN_API_KEY: ${{ inputs.key }}
-        VERSION: ${{ inputs.version }}
-      run: |
-        arguments=(release "$CMD" "$APP" "$VERSION")
-        if [[ -n "$CHANNEL" ]]; then
-          arguments+=(--channel "$CHANNEL")
-        fi
-        "$CLI_PATH" "${arguments[@]}"
