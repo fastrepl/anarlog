@@ -615,7 +615,8 @@ impl ProductPane {
         let query = self.search.read(cx).buffer.text.clone();
         let page = self.active;
         let locale = crate::i18n::current_locale(cx);
-        if page.id == "ai" && navigation::matches(page, &query, locale) {
+        if page.id == "ai" && !query.trim().is_empty() && navigation::matches(page, &query, locale)
+        {
             match navigation::ai_tab(&query, locale) {
                 Some(tab) => self.set_ai_tab(tab, cx),
                 // Rows both provider tabs hold aren't in Advanced.
@@ -1224,6 +1225,7 @@ mod tests {
             ("reasoning effort", navigation::AiTab::Summaries),
             ("vocabulary", navigation::AiTab::Transcription),
             ("local models", navigation::AiTab::Advanced),
+            ("", navigation::AiTab::Advanced),
             ("your own providers", navigation::AiTab::Transcription),
         ] {
             pane.update(cx, |pane, cx| {

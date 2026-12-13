@@ -1514,16 +1514,19 @@ impl ProviderView {
                     && cx.update(|cx| cx.try_global::<TranscriptionPicks>().map(|picks| picks.0))
                         == Some(pick)
                     && let Some(statements) = statements.take()
-                    && let Ok(reply) = runtime.submit(move |services| async move {
+                {
+                    let saved = match runtime.submit(move |services| async move {
                         services
                             .executor
                             .execute_transaction(statements)
                             .await
                             .map_err(failure)?;
                         Ok(())
-                    })
-                {
-                    if let Err(error) = reply.receive().await {
+                    }) {
+                        Ok(reply) => reply.receive().await,
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = saved {
                         tracing::warn!(%error, "a downloaded transcription model was not saved");
                     }
                     return;
@@ -6449,13 +6452,21 @@ mod tests {
                 .insert(model.into());
             cx.executor()
                 .advance_clock(std::time::Duration::from_secs(1));
-            for _ in 0..100 {
-                cx.run_until_parked();
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
         };
         install(&fixture, "soniqo-parakeet-batch", cx);
+        for _ in 0..100 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         install(&fixture, "soniqo-parakeet-streaming", cx);
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if fixture.setting("current_stt_model").as_deref() == Some("soniqo-parakeet-streaming")
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
