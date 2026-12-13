@@ -408,6 +408,11 @@ private final class DictationTarget {
       return "The focused text field changed. Copy your last dictation from Settings > Dictation."
     }
     switch startPaste(text, into: token) {
+    // Posted, but a macOS 27.3 grant limited to chosen apps may drop it: say so rather than
+    // claim it landed.
+    case .success where keystrokesMayBeDropped:
+      return
+        "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
     case .success: return ""
     case .failure(.focus):
       return "The focused text field changed. Copy your last dictation from Settings > Dictation."
@@ -418,6 +423,14 @@ private final class DictationTarget {
         "Could not preserve the clipboard. Copy your last dictation from Settings > Dictation."
     case .failure(.prepare): return "Could not prepare dictation for insertion."
     }
+  }
+
+  /// From macOS 27.3 a grant can cover chosen apps without letting Anarlog post keystrokes
+  /// system-wide.
+  private var keystrokesMayBeDropped: Bool {
+    ProcessInfo.processInfo.isOperatingSystemAtLeast(
+      OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+      && !CGPreflightPostEventAccess()
   }
 
   /// Puts `text` on this Mac's clipboard as a promise, sends Command-V while the captured field
