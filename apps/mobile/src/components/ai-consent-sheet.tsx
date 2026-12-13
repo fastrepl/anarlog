@@ -80,10 +80,10 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
   );
   const protectionNote =
     hasManagedRecipient && hasExternalRecipient
-      ? "Anarlog Cloud doesn’t train AI on your recordings, transcripts, or notes, and requires equivalent protection from its AI providers. Your own provider’s terms cover what you send it. Change this anytime in Settings → Privacy."
+      ? "Anarlog Cloud doesn’t train AI on your recordings, transcripts, or notes, and requires equivalent protection from its AI providers. Data for your own provider goes directly to it, under your agreement with it. Revoke permission anytime in Settings → Privacy."
       : hasManagedRecipient
-        ? "Anarlog Cloud doesn’t train AI on your recordings, transcripts, or notes, and requires equivalent protection from its AI providers. Change this anytime in Settings → Privacy."
-        : "Sent straight to your provider, under its terms and privacy policy. Change this anytime in Settings → Privacy.";
+        ? "Anarlog Cloud doesn’t train AI on your recordings, transcripts, or notes, and requires equivalent protection from its AI providers. Revoke permission anytime in Settings → Privacy."
+        : "Sent directly to your provider, under its terms and privacy policy. Revoke permission anytime in Settings → Privacy.";
 
   const handleDismiss = () => {
     if (!busy) respond.mutate("declined");

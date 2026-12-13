@@ -90,7 +90,11 @@ export function ListeningSheet({
 
   return (
     <View style={styles.dock} testID="listening-sheet">
-      <View style={styles.status}>
+      <View
+        accessible
+        accessibilityLabel={elapsed ? `${label}, ${elapsed}` : label}
+        style={styles.status}
+      >
         {phase === "recording" ? (
           <DancingSticks
             amplitude={amplitude}
