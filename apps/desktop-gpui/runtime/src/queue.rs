@@ -12,10 +12,8 @@ use crate::{
     shutdown::Participant, types::failure,
 };
 
-// Service jobs are network or otherwise abandonable work, so quitting never waits long on them;
-// database writes go through the database queue, which always drains.
-const SERVICE_SHUTDOWN_GRACE: Duration = Duration::from_millis(250);
-const SERVICE_FINALIZE_GRACE: Duration = Duration::from_millis(250);
+const SERVICE_SHUTDOWN_GRACE: Duration = Duration::from_secs(4);
+const SERVICE_FINALIZE_GRACE: Duration = Duration::from_secs(1);
 const ABORT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 

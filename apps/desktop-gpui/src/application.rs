@@ -2394,10 +2394,12 @@ impl ApplicationView {
                 // failed edits restore only from it.
                 let mut saved = Vec::new();
                 if drain_summaries.is_some() || drain_chat.is_some() {
+                    // A summary saves only once it is complete, so one still generating is abandoned.
+                    let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
                     let drain = futures::future::join(
                         async move {
                             if let Some(drain_summaries) = drain_summaries {
-                                drain_summaries.await;
+                                futures::future::select(drain_summaries, summary_cap).await;
                             }
                         },
                         async move {
@@ -2407,13 +2409,14 @@ impl ApplicationView {
                         },
                     );
                     let drain = std::pin::pin!(drain);
-                    // A generation still streaming is network work, so quit abandons it.
-                    let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_millis(500)));
+                    let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
                     if matches!(
                         futures::future::select(drain, timeout).await,
                         futures::future::Either::Right(_)
                     ) {
-                        tracing::info!("quit abandoned an in-flight summary or chat reply");
+                        saved.push(Err(ServiceError::Failed(
+                            "Summary generation did not stop in time; retry quitting.".into(),
+                        )));
                     }
                 }
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }

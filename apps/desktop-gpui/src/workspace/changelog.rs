@@ -74,25 +74,28 @@ pub fn url(version: &str) -> Option<String> {
 /// Fetches `url(version)` on the runtime's service executor.
 pub fn http(runtime: desktop_runtime::RuntimeHandle) -> Fetch {
     Arc::new(move |version: String| {
-        let reply = runtime.service(move |_| async move {
+        let reply = runtime.service(move |services| async move {
             let Some(url) = url(&version) else {
                 return Ok(None);
             };
-            let response = reqwest::Client::new()
-                .get(url)
-                .header("User-Agent", ANARLOG_USER_AGENT)
-                .send()
-                .await
-                .ok()
-                .filter(|response| response.status().is_success());
-            let Some(response) = response else {
-                return Ok(None);
+            let fetch = async {
+                let response = reqwest::Client::new()
+                    .get(url)
+                    .header("User-Agent", ANARLOG_USER_AGENT)
+                    .send()
+                    .await
+                    .ok()
+                    .filter(|response| response.status().is_success())?;
+                if version.contains("-nightly.") {
+                    let release: serde_json::Value = response.json().await.unwrap_or_default();
+                    return release["body"].as_str().map(str::to_owned);
+                }
+                response.text().await.ok()
             };
-            if version.contains("-nightly.") {
-                let release: serde_json::Value = response.json().await.unwrap_or_default();
-                return Ok(release["body"].as_str().map(str::to_owned));
+            tokio::select! {
+                _ = services.shutdown_requested.cancelled() => Err(desktop_runtime::ServiceError::Cancelled),
+                body = fetch => Ok(body),
             }
-            Ok(response.text().await.ok())
         });
         Box::pin(async move {
             match reply {

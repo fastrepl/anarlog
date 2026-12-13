@@ -392,6 +392,15 @@ impl NativeEvents {
         let _ = self.quits.unbounded_send(());
     }
 
+    /// The tray's Quit joins every other quit instead of the native event queue.
+    fn tray_event(&self, action: TrayAction) -> Option<NativeEvent> {
+        if action == TrayAction::Quit {
+            self.quit();
+            return None;
+        }
+        Some(NativeEvent::Action(action))
+    }
+
     #[cfg(test)]
     fn take_quits(&self) -> usize {
         let mut requests = self.quit_requests.lock().unwrap();
@@ -618,7 +627,11 @@ impl NativeEvents {
             if ready && let Err(error) = tray.update(model) {
                 tracing::warn!(%error, "tray update failed");
             }
-            incoming.extend(tray.poll().into_iter().map(NativeEvent::Action));
+            incoming.extend(
+                tray.poll()
+                    .into_iter()
+                    .filter_map(|action| self.tray_event(action)),
+            );
         }
         crate::platform::tray::pump_native_events();
         for _ in 0..64 {
@@ -1011,9 +1024,12 @@ mod tests {
             assert_eq!(quits.get(), expected, "{name} must reach the quit path");
         };
 
-        // App menu Quit, and on Windows and Linux the chrome menu's and ctrl-q's Quit action.
+        // The app menu's Quit, and ctrl-q on Windows and Linux.
         cx.update(|cx| cx.dispatch_action(&Quit));
         reaches("the Quit action", cx);
+
+        assert!(events.tray_event(TrayAction::Quit).is_none());
+        reaches("the tray's Quit", cx);
 
         #[cfg(target_os = "macos")]
         {
