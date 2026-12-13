@@ -49,7 +49,8 @@ pub(super) struct ActiveSummaryJob {
     pub(super) reasoning: bool,
     cancellation: CancellationToken,
     reservation: InFlightReservation,
-    /// The `if_empty` of automatic claims that landed while it ran, re-checked unless it fails.
+    /// The `if_empty` of automatic claims that landed while it ran, re-checked once it ends. A
+    /// failure keeps its error over a `true` re-check, which could skip and hide it.
     recheck: Option<bool>,
 }
 
@@ -875,6 +876,7 @@ impl SummaryJobs {
                         })),
                         Ok(SummaryOutcome::Skipped)
                         | Err(desktop_runtime::ServiceError::Cancelled) => {}
+                        Err(_) if recheck == Some(false) => {}
                         Err(error) => {
                             let failure = FailedSummary {
                                 document: job.document.clone(),
@@ -4983,6 +4985,7 @@ mod tests {
         enum Step {
             Generate(SummaryTrigger),
             Claim,
+            Import,
             Decide(AutoSummary),
             StaleDecide,
             Finish(Result<SummaryOutcome>),
@@ -5046,6 +5049,7 @@ mod tests {
                     trigger,
                 },
                 Claim => Event::Claim(session.clone(), runtime.clone(), true),
+                Import => Event::Claim(session.clone(), runtime.clone(), false),
                 Decide(decision) => Event::Decided(session.clone(), slot(jobs).1, decision),
                 StaleDecide => Event::Decided(session.clone(), 0, AutoSummary::Generate),
                 Finish(result) => Event::Finished(session.clone(), slot(jobs).1, result),
@@ -5389,6 +5393,14 @@ mod tests {
                 "failed",
                 vec![],
                 vec![],
+            ),
+            (
+                "a failed job re-checks a carried import instead",
+                vec![Generate(auto), Claim, Import],
+                Finish(failed()),
+                "claiming",
+                vec![],
+                vec!["claim"],
             ),
             (
                 "a stale completion keeps a carried claim",
