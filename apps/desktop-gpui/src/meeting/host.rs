@@ -33,7 +33,8 @@ pub fn start(services: &MeetingServices, session: SessionId) -> Result<Reply> {
     services.capture.start(session)
 }
 
-/// Stops this note's recording, never another's, even one that starts before the worker acts.
+/// Stops this note's recording. Once its capture has begun, no other note's recording is stopped,
+/// even one that starts before the worker acts.
 pub fn stop_session(services: &MeetingServices, id: &SessionId) -> BoxFuture<'static, Result<()>> {
     let capture = &services.capture;
     let update = capture.take_update(u64::MAX);
