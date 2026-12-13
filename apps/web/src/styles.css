@@ -661,6 +661,11 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
+    .animate-scroll-left,
+    .animate-scroll-right {
+      animation: none;
+    }
+
     .meeting-audio-bar {
       animation: none;
       transform: scaleY(0.7);
