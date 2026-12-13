@@ -22,15 +22,10 @@ export function PillTabs({
             key={label}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            onPress={() => {
-              if (!selected) onChange(index);
-            }}
+            onPress={() => onChange(index)}
             style={[styles.tab, selected && styles.selected]}
           >
-            <Text
-              numberOfLines={1}
-              style={[styles.label, selected && styles.selectedLabel]}
-            >
+            <Text numberOfLines={1} style={styles.label}>
               {label}
             </Text>
           </Pressable>
@@ -43,7 +38,7 @@ export function PillTabs({
 const useStyles = createStyleHook((Colors) => ({
   track: {
     flexDirection: "row",
-    height: ControlSize.compact,
+    minHeight: ControlSize.default,
     padding: Spacing.xxs,
     gap: Spacing.xxs,
     borderRadius: Radius.pill,
@@ -54,6 +49,7 @@ const useStyles = createStyleHook((Colors) => ({
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.xs,
     borderRadius: Radius.pill,
   },
   selected: {
@@ -66,9 +62,6 @@ const useStyles = createStyleHook((Colors) => ({
   },
   label: {
     ...Typography.label,
-    color: Colors.muted,
-  },
-  selectedLabel: {
     color: Colors.ink,
   },
 }));
