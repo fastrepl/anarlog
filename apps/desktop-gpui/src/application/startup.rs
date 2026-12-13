@@ -474,7 +474,14 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                             quit_focus.focus(window, cx);
                                             cx.stop_propagation();
                                         })
-                                        .on_click(|_, _, cx| cx.quit())
+                                        .on_click(|_, _, cx| {
+                                            std::thread::spawn(|| {
+                                                crate::telemetry::close_sentry(Duration::from_secs(
+                                                    2,
+                                                ))
+                                            });
+                                            cx.quit()
+                                        })
                                         .child(quit.text)
                                 }),
                         )
