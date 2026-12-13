@@ -65,11 +65,6 @@ impl Project {
         self
     }
 
-    pub fn with_align_start_to_zero(mut self, align_start_to_zero: bool) -> Self {
-        self.align_start_to_zero = align_start_to_zero;
-        self
-    }
-
     pub fn write_bundle(&self, out_dir: impl AsRef<Path>) -> io::Result<Bundle> {
         let out_dir = out_dir.as_ref();
         fs::create_dir_all(out_dir)?;
@@ -158,7 +153,6 @@ import signal
 import threading
 from pathlib import Path
 
-
 def find_pipe_paths():
     env_to = os.environ.get("AUDACITY_PIPE_TO")
     env_from = os.environ.get("AUDACITY_PIPE_FROM")
@@ -187,7 +181,6 @@ def find_pipe_paths():
         "AUDACITY_PIPE_FROM before rerunning this helper."
     )
 
-
 def open_pipe(path, mode, timeout=3.0):
     result = queue.Queue(maxsize=1)
 
@@ -212,7 +205,6 @@ def open_pipe(path, mode, timeout=3.0):
         raise SystemExit(f"Failed to open {path}: {opened}")
     return opened
 
-
 def read_response(from_pipe):
     response = []
     while True:
@@ -226,7 +218,6 @@ def read_response(from_pipe):
 
         print(f"<- {line}")
         response.append(line)
-
 
 def send_command(to_pipe, from_pipe, command):
     print(f"-> {command}")
@@ -247,10 +238,8 @@ def send_command(to_pipe, from_pipe, command):
         f"  status: {status_line}"
     )
 
-
 def exit_now(code):
     os._exit(code)
-
 
 def main():
     command_path = Path(__file__).with_name("audacity_commands.txt")
@@ -269,7 +258,6 @@ def main():
     with open_pipe(to_path, "w") as to_pipe, open_pipe(from_path, "r") as from_pipe:
         for command in commands:
             send_command(to_pipe, from_pipe, command)
-
 
 if __name__ == "__main__":
     try:

@@ -6,8 +6,6 @@ pub use anlg_transcribe_soniqo::SoniqoModel;
 pub use anlg_transcribe_speechanalyzer::AppleSpeechModel;
 pub use anlg_whisper_local_model::WhisperModel;
 
-pub const APPLE_SPEECH_DEFAULT_LOCALE: &str = "en-US";
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, Eq, Hash, PartialEq)]
 pub enum GgufLlmModel {
     Llama3p2_3bQ4,
@@ -71,12 +69,6 @@ impl GgufLlmModel {
             format!("{:.0} MB", mb)
         }
     }
-}
-
-#[derive(Debug, Clone, Copy, Eq, Hash, PartialEq)]
-pub enum LocalModelKind {
-    Stt,
-    Llm,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type, Eq, Hash, PartialEq)]
@@ -145,16 +137,6 @@ impl LocalModel {
             LocalModel::Whisper(_) => "stt-whisper",
             LocalModel::Am(_) => "stt-am",
             LocalModel::GgufLlm(_) => "llm",
-        }
-    }
-
-    pub fn model_kind(&self) -> LocalModelKind {
-        match self {
-            LocalModel::Soniqo(_)
-            | LocalModel::AppleSpeech(_)
-            | LocalModel::Whisper(_)
-            | LocalModel::Am(_) => LocalModelKind::Stt,
-            LocalModel::GgufLlm(_) => LocalModelKind::Llm,
         }
     }
 

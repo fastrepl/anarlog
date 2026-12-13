@@ -255,7 +255,6 @@ pub enum TranscriptionDiarizedSegmentType {
 }
 
 pub type DiarizedTranscriptionResponse = TranscriptionDiarizedResponse;
-pub type DiarizedTranscriptionSegment = TranscriptionDiarizedSegment;
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 #[serde(tag = "type")]

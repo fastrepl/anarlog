@@ -1,18 +1,15 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use owhisper_interface::{
-    batch::Response as BatchResponse,
-    stream::{
-        PENDING_COMMIT_EXTRA_KEY, PENDING_COMMIT_ID_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY,
-        SEGMENT_INDEX_EXTRA_KEY, StreamResponse, Word,
-    },
+use owhisper_interface::stream::{
+    PENDING_COMMIT_EXTRA_KEY, PENDING_COMMIT_ID_EXTRA_KEY, PROVISIONAL_PARTIALS_EXTRA_KEY,
+    SEGMENT_INDEX_EXTRA_KEY, StreamResponse, Word,
 };
 
 use super::channel_state::ChannelState;
 #[cfg(test)]
 use super::channel_state::{MAX_PARTIAL_TEXT_BYTES, MAX_PARTIAL_WORDS};
 use super::types::{FinalizedWord, PartialWord, TranscriptDelta, WordState};
-use super::words::{assemble, assemble_batch, finalize_words};
+use super::words::assemble;
 
 /// Stateful processor that converts raw `StreamResponse`s into
 /// `TranscriptDelta`s and manages correction jobs from any source.
@@ -41,7 +38,6 @@ pub struct TranscriptProcessor {
     pending_correction_order: VecDeque<u64>,
     pending_correction_words: usize,
     pending_correction_bytes: usize,
-    next_job_id: u64,
     finalize_partials: bool,
     flush_partials: bool,
     stitch_final_words: bool,
@@ -120,7 +116,6 @@ impl TranscriptProcessor {
             pending_correction_order: VecDeque::new(),
             pending_correction_words: 0,
             pending_correction_bytes: 0,
-            next_job_id: 1,
             finalize_partials: true,
             flush_partials: true,
             stitch_final_words: true,
@@ -252,41 +247,6 @@ impl TranscriptProcessor {
 
     // ── Generic correction API ──────────────────────────────────────────────
 
-    pub fn submit_correction(&mut self, words: Vec<FinalizedWord>) -> (u64, TranscriptDelta) {
-        let job_id = self.next_job_id();
-        let mut replaced_ids: Vec<String> = words.iter().map(|w| w.id.clone()).collect();
-
-        let mut pending_words: Vec<FinalizedWord> = words
-            .into_iter()
-            .map(|w| FinalizedWord {
-                state: WordState::Pending,
-                ..w
-            })
-            .collect();
-
-        let promotion = self.register_job(job_id, &pending_words);
-        promotion.apply_to(&mut pending_words, &mut replaced_ids);
-
-        let delta = self
-            .partial_snapshot()
-            .into_delta(pending_words, replaced_ids);
-
-        (job_id, delta)
-    }
-
-    pub fn apply_correction(
-        &mut self,
-        job_id: u64,
-        corrected_words: Vec<FinalizedWord>,
-    ) -> TranscriptDelta {
-        let Some(replaced_ids) = self.resolve_job(job_id) else {
-            return self.partial_snapshot().into_delta(vec![], vec![]);
-        };
-
-        self.partial_snapshot()
-            .into_delta(corrected_words, replaced_ids)
-    }
-
     /// Finalize everything pending while keeping each channel's delivery position, so a stream
     /// that resumes over replayed audio (a listener reconnect) does not emit those words again.
     pub fn checkpoint(&mut self) -> TranscriptDelta {
@@ -312,29 +272,6 @@ impl TranscriptProcessor {
         let delta = self.checkpoint();
         self.channels.clear();
         delta
-    }
-
-    /// Convert a complete batch response into a `TranscriptDelta`.
-    pub fn process_batch_response(response: &BatchResponse) -> TranscriptDelta {
-        let mut new_words = Vec::new();
-
-        for channel in &response.results.channels {
-            let Some(alt) = channel.alternatives.first() else {
-                continue;
-            };
-            if alt.words.is_empty() {
-                continue;
-            }
-
-            let raw = assemble_batch(&alt.words, &alt.transcript);
-            new_words.extend(finalize_words(raw, WordState::Final));
-        }
-
-        TranscriptDelta {
-            new_words,
-            replaced_ids: vec![],
-            partials: vec![],
-        }
     }
 
     // ── Internal ────────────────────────────────────────────────────────────
@@ -413,12 +350,6 @@ impl TranscriptProcessor {
             }
         }
         promotion
-    }
-
-    fn next_job_id(&mut self) -> u64 {
-        let id = self.next_job_id;
-        self.next_job_id += 1;
-        id
     }
 
     fn partial_snapshot(&self) -> PartialSnapshot {
@@ -641,18 +572,6 @@ mod tests {
                 extra: metadata_extra,
             },
             channel_index: vec![0, 1],
-        }
-    }
-
-    fn finalized_word(id: impl Into<String>, text: impl Into<String>) -> FinalizedWord {
-        FinalizedWord {
-            id: id.into(),
-            text: text.into(),
-            start_ms: 0,
-            end_ms: 100,
-            channel: 0,
-            state: WordState::Final,
-            speaker_index: None,
         }
     }
 
@@ -944,88 +863,6 @@ mod tests {
             format!(" word-{}", total_words - MAX_PARTIAL_WORDS)
         );
         assert!(processor.flush().new_words.is_empty());
-    }
-
-    #[test]
-    fn unresolved_corrections_expire_oldest_and_flush_as_final() {
-        let mut processor = TranscriptProcessor::new();
-        let job_count = MAX_PENDING_CORRECTION_JOBS + 10;
-        let mut finalized_ids = HashSet::new();
-        let mut latest_job_id = 0;
-
-        for index in 0..job_count {
-            let id = format!("word-{index}");
-            let (job_id, delta) =
-                processor.submit_correction(vec![finalized_word(&id, format!(" text-{index}"))]);
-            latest_job_id = job_id;
-            finalized_ids.extend(
-                delta
-                    .new_words
-                    .into_iter()
-                    .filter(|word| word.state == WordState::Final)
-                    .map(|word| word.id),
-            );
-
-            assert!(processor.pending_corrections.len() <= MAX_PENDING_CORRECTION_JOBS);
-            assert!(processor.pending_correction_words <= MAX_PENDING_CORRECTION_WORDS);
-            assert!(processor.pending_correction_bytes <= MAX_PENDING_CORRECTION_BYTES);
-        }
-
-        assert_eq!(finalized_ids.len(), 10);
-
-        let late =
-            processor.apply_correction(1, vec![finalized_word("word-0", " corrected too late")]);
-        assert!(late.is_empty());
-
-        let latest_id = format!("word-{}", job_count - 1);
-        let corrected = processor.apply_correction(
-            latest_job_id,
-            vec![finalized_word(&latest_id, " corrected")],
-        );
-        assert_eq!(corrected.replaced_ids, vec![latest_id.clone()]);
-        assert_eq!(corrected.new_words.len(), 1);
-        assert_eq!(corrected.new_words[0].text, " corrected");
-        finalized_ids.insert(latest_id);
-
-        let flush = processor.flush();
-        assert!(
-            flush
-                .new_words
-                .iter()
-                .all(|word| word.state == WordState::Final)
-        );
-        finalized_ids.extend(flush.new_words.into_iter().map(|word| word.id));
-
-        assert_eq!(finalized_ids.len(), job_count);
-        assert!(processor.pending_corrections.is_empty());
-        assert!(processor.pending_correction_order.is_empty());
-        assert_eq!(processor.pending_correction_words, 0);
-        assert_eq!(processor.pending_correction_bytes, 0);
-    }
-
-    #[test]
-    fn oversized_and_duplicate_correction_jobs_fall_back_to_originals() {
-        let mut processor = TranscriptProcessor::new();
-        let oversized_id = "x".repeat(MAX_PENDING_CORRECTION_BYTES + 1);
-        let (_, oversized) =
-            processor.submit_correction(vec![finalized_word(&oversized_id, " text")]);
-
-        assert!(processor.pending_corrections.is_empty());
-        assert_eq!(oversized.new_words.len(), 1);
-        assert_eq!(oversized.new_words[0].id, oversized_id);
-        assert_eq!(oversized.new_words[0].state, WordState::Final);
-        assert_eq!(oversized.replaced_ids.len(), 1);
-
-        let original = finalized_word("old", " original");
-        let replacement = finalized_word("new", " replacement");
-        assert!(processor.register_job(42, &[original]).words.is_empty());
-        let displaced = processor.register_job(42, &[replacement]);
-
-        assert_eq!(displaced.replaced_ids, vec!["old"]);
-        assert_eq!(displaced.words.len(), 1);
-        assert_eq!(displaced.words[0].id, "old");
-        assert_eq!(displaced.words[0].state, WordState::Final);
-        assert_eq!(processor.pending_corrections.len(), 1);
     }
 
     #[test]

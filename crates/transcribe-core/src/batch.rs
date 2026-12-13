@@ -199,24 +199,6 @@ pub fn overall_resolved_audio(resolved_until: &[f64]) -> f64 {
     resolved_until.iter().copied().sum::<f64>() / count
 }
 
-pub fn overall_resolved_with_channel(
-    resolved_until: &[f64],
-    channel_idx: usize,
-    resolved: f64,
-) -> f64 {
-    let count = resolved_until.len() as f64;
-    if count == 0.0 {
-        return resolved;
-    }
-
-    resolved_until
-        .iter()
-        .enumerate()
-        .map(|(idx, value)| if idx == channel_idx { resolved } else { *value })
-        .sum::<f64>()
-        / count
-}
-
 pub fn record_progress(resolved_audio: f64, total_duration: f64, last_progress: &mut f64) -> f64 {
     let raw = if total_duration > 0.0 {
         (resolved_audio / total_duration).clamp(0.0, 1.0)
@@ -258,21 +240,6 @@ impl ProgressTracker {
         let Some(ref tx) = self.event_tx else { return };
         let resolved_audio = overall_resolved_audio(&self.resolved_until);
         self.emit_inner(tx.clone(), resolved_audio, partial_text);
-    }
-
-    pub fn emit_for_channel(
-        &mut self,
-        channel_idx: usize,
-        resolved: f64,
-        partial_text: Option<String>,
-    ) {
-        let Some(ref tx) = self.event_tx else { return };
-        let overall = overall_resolved_with_channel(&self.resolved_until, channel_idx, resolved);
-        self.emit_inner(tx.clone(), overall, partial_text);
-    }
-
-    pub fn has_tx(&self) -> bool {
-        self.event_tx.is_some()
     }
 
     pub fn event_tx(&self) -> Option<&BatchEventSender> {

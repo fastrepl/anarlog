@@ -145,16 +145,6 @@ impl<S> WebSocketProxyBuilder<S> {
         }));
         self
     }
-
-    pub fn client_message_filter(mut self, filter: ClientMessageFilter) -> Self {
-        self.client_message_filter = Some(filter);
-        self
-    }
-
-    pub fn client_binary_message_mapper(mut self, mapper: ClientBinaryMessageMapper) -> Self {
-        self.client_binary_message_mapper = Some(mapper);
-        self
-    }
 }
 
 impl WebSocketProxyBuilder<NoUpstream> {

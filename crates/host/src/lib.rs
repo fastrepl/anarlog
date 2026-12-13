@@ -6,17 +6,9 @@ use sysinfo::{CpuRefreshKind, MemoryRefreshKind, RefreshKind, System};
 static USAGE_DATA_SHARED: AtomicBool = AtomicBool::new(false);
 static FIRST_PARTY_API: RwLock<Option<url::Origin>> = RwLock::new(None);
 
-pub fn cpu_arch() -> String {
-    System::cpu_arch()
-}
-
 pub fn os_version() -> String {
     let distro = cfg!(target_os = "linux").then(System::distribution_id);
     format_os_version(distro.as_deref(), System::os_version().as_deref())
-}
-
-pub fn long_os_version() -> String {
-    System::long_os_version().unwrap_or("Unknown".to_string())
 }
 
 /// The first CPU's marketing name, such as `Apple M2 Pro`; empty when the OS doesn't report one.
@@ -120,37 +112,6 @@ fn http_origin(url: &url::Url) -> url::Origin {
     let mut url = url.clone();
     let _ = url.set_scheme(scheme);
     url.origin()
-}
-
-pub enum ProcessMatcher {
-    Name(String),
-    Sidecar,
-}
-
-pub fn kill_processes_by_matcher(matcher: ProcessMatcher) -> u16 {
-    let targets = match matcher {
-        ProcessMatcher::Name(name) => vec![name],
-        ProcessMatcher::Sidecar => vec![
-            "anarlog-sidecar".to_string(),
-            "char-sidecar".to_string(),
-            "hyprnote-sidecar".to_string(),
-        ],
-    };
-
-    let mut sys = sysinfo::System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-
-    let mut killed_count = 0;
-
-    for process in sys.processes().values() {
-        let process_name = process.name().to_string_lossy();
-
-        if targets.iter().any(|t| process_name.contains(t)) && process.kill() {
-            killed_count += 1;
-        }
-    }
-
-    killed_count
 }
 
 #[cfg(test)]

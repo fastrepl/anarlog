@@ -5,9 +5,9 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use axum::extract::ws::{Message, WebSocket};
-use futures_util::{Stream, StreamExt, stream::SplitStream};
+use futures_util::{Stream, stream::SplitStream};
 use pin_project::pin_project;
-use tokio::sync::mpsc::{Receiver, Sender, channel};
+use tokio::sync::mpsc::Receiver;
 
 use anlg_audio_utils::{bytes_to_f32_samples, deinterleave_stereo_bytes, mix_audio_f32};
 use owhisper_interface::{ControlMessage, ListenInputChunk};
@@ -66,17 +66,6 @@ pub struct WebSocketAudioSource {
     sample_rate: u32,
     buffer: Vec<f32>,
     buffer_idx: usize,
-}
-
-impl WebSocketAudioSource {
-    pub fn new(receiver: SplitStream<WebSocket>, sample_rate: u32) -> Self {
-        Self {
-            receiver: Some(receiver),
-            sample_rate,
-            buffer: Vec::new(),
-            buffer_idx: 0,
-        }
-    }
 }
 
 impl Stream for WebSocketAudioSource {
@@ -138,25 +127,12 @@ impl anlg_audio_interface::AsyncSource for WebSocketAudioSource {
     }
 }
 
-const AUDIO_CHANNEL_CAPACITY: usize = 1024;
-
 #[pin_project]
 pub struct ChannelAudioSource {
     receiver: Option<Receiver<Vec<f32>>>,
     sample_rate: u32,
     buffer: Vec<f32>,
     buffer_idx: usize,
-}
-
-impl ChannelAudioSource {
-    fn new(receiver: Receiver<Vec<f32>>, sample_rate: u32) -> Self {
-        Self {
-            receiver: Some(receiver),
-            sample_rate,
-            buffer: Vec::new(),
-            buffer_idx: 0,
-        }
-    }
 }
 
 impl Stream for ChannelAudioSource {
@@ -204,68 +180,9 @@ impl anlg_audio_interface::AsyncSource for ChannelAudioSource {
     }
 }
 
-pub fn split_dual_audio_sources(
-    mut ws_receiver: SplitStream<WebSocket>,
-    sample_rate: u32,
-) -> (ChannelAudioSource, ChannelAudioSource) {
-    let (mic_tx, mic_rx) = channel::<Vec<f32>>(AUDIO_CHANNEL_CAPACITY);
-    let (speaker_tx, speaker_rx) = channel::<Vec<f32>>(AUDIO_CHANNEL_CAPACITY);
-
-    tokio::spawn(async move {
-        while let Some(Ok(message)) = ws_receiver.next().await {
-            let parsed = parse_ws_message(&message, 2);
-            if !forward_split_message(parsed, &mic_tx, &speaker_tx).await {
-                break;
-            }
-        }
-    });
-
-    (
-        ChannelAudioSource::new(mic_rx, sample_rate),
-        ChannelAudioSource::new(speaker_rx, sample_rate),
-    )
-}
-
-async fn forward_split_message(
-    parsed: ParsedWsMessage,
-    mic_tx: &Sender<Vec<f32>>,
-    speaker_tx: &Sender<Vec<f32>>,
-) -> bool {
-    match parsed {
-        ParsedWsMessage::AudioMono(samples) => {
-            if mic_tx.send(samples.clone()).await.is_err() {
-                tracing::warn!("mic_channel_closed_stopping_audio_forward");
-                return false;
-            }
-            if speaker_tx.send(samples).await.is_err() {
-                tracing::warn!("speaker_channel_closed_stopping_audio_forward");
-                return false;
-            }
-            true
-        }
-        ParsedWsMessage::AudioDual {
-            ch0: mic,
-            ch1: speaker,
-        } => {
-            if mic_tx.send(mic).await.is_err() {
-                tracing::warn!("mic_channel_closed_stopping_audio_forward");
-                return false;
-            }
-            if speaker_tx.send(speaker).await.is_err() {
-                tracing::warn!("speaker_channel_closed_stopping_audio_forward");
-                return false;
-            }
-            true
-        }
-        ParsedWsMessage::Control(ControlMessage::CloseStream) | ParsedWsMessage::End => false,
-        ParsedWsMessage::Control(_) | ParsedWsMessage::Empty => true,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     #[test]
     fn parser_emits_control_messages() {
@@ -283,62 +200,5 @@ mod tests {
             parse_ws_message(&msg, 1),
             ParsedWsMessage::Control(ControlMessage::CloseStream)
         ));
-    }
-
-    #[tokio::test]
-    async fn split_forwarding_applies_backpressure_without_dropping() {
-        let (mic_tx, mut mic_rx) = channel::<Vec<f32>>(1);
-        let (speaker_tx, mut speaker_rx) = channel::<Vec<f32>>(1);
-
-        assert!(
-            forward_split_message(
-                ParsedWsMessage::AudioMono(vec![1.0, 2.0]),
-                &mic_tx,
-                &speaker_tx
-            )
-            .await
-        );
-
-        assert!(
-            tokio::time::timeout(
-                Duration::from_millis(20),
-                forward_split_message(
-                    ParsedWsMessage::AudioMono(vec![3.0, 4.0]),
-                    &mic_tx,
-                    &speaker_tx
-                )
-            )
-            .await
-            .is_err()
-        );
-
-        let Some(first_mic) = mic_rx.recv().await else {
-            panic!("missing first mic frame");
-        };
-        let Some(first_speaker) = speaker_rx.recv().await else {
-            panic!("missing first speaker frame");
-        };
-
-        assert_eq!(first_mic, vec![1.0, 2.0]);
-        assert_eq!(first_speaker, vec![1.0, 2.0]);
-
-        assert!(
-            forward_split_message(
-                ParsedWsMessage::AudioMono(vec![3.0, 4.0]),
-                &mic_tx,
-                &speaker_tx
-            )
-            .await
-        );
-
-        let Some(second_mic) = mic_rx.recv().await else {
-            panic!("missing second mic frame");
-        };
-        let Some(second_speaker) = speaker_rx.recv().await else {
-            panic!("missing second speaker frame");
-        };
-
-        assert_eq!(second_mic, vec![3.0, 4.0]);
-        assert_eq!(second_speaker, vec![3.0, 4.0]);
     }
 }
