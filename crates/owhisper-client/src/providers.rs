@@ -41,13 +41,6 @@ impl Auth {
         }
     }
 
-    pub fn build_session_init_header(&self, api_key: &str) -> Option<(&'static str, String)> {
-        match self {
-            Auth::SessionInit { header_name } => Some((header_name, api_key.to_string())),
-            _ => None,
-        }
-    }
-
     pub fn transform_first_message(&self, payload: String, api_key: &str) -> String {
         match self {
             Auth::FirstMessage { field_name } => {
@@ -501,11 +494,11 @@ impl Provider {
             Self::Cartesia => "ink-2",
             Self::Deepgram => "nova-3",
             Self::Soniox => "stt-rt-v6",
-            Self::AssemblyAI => "universal-3-5-pro",
+            Self::AssemblyAI => "assemblyai-stt-3-7-realtime",
             Self::Fireworks => "whisper-v3-turbo",
             Self::OpenAI => "gpt-live-transcribe",
             Self::Gladia => "solaria-1",
-            Self::ElevenLabs => "scribe_v2_realtime",
+            Self::ElevenLabs => "scribe_v3_live",
             Self::DashScope => "qwen3-asr-flash-realtime",
             Self::Mistral => crate::adapter::mistral::VOXTRAL_3_REALTIME_MODEL,
             Self::Meta => crate::adapter::meta::MODEL,
@@ -557,11 +550,11 @@ impl Provider {
             Self::Cartesia => cartesia::DEFAULT_MODEL,
             Self::Deepgram => "nova-3",
             Self::Soniox => "stt-async-v6",
-            Self::AssemblyAI => "universal-3-5-pro",
+            Self::AssemblyAI => "assemblyai-stt-3-7",
             Self::Fireworks => "whisper-v3-turbo",
             Self::OpenAI => "gpt-transcribe",
             Self::Gladia => "solaria-1",
-            Self::ElevenLabs => "scribe_v2",
+            Self::ElevenLabs => "scribe_v3",
             Self::DashScope => "qwen3-asr-flash-filetrans",
             Self::Mistral => crate::adapter::mistral::VOXTRAL_3_BATCH_MODEL,
             Self::Meta => crate::adapter::meta::MODEL,
@@ -579,30 +572,6 @@ impl Provider {
             Self::Xai => "xai-stt",
             Self::Nari => crate::adapter::nari::DEFAULT_MODEL,
             Self::SmallestAI => crate::adapter::smallestai::DEFAULT_MODEL,
-        }
-    }
-
-    pub fn default_query_params(&self) -> &'static [(&'static str, &'static str)] {
-        match self {
-            Self::Deepgram => &[("model", "nova-3-general"), ("mip_opt_out", "false")],
-            Self::OpenAI | Self::Nari => &[("intent", "transcription")],
-            Self::AquaVoice
-            | Self::DashScope
-            | Self::Mistral
-            | Self::Meta
-            | Self::Pyannote
-            | Self::Cohere
-            | Self::FishAudio
-            | Self::AwsTranscribe
-            | Self::AzureSpeech
-            | Self::GoogleCloud
-            | Self::Groq
-            | Self::RevAi
-            | Self::Speechmatics
-            | Self::Together
-            | Self::Xai
-            | Self::SmallestAI => &[],
-            _ => &[],
         }
     }
 

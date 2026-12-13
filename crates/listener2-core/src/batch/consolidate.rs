@@ -848,6 +848,7 @@ mod tests {
                 metadata: serde_json::json!({}),
                 results: batch::Results { channels },
             },
+            coverage: None,
         }
     }
 

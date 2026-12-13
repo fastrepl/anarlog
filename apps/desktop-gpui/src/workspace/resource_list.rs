@@ -211,13 +211,14 @@ pub fn sidebar_header(
         .pl(crate::zoom::window_controls_gutter(cx))
         .pt(crate::zoom::window_controls_top(cx))
         .child(
-            div().flex_1().min_w_0().flex().items_center().child(
+            div().flex_shrink_0().flex().items_center().child(
                 ghost_icon_button(id, "ArrowLeft02Icon", colors)
                     .a11y_button(go_home.text)
                     .a11y_language(go_home.locale)
                     .on_click(on_back),
             ),
         )
+        .child(crate::platform::windows::title_area())
         .child(
             div()
                 .ml_1()
@@ -613,191 +614,6 @@ pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful
                 .group_hover(id, |style| style.text_color(colors.foreground)),
         )
         .child(share.text)
-}
-
-/// A `toast.warning` with an action, as the app toaster shows it: the action, Dismiss, and the
-/// auto-dismiss countdown that Pause holds.
-pub struct WarningToast {
-    pub message: &'static str,
-    pub action: &'static str,
-    pub remaining_ms: u64,
-    pub total_ms: u64,
-    pub paused: bool,
-}
-
-type Click = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>;
-
-impl WarningToast {
-    pub fn render(
-        &self,
-        [on_action, on_dismiss, on_pause]: [Click; 3],
-        window: &Window,
-        colors: Theme,
-    ) -> AnyElement {
-        let amber: Hsla = if is_dark(window) {
-            rgb(0xfbbf24).into()
-        } else {
-            rgb(0xd97706).into()
-        };
-        let seconds = self.remaining_ms.div_ceil(1000);
-        let progress = self.remaining_ms as f32 / self.total_ms.max(1) as f32;
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            div()
-                .id(id)
-                .min_h(px(28.))
-                .px_3()
-                .py_1()
-                .rounded(radius::FULL)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .cursor_pointer()
-                .a11y_button(label)
-                .map(|button| {
-                    if primary {
-                        button
-                            .bg(colors.primary)
-                            .text_color(colors.primary_foreground)
-                            .hover(|style| style.bg(colors.primary.opacity(0.9)))
-                    } else {
-                        button
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.background)
-                            .text_color(colors.foreground)
-                            .hover(|style| style.bg(colors.accent))
-                    }
-                })
-                .child(label)
-        };
-        gpui::deferred(
-            div()
-                .id("app-toast")
-                .a11y_status(self.message, false)
-                .absolute()
-                .bottom(px(16.))
-                .right(px(16.))
-                .w(px(320.))
-                .overflow_hidden()
-                .rounded(radius::XL)
-                .border_1()
-                .border_color(colors.border.opacity(0.7))
-                .bg(colors.popover)
-                .text_color(colors.popover_foreground)
-                .shadow_md()
-                .occlude()
-                .child(
-                    div()
-                        .min_h(px(44.))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .size(px(32.))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon("AlertCircleIcon", 16., amber)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .line_height(px(20.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(self.message),
-                        ),
-                )
-                .child(
-                    div()
-                        .px(px(10.))
-                        .pb(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(button("toast-action", self.action, true).on_click(on_action))
-                        .child(
-                            button(
-                                "toast-dismiss",
-                                crate::i18n::t_static(crate::i18n::active_locale(), "Dismiss"),
-                                false,
-                            )
-                            .on_click(on_dismiss),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("toast-timer")
-                        .relative()
-                        .min_h(px(32.))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .border_t_1()
-                        .border_color(colors.border.opacity(0.6))
-                        .bg(colors.muted.opacity(0.5))
-                        .text_size(px(11.))
-                        .text_color(colors.muted_foreground)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(colors.muted))
-                        .a11y_button(if self.paused {
-                            "Resume timer"
-                        } else {
-                            "Pause timer"
-                        })
-                        .on_click(on_pause)
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(3.))
-                                .child(if self.paused {
-                                    "Timer paused"
-                                } else {
-                                    "Closing in"
-                                })
-                                .child(
-                                    div()
-                                        .text_color(colors.foreground)
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(seconds.to_string()),
-                                )
-                                .child(if seconds == 1 { "second" } else { "seconds" }),
-                        )
-                        .child(
-                            div()
-                                .text_color(colors.foreground)
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .child(if self.paused {
-                                    crate::i18n::t_static(crate::i18n::active_locale(), "Resume")
-                                } else {
-                                    crate::i18n::t_static(crate::i18n::active_locale(), "Pause")
-                                }),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .bottom_0()
-                                .h(px(2.))
-                                .w(gpui::relative(progress))
-                                .bg(rgb(0x3b82f6)),
-                        ),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element()
-    }
 }
 
 #[cfg(test)]

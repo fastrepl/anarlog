@@ -1,5 +1,3 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
-
 // Mirrors crates/supabase-auth/src/claims.rs SubscriptionStatus
 export type SubscriptionStatus =
   | "incomplete"
@@ -22,24 +20,3 @@ export type SupabaseJwtPayload = {
   cancel_at_period_end?: boolean | null;
   current_period_end?: number | null;
 };
-
-export type JwksVerifier = {
-  verify: (token: string) => Promise<SupabaseJwtPayload>;
-};
-
-export function createJwksVerifier(supabaseUrl: string): JwksVerifier {
-  const jwksUrl = new URL("/auth/v1/.well-known/jwks.json", supabaseUrl);
-  const jwks = createRemoteJWKSet(jwksUrl, {
-    cacheMaxAge: 600_000,
-  });
-
-  return {
-    verify: async (token: string) => {
-      const { payload } = await jwtVerify<SupabaseJwtPayload>(token, jwks, {
-        audience: "authenticated",
-        issuer: `${supabaseUrl}/auth/v1`,
-      });
-      return payload;
-    },
-  };
-}

@@ -12,6 +12,8 @@ use std::{
 use desktop_runtime::CancellationToken;
 use serde::{Deserialize, Serialize};
 
+use super::settings::Snapshot;
+
 const MANIFEST_URL: &str = "https://fastrepl.github.io/model-catalog/v1/manifest.json";
 /// Hosts the manifest may redirect to, once. A new host is listed here a release before the
 /// catalog moves to it, so installed versions follow the move.
@@ -156,10 +158,17 @@ pub fn init(dir: PathBuf) {
     let _ = REMOTE.set(Remote::new(MANIFEST_URL.into(), dir, TIMEOUT));
 }
 
-/// "Update model lists", which managed settings can lock off. Off, nothing is requested and the
-/// bundled snapshot is used.
-pub fn set_enabled(enabled: bool) {
-    ENABLED.store(enabled, Ordering::SeqCst);
+/// Model lists always update unless managed settings lock `model_catalog_updates` off; then
+/// nothing is requested and the bundled snapshot is used. A device value left by the removed
+/// "Update model lists" toggle is ignored.
+pub fn apply_settings(snapshot: &Snapshot) {
+    ENABLED.store(enabled(snapshot), Ordering::SeqCst);
+}
+
+fn enabled(snapshot: &Snapshot) -> bool {
+    !snapshot
+        .get("model_catalog_updates")
+        .is_some_and(|setting| setting.source == "Managed")
 }
 
 /// The downloaded catalog when updates are on and one is stored, else the bundled snapshot.
@@ -656,6 +665,42 @@ mod tests {
         );
         assert_eq!(requests(&server).await, 1);
         assert!(Arc::ptr_eq(&remote.effective(false), &bundled()));
+    }
+
+    #[test]
+    fn a_stored_off_from_the_removed_toggle_no_longer_stops_updates_but_a_managed_lock_does() {
+        let stored_off =
+            json!({ "id": "model_catalog_updates", "value_json": "false", "source_rank": 0 });
+        let managed =
+            json!({ "id": "model_catalog_updates", "value_json": null, "source_rank": 2 });
+        let decode = |rows: &[Value]| crate::product::settings::decode(rows).unwrap();
+
+        assert!(enabled(&decode(&[])));
+        assert!(enabled(&decode(std::slice::from_ref(&stored_off))));
+        assert!(!enabled(&decode(&[stored_off, managed])));
+    }
+
+    #[tokio::test]
+    async fn a_blocked_catalog_host_silently_keeps_the_built_in_lists() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dir = tempfile::tempdir().unwrap();
+        let remote = Remote::new(
+            format!("http://127.0.0.1:{port}/manifest.json"),
+            dir.path().to_path_buf(),
+            Duration::from_secs(5),
+        );
+
+        assert!(
+            !remote
+                .refresh_if_due(true, &CancellationToken::new(), at(Duration::ZERO))
+                .await
+        );
+        assert!(Arc::ptr_eq(&remote.effective(true), &bundled()));
+        assert!(!dir.path().join(MANIFEST_FILE).exists());
     }
 
     #[tokio::test]

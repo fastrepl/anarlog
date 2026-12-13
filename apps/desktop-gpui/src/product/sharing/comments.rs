@@ -240,10 +240,6 @@ impl CommentsController {
         this
     }
 
-    pub fn share_id(&self) -> &str {
-        &self.share_id
-    }
-
     pub fn can_comment(&self) -> bool {
         self.can_comment
     }
@@ -252,24 +248,8 @@ impl CommentsController {
         self.manage_access
     }
 
-    pub fn comments(&self) -> &[ShareComment] {
-        &self.comments
-    }
-
     pub fn count(&self) -> usize {
         self.comments.len()
-    }
-
-    pub fn active_comment_id(&self) -> Option<&Arc<str>> {
-        self.active_comment_id.as_ref()
-    }
-
-    pub fn draft_anchor(&self) -> Option<&CommentAnchor> {
-        self.draft_anchor.as_ref()
-    }
-
-    pub fn is_resolved(&self, comment_id: &str) -> bool {
-        self.resolved_ids.contains(comment_id)
     }
 
     pub fn update_access(
@@ -600,7 +580,6 @@ impl CommentsPopover {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_comment(
         &self,
         comment: &ShareComment,

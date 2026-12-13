@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 
 use super::content::AudioFormat;
@@ -56,26 +55,6 @@ pub struct InputAudio {
     pub format: AudioFormat,
 }
 
-impl ResponseInputContent {
-    pub fn input_audio(data: impl Into<String>, format: AudioFormat) -> Self {
-        Self::InputAudio {
-            input_audio: InputAudio {
-                data: data.into(),
-                format,
-            },
-        }
-    }
-
-    pub fn input_audio_from_bytes(data: &[u8], format: AudioFormat) -> Self {
-        Self::InputAudio {
-            input_audio: InputAudio {
-                data: STANDARD.encode(data),
-                format,
-            },
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResponseInputMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -84,35 +63,6 @@ pub struct ResponseInputMessage {
     pub r#type: Option<String>,
     pub role: ResponseRole,
     pub content: ResponseMessageContent,
-}
-
-impl ResponseInputMessage {
-    pub fn user(content: impl Into<ResponseMessageContent>) -> Self {
-        Self {
-            id: None,
-            r#type: Some("message".to_string()),
-            role: ResponseRole::User,
-            content: content.into(),
-        }
-    }
-
-    pub fn system(content: impl Into<ResponseMessageContent>) -> Self {
-        Self {
-            id: None,
-            r#type: Some("message".to_string()),
-            role: ResponseRole::System,
-            content: content.into(),
-        }
-    }
-
-    pub fn assistant(content: impl Into<ResponseMessageContent>) -> Self {
-        Self {
-            id: None,
-            r#type: Some("message".to_string()),
-            role: ResponseRole::Assistant,
-            content: content.into(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -219,22 +169,6 @@ pub struct ResponseFunctionTool {
     pub strict: Option<bool>,
 }
 
-impl ResponseFunctionTool {
-    pub fn new(
-        name: impl Into<String>,
-        description: impl Into<String>,
-        parameters: serde_json::Value,
-    ) -> Self {
-        Self {
-            r#type: "function".to_string(),
-            name: name.into(),
-            description: Some(description.into()),
-            parameters: Some(parameters),
-            strict: None,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum ResponseTool {
@@ -248,27 +182,6 @@ pub enum ResponseTool {
 pub enum ResponseToolChoice {
     String(String),
     Specific { r#type: String, name: String },
-}
-
-impl ResponseToolChoice {
-    pub fn auto() -> Self {
-        Self::String("auto".to_string())
-    }
-
-    pub fn none() -> Self {
-        Self::String("none".to_string())
-    }
-
-    pub fn required() -> Self {
-        Self::String("required".to_string())
-    }
-
-    pub fn function(name: impl Into<String>) -> Self {
-        Self::Specific {
-            r#type: "function".to_string(),
-            name: name.into(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -688,70 +601,4 @@ pub struct ResponsesInputTokensDetails {
 #[derive(Debug, Clone, Deserialize)]
 pub struct ResponsesOutputTokensDetails {
     pub reasoning_tokens: f64,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ResponsesStreamEvent {
-    pub event: Option<String>,
-    pub data: Option<ResponsesStreamData>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ResponsesStreamData {
-    #[serde(default)]
-    pub id: Option<String>,
-    #[serde(default)]
-    pub r#type: Option<String>,
-    #[serde(default)]
-    pub output: Option<Vec<ResponsesStreamOutputItem>>,
-    #[serde(default)]
-    pub content: Option<String>,
-    #[serde(default)]
-    pub delta: Option<ResponsesStreamDelta>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum ResponsesStreamOutputItem {
-    #[serde(rename = "response.output_text.delta")]
-    OutputTextDelta {
-        index: f64,
-        #[serde(default)]
-        delta: Option<String>,
-    },
-    #[serde(rename = "response.output_text.done")]
-    OutputTextDone { index: f64, text: String },
-    #[serde(rename = "response.created")]
-    ResponseCreated { response: ResponsesResponseSummary },
-    #[serde(rename = "response.completed")]
-    ResponseCompleted { response: ResponsesResponse },
-    #[serde(rename = "response.output_item.added")]
-    OutputItemAdded {
-        output_index: f64,
-        item: ResponsesStreamItemSummary,
-    },
-    #[serde(rename = "response.output_item.done")]
-    OutputItemDone {
-        output_index: f64,
-        item: ResponsesStreamItemSummary,
-    },
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ResponsesResponseSummary {
-    pub id: String,
-    pub status: ResponsesStatus,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ResponsesStreamItemSummary {
-    pub id: String,
-    #[serde(rename = "type")]
-    pub r#type: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ResponsesStreamDelta {
-    #[serde(default)]
-    pub content: Option<String>,
 }

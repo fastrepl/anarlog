@@ -319,7 +319,6 @@ struct RunGeometry<'a> {
     x_at: &'a dyn Fn(usize) -> Pixels,
 }
 
-#[allow(clippy::too_many_arguments)]
 fn push_block_run_chunks<B: A11yTreeSink>(
     builder: &mut B,
     runs: &mut Vec<EmittedRun>,
@@ -445,7 +444,6 @@ pub(crate) fn emit_editor_a11y<B: A11yTreeSink>(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_editor_a11y_with_affinity<B: A11yTreeSink>(
     builder: &mut B,
     document: &Document,

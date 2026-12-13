@@ -169,6 +169,22 @@ fn main() {
         updates(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("note-title") {
+        note_title(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
+        language_chips(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("note-menu") {
+        note_menu(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("self-label") {
+        self_label(&mut cx, window, &runtime, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -179,16 +195,7 @@ fn main() {
     type_text(&mut cx, window, &["x"]);
     capture(&mut cx, window, &out, "search-none");
     type_text(&mut cx, window, &["escape"]);
-    // Home's sort menu and its Grouping submenu, which opens to the left, then the sidebar
-    // toggle, by window position.
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    capture(&mut cx, window, &out, "sort-menu");
-    click(&mut cx, window, 603., 108.);
-    capture(&mut cx, window, &out, "folder-grouping");
-    click(&mut cx, window, 892., 23.);
-    pointer(&mut cx, window, 791., 67.);
-    click(&mut cx, window, 603., 76.);
+    // The sidebar toggle, by window position.
     click(&mut cx, window, 90., 23.);
     capture(&mut cx, window, &out, "sidebar-collapsed");
     click(&mut cx, window, 90., 23.);
@@ -260,7 +267,7 @@ fn main() {
     type_text(&mut cx, window, &["down", "down"]);
     capture(&mut cx, window, &out, "search-keyboard");
     type_text(&mut cx, window, &["escape"]);
-    meeting(&mut cx, window, profile.path(), &out);
+    meeting(&mut cx, window, &runtime, profile.path(), &out);
     transcript_files(&mut cx, window, profile.path(), &out);
     dictation(&mut cx, &out);
     contacts(&mut cx, window, &out);
@@ -309,10 +316,8 @@ fn main() {
         "sync",
         "appearance",
         "notifications",
-        "transcription",
+        "ai",
         "dictation",
-        "intelligence",
-        "dictionary",
         "meetings",
         "imports",
         "crm",
@@ -322,7 +327,7 @@ fn main() {
     ] {
         open(&mut cx, window, Route::Settings(page.into()));
         capture(&mut cx, window, &out, &format!("settings-{page}"));
-        if page == "transcription" {
+        if page == "ai" {
             provider_menus(&mut cx, window, &runtime, &out);
         }
     }
@@ -344,8 +349,8 @@ fn main() {
 
 /// The navigation sidebar beside Home, a note page with its way back to Home, the custom
 /// sidebars that replace the navigation, a folder's page beside the navigation that lists it,
-/// Home in a window too narrow for the sidebar, and Home without a calendar or anything
-/// upcoming. Only routes, the sidebar toggle, the window size and the library drive it, so it
+/// Home in a window too narrow for the sidebar, Home without a calendar or anything upcoming,
+/// and Settings' sidebar. Only routes, the sidebar toggle, the window size and the library drive it, so it
 /// renders the same under every platform's titlebar.
 fn navigation(
     cx: &mut HeadlessAppContext,
@@ -373,6 +378,41 @@ fn navigation(
         .unwrap();
         settle(cx);
     };
+    // Linux first renders its title row under three desktops' decorations: GNOME's default
+    // close-only layout, one with the buttons on the left, and a title bar the desktop draws.
+    #[cfg(all(target_os = "linux", debug_assertions))]
+    {
+        use desktop_gpui::application::DesktopDecorations;
+        use gpui::{Decorations, WindowButtonLayout};
+        open(cx, window, Route::Home);
+        let client = Decorations::Client {
+            tiling: Default::default(),
+        };
+        for (name, decorations, layout) in [
+            ("title-bar-gnome", client, "appmenu:close"),
+            ("title-bar-left", client, "close,minimize,maximize:"),
+            ("title-bar-server", Decorations::Server, "appmenu:close"),
+        ] {
+            cx.update(|cx| {
+                cx.set_global(DesktopDecorations(
+                    decorations,
+                    WindowButtonLayout::parse(layout).unwrap(),
+                ));
+                cx.refresh_windows();
+            });
+            capture(cx, window, out, name);
+        }
+        cx.update(|cx| {
+            cx.set_global(DesktopDecorations(
+                client,
+                WindowButtonLayout::parse("appmenu:close").unwrap(),
+            ))
+        });
+        pointer(cx, window, WINDOW.0 - 20., 20.);
+        capture(cx, window, out, "title-bar-gnome-hover");
+        pointer(cx, window, 600., 30.);
+        cx.update(|cx| cx.remove_global::<DesktopDecorations>());
+    }
     for (name, route) in [
         ("nav-home", Route::Home),
         ("nav-note", Route::Session(SessionId("s-sync".into()))),
@@ -384,6 +424,18 @@ fn navigation(
         open(cx, window, route);
         capture(cx, window, out, name);
     }
+    // Home beside a hovered folder row.
+    open(cx, window, Route::Home);
+    pointer(cx, window, 60., 95.);
+    capture(cx, window, out, "nav-home-hover");
+    pointer(cx, window, 600., 30.);
+    // Past a screen of notes, with a bucket's label pinned over its rows. The first wheel step
+    // lays out the rows the second one scrolls through.
+    open(cx, window, Route::Home);
+    scroll(cx, window, -640.);
+    scroll(cx, window, -40.);
+    capture(cx, window, out, "nav-home-scrolled");
+    home_top(cx, window);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     toggle_sidebar(cx);
     capture(cx, window, out, "nav-note-sidebar-shown");
@@ -395,6 +447,9 @@ fn navigation(
     // Back at the top: Home revealed the note opened last.
     home_top(cx, window);
     capture(cx, window, out, "nav-home-narrow");
+    // The main window's minimum width, where the sidebar gives way to Home.
+    resize(cx, 500.);
+    capture(cx, window, out, "nav-home-min");
     resize(cx, WINDOW.0);
     toggle_sidebar(cx);
     script(
@@ -405,6 +460,66 @@ fn navigation(
     );
     settle(cx);
     capture(cx, window, out, "nav-home-no-upcoming");
+    open(cx, window, Route::settings("app"));
+    capture(cx, window, out, "nav-settings");
+}
+
+/// Settings → General's spoken-languages field: its placeholder, one chip, a chip beside typed
+/// text, and chips wrapping onto a second line.
+fn language_chips(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Settings("app".into()));
+    scroll_content(cx, window, -400.);
+    capture(cx, window, out, "language-chips-empty");
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('spoken_languages', '"[\"ko\"]"')"#,
+    );
+    settle(cx);
+    capture(cx, window, out, "language-chips-one");
+    // The field, under the Language row.
+    click(cx, window, 700., 210.);
+    write(cx, window, "x");
+    capture(cx, window, out, "language-chips-typed");
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('spoken_languages', '"[\"ko\",\"ja\",\"de\",\"fr\",\"es\",\"pt\",\"it\",\"nl\",\"sv\"]"')"#,
+    );
+    settle(cx);
+    capture(cx, window, out, "language-chips-wrapped");
+}
+
+/// The transcript, its speaker picker and a live note's captions once the self contact is
+/// marked "This is me".
+fn self_label(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('self_human_id', '"00000000-0000-0000-0000-000000000000"')"#,
+    );
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    capture(cx, window, out, "self-label-transcript");
+    click(cx, window, 44., 115.);
+    capture(cx, window, out, "self-label-speaker");
+    type_text(cx, window, &["escape"]);
+    // A live note's transcript and its floating captions.
+    let standup = SessionId("s-standup".into());
+    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    live.segments = live_segments().into();
+    set_live(cx, Some(live));
+    open(cx, window, Route::Session(standup));
+    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    capture(cx, window, out, "self-label-live-transcript");
+    floating(cx, out, "self-label-floating", true, false);
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,
@@ -583,13 +698,13 @@ fn provider_menus(
     runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
-    click(cx, window, 350., 143.);
+    click(cx, window, 350., 225.);
     capture(cx, window, out, "settings-transcription-provider-menu");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 350., 143.);
+    click(cx, window, 350., 225.);
     // Deepgram, the fifth provider.
-    click(cx, window, 350., 314.);
-    click(cx, window, 700., 143.);
+    click(cx, window, 350., 444.);
+    click(cx, window, 700., 225.);
     capture(cx, window, out, "settings-transcription-model-menu");
     type_text(cx, window, &["escape"]);
     sql(
@@ -780,6 +895,7 @@ fn ai_features(
                     response,
                     provider: "deepgram".into(),
                     model: "nova-3".into(),
+                    coverage: None,
                 })
             })
         },
@@ -840,8 +956,8 @@ fn ai_features(
 const BRIEF: (f32, f32) = (150., 150.);
 const MEETING_INFO: (f32, f32) = (790., 112.);
 const ENHANCE_SAM: (f32, f32) = (596., 246.);
-/// App toasts, stacked and expanded on hover; a timeline delete's Undo toast and its undo;
-/// and the multi-selection's delete confirmation.
+/// App toasts, stacked and expanded on hover, and one of each kind; a timeline delete's Undo
+/// toast and its undo; and the multi-selection's delete confirmation.
 fn toasts(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -881,24 +997,52 @@ fn toasts(
         toasts::dismiss("failed", cx);
     });
     pointer(cx, window, 600., 30.);
-    // Notices as the registry shows them, each with its action and Dismiss.
+    // One toast of each kind, as the app posts them. Undo's gauge starts draining at once, so
+    // it goes first.
     for (name, toast) in [
         (
-            "toast-sign-in",
-            Toast::info("Sign in to get the most out of Anarlog")
-                .id("sign-in-benefits")
-                .image("product/AnarlogIcon.png")
-                .action("Sign in", |_, _| {}),
+            "toast-gauge",
+            Toast::info("Note deleted")
+                .id("undo")
+                .duration(Duration::from_secs(5))
+                .dismissible(false)
+                .action("Undo", |_, _| {}),
         ),
         (
-            "toast-upgrade",
-            Toast::info("Pro features available")
-                .id("upgrade-to-pro")
-                .action("Upgrade", |_, _| {}),
+            "toast-info",
+            Toast::info("Updated to Anarlog 2.0.14")
+                .id("updated:2.0.14")
+                .action("What's new", |_, _| {}),
+        ),
+        (
+            "toast-success",
+            Toast::success("Note copied to clipboard").id("copied"),
+        ),
+        (
+            "toast-warning",
+            Toast::warning("Recording saved without a transcript")
+                .id("capture-setup")
+                .description("Transcription isn't set up. Choose a provider in Settings.")
+                .action("Open Settings", |_, _| {}),
+        ),
+        (
+            "toast-error",
+            Toast::error("Could not delete this note. Please try again.").id("failed"),
+        ),
+        (
+            "toast-loading",
+            Toast::loading("Downloading Anarlog 2.0.15 (42%)").id("desktop-update:2.0.15"),
+        ),
+        (
+            "toast-sticky",
+            Toast::error("Your session has expired. Sign in again to reconnect.")
+                .id("session-expired")
+                .action("Sign in again", |_, _| {})
+                .sticky(),
         ),
     ] {
         let id = toast.id_ref().clone();
-        cx.update(|cx| toasts::show(toast.sticky(), cx));
+        cx.update(|cx| toasts::show(toast, cx));
         pointer(cx, window, 600., 30.);
         capture(cx, window, out, name);
         cx.update(|cx| toasts::dismiss(&id, cx));
@@ -958,13 +1102,17 @@ fn modified_click(
     );
 }
 
-/// Microphone detection under Notifications, scrolled into view, then the excluded-apps search.
+/// Microphone detection's settings in Meetings' Advanced group, which searching for them
+/// opens, scrolled into view, then the excluded-apps search.
 fn detection(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
-    open(cx, window, Route::Settings("notifications".into()));
+    open(cx, window, Route::Settings("meetings".into()));
+    click(cx, window, 100., 105.);
+    type_text(cx, window, &["d", "e", "t", "e", "c", "t", "i", "o", "n"]);
+    type_text(cx, window, &["escape"]);
     input(
         cx,
         window,
@@ -976,9 +1124,9 @@ fn detection(
             source: ScrollSource::Pointer,
         })],
     );
-    capture(cx, window, out, "settings-notifications-detection");
-    click(cx, window, 570., 406.);
-    capture(cx, window, out, "settings-notifications-exclude");
+    capture(cx, window, out, "settings-meetings-detection");
+    click(cx, window, 600., 540.);
+    capture(cx, window, out, "settings-meetings-exclude");
     type_text(cx, window, &["escape"]);
 }
 
@@ -2084,6 +2232,48 @@ fn note_header(
     click(cx, window, 700., 400.);
 }
 
+/// The note's ••• menu with its Meeting info submenu, for a note without and with a calendar
+/// event, then with chat docked on the right, and in the narrowest windows.
+fn note_menu(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    for (session, name) in [
+        ("s-sync", "note-menu-meeting-info"),
+        ("s-hiring", "note-menu-meeting-info-event"),
+    ] {
+        open(cx, window, Route::Session(SessionId(session.into())));
+        click(cx, window, 888., 70.);
+        click(cx, window, 800., 113.);
+        capture(cx, window, out, name);
+        type_text(cx, window, &["escape"]);
+    }
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::OpenRightPanel, window, cx)
+    });
+    click(cx, window, 568., 70.);
+    click(cx, window, 480., 113.);
+    capture(cx, window, out, "note-menu-meeting-info-chat-docked");
+    type_text(cx, window, &["escape"]);
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+    // The main and note windows' minimum widths: the card narrows to the room left of the menu.
+    for width in [500., 420.] {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+        click(cx, window, width - 22., 70.);
+        click(cx, window, width - 110., 113.);
+        capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
+        type_text(cx, window, &["escape"]);
+    }
+}
+
 /// Account, plan and seat states, seeded through the same app-wide value the cloud service
 /// publishes after sign-in.
 fn account_states(
@@ -2284,6 +2474,7 @@ fn developers(
 fn meeting(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
     profile: &std::path::Path,
     out: &std::path::Path,
 ) {
@@ -2309,6 +2500,23 @@ fn meeting(
     floating(cx, out, "floating-compact", false, false);
     floating(cx, out, "floating-hover", false, true);
     floating(cx, out, "floating-expanded", true, false);
+    // With one other participant on the note, its remote voices take their name live too.
+    sql(
+        runtime,
+        "INSERT INTO humans (id, name) VALUES ('h-standup-ana', 'Ana Lima')",
+    );
+    sql(
+        runtime,
+        "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-standup-ana', 's-standup', 'h-standup-ana', 'auto')",
+    );
+    settle(cx);
+    capture(cx, window, out, "meeting-live-transcript-participant");
+    floating(cx, out, "floating-expanded-participant", true, false);
+    sql(
+        runtime,
+        "UPDATE session_participants SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now') WHERE id = 'p-standup-ana'",
+    );
+    settle(cx);
 
     let mut paused = live.clone();
     paused.capture = CaptureMode::FallbackRecordOnly;
@@ -2335,6 +2543,43 @@ fn meeting(
     capture(cx, window, out, "meeting-finalizing");
     set_live(cx, None);
     capture(cx, window, out, "meeting-stopped");
+}
+
+/// An untitled note's title field: new, recording, recorded without a summary, and with a
+/// summary, whose heading carries the title.
+fn note_title(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    sql(
+        runtime,
+        "UPDATE sessions SET title = '' WHERE id IN ('s-standup', 's-vendor')",
+    );
+    let new =
+        futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+    open(cx, window, Route::Session(new.summary.id));
+    capture(cx, window, out, "note-title-new");
+    let standup = SessionId("s-standup".into());
+    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    live.amplitude = 0.35;
+    set_live(cx, Some(live));
+    open(cx, window, Route::Session(standup));
+    capture(cx, window, out, "note-title-live");
+    set_live(cx, None);
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "note-title-recorded");
+    // Typing where the title sits beside the view tabs, then Enter.
+    click(cx, window, 240., 63.);
+    write(cx, window, "Vendor review");
+    type_text(cx, window, &["enter"]);
+    capture(cx, window, out, "note-title-recorded-typed");
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    capture(cx, window, out, "note-title-summary");
+    // The Memos tab of a summarized note.
+    click(cx, window, 150., 63.);
+    capture(cx, window, out, "note-title-summary-memos");
 }
 
 /// Transcript and audio file flows: saved audio without a transcript, a running and a failed
@@ -2732,7 +2977,8 @@ fn wav(seconds: u32) -> Vec<u8> {
     bytes
 }
 
-/// A fresh profile opens first-run onboarding; the library captures start past it.
+/// A fresh profile opens first-run onboarding; the library captures start past it, with Home's
+/// GitHub star card already answered. The workspace reads that answer once, when it opens.
 fn finish_onboarding(runtime: &RuntimeHandle) {
     let mut state = runtime.state();
     while !matches!(
@@ -2750,6 +2996,12 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
                 .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
             sqlx::query(
                 "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('ai_language', '\"en\"')",
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            sqlx::query(
+                "INSERT INTO app_settings (id, value_json) VALUES ('github_star_prompt_answered', 'true')",
             )
             .execute(services.db.pool())
             .await
@@ -2791,6 +3043,9 @@ fn updates(
             .update(cx, |root, _, cx| root.show_ready_update("2.0.13", cx))
             .unwrap()
     });
+    // With automatic updates on, the downloaded update's one toast takes the notice's place.
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "update-ready-toast");
     open(cx, window, Route::Settings("app".into()));
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "settings-update-ready");
@@ -3102,8 +3357,8 @@ fn chat_composer(
             StandInVoice,
         )))
     });
-    // The toast sits over the microphone; the first click dismisses it.
-    click(cx, window, 858., 561.);
+    // The toast sits over the microphone; its Dismiss clears it.
+    click(cx, window, 618., 559.);
     click(cx, window, 858., 561.);
     capture(cx, window, out, "chat-voice-recording");
     chat(cx, window, |chat, window, cx| {
@@ -3802,6 +4057,7 @@ fn teams_and_sync(
     );
     let synced = SyncState {
         enabled: true,
+        managed: false,
         block: None,
         status: SyncStatus {
             configured: true,
@@ -4079,6 +4335,7 @@ fn device_approval(
     );
     let synced = SyncState {
         enabled: true,
+        managed: false,
         block: None,
         status: SyncStatus {
             configured: true,

@@ -8,14 +8,7 @@ use crate::common_derives;
 type HmacSha256 = Hmac<Sha256>;
 
 #[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    Clone,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    schemars::JsonSchema,
+    Debug, Eq, PartialEq, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum WebhookType {
@@ -27,14 +20,7 @@ pub enum WebhookType {
 }
 
 #[derive(
-    Debug,
-    Eq,
-    PartialEq,
-    Clone,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    schemars::JsonSchema,
+    Debug, Eq, PartialEq, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
 )]
 #[serde(rename_all = "lowercase")]
 pub enum AuthOperation {
@@ -106,34 +92,6 @@ common_derives! {
     pub struct NangoWebhookError {
         pub r#type: String,
         pub description: String,
-    }
-}
-
-common_derives! {
-    pub struct NangoSyncWebhook {
-        pub r#type: WebhookType,
-        #[serde(rename = "connectionId")]
-        pub connection_id: String,
-        #[serde(rename = "providerConfigKey")]
-        pub provider_config_key: String,
-        #[serde(rename = "syncName")]
-        pub sync_name: String,
-        pub model: String,
-        #[serde(rename = "syncType")]
-        pub sync_type: String,
-        pub success: bool,
-        #[serde(rename = "modifiedAfter")]
-        pub modified_after: String,
-        #[serde(rename = "responseResults")]
-        pub response_results: Option<NangoSyncWebhookResults>,
-    }
-}
-
-common_derives! {
-    pub struct NangoSyncWebhookResults {
-        pub added: u64,
-        pub updated: u64,
-        pub deleted: u64,
     }
 }
 
@@ -274,35 +232,5 @@ mod tests {
                 .map(|s| s.as_str()),
             Some("org-789")
         );
-    }
-
-    #[test]
-    fn test_deserialize_sync_webhook() {
-        let json = r#"{
-            "type": "sync",
-            "connectionId": "conn-123",
-            "providerConfigKey": "google-calendar",
-            "syncName": "calendar-events",
-            "model": "CalendarEvent",
-            "syncType": "INCREMENTAL",
-            "success": true,
-            "modifiedAfter": "2025-05-21T18:52:49.838Z",
-            "responseResults": {
-                "added": 5,
-                "updated": 2,
-                "deleted": 1
-            }
-        }"#;
-
-        let webhook: NangoSyncWebhook = serde_json::from_str(json).unwrap();
-        assert_eq!(webhook.r#type, WebhookType::Sync);
-        assert_eq!(webhook.connection_id, "conn-123");
-        assert_eq!(webhook.sync_name, "calendar-events");
-        assert_eq!(webhook.sync_type, "INCREMENTAL");
-        assert!(webhook.success);
-        let results = webhook.response_results.unwrap();
-        assert_eq!(results.added, 5);
-        assert_eq!(results.updated, 2);
-        assert_eq!(results.deleted, 1);
     }
 }

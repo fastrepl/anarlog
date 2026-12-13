@@ -226,39 +226,6 @@ pub async fn list_session_action_items(
         .await
 }
 
-pub async fn list_recurring_sessions(
-    pool: &SqlitePool,
-    session_id: &str,
-    limit: u32,
-) -> Result<Vec<SessionListItem>, sqlx::Error> {
-    let series_id: Option<String> = sqlx::query_scalar(
-        "SELECT NULLIF(trim(series_id), '')
-         FROM sessions
-         WHERE id = ? AND deleted_at IS NULL
-         LIMIT 1",
-    )
-    .bind(session_id)
-    .fetch_optional(pool)
-    .await?
-    .flatten();
-
-    let Some(series_id) = series_id else {
-        return Ok(Vec::new());
-    };
-
-    list_sessions(
-        pool,
-        ListSessions {
-            query: None,
-            series_id: Some(&series_id),
-            folder_path: None,
-            limit,
-            offset: 0,
-        },
-    )
-    .await
-}
-
 const SESSION_PROPOSAL_COLUMNS: &str = "
     SELECT id, workspace_id, session_id, kind, target_id, base_updated_at,
            current_markdown, proposed_markdown, status, source, created_at, updated_at
@@ -708,35 +675,6 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-    }
-
-    #[tokio::test]
-    async fn recurring_sessions_resolve_series_and_return_newest_first() {
-        let db = test_db().await;
-        insert_session(db.pool(), "old", "Weekly", "2026-01-01", "series-a").await;
-        insert_session(db.pool(), "current", "Weekly", "2026-02-01", "series-a").await;
-        insert_session(db.pool(), "new", "Weekly", "2026-03-01", "series-a").await;
-        insert_session(db.pool(), "standalone", "One-off", "2026-04-01", "").await;
-
-        let recurring = list_recurring_sessions(db.pool(), "current", 2)
-            .await
-            .unwrap();
-        let standalone = list_recurring_sessions(db.pool(), "standalone", 10)
-            .await
-            .unwrap();
-        let missing = list_recurring_sessions(db.pool(), "missing", 10)
-            .await
-            .unwrap();
-
-        assert_eq!(
-            recurring
-                .iter()
-                .map(|row| row.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["new", "current"]
-        );
-        assert!(standalone.is_empty());
-        assert!(missing.is_empty());
     }
 
     #[tokio::test]

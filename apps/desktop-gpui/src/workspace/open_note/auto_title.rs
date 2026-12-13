@@ -97,7 +97,16 @@ async fn untitled(
         .receive()
         .await?
         .summary;
-    Ok((stored.title.trim().is_empty() && !edited()).then_some(stored))
+    Ok((is_untitled(&stored.title) && !edited()).then_some(stored))
+}
+
+/// An empty title, or the one a new note is saved with (`Shell::create`), in English or the
+/// active locale.
+fn is_untitled(title: &str) -> bool {
+    let title = title.trim();
+    title.is_empty()
+        || title.eq_ignore_ascii_case("untitled note")
+        || title == crate::i18n::t_for(crate::i18n::active_locale(), "Untitled Note")
 }
 
 /// Reports a title that couldn't be generated or saved, once, like a failed summary, and returns
@@ -512,6 +521,20 @@ mod tests {
         open.send(()).unwrap();
         fixture.finished(cx, &typed);
         assert_eq!(fixture.title(&typed), json!(""));
+        futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
+    }
+
+    /// New notes are saved titled "Untitled note", which the title step took for a title the
+    /// person chose, so notes started with New note or Record were never named.
+    #[gpui::test]
+    fn a_new_note_still_titled_untitled_note_is_named_after_its_summary(cx: &mut TestAppContext) {
+        let fixture = Fixture::new(cx, Ok("Pricing page launch".into()));
+        let session = fixture.note("s", "Untitled note");
+
+        fixture.summarize(cx, &session);
+        fixture.finished(cx, &session);
+
+        assert_eq!(fixture.title(&session), json!("Pricing page launch"));
         futures::executor::block_on(fixture.runtime.shutdown()).unwrap();
     }
 

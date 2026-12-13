@@ -16,11 +16,12 @@ use super::{
     folders,
     navigation::Route,
     notes::{self, NoteCommand},
-    picker::{NOTES_QUERY, load_recent, save_recent},
-    pins,
+    picker::{self, ENTITIES_QUERY, NOTES_QUERY, load_recent, save_recent},
+    pins, search,
     shell::StartupNoteList,
     templates, undo_delete,
 };
+use crate::product::settings;
 
 /// A channel run reads and writes the shipping app's own pinned tabs and recently opened
 /// notes in `store.json`, so they carry over and a rollback keeps any change.
@@ -175,6 +176,147 @@ fn picker_scopes_shared_cache_to_viewer_and_deduplicates_managed_local_notes() {
     });
 }
 
+/// Cmd-K found notes by title only, so a participant's name or email typed into it listed nothing.
+#[test]
+fn picker_finds_notes_by_their_participants_names_and_emails() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(&runtime, "INSERT INTO sessions(id,title,created_at) VALUES ('call','Weekly sync','2024-01-03'),('guest','Planning','2024-01-02'),('left','Retro','2024-01-01')", vec![]).await;
+        execute(&runtime, "INSERT INTO humans(id,name,email) VALUES ('dana','','danak.whitfield@example.com'),('omar','Omar Lindqvist','omar@example.com')", vec![]).await;
+        execute(&runtime, "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source,deleted_at) VALUES
+            ('p1','call','dana','','','',NULL),
+            ('p2','guest','','Mina Castell','mina.castell@example.net','auto',NULL),
+            ('p3','left','omar','','','excluded',NULL),
+            ('p4','left','','Sam Ortiz','','','deleted')", vec![]).await;
+        let notes = execute(&runtime, NOTES_QUERY, vec![Value::Null])
+            .await
+            .iter()
+            .map(picker::note)
+            .collect::<Vec<_>>();
+        let titles = |query: &str| {
+            search::rows(&notes, &[], query)
+                .into_iter()
+                .filter_map(|row| match row {
+                    search::Row::Note { note, .. } => Some(note.title.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(titles("dana"), ["Weekly sync"]);
+        assert_eq!(titles("castell"), ["Planning"]);
+        assert!(titles("omar").is_empty());
+        assert!(titles("sam").is_empty());
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// Cmd-K lists the people the Contacts list shows: every contact but the library's owner.
+#[test]
+fn picker_people_are_the_contacts_except_the_owner_sorted_by_name() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,owner_user_id,name,email,deleted_at) VALUES
+            ('me','me','Avery Quinn','avery@example.com',NULL),
+            ('omar','me','Omar Lindqvist','omar@example.com',NULL),
+            ('mail','me','','dana.whitfield@example.com',NULL),
+            ('gone','me','Sam Ortiz','','2024-01-01')",
+            vec![],
+        )
+        .await;
+        let people = |rows: Vec<Value>| rows.iter().map(picker::entity).collect::<Vec<_>>();
+        let ids = |people: &[search::Entity]| {
+            people
+                .iter()
+                .map(|person| person.id.to_string())
+                .collect::<Vec<_>>()
+        };
+        let local = people(execute(&runtime, ENTITIES_QUERY, vec![Value::Null]).await);
+        assert_eq!(ids(&local), ["mail", "omar"]);
+        let signed_in = people(execute(&runtime, ENTITIES_QUERY, vec![json!("omar")]).await);
+        assert_eq!(ids(&signed_in), ["me", "mail"]);
+        let found = search::rows_for_locale(&[], &local, &[], "whitfield", "en")
+            .into_iter()
+            .filter_map(|row| match row {
+                search::Row::Entity(person) => Some(person.id.to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(found, ["mail"]);
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// Cmd-K lists the folders that have a page (catalog rows) and every organization, each found by
+/// its own words and opened on its page.
+#[test]
+fn picker_entities_include_catalog_folders_and_organizations() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO folders(id,path,deleted_at) VALUES
+            ('f-clients','Clients',NULL),('f-acme','Clients/Acme',NULL),
+            ('f-gone','Clients/Gone','2024-01-01'),('f-blank','',NULL),
+            ('f-home','Team@Home/Projects/Notes',NULL)",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,folder_path) VALUES ('loose','Retro','Loose')",
+            vec![],
+        )
+        .await;
+        execute(&runtime, "INSERT INTO organizations(id,name,deleted_at) VALUES
+            ('o-north','Northwind Traders',NULL),('o-kr','한빛상사',NULL),('o-at','Coffee@Harbor',NULL),('o-gone','Gone Inc','2024-01-01')", vec![]).await;
+        let entities = execute(&runtime, ENTITIES_QUERY, vec![Value::Null])
+            .await
+            .iter()
+            .map(picker::entity)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            entities
+                .iter()
+                .map(|entity| (entity.kind, &*entity.id, &*entity.label, &*entity.hint))
+                .collect::<Vec<_>>(),
+            [
+                (search::Kind::Folder, "f-clients", "Clients", ""),
+                (search::Kind::Folder, "f-acme", "Acme", "Clients"),
+                (search::Kind::Organization, "o-at", "Coffee@Harbor", ""),
+                (
+                    search::Kind::Organization,
+                    "o-north",
+                    "Northwind Traders",
+                    ""
+                ),
+                (
+                    search::Kind::Folder,
+                    "f-home",
+                    "Notes",
+                    "Team@Home/Projects"
+                ),
+                (search::Kind::Organization, "o-kr", "한빛상사", ""),
+            ]
+        );
+        let opens = |query: &str| {
+            search::rows_for_locale(&[], &entities, &[], query, "en")
+                .iter()
+                .filter_map(search::Row::destination)
+                .map(|(route, _)| route)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(opens("acme"), [Route::Folder("f-acme".into())]);
+        assert_eq!(opens("north"), [Route::Organization("o-north".into())]);
+        assert_eq!(opens("한빛"), [Route::Organization("o-kr".into())]);
+        assert!(opens("loose").is_empty());
+        assert_eq!(opens("projects"), [Route::Folder("f-home".into())]);
+        assert_eq!(opens("harbor"), [Route::Organization("o-at".into())]);
+        runtime.shutdown().await.unwrap();
+    });
+}
+
 /// A runtime that stays opening until the returned lock file is closed, as while another app
 /// still holds the profile.
 fn opening_runtime(directory: &tempfile::TempDir) -> (RuntimeHandle, std::fs::File) {
@@ -224,6 +366,33 @@ fn a_superseded_launch_note_list_is_cancelled() {
             list.0.await.unwrap(),
             Err(ServiceError::Cancelled)
         ));
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// The launch note list carries the clock and row settings, so a list shown in the first frame
+/// is drawn with them instead of the defaults.
+#[test]
+fn launch_note_list_carries_the_row_settings() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let current =
+            settings::decode(&settings::read(&runtime).unwrap().receive().await.unwrap()).unwrap();
+        for (key, value) in [
+            ("use_24_hour_time", json!(true)),
+            ("timezone", json!("Asia/Seoul")),
+        ] {
+            settings::save(&runtime, key.into(), current[key].clone(), value)
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+        }
+        let list = StartupNoteList::request(&runtime);
+        list.0.await.unwrap().unwrap();
+        let timeline = list.2.await.unwrap();
+        assert!(timeline.use_24_hour_time);
+        assert_eq!(timeline.timezone, Some(chrono_tz::Asia::Seoul));
         runtime.shutdown().await.unwrap();
     });
 }
@@ -4838,11 +5007,16 @@ fn folders_and_note_commands_move_nested_paths_and_soft_delete_related_rows() {
             vec![],
         )
         .await;
-        folders::rename(&runtime, "Clients/日本".into(), "Projects/日本".into())
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        folders::rename(
+            &runtime,
+            "Clients/日本".into(),
+            "Projects/日本".into(),
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
         let rows = execute(
             &runtime,
             "SELECT folder_path FROM sessions ORDER BY id",
@@ -4896,7 +5070,7 @@ fn folders_and_note_commands_move_nested_paths_and_soft_delete_related_rows() {
             .await[0]["deleted_at"]
                 .is_null()
         );
-        folders::delete(&runtime, "Projects/日本".into())
+        folders::delete(&runtime, "Projects/日本".into(), None)
             .unwrap()
             .receive()
             .await
@@ -5019,11 +5193,16 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
             rules
         };
         // A path only notes reference gains catalog rows when renamed.
-        let renamed = folders::rename(&runtime, "Clients/Sub".into(), "Clients/Renamed".into())
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let renamed = folders::rename(
+            &runtime,
+            "Clients/Sub".into(),
+            "Clients/Renamed".into(),
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
         assert_eq!(renamed.as_ref(), "Clients/Renamed");
         assert_eq!(
             execute(
@@ -5050,7 +5229,7 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
             .await
             .unwrap();
         assert!(
-            folders::rename(&runtime, "Other".into(), "Clients".into())
+            folders::rename(&runtime, "Other".into(), "Clients".into(), None)
                 .unwrap()
                 .receive()
                 .await
@@ -5078,7 +5257,7 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
             super::resource_list::Glyph::folder(row["icon_json"].as_str().unwrap()),
             icon
         );
-        folders::delete(&runtime, "Clients".into())
+        folders::delete(&runtime, "Clients".into(), None)
             .unwrap()
             .receive()
             .await
@@ -5153,7 +5332,7 @@ fn folder_rename_and_delete_match_paths_literally() {
         )
         .await;
         assert!(
-            folders::rename(&runtime, "Q1_2026".into(), "Busy_Target".into())
+            folders::rename(&runtime, "Q1_2026".into(), "Busy_Target".into(), None)
                 .unwrap()
                 .receive()
                 .await
@@ -5162,7 +5341,7 @@ fn folder_rename_and_delete_match_paths_literally() {
         // Clean up the temporary collision fixture before renaming.
         execute(&runtime, "DELETE FROM sessions WHERE id = 'taken'", vec![]).await;
 
-        folders::rename(&runtime, "Q1_2026".into(), "Archive".into())
+        folders::rename(&runtime, "Q1_2026".into(), "Archive".into(), None)
             .unwrap()
             .receive()
             .await
@@ -5230,7 +5409,7 @@ fn folder_rename_and_delete_match_paths_literally() {
             vec![],
         )
         .await;
-        folders::delete(&runtime, "Archive".into())
+        folders::delete(&runtime, "Archive".into(), None)
             .unwrap()
             .receive()
             .await
@@ -5311,7 +5490,7 @@ fn a_folder_rename_that_fails_before_its_transaction_leaves_the_files_in_place()
         )
         .await;
         assert!(
-            folders::rename(&runtime, "Clients".into(), "Renamed".into())
+            folders::rename(&runtime, "Clients".into(), "Renamed".into(), None)
                 .unwrap()
                 .receive()
                 .await

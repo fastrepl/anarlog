@@ -33,30 +33,6 @@ const VALID_METADATA_SQL: &str =
 const VALID_HUMANS_METADATA_SQL: &str =
     "CASE WHEN json_valid(humans.metadata_json) THEN humans.metadata_json ELSE '{}' END";
 
-// The json_valid / json_type guards keep one malformed synced metadata
-// row from breaking the whole query.
-pub fn human_additional_emails_json_each_sql(alias: &str) -> String {
-    format!(
-        "json_each(CASE WHEN json_valid({alias}.metadata_json) AND json_type({alias}.metadata_json, '$.additionalEmails') = 'array' THEN json_extract({alias}.metadata_json, '$.additionalEmails') ELSE '[]' END)"
-    )
-}
-
-pub fn human_has_email_sql(alias: &str, email_sql: &str) -> String {
-    format!(
-        "(lower({alias}.email) = lower({email_sql}) OR EXISTS (SELECT 1 FROM {} AS additional_email WHERE lower(additional_email.value) = lower({email_sql})))",
-        human_additional_emails_json_each_sql(alias)
-    )
-}
-
-// Same as human_has_email_sql, but the primary only matches when it is
-// non-empty: an empty primary must not block the additional-email branch.
-pub fn human_has_email_nonempty_primary_sql(alias: &str, email_sql: &str) -> String {
-    format!(
-        "((NULLIF(lower({alias}.email), '') IS NOT NULL AND lower({alias}.email) = lower({email_sql})) OR EXISTS (SELECT 1 FROM {} AS additional_email WHERE lower(additional_email.value) = lower({email_sql})))",
-        human_additional_emails_json_each_sql(alias)
-    )
-}
-
 pub fn human_additional_emails_from_metadata(metadata_json: &str) -> Vec<String> {
     serde_json::from_str::<serde_json::Value>(metadata_json)
         .ok()
@@ -312,32 +288,6 @@ pub async fn update_contact_avatar(
     }
     query = query.bind(now).bind(contact_id);
     let result = query.execute(&mut *conn).await?;
-    Ok(result.rows_affected())
-}
-
-pub async fn update_human_contact_summary(
-    conn: &mut SqliteConnection,
-    summary_json: &str,
-    now: &str,
-    human_id: &str,
-) -> Result<u64, sqlx::Error> {
-    let sql = format!(
-        "UPDATE humans
-          SET
-            metadata_json = json_set(
-              {VALID_METADATA_SQL},
-              '$.contactSummary',
-              json(?)
-            ),
-            updated_at = ?
-          WHERE id = ? AND deleted_at IS NULL"
-    );
-    let result = sqlx::query(sqlx::AssertSqlSafe(sql))
-        .bind(summary_json)
-        .bind(now)
-        .bind(human_id)
-        .execute(&mut *conn)
-        .await?;
     Ok(result.rows_affected())
 }
 

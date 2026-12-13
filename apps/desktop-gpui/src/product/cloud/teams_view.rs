@@ -1462,7 +1462,6 @@ pub(super) fn spinner(size: f32, color: gpui::Hsla) -> gpui::Svg {
 }
 
 /// `DestructiveConfirmationDialog` (and the invite dialog) inside a glass panel.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn confirm_dialog(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
@@ -2108,7 +2107,6 @@ impl TeamsView {
             })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_members(
         &self,
         panel: &Panel,
@@ -2341,8 +2339,6 @@ impl TeamsView {
             .child(table)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn render_table(
         &self,
         panel: &Panel,
@@ -2618,8 +2614,6 @@ impl TeamsView {
             }))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::too_many_arguments)]
     fn render_role(
         &self,
         panel: &Panel,
@@ -2863,7 +2857,7 @@ impl TeamsView {
                         .flex_col()
                         .gap_1()
                         .text_sm()
-                        .child(i18n::t("Retention (days)", cx))
+                        .child(i18n::t("Keep shared notes for (days)", cx))
                         .child(field(&form.retention, colors)),
                 )
                 .child(
@@ -3301,7 +3295,7 @@ impl Render for TeamsView {
             .flex()
             .flex_col()
             .gap_8()
-            .child(controls::page_title(i18n::t("Teams", cx)))
+            .child(controls::page_title(i18n::t("Team", cx)))
             .children(self.render_invitations(&colors, cx))
             .children(content)
             .children(dialog)

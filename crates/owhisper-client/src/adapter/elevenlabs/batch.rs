@@ -197,7 +197,8 @@ mod tests {
     #[test]
     fn batch_realtime_model_alias_uses_batch_model() {
         for (input, expected) in [
-            (None, "scribe_v2"),
+            (None, "scribe_v3"),
+            (Some("cloud"), "scribe_v3"),
             (Some("scribe_v2"), "scribe_v2"),
             (Some("scribe_v2_realtime"), "scribe_v2"),
             (Some("scribe_v3"), "scribe_v3"),

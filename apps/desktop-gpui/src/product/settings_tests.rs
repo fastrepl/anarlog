@@ -4,6 +4,7 @@ use desktop_runtime::{Profile, RuntimeHandle};
 use futures::executor::block_on;
 
 use super::*;
+use crate::test_support::wait_until;
 
 fn row(key: &str, value: Value, rank: u64) -> Value {
     json!({ "id": key, "value_json": value.to_string(), "source_rank": rank })
@@ -565,14 +566,8 @@ fn apply_stored_preferences_waits_for_starting_runtime(cx: &mut gpui::TestAppCon
     )
     .unwrap();
     let mut status = runtime.startup();
-    block_on(async {
-        for _ in 0..400 {
-            if *status.borrow_and_update() == desktop_runtime::StartupStatus::WaitingForLock {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("runtime did not enter WaitingForLock");
+    wait_until(cx.executor(), "the runtime wait for its lock", || {
+        *status.borrow_and_update() == desktop_runtime::StartupStatus::WaitingForLock
     });
     assert!(matches!(
         *runtime.state().borrow(),
@@ -589,18 +584,13 @@ fn apply_stored_preferences_waits_for_starting_runtime(cx: &mut gpui::TestAppCon
     );
 
     drop(held);
-    for _ in 0..400 {
-        cx.run_until_parked();
-        if recorded
+    wait_until(cx.executor(), "the stored autostart side effect", || {
+        recorded
             .0
             .lock()
             .unwrap()
             .contains(&Effect::LaunchAtLogin(true))
-        {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    });
     let effects = recorded.0.lock().unwrap().clone();
     assert!(
         effects.contains(&Effect::LaunchAtLogin(true)),
@@ -650,13 +640,9 @@ fn apply_stored_preferences_updates_locale_state(cx: &mut gpui::TestAppContext) 
         apply_stored_preferences(&runtime, cx);
     });
 
-    for _ in 0..400 {
-        cx.run_until_parked();
-        if cx.update(|cx| crate::i18n::current_locale(cx)) == "ko" {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    wait_until(cx.executor(), "the stored Korean locale applied", || {
+        cx.update(|cx| crate::i18n::current_locale(cx)) == "ko"
+    });
     assert_eq!(cx.update(|cx| crate::i18n::current_locale(cx)), "ko");
     assert_eq!(
         cx.update(|cx| crate::i18n::t("Main language", cx)),

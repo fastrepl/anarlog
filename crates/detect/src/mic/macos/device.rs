@@ -1,7 +1,7 @@
 use cidre::{core_audio as ca, os};
 
 use super::DEVICE_IS_RUNNING_SOMEWHERE;
-use super::state::SharedContext;
+use super::state::{PollReason, SharedContext, WatchEvent, WatchMode};
 
 pub(super) struct ListenerData {
     pub(super) ctx: SharedContext,
@@ -84,11 +84,10 @@ pub(super) fn any_input_device_running() -> Option<bool> {
 }
 
 pub(super) fn registered_devices_running(ctx: &SharedContext) -> Option<bool> {
-    if ctx.device_list_stale() {
-        return None;
-    }
-    if ctx.polling_fallback_required() {
-        return any_input_device_running();
+    match ctx.watch().mode {
+        WatchMode::Polling(PollReason::DeviceListStale) => return None,
+        WatchMode::Polling(PollReason::ListenerAddFailed) => return any_input_device_running(),
+        _ => {}
     }
     let devices = ctx.input_devices_snapshot();
     if devices.is_empty() {
@@ -140,7 +139,7 @@ pub(super) fn sync_input_devices(ctx: &SharedContext, device_listener_ptr: *mut 
     let listed = match list_devices_with_input() {
         Ok(listed) => listed,
         Err(error) => {
-            ctx.set_device_list_stale(true);
+            ctx.on(WatchEvent::Poll(PollReason::DeviceListStale));
             tracing::warn!(
                 ?error,
                 tags.error.code = error.status().0,
@@ -156,12 +155,12 @@ pub(super) fn sync_input_devices(ctx: &SharedContext, device_listener_ptr: *mut 
     let removed = registered.iter().filter(|device| !wanted.contains(device));
     let added = wanted.iter().filter(|device| !registered.contains(device));
 
-    let mut forgotten = Vec::new();
+    let (mut forgotten, mut orphaned) = (Vec::new(), false);
     for &device in removed {
         match remove_device_listener(&device, device_listener_ptr) {
             RemovalOutcome::Retry => continue,
-            RemovalOutcome::Gone => ctx.leak_device_listener_context(),
-            RemovalOutcome::Orphaned => ctx.require_device_listener_context_retention(),
+            RemovalOutcome::Gone => ctx.on(WatchEvent::DeviceGone),
+            RemovalOutcome::Orphaned => orphaned = true,
             RemovalOutcome::Released => {}
         }
         forgotten.push(device);
@@ -179,7 +178,7 @@ pub(super) fn sync_input_devices(ctx: &SharedContext, device_listener_ptr: *mut 
                 if !device_still_listed(&device) {
                     tracing::debug!(?error, "input_device_removed_before_listener_added");
                 } else {
-                    ctx.require_polling_fallback();
+                    ctx.on(WatchEvent::Poll(PollReason::ListenerAddFailed));
                     tracing::error!(
                         ?error,
                         tags.error.code = error.status().0,
@@ -196,7 +195,7 @@ pub(super) fn sync_input_devices(ctx: &SharedContext, device_listener_ptr: *mut 
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     devices.retain(|device| !forgotten.contains(device));
     devices.extend(registered_now);
-    ctx.set_device_list_stale(false);
+    ctx.on(WatchEvent::Synced { orphaned });
 }
 
 pub(super) fn refresh_mic_state(ctx: &SharedContext) {
@@ -207,11 +206,11 @@ pub(super) fn refresh_mic_state(ctx: &SharedContext) {
 
     match registered_devices_running(ctx) {
         Some(running) => {
-            ctx.disable_polling_fallback();
+            ctx.on(WatchEvent::StateRead);
             ctx.handle_mic_change(running);
         }
         None => {
-            ctx.enable_polling_fallback();
+            ctx.on(WatchEvent::Poll(PollReason::StateUnavailable));
             tracing::warn!("no_input_device_state_available");
         }
     }
@@ -223,7 +222,7 @@ pub(super) fn seed_mic_state(ctx: &SharedContext) {
     match registered_devices_running(ctx) {
         Some(mic_in_use) => ctx.seed_running_state(mic_in_use),
         None => {
-            ctx.enable_polling_fallback();
+            ctx.on(WatchEvent::Poll(PollReason::StateUnavailable));
             tracing::warn!("no_input_device_state_available");
         }
     }

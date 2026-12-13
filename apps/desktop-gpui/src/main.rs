@@ -19,6 +19,7 @@ use gpui::AppContext;
 use tracing_subscriber::prelude::*;
 
 fn main() -> anyhow::Result<()> {
+    desktop_gpui::startup_timing::mark("main");
     desktop_gpui::telemetry::mark_process_start();
     let (mode, urls) = match launch::parse(
         std::env::args_os().skip(1),
@@ -144,6 +145,7 @@ fn main() -> anyhow::Result<()> {
         None => Startup::default(),
     };
     let (runtime, ready) = RuntimeHandle::start_with(Profile { database }, startup)?;
+    let lock = desktop_gpui::application::lock::StartupLock::request(&runtime);
     let note_list = desktop_gpui::workspace::StartupNoteList::request(&runtime);
     let shipping_zoom = storage
         .shipping_webview()
@@ -207,6 +209,7 @@ fn main() -> anyhow::Result<()> {
         for error in errors {
             tracing::warn!("{error}");
         }
+        cx.set_global(lock);
         cx.set_global(note_list);
         let result = cx.open_window(
             WindowIdentity::Main
@@ -226,6 +229,7 @@ fn main() -> anyhow::Result<()> {
         );
         match result {
             Ok(main) => {
+                desktop_gpui::startup_timing::mark("window_opened");
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
                 // The tray also follows the app lock at once instead of on the next tick.
                 let (lock_changed, mut lock_changes) = futures::channel::mpsc::unbounded();

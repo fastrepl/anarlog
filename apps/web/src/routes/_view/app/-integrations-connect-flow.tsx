@@ -10,7 +10,6 @@ import { CircleNotch } from "@anlg/ui/components/icons";
 
 import { env } from "@/env";
 import { getAccessToken } from "@/functions/access-token";
-import { useAnalytics } from "@/hooks/use-posthog";
 import { useMountEffect } from "@/hooks/useMountEffect";
 import { captureOperationalError } from "@/lib/error-reporting";
 import {
@@ -23,6 +22,7 @@ import {
   resolveConnectSessionRequest,
   usesHeadlessOAuth,
 } from "@/lib/integration-headless-auth";
+import { useAnalytics } from "@/providers/posthog";
 
 import {
   IntegrationButton,

@@ -36,13 +36,6 @@ impl<C: HttpClient> GitHubIssuesClient<C> {
         Ok(repos)
     }
 
-    pub async fn get_issue(&self, owner: &str, repo: &str, number: u64) -> Result<Issue, Error> {
-        let path = format!("/repos/{owner}/{repo}/issues/{number}");
-        let bytes = self.http.get(&path).await.map_err(Error::Http)?;
-        let issue: Issue = serde_json::from_slice(&bytes)?;
-        Ok(issue)
-    }
-
     pub async fn list_comments(
         &self,
         owner: &str,

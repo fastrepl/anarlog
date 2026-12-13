@@ -113,6 +113,7 @@ impl BatchSttAdapter for OpenRouterAdapter {
                             response_format: None,
                             timestamp_field: None,
                             include_language: true,
+                            include_prompt: false,
                         },
                     )
                     .await
@@ -407,6 +408,25 @@ mod tests {
             body["provider"]["options"]["openai"]["keywords"],
             serde_json::json!(["Hyprnote", "Anarlog"])
         );
+    }
+
+    #[tokio::test]
+    async fn whisper_models_get_no_prompt_through_openrouter() {
+        let params = ListenParams {
+            model: Some("openai/whisper-large-v3-turbo".to_string()),
+            keywords: vec!["Anarlog".to_string()],
+            ..Default::default()
+        };
+
+        let (request, _) = transcribe_with(
+            &params,
+            serde_json::json!({"text": "Hello from OpenRouter."}),
+        )
+        .await;
+
+        let body = String::from_utf8_lossy(&request.body);
+        assert!(body.contains("openai/whisper-large-v3-turbo"));
+        assert!(!body.contains("name=\"prompt\""));
     }
 
     #[tokio::test]

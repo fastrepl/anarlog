@@ -62,12 +62,6 @@ impl TestEnvBuilder {
         }
     }
 
-    pub fn file(mut self, name: &str, content: &str) -> Self {
-        self.root_files
-            .push((name.to_string(), content.to_string()));
-        self
-    }
-
     pub fn build(self) -> TestEnv {
         let temp = TempDir::new().unwrap();
 
@@ -142,19 +136,6 @@ pub struct SessionBuilder {
 }
 
 impl SessionBuilder {
-    pub fn note(mut self, id: &str, content: &str) -> Self {
-        self.session.notes.push(Note {
-            id: id.to_string(),
-            content: content.to_string(),
-        });
-        self
-    }
-
-    pub fn memo(mut self, content: &str) -> Self {
-        self.session.memo = Some(content.to_string());
-        self
-    }
-
     pub fn no_meta(mut self) -> Self {
         self.session.has_meta = false;
         self
@@ -198,13 +179,6 @@ impl FolderBuilder {
                 has_meta: true,
             },
         }
-    }
-
-    pub fn file(mut self, name: &str, content: &str) -> Self {
-        self.folder
-            .files
-            .push((name.to_string(), content.to_string()));
-        self
     }
 
     pub fn done(self) -> TestEnvBuilder {

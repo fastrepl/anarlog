@@ -13,7 +13,7 @@ use gpui::{
     canvas, div, point, prelude::*, px, rgb, size, svg,
 };
 
-use super::live::{CaptureMode, LiveMeeting, LiveState};
+use super::live::{CaptureMode, LiveMeeting, LiveState, NoteSpeakers};
 use super::widgets::dancing_bars;
 use crate::ui::{
     a11y::Accessible,
@@ -318,16 +318,26 @@ pub fn bubbles(
     segments: &[Arc<LiveTranscriptSegment>],
     labeler: &mut SpeakerLabeler,
 ) -> Vec<Bubble> {
-    bubbles_for_locale(segments, labeler, crate::i18n::SOURCE_LOCALE)
+    bubbles_for_locale(segments, labeler, crate::i18n::SOURCE_LOCALE, None)
 }
 
+/// [`bubbles`] in `locale`, naming voices as the recording note does when `speakers` is known.
 pub fn bubbles_for_locale(
     segments: &[Arc<LiveTranscriptSegment>],
     labeler: &mut SpeakerLabeler,
     locale: &str,
+    speakers: Option<&NoteSpeakers>,
 ) -> Vec<Bubble> {
     let start = segments.len().saturating_sub(BUBBLE_LIMIT);
-    let self_label = crate::i18n::t_static(locale, "You");
+    let self_label = super::speaker::self_display_label_for(
+        locale,
+        speakers.and_then(|speakers| speakers.self_name.as_deref()),
+    );
+    let speaker_context = speakers.map(|speakers| anlg_transcript::SpeakerContext {
+        intervals: speakers.speaker_intervals.clone(),
+        meetings: Vec::new(),
+    });
+    let live_started_at = speakers.map_or(0, |speakers| speakers.live_started_at);
     let mut bubbles: Vec<Bubble> = segments[start..]
         .iter()
         .filter_map(|segment| {
@@ -338,11 +348,70 @@ pub fn bubbles_for_locale(
             // Every voice takes a number in first-heard order, the microphone included, so
             // remote voices keep the transcript tab's numbers.
             let number = labeler.unknown_speaker_number(&anonymous(&segment.key));
-            let is_self = segment.key.channel == ChannelProfile::DirectMic;
-            let speaker = if is_self {
-                self_label.to_owned()
+            // The note's own verdict on a stored word wins; only words it has not stored yet fall
+            // back to the microphone evidence of their moment.
+            let owner_at = |start_ms: i64, end_ms: i64| {
+                speaker_context.as_ref().is_none_or(|context| {
+                    context.owner_microphone_at(
+                        live_started_at.saturating_add(start_ms),
+                        live_started_at.saturating_add(end_ms),
+                    )
+                })
+            };
+            let microphone_self = segment.key.channel == ChannelProfile::DirectMic
+                && if segment.words.is_empty() {
+                    owner_at(segment.start_ms, segment.end_ms)
+                } else {
+                    segment.words.iter().all(|word| {
+                        word.id
+                            .as_deref()
+                            .and_then(|id| speakers?.microphone_owner.get(id).copied())
+                            .unwrap_or_else(|| owner_at(word.start_ms, word.end_ms))
+                    })
+                };
+            // A bubble takes a hand-assigned name only when the note gives it to all of its
+            // words, a partial word following the word before it; a bubble the note splits
+            // between speakers names no one.
+            let assigned: Vec<Option<&(SharedString, bool)>> = speakers
+                .map(|speakers| {
+                    let mut previous = None;
+                    segment
+                        .words
+                        .iter()
+                        .map(|word| {
+                            previous = match word.id.as_deref() {
+                                Some(id) => speakers.assigned.get(id),
+                                None => previous,
+                            };
+                            previous
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let shared = assigned
+                .first()
+                .copied()
+                .flatten()
+                .filter(|first| assigned.iter().all(|label| *label == Some(*first)));
+            let split = shared.is_none() && assigned.iter().any(Option::is_some);
+            let remote = speakers.and_then(|speakers| speakers.remote.as_ref());
+            let (speaker, is_self) = if let Some((label, assigned_self)) = shared {
+                if *assigned_self {
+                    (self_label.clone(), true)
+                } else {
+                    (label.to_string(), false)
+                }
+            } else if split {
+                (format!("Speaker {number}"), false)
+            } else if microphone_self {
+                (self_label.clone(), true)
+            } else if segment.key.channel == ChannelProfile::RemoteParty
+                && segment.key.speaker_human_id.is_none()
+                && let Some(remote) = remote
+            {
+                (remote.to_string(), false)
             } else {
-                format!("Speaker {number}")
+                (format!("Speaker {number}"), false)
             };
             Some(Bubble {
                 id: segment.id.clone(),
@@ -425,6 +494,7 @@ pub struct FloatingBar {
     labeler: SpeakerLabeler,
     bubbles: Vec<Bubble>,
     segments: Option<Arc<[Arc<LiveTranscriptSegment>]>>,
+    speakers: Option<Arc<NoteSpeakers>>,
     locale: &'static str,
     scroll: BottomAnchor,
     drag: Rc<RefCell<FloatingDrag>>,
@@ -448,6 +518,7 @@ impl FloatingBar {
             labeler: SpeakerLabeler::new(),
             bubbles: Vec::new(),
             segments: None,
+            speakers: None,
             locale: crate::i18n::current_locale(cx),
             scroll: BottomAnchor::new(true),
             drag: Rc::new(RefCell::new(FloatingDrag::default())),
@@ -489,14 +560,22 @@ impl FloatingBar {
             self.set_expanded(false, cx);
         }
         let locale = crate::i18n::current_locale(cx);
+        let speakers = self.live.read(cx).note_speakers(&live.session).cloned();
         let changed = self
             .segments
             .as_ref()
             .is_none_or(|segments| !Arc::ptr_eq(segments, &live.segments))
-            || self.locale != locale;
+            || self.locale != locale
+            || self.speakers.as_ref().map(Arc::as_ptr) != speakers.as_ref().map(Arc::as_ptr);
         if changed {
-            self.bubbles = bubbles_for_locale(&live.segments, &mut self.labeler, locale);
+            self.bubbles = bubbles_for_locale(
+                &live.segments,
+                &mut self.labeler,
+                locale,
+                speakers.as_deref(),
+            );
             self.segments = Some(live.segments.clone());
+            self.speakers = speakers;
             self.locale = locale;
         }
         cx.notify();
@@ -1101,6 +1180,355 @@ mod tests {
         // Numbering is first-heard for the meeting, so later windows keep each voice's number.
         let later = super::bubbles(&segments[2..3], &mut labeler);
         assert_eq!(later[0].speaker.as_ref(), "Speaker 3");
+    }
+
+    #[gpui::test]
+    fn live_captions_name_voices_as_the_recording_note_does(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.set_global(crate::i18n::LocaleState::default()));
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |sql: &'static str| {
+            let reply = runtime
+                .submit(move |services| async move {
+                    services
+                        .executor
+                        .execute(sql.into(), vec![])
+                        .await
+                        .map_err(|error| {
+                            desktop_runtime::ServiceError::Failed(error.to_string().into())
+                        })
+                })
+                .unwrap();
+            futures::executor::block_on(reply.receive()).unwrap();
+        };
+        sql("INSERT INTO sessions (id, title) VALUES ('s', 'Weekly sync')");
+        sql("INSERT INTO humans (id, name) VALUES ('h-ana', 'Ana Lima'), ('h-ben', 'Ben Ortiz')");
+        sql(
+            "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-ana', 's', 'h-ana', 'auto')",
+        );
+        sql(
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json, speaker_hints_json)
+            VALUES ('t', 's', 0, 4000,
+              '[{"id":"wa","text":"Hello","start_ms":0,"end_ms":900,"channel":0},{"id":"wb","text":"Hi","start_ms":1000,"end_ms":1900,"channel":1},{"id":"we1","text":"Then","start_ms":4000,"end_ms":4400,"channel":1},{"id":"we2","text":"me","start_ms":4500,"end_ms":4900,"channel":1},{"id":"wf","text":"yes","start_ms":5500,"end_ms":5900,"channel":1}]',
+              '[{"id":"wb:user_speaker_assignment:segment","word_id":"wb","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"wb\"]}"},{"id":"we2:user_speaker_assignment:segment","word_id":"we2","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"we2\"]}"},{"id":"wf:user_speaker_assignment:segment","word_id":"wf","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"segment\",\"word_ids\":[\"wf\"]}"}]')"#,
+        );
+        let follow = runtime.clone();
+        let (bar, cx) = cx.add_window_view(|_, cx| {
+            let session = SessionId("s".into());
+            let live = LiveState::install(cx);
+            let mut meeting =
+                LiveMeeting::new(session.clone(), super::super::live::SessionMode::Active);
+            let mut assigned = segment(
+                "b",
+                ChannelProfile::RemoteParty,
+                Some(0),
+                (1000, 1900),
+                &["Hi"],
+            );
+            Arc::get_mut(&mut assigned).unwrap().words[0].id = Some("wb".into());
+            let mut split = segment(
+                "e",
+                ChannelProfile::RemoteParty,
+                Some(0),
+                (4000, 4900),
+                &["Then", "me"],
+            );
+            let words = &mut Arc::get_mut(&mut split).unwrap().words;
+            words[0].id = Some("we1".into());
+            words[1].id = Some("we2".into());
+            let mut leading_partial = segment(
+                "f",
+                ChannelProfile::RemoteParty,
+                Some(0),
+                (5000, 5900),
+                &["So", "yes"],
+            );
+            Arc::get_mut(&mut leading_partial).unwrap().words[1].id = Some("wf".into());
+            let mut microphone =
+                segment("a", ChannelProfile::DirectMic, None, (0, 900), &["Hello"]);
+            Arc::get_mut(&mut microphone).unwrap().words[0].id = Some("wa".into());
+            meeting.segments = Arc::from([
+                microphone,
+                assigned,
+                segment(
+                    "c",
+                    ChannelProfile::MixedCapture,
+                    None,
+                    (2000, 2900),
+                    &["Room"],
+                ),
+                segment(
+                    "d",
+                    ChannelProfile::RemoteParty,
+                    Some(1),
+                    (3000, 3900),
+                    &["Later"],
+                ),
+                split,
+                leading_partial,
+            ]);
+            live.update(cx, |state, cx| {
+                state.set(Some(meeting), cx);
+                state.follow_note_speakers(&follow, Some(session), cx);
+            });
+            FloatingBar::new(live, cx)
+        });
+        let settle = |cx: &mut gpui::VisualTestContext, expected: [&str; 6]| {
+            for _ in 0..400 {
+                cx.run_until_parked();
+                let speakers = bar.read_with(cx, |bar, _| {
+                    bar.bubbles
+                        .iter()
+                        .map(|bubble| bubble.speaker.to_string())
+                        .collect::<Vec<_>>()
+                });
+                if speakers == expected {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("captions never showed {expected:?}");
+        };
+
+        settle(
+            cx,
+            [
+                "You",
+                "Ben Ortiz",
+                "Speaker 3",
+                "Ana Lima",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+
+        sql(
+            "INSERT INTO session_participants (id, session_id, human_id, source) VALUES ('p-ben', 's', 'h-ben', 'manual')",
+        );
+        settle(
+            cx,
+            [
+                "You",
+                "Ben Ortiz",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+
+        // Marked "This is me", the microphone and the bubble assigned to them read as the user.
+        sql(r#"INSERT INTO app_settings (id, value_json) VALUES ('self_human_id', '"h-ben"')"#);
+        settle(
+            cx,
+            [
+                "Ben Ortiz (you)",
+                "Ben Ortiz (you)",
+                "Speaker 3",
+                "Ana Lima",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        let selves = |cx: &mut gpui::VisualTestContext| {
+            bar.read_with(cx, |bar, _| {
+                bar.bubbles
+                    .iter()
+                    .map(|bubble| bubble.is_self)
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(selves(cx), [true, true, false, false, false, false]);
+
+        // The microphone is the user's only while the recording's own interval says so: a room
+        // microphone shared with others is not, whichever comes first.
+        sql(
+            r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]},{"start_ms":1000,"end_ms":7000,"active_call":false,"calendar_call":false,"mic_isolated":true,"shared_microphone":false,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
+        );
+        settle(
+            cx,
+            [
+                "Speaker 1",
+                "Ben Ortiz (you)",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        assert_eq!(selves(cx), [false, true, false, false, false, false]);
+        sql(
+            r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":true,"shared_microphone":false,"title":"","self_names":[],"participants":[]},{"start_ms":1000,"end_ms":7000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
+        );
+        settle(
+            cx,
+            [
+                "Ben Ortiz (you)",
+                "Ben Ortiz (you)",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        assert_eq!(selves(cx), [true, true, false, false, false, false]);
+        sql("UPDATE sessions SET metadata_json = '{}' WHERE id = 's'");
+        sql("DELETE FROM app_settings WHERE id = 'self_human_id'");
+
+        sql(
+            "UPDATE transcripts SET speaker_hints_json = '[]', content_revision = content_revision + 1 WHERE id = 't'",
+        );
+        settle(
+            cx,
+            [
+                "You",
+                "Speaker 2",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+
+        // On a call the note names only the microphone's dominant voice; a guest the saved
+        // transcript leaves anonymous is not the user while it is captioned either.
+        sql(
+            r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":10000,"active_call":true,"calendar_call":false,"mic_isolated":false,"shared_microphone":false,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
+        );
+        sql(
+            r#"UPDATE transcripts SET words_json = json_insert(words_json,
+                '$[#]', json('{"id":"wo1","text":"one","start_ms":6000,"end_ms":6100,"channel":0}'),
+                '$[#]', json('{"id":"wo2","text":"two","start_ms":6100,"end_ms":6200,"channel":0}'),
+                '$[#]', json('{"id":"wo3","text":"three","start_ms":6200,"end_ms":6300,"channel":0}'),
+                '$[#]', json('{"id":"wo4","text":"four","start_ms":6300,"end_ms":6400,"channel":0}'),
+                '$[#]', json('{"id":"wo5","text":"five","start_ms":6400,"end_ms":6500,"channel":0}'),
+                '$[#]', json('{"id":"wo6","text":"six","start_ms":6500,"end_ms":6600,"channel":0}'),
+                '$[#]', json('{"id":"wo7","text":"seven","start_ms":6600,"end_ms":6700,"channel":0}'),
+                '$[#]', json('{"id":"wo8","text":"eight","start_ms":6700,"end_ms":6800,"channel":0}'),
+                '$[#]', json('{"id":"wo9","text":"nine","start_ms":6800,"end_ms":6900,"channel":0}')),
+              speaker_hints_json = '[{"id":"wa:provider_speaker_index","word_id":"wa","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":1}"},{"id":"wo1:provider_speaker_index","word_id":"wo1","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo2:provider_speaker_index","word_id":"wo2","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo3:provider_speaker_index","word_id":"wo3","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo4:provider_speaker_index","word_id":"wo4","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo5:provider_speaker_index","word_id":"wo5","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo6:provider_speaker_index","word_id":"wo6","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo7:provider_speaker_index","word_id":"wo7","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo8:provider_speaker_index","word_id":"wo8","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"},{"id":"wo9:provider_speaker_index","word_id":"wo9","type":"provider_speaker_index","value":"{\"channel\":0,\"speaker_index\":0}"}]',
+              content_revision = content_revision + 1 WHERE id = 't'"#,
+        );
+        settle(
+            cx,
+            [
+                "Speaker 1",
+                "Speaker 2",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        assert_eq!(selves(cx), [false; 6]);
+
+        // Words still in the journal stay out of the note's labels until they are folded, so a
+        // reload for another reason must not let them make the guest the dominant voice.
+        let guest_words = (0..36)
+            .map(|index| anlg_transcript::FinalizedWord {
+                id: format!("wg{index}"),
+                text: "guest".into(),
+                start_ms: 7000 + index * 50,
+                end_ms: 7040 + index * 50,
+                channel: 0,
+                state: anlg_transcript::WordState::Final,
+                speaker_index: Some(1),
+            })
+            .collect();
+        futures::executor::block_on(
+            super::super::store::TranscriptStore(runtime.clone())
+                .journal(
+                    "t".into(),
+                    "guest-journal".into(),
+                    anlg_listener_core::LiveTranscriptDelta {
+                        new_words: guest_words,
+                        replaced_ids: Vec::new(),
+                        partials: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        sql("UPDATE session_participants SET source = 'excluded' WHERE id = 'p-ben'");
+        settle(
+            cx,
+            [
+                "Speaker 1",
+                "Ana Lima",
+                "Speaker 3",
+                "Ana Lima",
+                "Ana Lima",
+                "Ana Lima",
+            ],
+        );
+        assert_eq!(selves(cx), [false; 6]);
+
+        // A voice assigned by hand keeps its name for live words the journal has not folded yet.
+        cx.update(|_, cx| {
+            let live = LiveState::global(cx).unwrap();
+            live.update(cx, |state, cx| {
+                let mut meeting = state.current().unwrap().clone();
+                let mut segments = meeting.segments.to_vec();
+                let mut unfolded = segment(
+                    "g",
+                    ChannelProfile::DirectMic,
+                    None,
+                    (9000, 9100),
+                    &["Later"],
+                );
+                Arc::get_mut(&mut unfolded).unwrap().words[0].id = Some("wn".into());
+                segments[0] = unfolded;
+                meeting.segments = segments.into();
+                state.set(Some(meeting), cx);
+            });
+        });
+        futures::executor::block_on(
+            super::super::store::TranscriptStore(runtime.clone())
+                .journal(
+                    "t".into(),
+                    "assigned-journal".into(),
+                    anlg_listener_core::LiveTranscriptDelta {
+                        new_words: vec![anlg_transcript::FinalizedWord {
+                            id: "wn".into(),
+                            text: "Later".into(),
+                            start_ms: 9000,
+                            end_ms: 9100,
+                            channel: 0,
+                            state: anlg_transcript::WordState::Final,
+                            speaker_index: Some(1),
+                        }],
+                        replaced_ids: Vec::new(),
+                        partials: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        sql(
+            r#"UPDATE transcripts SET speaker_hints_json = json_insert(speaker_hints_json, '$[#]', json('{"id":"wa:user_speaker_assignment","word_id":"wa","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"speaker\",\"channel\":0,\"speaker_index\":1}"}')), content_revision = content_revision + 1 WHERE id = 't'"#,
+        );
+        settle(
+            cx,
+            [
+                "Ben Ortiz",
+                "Ana Lima",
+                "Speaker 3",
+                "Ana Lima",
+                "Ana Lima",
+                "Ana Lima",
+            ],
+        );
+        assert_eq!(selves(cx), [false; 6]);
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     #[test]

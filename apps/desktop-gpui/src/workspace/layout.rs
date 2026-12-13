@@ -92,8 +92,8 @@ impl WorkspaceView {
 
 impl WorkspaceView {
     /// Home: the timeline in a centred column, or the keyboard shortcuts while the library has
-    /// no notes or events. Its sort button sits in the top row.
-    fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    /// no notes or events.
+    fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
         if !self.home_shows_timeline(cx) {
@@ -140,6 +140,10 @@ impl WorkspaceView {
                 .pt_2()
                 // Keeps the Upcoming card off the surface's edges in a narrow window.
                 .px_2()
+                // The notes end above the floating chat bar, fading out there instead of
+                // running under it.
+                .pb(px(crate::chat::home_inset(&self.chat, cx)))
+                .children(self.star_prompt_card(window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -153,7 +157,7 @@ impl WorkspaceView {
         )
     }
 
-    /// Home shows the timeline, and with it the sort button, unless the library is empty.
+    /// Home shows the timeline unless the library is empty.
     pub(super) fn home_shows_timeline(&self, cx: &gpui::App) -> bool {
         self.page.is_none() || !self.library.read(cx).is_empty()
     }
@@ -260,6 +264,9 @@ impl WorkspaceView {
 }
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.page.is_some() {
+            crate::startup_timing::mark_after_frame(window, "ready_frame");
+        }
         let colors = theme(window);
         let route = self
             .navigation
@@ -319,10 +326,22 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
+                // The sidebar starts after the workspace's 4px left padding.
+                .children(self.top_row(true, px(4.), window, cx))
                 .when(self.sidebar.expanded, |sidebar| {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
         };
+        let header_in_title_bar = self.route_content.is_none()
+            && match &route {
+                Route::Session(_) | Route::Changelog => true,
+                Route::Folder(_) => self.folders.read(cx).in_title_bar(),
+                _ => false,
+            };
+        let top_row = self
+            .top_row(!self.sidebar.expanded, px(0.), window, cx)
+            .filter(|_| !header_in_title_bar);
+        let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -342,6 +361,7 @@ impl Render for WorkspaceView {
             .when(self.sidebar.expanded, |surface| {
                 surface.border_l_1().border_color(colors.border)
             })
+            .children(top_row)
             .child(
                 div()
                     .flex()
@@ -439,7 +459,18 @@ impl Render for WorkspaceView {
                         ))),
                     }),
             )
-            .children(crate::chat::overlay(&self.chat, &route, window, cx));
+            .children(crate::chat::overlay(
+                &self.chat,
+                &route,
+                // A note page leaves the bar to Ask anything; ⌘N and the menu still make a note.
+                if matches!(route, Route::Session(_)) {
+                    None
+                } else {
+                    Some(new_note)
+                },
+                window,
+                cx,
+            ));
         div()
             .id("workspace")
             .size_full()
@@ -454,6 +485,7 @@ impl Render for WorkspaceView {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
+            .on_key_down(cx.listener(Self::tab_through_star_prompt))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     this.resizing = false;

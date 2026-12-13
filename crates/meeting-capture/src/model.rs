@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{BotState, LifecycleTransition, ProviderMetadata};
+use crate::{LifecycleTransition, ProviderMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,28 +42,6 @@ pub struct MeetingReference {
     pub external_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub calendar_event_id: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StartCaptureRequest {
-    pub meeting: MeetingReference,
-    pub bot_name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(default)]
-    pub metadata: ProviderMetadata,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MeetingBot {
-    pub id: String,
-    pub provider: CaptureProviderKind,
-    pub meeting: MeetingReference,
-    pub state: BotState,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
-    #[serde(default)]
-    pub metadata: ProviderMetadata,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -136,6 +114,7 @@ pub enum CaptureEventPayload {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BotState;
     use crate::{TerminalReason, TerminalReasonKind};
 
     #[test]

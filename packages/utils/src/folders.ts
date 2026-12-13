@@ -34,16 +34,6 @@ export function normalizeFolderPath(path: string): string | null {
   return normalized;
 }
 
-export function folderDisplayName(path: string | null | undefined): string {
-  const normalized = normalizeFolderPath(path ?? "");
-  if (!normalized) {
-    return "";
-  }
-
-  const segments = normalized.split("/");
-  return segments[segments.length - 1] ?? normalized;
-}
-
 export function collectFolderPaths(paths: Iterable<string>): string[] {
   const collected = new Set<string>();
 
@@ -62,37 +52,6 @@ export function collectFolderPaths(paths: Iterable<string>): string[] {
   }
 
   return [...collected].sort((left, right) => left.localeCompare(right));
-}
-
-export function folderPathMatchesFilter(
-  folderPath: string | null | undefined,
-  folderFilter: string | null,
-): boolean {
-  if (folderFilter === null) {
-    return true;
-  }
-
-  const normalized = normalizeFolderPath(folderPath ?? "") ?? "";
-  if (folderFilter === "") {
-    return normalized === "";
-  }
-
-  return (
-    normalized === folderFilter || normalized.startsWith(`${folderFilter}/`)
-  );
-}
-
-export function childFolderPath(
-  parentPath: string,
-  name: string,
-): string | null {
-  const parent = normalizeFolderPath(parentPath);
-  const child = normalizeFolderPath(name);
-  if (!parent || !child) {
-    return null;
-  }
-
-  return normalizeFolderPath(`${parent}/${child}`);
 }
 
 export function ancestorFolderPaths(folderPath: string): string[] {

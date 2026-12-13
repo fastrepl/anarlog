@@ -1780,16 +1780,30 @@ impl EditorModel {
             );
         }
         let before = self.checkpoint();
-        let inserted = Sequence::from_items([
-            resolved.node.with_children(left),
-            node.with_fields(fields),
-            Node::fresh("paragraph", right),
-        ]);
+        // From the start of a paragraph the atom goes above it, as ProseMirror places a block,
+        // instead of leaving an empty line above the atom. List items and table cells keep their
+        // leading paragraph, which carries the item's marker and the cell's caret.
+        let leads_container = index == 0
+            && matches!(
+                parent.kind(),
+                "listItem" | "taskItem" | "tableCell" | "tableHeader"
+            );
+        let inserted = if left.len() == 0 && resolved.node.kind() == "paragraph" && !leads_container
+        {
+            Sequence::from_items([node.with_fields(fields), resolved.node.with_children(right)])
+        } else {
+            Sequence::from_items([
+                resolved.node.with_children(left),
+                node.with_fields(fields),
+                Node::fresh("paragraph", right),
+            ])
+        };
         self.document.replace_node(
             path,
             parent.with_children(parent.children.splice(index..index + 1, &inserted)),
         );
-        self.selection = Selection::caret(resolved.start - 1 + inserted.prefix(2) + 1);
+        self.selection =
+            Selection::caret(resolved.start - 1 + inserted.prefix(inserted.len() - 1) + 1);
         self.record(before, 8192);
         Ok(())
     }

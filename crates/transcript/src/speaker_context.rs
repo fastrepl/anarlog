@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::meeting_speakers::{MeetingSpeakerEvidence, NamedVoice, VoiceKey, VoiceWord};
 use crate::{ChannelProfile, RenderTranscriptHuman, RenderedTranscriptSegment, SegmentWord};
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct SpeakerContext {
     pub intervals: Vec<SpeakerContextInterval>,
     /// Platform evidence per capture of this session. Malformed entries are dropped on read.
@@ -15,7 +15,7 @@ pub struct SpeakerContext {
     pub meetings: Vec<MeetingSpeakerEvidence>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SpeakerContextInterval {
     pub start_ms: i64,
     pub end_ms: i64,
@@ -28,7 +28,7 @@ pub struct SpeakerContextInterval {
     pub participants: Vec<RenderTranscriptHuman>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpeakerResolutionReason {
     PersonalMicrophone,
@@ -41,7 +41,7 @@ pub enum SpeakerResolutionReason {
     MeetingOneOnOne,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ProvisionalSpeakerLabel {
     pub name: String,
     pub human_id: Option<String>,
@@ -93,6 +93,17 @@ impl SpeakerContext {
 
     pub fn is_empty(&self) -> bool {
         self.intervals.is_empty() && self.meetings.is_empty()
+    }
+
+    /// Whether an unassigned microphone word spoken over `start_ms..end_ms` (epoch ms) is the
+    /// owner's under the interval rules [`Self::label_segments`] applies, taking it to be the
+    /// microphone's only voice: words live captions show before any diarization is stored.
+    pub fn owner_microphone_at(&self, start_ms: i64, end_ms: i64) -> bool {
+        self.intervals.is_empty()
+            || self
+                .interval_at(start_ms, end_ms)
+                .and_then(|index| resolve_direct_mic_reason(&self.intervals[index], true))
+                .is_some()
     }
 
     fn interval_at(&self, start_ms: i64, end_ms: i64) -> Option<usize> {

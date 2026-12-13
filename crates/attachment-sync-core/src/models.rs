@@ -2,7 +2,6 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct UploadDescriptor {
     pub attachment_ref: String,
@@ -12,7 +11,6 @@ pub struct UploadDescriptor {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedUpload {
     pub cache_id: String,
@@ -21,7 +19,6 @@ pub struct PreparedUpload {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedSharedUpload {
     pub cache_id: String,
@@ -32,7 +29,6 @@ pub struct PreparedSharedUpload {
 // Only legal delete outcomes are constructible: skipping, deleting without a
 // local guard file, or deleting with a sealed guard identified by guard_id.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum DeleteGuardOutcome {
     Skip,
@@ -44,7 +40,6 @@ pub enum DeleteGuardOutcome {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedDeleteGuard {
     pub attachment_ref: String,
@@ -53,7 +48,6 @@ pub struct PreparedDeleteGuard {
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SharedUploadVersion {
     pub sha256: String,
@@ -64,7 +58,6 @@ pub struct SharedUploadVersion {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RestoredAttachment {
     pub attachment_id: String,
@@ -75,7 +68,6 @@ pub struct RestoredAttachment {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct SharedAttachmentCacheResult {
     pub cache_id: String,

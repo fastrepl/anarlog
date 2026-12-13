@@ -55,18 +55,6 @@ where
     Ok(normalized)
 }
 
-pub fn split_resampled_channels(samples: &[f32], channel_count: usize) -> Vec<Vec<f32>> {
-    if channel_count <= 1 {
-        return vec![samples.to_vec()];
-    }
-
-    anlg_audio_utils::deinterleave(samples, channel_count)
-}
-
-pub fn channel_duration_sec(samples: &[f32]) -> f64 {
-    samples.len() as f64 / TARGET_SAMPLE_RATE as f64
-}
-
 #[cfg(test)]
 mod tests {
     use anlg_audio_chunking::{AudioChunk, Chunker};

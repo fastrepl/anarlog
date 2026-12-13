@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anlg_listener_core::LiveTranscriptSegment;
-use anlg_transcript::{ChannelProfile, RenderedTranscriptSegment};
+use anlg_transcript::{ChannelProfile, RenderTranscriptHuman, RenderedTranscriptSegment};
 use gpui::{
     Context, Entity, EventEmitter, ListAlignment, ListState, Render, SharedString, Subscription,
     Window, div, list, prelude::*, px,
@@ -95,6 +95,7 @@ pub struct TranscriptView {
     follow: bool,
     active: Option<usize>,
     self_identity: SelfIdentity,
+    sole_remote: Option<RenderTranscriptHuman>,
 }
 
 impl EventEmitter<TranscriptAction> for TranscriptView {}
@@ -112,11 +113,16 @@ impl TranscriptView {
             follow: true,
             active: None,
             self_identity: SelfIdentity::default(),
+            sole_remote: None,
         }
     }
 
     pub fn set_self_identity(&mut self, self_identity: SelfIdentity) {
         self.self_identity = self_identity;
+    }
+
+    pub fn set_sole_remote(&mut self, sole_remote: Option<RenderTranscriptHuman>) {
+        self.sole_remote = sole_remote;
     }
 
     pub fn replace(
@@ -181,6 +187,10 @@ impl TranscriptView {
                 }
             } else if segment.key.channel == ChannelProfile::DirectMic {
                 self.self_identity.label().to_owned()
+            } else if segment.key.channel == ChannelProfile::RemoteParty
+                && let Some(remote) = &self.sole_remote
+            {
+                remote.name.clone()
             } else {
                 segment
                     .key
@@ -298,7 +308,10 @@ impl Render for TranscriptView {
 mod tests {
     use std::sync::Arc;
 
-    use anlg_transcript::{ChannelProfile, RenderedTranscriptSegment, SegmentKey, SegmentWord};
+    use anlg_listener_core::LiveTranscriptSegment;
+    use anlg_transcript::{
+        ChannelProfile, RenderTranscriptHuman, RenderedTranscriptSegment, SegmentKey, SegmentWord,
+    };
     use gpui::AppContext;
 
     use super::TranscriptView;
@@ -338,6 +351,39 @@ mod tests {
                 .join(" "),
             words,
         })
+    }
+
+    #[gpui::test]
+    fn live_remote_turns_show_the_only_other_participant(cx: &mut gpui::TestAppContext) {
+        let view = cx.new(TranscriptView::new);
+        view.update(cx, |view, cx| {
+            view.set_sole_remote(Some(RenderTranscriptHuman {
+                human_id: "h-ana".into(),
+                name: "Ana Lima".into(),
+            }));
+            view.live(
+                "live".into(),
+                Some(Arc::new(LiveTranscriptSegment {
+                    id: "live".into(),
+                    key: SegmentKey {
+                        channel: ChannelProfile::RemoteParty,
+                        speaker_index: Some(0),
+                        speaker_human_id: None,
+                    },
+                    start_ms: 0,
+                    end_ms: 400,
+                    text: "Hello".into(),
+                    words: Vec::new(),
+                })),
+                cx,
+            );
+        });
+        view.read_with(cx, |view, cx| {
+            assert_eq!(
+                view.rows[0].entity.read(cx).segment.speaker_label,
+                "Ana Lima"
+            );
+        });
     }
 
     #[gpui::test]

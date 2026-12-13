@@ -1,9 +1,7 @@
 #[cfg(feature = "utoipa")]
 use utoipa::ToSchema;
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum TicketProviderType {
@@ -11,9 +9,7 @@ pub enum TicketProviderType {
     Linear,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TicketKind {
@@ -21,9 +17,7 @@ pub enum TicketKind {
     PullRequest,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TicketState {
@@ -34,9 +28,7 @@ pub enum TicketState {
     Closed,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum TicketPriority {
@@ -47,7 +39,7 @@ pub enum TicketPriority {
     None,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct PersonRef {
     pub id: Option<String>,
@@ -56,7 +48,7 @@ pub struct PersonRef {
     pub avatar_url: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct LabelRef {
     pub id: String,
@@ -64,7 +56,7 @@ pub struct LabelRef {
     pub color: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct CollectionRef {
     pub id: String,
@@ -75,7 +67,7 @@ pub struct CollectionRef {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct PullRequestDetail {
     pub is_draft: bool,
@@ -86,7 +78,7 @@ pub struct PullRequestDetail {
     pub merged_by: Option<PersonRef>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct TicketSummary {
     pub provider: TicketProviderType,
@@ -125,33 +117,14 @@ pub struct TicketSummary {
     pub raw: String,
 }
 
-#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize, specta::Type)]
-#[cfg_attr(feature = "utoipa", derive(ToSchema))]
-pub struct TicketFilter {
-    #[serde(default)]
-    pub states: Option<Vec<TicketState>>,
-    #[serde(default)]
-    pub kinds: Option<Vec<TicketKind>>,
-    #[serde(default)]
-    pub assignee_id: Option<String>,
-    #[serde(default)]
-    pub labels: Option<Vec<String>>,
-    #[serde(default)]
-    pub query: Option<String>,
-    #[serde(default)]
-    pub limit: Option<u32>,
-    #[serde(default)]
-    pub cursor: Option<String>,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct TicketPage {
     pub items: Vec<TicketSummary>,
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]
 pub struct CollectionPage {
     pub items: Vec<CollectionRef>,

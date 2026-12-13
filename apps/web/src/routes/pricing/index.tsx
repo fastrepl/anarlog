@@ -2,9 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 
 import { cn } from "@anlg/utils";
 
-import { AnarlogLogo } from "@/components/anarlog-logo";
 import { PricingSection } from "@/components/home-page/pricing-section";
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import {
   ANARLOG_ROW,
   COMPARISON_ROWS,
@@ -41,15 +40,9 @@ export const Route = createFileRoute("/pricing/")({
 
 function PricingPage() {
   return (
-    <main className="min-h-screen bg-white text-[#181613]">
+    <SiteShell className="text-[#181613]">
       <div className="mx-auto w-full max-w-[700px] px-5 pt-4 pb-8 md:px-8 md:pt-4 md:pb-12">
         <div className="min-w-0 text-center">
-          <section className="pt-10 md:pt-12">
-            <Link to="/" aria-label="Anarlog home" className="inline-flex">
-              <AnarlogLogo className="h-8 w-auto md:h-9" />
-            </Link>
-          </section>
-
           <PricingSection headingLevel="h1" />
 
           <p className="text-color-muted mt-6 text-sm leading-6">
@@ -70,7 +63,7 @@ function PricingPage() {
               free recording allowance can have separate AI or storage limits.
             </p>
 
-            <div className="relative left-1/2 mt-8 w-screen max-w-[1100px] -translate-x-1/2 px-5 md:px-8">
+            <div className="relative left-1/2 mt-8 w-[100cqw] max-w-[1100px] -translate-x-1/2 px-5 md:px-8">
               <div className="overflow-x-auto rounded-3xl border border-[#eadfce] [corner-shape:round]">
                 <table className="w-full min-w-[760px] border-collapse text-left text-sm">
                   <thead>
@@ -121,9 +114,7 @@ function PricingPage() {
           </section>
         </div>
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }
 

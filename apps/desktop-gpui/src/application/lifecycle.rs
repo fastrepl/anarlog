@@ -3266,6 +3266,123 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_automatic_update_toast_counts_as_shown_once_it_times_out(cx: &mut gpui::TestAppContext) {
+        use crate::application::toasts::is_showing;
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
+                        .bind(crate::product::onboarding::NEEDED_KEY)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let root = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                runtime.clone(),
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root.clone(),
+                    database_dir: root.clone(),
+                    pointer: Some(root.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        // With no transcription set up, the registry's next notice asks for a provider.
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| is_showing("missing-stt", cx))
+        });
+        assert_eq!(
+            cx.read(|cx| app.read(cx).notifications.automatic_updates()),
+            Some(true)
+        );
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
+        wait_until(cx, |cx| {
+            cx.read(|cx| is_showing("desktop-update:9.9.9:ready", cx))
+        });
+        assert!(
+            cx.read(|cx| !is_showing("missing-stt", cx)),
+            "one at a time"
+        );
+
+        // It times out like other toasts; that counts as shown for 9.9.9 and frees its slot.
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| {
+                !is_showing("desktop-update:9.9.9:ready", cx) && is_showing("missing-stt", cx)
+            })
+        });
+        let saved = futures::executor::block_on(crate::product::local::data::setting_value(
+            &runtime,
+            "gpui_toast_dismissals".into(),
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(saved["shown_update"], "9.9.9");
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| !is_showing("desktop-update:9.9.9:ready", cx)));
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.10.0", cx)));
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                is_showing("desktop-update:9.10.0:ready", cx) && !is_showing("missing-stt", cx)
+            })
+        });
+
+        // The lock screen draws no toasts, so the toast waits past its timeout for the unlock.
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        for _ in 0..60 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        wait_until(cx, |cx| {
+            cx.read(|cx| is_showing("desktop-update:9.10.0:ready", cx))
+        });
+
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn settings_requested_before_native_ready_opens_section_unless_dismissed(
         cx: &mut gpui::TestAppContext,
     ) {
@@ -3344,7 +3461,7 @@ mod tests {
                     assert!(!app.native_ready());
                     app.workspace.update(cx, |workspace, cx| {
                         workspace.open_route(
-                            crate::workspace::navigation::Route::settings("transcription"),
+                            crate::workspace::navigation::Route::settings("ai"),
                             false,
                             cx,
                         );
@@ -3366,10 +3483,10 @@ mod tests {
             cx.read(|cx| {
                 let app = app.read(cx);
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "transcription");
+                assert_eq!(product.active_section(), "ai");
                 assert_eq!(
                     app.workspace.read(cx).current_route(),
-                    crate::workspace::navigation::Route::settings("transcription")
+                    crate::workspace::navigation::Route::settings("ai")
                 );
             });
             let _ = cx
@@ -3389,7 +3506,7 @@ mod tests {
                     assert!(!app.native_ready());
                     app.workspace.update(cx, |workspace, cx| {
                         workspace.open_route(
-                            crate::workspace::navigation::Route::settings("transcription"),
+                            crate::workspace::navigation::Route::settings("ai"),
                             false,
                             cx,
                         );
@@ -3492,7 +3609,7 @@ mod tests {
                     assert!(!app.native_ready());
                     app.workspace.update(cx, |workspace, cx| {
                         workspace.open_route(
-                            crate::workspace::navigation::Route::settings("intelligence"),
+                            crate::workspace::navigation::Route::settings("ai"),
                             false,
                             cx,
                         );
@@ -3525,7 +3642,7 @@ mod tests {
             cx.read(|cx| {
                 let app = app.read(cx);
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "intelligence");
+                assert_eq!(product.active_section(), "ai");
             });
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
@@ -3544,7 +3661,7 @@ mod tests {
                     assert!(!app.native_ready());
                     app.workspace.update(cx, |workspace, cx| {
                         workspace.open_route(
-                            crate::workspace::navigation::Route::settings("intelligence"),
+                            crate::workspace::navigation::Route::settings("ai"),
                             false,
                             cx,
                         );
@@ -3604,7 +3721,7 @@ mod tests {
                 app.update(cx, |app, cx| {
                     app.workspace.update(cx, |workspace, cx| {
                         workspace.open_route(
-                            crate::workspace::navigation::Route::settings("transcription"),
+                            crate::workspace::navigation::Route::settings("ai"),
                             false,
                             cx,
                         );
@@ -3671,7 +3788,7 @@ mod tests {
                 app.update(cx, |app, cx| {
                     app.workspace.update(cx, |workspace, cx| {
                         workspace.open_route(
-                            crate::workspace::navigation::Route::settings("transcription"),
+                            crate::workspace::navigation::Route::settings("ai"),
                             false,
                             cx,
                         );
@@ -3702,7 +3819,7 @@ mod tests {
                     cx
                 ));
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "transcription");
+                assert_eq!(product.active_section(), "ai");
             });
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
@@ -4606,7 +4723,7 @@ mod tests {
                     .read(cx)
                     .product
                     .as_ref()
-                    .is_some_and(|product| product.read(cx).active_section() == "transcription")
+                    .is_some_and(|product| product.read(cx).active_section() == "ai")
             })
         });
 
@@ -4641,6 +4758,7 @@ mod tests {
                     },
                     provider: "deepgram".into(),
                     model: "nova-3".into(),
+                    coverage: None,
                 })
             })
         });
@@ -5555,6 +5673,13 @@ mod tests {
                 cx.notify();
             });
         });
+        // Linux draws the title row's drag area only where the desktop draws no title bar.
+        cx.simulate_window_decorations_change(
+            fixture.main_window,
+            gpui::Decorations::Client {
+                tiling: gpui::Tiling::default(),
+            },
+        );
 
         let main_summary_focus = cx.read(|cx| fixture.main_summary.focus_handle(cx));
         let detached_summary_focus = cx.read(|cx| fixture.detached_summary.focus_handle(cx));
@@ -5699,28 +5824,36 @@ mod tests {
             is_fullscreen(fixture.main_window, cx),
             "F11 must toggle fullscreen after clicking the title-bar drag area"
         );
-        assert!(
-            !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
-            "Alt+F must reach chrome_key after clicking the title-bar drag area"
-        );
-        assert!(
-            has_file_menu(fixture.main_window, cx),
-            "Alt+F must visibly open the File menu"
-        );
-        assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
-        assert!(
-            !has_file_menu(fixture.main_window, cx),
-            "Escape must dismiss the File menu"
-        );
-        cx.update(|cx| {
-            cx.update_window(fixture.main_window, |_, window, _| {
-                assert!(
-                    main_summary_focus.is_focused(window),
-                    "closing the File menu must keep editor focus"
-                );
-            })
-            .unwrap();
-        });
+        if crate::application::chrome::DRAWS_MENUS {
+            assert!(
+                !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
+                "Alt+F must reach chrome_key after clicking the title-bar drag area"
+            );
+            assert!(
+                has_file_menu(fixture.main_window, cx),
+                "Alt+F must visibly open the File menu"
+            );
+            assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
+            assert!(
+                !has_file_menu(fixture.main_window, cx),
+                "Escape must dismiss the File menu"
+            );
+            cx.update(|cx| {
+                cx.update_window(fixture.main_window, |_, window, _| {
+                    assert!(
+                        main_summary_focus.is_focused(window),
+                        "closing the File menu must keep editor focus"
+                    );
+                })
+                .unwrap();
+            });
+        } else {
+            dispatch_key(fixture.main_window, "alt-f", false, cx);
+            assert!(
+                !has_file_menu(fixture.main_window, cx),
+                "Linux has no File menu for Alt+F to open"
+            );
+        }
 
         // While paused (input-blocked), chrome shortcuts stay blocked even after clicking the drag
         // area; resuming writers must restore prior content focus so shortcuts work immediately.
@@ -5753,16 +5886,26 @@ mod tests {
         });
         // Dispatch immediately after resuming (before any extra draw) to prove unblocking restores
         // content focus on the synchronous pre-dispatch render.
-        assert!(
-            !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
-            "Alt+F must work immediately after resuming writers"
-        );
-        assert!(
-            has_file_menu(fixture.main_window, cx),
-            "File menu must visibly open immediately after resuming writers"
-        );
-        assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
-        assert!(!has_file_menu(fixture.main_window, cx));
+        if crate::application::chrome::DRAWS_MENUS {
+            assert!(
+                !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
+                "Alt+F must work immediately after resuming writers"
+            );
+            assert!(
+                has_file_menu(fixture.main_window, cx),
+                "File menu must visibly open immediately after resuming writers"
+            );
+            assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
+            assert!(!has_file_menu(fixture.main_window, cx));
+        } else {
+            assert!(
+                !dispatch_key(fixture.main_window, "f11", false, cx).propagate,
+                "F11 must work immediately after resuming writers"
+            );
+            assert!(!is_fullscreen(fixture.main_window, cx));
+            assert!(!dispatch_key(fixture.main_window, "f11", false, cx).propagate);
+            assert!(is_fullscreen(fixture.main_window, cx));
+        }
         draw_window(fixture.detached_window, cx);
         cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| {
@@ -6073,6 +6216,7 @@ mod tests {
             secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
             secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
             subscription_coordinator: Default::default(),
+            antigravity: None,
         };
         let storage = Arc::new(super::super::ProfileStorage {
             root: fixture._profile.path().to_path_buf(),
@@ -6135,6 +6279,153 @@ mod tests {
         });
         let _ = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    /// Filing a note moves its folder on disk. A recording still saving after a newer one
+    /// started is no longer marked as recording, so filing it moved the folder under its save.
+    #[gpui::test]
+    fn moving_a_note_that_still_saves_in_the_background_is_refused(cx: &mut gpui::TestAppContext) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let saving = fixture.session_id.clone();
+        let next = futures::executor::block_on(
+            fixture
+                .runtime
+                .create_note("Next meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let provider_services = crate::meeting::config::ProviderServices {
+            runtime: fixture.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| {
+                Box::pin(async {
+                    Err(ServiceError::Failed(
+                        crate::meeting::config::SIGN_IN_FOR_AI.into(),
+                    ))
+                })
+            }),
+            local: Arc::new(|_| {
+                Box::pin(async { Err(ServiceError::Unsupported("No on-device engine.".into())) })
+            }),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let storage = Arc::new(super::super::ProfileStorage {
+            root: fixture._profile.path().to_path_buf(),
+            vault: fixture._profile.path().to_path_buf(),
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            storage,
+            provider_services.start_resolver(),
+        )
+        .unwrap();
+        let mut ready_rx = capture.devices().unwrap();
+        wait_until(cx, |_| ready_rx.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+        let record = |session: &SessionId, cx: &mut gpui::TestAppContext| {
+            let mut started = capture.start(session.clone()).unwrap();
+            wait_until(cx, |cx| {
+                fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+                matches!(started.try_recv(), Ok(Ok(())))
+            });
+            wait_until(cx, |cx| {
+                fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+                cx.read(|cx| {
+                    crate::meeting::live::LiveState::global(cx)
+                        .unwrap()
+                        .read(cx)
+                        .session(session)
+                        .is_some_and(|live| live.live())
+                })
+            });
+        };
+
+        // Record, Stop with the save held, then Record the next meeting.
+        record(&saving, cx);
+        let release = capture.hold_finish();
+        let mut stopped = capture.stop().unwrap();
+        wait_until(cx, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+        record(&next, cx);
+        assert_eq!(capture.saving_in_background(), vec![saving.clone()]);
+
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                app.workspace.update(cx, |workspace, cx| {
+                    workspace.handle_note(
+                        &crate::workspace::OpenNote::Move {
+                            ids: Arc::from([saving.clone()]),
+                            folder: "Clients".into(),
+                            create: true,
+                        },
+                        cx,
+                    )
+                })
+            })
+        });
+        cx.run_until_parked();
+        futures::executor::block_on(fixture.runtime.flush().unwrap().receive()).unwrap();
+        cx.run_until_parked();
+        let folder = |session: &SessionId| {
+            let session = session.clone();
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT folder_path FROM sessions WHERE id = ?".into(),
+                                vec![serde_json::json!(session)],
+                            )
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()[0]["folder_path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(folder(&saving), "", "a note still saving was filed");
+
+        // The held save then completes where it started.
+        drop(release);
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            !capture.is_active(&saving)
+        });
+        let audio = capture.audio_path(saving.clone()).unwrap();
+        let audio = futures::executor::block_on(audio).unwrap().unwrap();
+        assert!(audio.exists(), "{audio:?}");
+
+        let mut stopped = capture.stop().unwrap();
+        wait_until(cx, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            !capture.is_active(&next)
+        });
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
@@ -6294,6 +6585,176 @@ mod tests {
         wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
         let _ = cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    /// Renaming a folder moves its directory on disk and deleting one moves its notes to the
+    /// library root, so either moved a recording, live or still saving, out from under its save.
+    #[gpui::test]
+    fn renaming_or_deleting_a_folder_never_moves_a_note_still_recording_or_saving(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let fixture = open_app_with_detached_note(cx);
+        let saving = fixture.session_id.clone();
+        let live = futures::executor::block_on(
+            fixture
+                .runtime
+                .create_note("Next meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        for (session, folder) in [(&saving, "Clients"), (&live, "Partners")] {
+            futures::executor::block_on(crate::workspace::folder_picker::move_notes(
+                &fixture.runtime,
+                Arc::from([session.clone()]),
+                folder.into(),
+                true,
+            ))
+            .unwrap();
+        }
+        let provider_services = crate::meeting::config::ProviderServices {
+            runtime: fixture.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| {
+                Box::pin(async {
+                    Err(ServiceError::Failed(
+                        crate::meeting::config::SIGN_IN_FOR_AI.into(),
+                    ))
+                })
+            }),
+            local: Arc::new(|_| {
+                Box::pin(async { Err(ServiceError::Unsupported("No on-device engine.".into())) })
+            }),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let storage = Arc::new(super::super::ProfileStorage {
+            root: fixture._profile.path().to_path_buf(),
+            vault: fixture._profile.path().to_path_buf(),
+        });
+        let capture = crate::meeting::capture::CaptureService::spawn(
+            fixture.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            storage,
+            provider_services.start_resolver(),
+        )
+        .unwrap();
+        let mut ready_rx = capture.devices().unwrap();
+        wait_until(cx, |_| ready_rx.try_recv().is_ok());
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+        let record = |session: &SessionId, cx: &mut gpui::TestAppContext| {
+            let mut started = capture.start(session.clone()).unwrap();
+            wait_until(cx, |cx| {
+                fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+                matches!(started.try_recv(), Ok(Ok(())))
+            });
+            wait_until(cx, |cx| {
+                fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+                cx.read(|cx| {
+                    crate::meeting::live::LiveState::global(cx)
+                        .unwrap()
+                        .read(cx)
+                        .session(session)
+                        .is_some_and(|live| live.live())
+                })
+            });
+        };
+
+        // Record, Stop with the save held, then Record the note in the other folder.
+        record(&saving, cx);
+        let release = capture.hold_finish();
+        let mut stopped = capture.stop().unwrap();
+        wait_until(cx, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+        record(&live, cx);
+        assert_eq!(capture.saving_in_background(), vec![saving.clone()]);
+
+        let renamed = futures::executor::block_on(
+            crate::workspace::folders::rename(
+                &fixture.runtime,
+                "Clients".into(),
+                "Customers".into(),
+                Some(capture.clone()),
+            )
+            .unwrap()
+            .receive(),
+        );
+        let deleted = futures::executor::block_on(
+            crate::workspace::folders::delete(
+                &fixture.runtime,
+                "Partners".into(),
+                Some(capture.clone()),
+            )
+            .unwrap()
+            .receive(),
+        );
+        let folder = |session: &SessionId| {
+            let session = session.clone();
+            futures::executor::block_on(
+                fixture
+                    .runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(
+                                "SELECT folder_path FROM sessions WHERE id = ?".into(),
+                                vec![serde_json::json!(session)],
+                            )
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()[0]["folder_path"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert_eq!(
+            folder(&saving),
+            "Clients",
+            "a folder holding a note still saving was renamed"
+        );
+        assert_eq!(
+            folder(&live),
+            "Partners",
+            "a folder holding a live recording was deleted"
+        );
+        assert!(renamed.is_err() && deleted.is_err());
+
+        // The held save then completes where it started.
+        drop(release);
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            !capture.is_active(&saving)
+        });
+        let audio = capture.audio_path(saving.clone()).unwrap();
+        let audio = futures::executor::block_on(audio).unwrap().unwrap();
+        assert!(audio.exists(), "{audio:?}");
+
+        let mut stopped = capture.stop().unwrap();
+        wait_until(cx, |_| matches!(stopped.try_recv(), Ok(Ok(()))));
+        wait_until(cx, |cx| {
+            fixture.app_entity.update(cx, |app, cx| app.native_tick(cx));
+            !capture.is_active(&live)
+        });
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
         });
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }

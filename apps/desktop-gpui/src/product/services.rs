@@ -33,7 +33,7 @@ impl Surface {
             Self::Permissions => "Permissions",
             Self::Account => "Account",
             Self::Billing => "Billing",
-            Self::Teams => "Teams",
+            Self::Teams => "Team",
             Self::CloudSync => "Notes and sync",
             Self::Sharing => "Share meeting",
             Self::Imports => "Imports",

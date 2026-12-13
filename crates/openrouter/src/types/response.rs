@@ -67,28 +67,6 @@ pub struct TopLogprob {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct ChatCompletionChunk {
-    pub id: String,
-    pub model: String,
-    pub choices: Vec<ChunkChoice>,
-    #[serde(default)]
-    pub created: Option<i64>,
-    #[serde(default)]
-    pub object: Option<String>,
-    #[serde(default)]
-    pub system_fingerprint: Option<String>,
-    pub usage: Option<Usage>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub struct ChunkChoice {
-    #[serde(default)]
-    pub index: Option<u32>,
-    pub delta: Delta,
-    pub finish_reason: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 pub struct Delta {
     pub role: Option<String>,
     pub content: Option<String>,

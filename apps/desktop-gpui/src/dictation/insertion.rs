@@ -35,11 +35,33 @@ mod linux;
 #[cfg(target_os = "windows")]
 mod windows;
 
+/// What to tell the person when the macOS capture, which names its reason, finds no field.
+#[cfg(any(target_os = "macos", test))]
+fn capture_failure(reason: &str, os_version: &str) -> String {
+    match reason {
+        "access" => {
+            let pane = crate::platform::permissions::accessibility_pane(os_version);
+            // From macOS 27.3 the grant can be limited to apps the person chooses.
+            let scope = if pane == "System & App Protection Override" {
+                ", including the app you're dictating into"
+            } else {
+                ""
+            };
+            format!(
+                "Turn on Anarlog in System Settings > Privacy & Security > {pane}{scope}. If it's already on, quit and reopen Anarlog."
+            )
+        }
+        "secure" => "Dictation doesn't type into password fields.".into(),
+        _ => "Click into a text field, then start dictation again.".into(),
+    }
+}
+
 #[cfg(target_os = "macos")]
 impl Insertion for NativeInsertion {
     fn capture(&self) -> Result<String> {
-        anlg_dictation_ui_macos::capture_target()
-            .map_err(|error| ServiceError::Failed(error.into()))
+        anlg_dictation_ui_macos::capture_target().map_err(|reason| {
+            ServiceError::Failed(capture_failure(&reason, &anlg_host::os_version()).into())
+        })
     }
 
     fn insert(&self, target: &str, text: &str) -> Result<()> {
@@ -66,6 +88,33 @@ impl Insertion for NativeInsertion {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_access_names_the_pane_of_the_running_macos_and_no_field_is_not_an_access_problem() {
+        for (os_version, pane) in [
+            ("26.4", "Privacy & Security > Accessibility."),
+            (
+                "27.2.1",
+                "Privacy & Security > Device Control and Data Access.",
+            ),
+            (
+                "27.3",
+                "Privacy & Security > System & App Protection Override, including the app you're dictating into.",
+            ),
+        ] {
+            assert!(
+                capture_failure("access", os_version).contains(pane),
+                "{os_version}"
+            );
+        }
+        for reason in ["none", "secure"] {
+            assert!(!capture_failure(reason, "27.2.1").contains("System Settings"));
+        }
+        assert_ne!(
+            capture_failure("none", "27.2.1"),
+            capture_failure("secure", "27.2.1")
+        );
+    }
 
     #[test]
     fn rejects_empty_oversized_and_nul_text() {

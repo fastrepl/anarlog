@@ -355,6 +355,40 @@ impl PreferencesView {
             })
     }
 
+    /// Whether `managed_settings.json` on this device pins `key`.
+    pub fn managed(&self, key: &str) -> bool {
+        self.snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.get(key))
+            .is_some_and(|setting| setting.source == "Managed")
+    }
+
+    /// The note a row shows when `key` is managed.
+    pub(super) fn lock_note(
+        &self,
+        key: &str,
+        cx: &gpui::App,
+    ) -> Option<crate::i18n::LocalizedText> {
+        self.managed(key)
+            .then(|| crate::i18n::t_resolved("Set by your IT administrator", cx))
+    }
+
+    /// The page notice shown when any of `keys` is managed.
+    pub(super) fn lock_banner(
+        &self,
+        keys: &[&str],
+        colors: &Theme,
+        cx: &gpui::App,
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        keys.iter().any(|key| self.managed(key)).then(|| {
+            let text = crate::i18n::t_resolved(
+                "Some settings on this page are set by your IT administrator.",
+                cx,
+            );
+            controls::lock_banner(text.text, colors).a11y_language(text.locale)
+        })
+    }
+
     pub fn set(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
         if let Some(reason) = settings::write_gate(key) {
             self.fail(ServiceError::Unsupported(reason.into()), cx);
@@ -711,8 +745,12 @@ impl PreferencesView {
     }
 
     /// Shipping's `CameraWatermarkSettings` (`apps/desktop/src/settings/general/camera-watermark.tsx`),
-    /// shown beneath Audio in Meetings settings when Anarlog Camera is bundled on macOS.
-    fn camera_section(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// shown in Meetings' Advanced group when Anarlog Camera is bundled on macOS.
+    pub(super) fn camera_section(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         if !self.camera_section_visible() {
             return None;
         }
@@ -1033,9 +1071,10 @@ impl PreferencesView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let checked = self.flag(key);
-        controls::setting_row(
+        controls::locked_setting_row(
             title.text,
             detail.map(Into::into),
+            self.lock_note(key, cx),
             false,
             controls::switch(
                 SharedString::from(format!("switch-{key}")),
@@ -1049,6 +1088,53 @@ impl PreferencesView {
         )
         .a11y_language(title.locale)
         .into_any_element()
+    }
+
+    /// A switch row shown on while `key` is off, for a stored "disable" flag worded positively.
+    pub(super) fn inverted_switch_row(
+        &self,
+        key: &'static str,
+        title: crate::i18n::LocalizedText,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let on = !self.flag(key);
+        controls::locked_setting_row(
+            title.text,
+            None,
+            self.lock_note(key, cx),
+            false,
+            controls::switch(
+                SharedString::from(format!("switch-{key}")),
+                on,
+                self.writable(key),
+                colors,
+                cx.listener(move |this, _, _, cx| this.set(key, Value::Bool(on), cx)),
+            )
+            .aria_label(title.text),
+            colors,
+        )
+        .a11y_language(title.locale)
+        .into_any_element()
+    }
+
+    /// Closes menu `id` once its control is disabled, so the menu doesn't reopen on its own when
+    /// the control is enabled again.
+    pub(super) fn close_disabled_menu(
+        &self,
+        id: &'static str,
+        enabled: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !enabled && self.menu == Some(id) {
+            cx.defer_in(window, move |this, _, cx| {
+                if this.menu == Some(id) {
+                    this.menu = None;
+                    cx.notify();
+                }
+            });
+        }
     }
 
     /// A select, or with `searchable` a `SearchableSelect`. Searchable menus are `width` wide
@@ -1081,7 +1167,8 @@ impl PreferencesView {
             Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
             _ => option.label.clone(),
         });
-        let open = self.menu == Some(id);
+        self.close_disabled_menu(id, enabled, window, cx);
+        let open = enabled && self.menu == Some(id);
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
             .aria_label(if placeholder.text.is_empty() {
                 "Select"
@@ -1126,6 +1213,7 @@ impl PreferencesView {
                 .collect::<Vec<_>>();
             let empty = visible.is_empty();
             controls::menu_panel(&colors)
+                .debug_selector(move || format!("{id}-menu"))
                 .when(searchable, |view| view.w(px(width)))
                 .when(searchable, |view| {
                     view.child(
@@ -1261,16 +1349,10 @@ impl Render for PreferencesView {
         let page = match self.section {
             "app" => self.general(window, cx),
             "notifications" => self.notifications(window, cx),
-            "meetings" => div()
-                .flex()
-                .flex_col()
-                .gap(px(32.))
-                .child(self.meetings(window, cx))
-                .children(self.camera_section(window, cx))
-                .into_any_element(),
+            "meetings" => self.meetings(window, cx),
             "privacy" => self.privacy(window, cx),
             "dictation" => self.dictation(window, cx),
-            "dictionary" => self.dictionary(window, cx),
+            "ai" => self.vocabulary(window, cx),
             "todo" => self.ticket(window, cx),
             _ => div().into_any_element(),
         };
@@ -1343,6 +1425,129 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[gpui::test]
+    fn turning_microphone_detection_off_closes_its_open_delay_menu(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| {
+            view.select("meetings", cx);
+            view.open_advanced("meetings", cx);
+            view.menu = Some("mic_active_threshold");
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_some());
+
+        view.update(cx, |view, cx| {
+            view.set("notification_detect", Value::Bool(false), cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_none());
+        assert_eq!(view.read_with(cx, |view, _| view.menu), None);
+
+        view.update(cx, |view, cx| {
+            view.set("notification_detect", Value::Bool(true), cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("mic_active_threshold-menu").is_none());
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn typed_language_sits_on_the_chips_line_not_below_it(cx: &mut TestAppContext) {
+        use gpui::EntityInputHandler;
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| {
+            view.select("app", cx);
+            view.set("spoken_languages", Value::String(r#"["ko"]"#.into()), cx);
+            view.spoken_input
+                .update(cx, |input, cx| input.set_text("x".into(), cx));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        let chip = cx.debug_bounds("spoken-language-ko").unwrap();
+        let input = view.read_with(cx, |view, _| view.spoken_input.clone());
+        let line = input
+            .update_in(cx, |input, window, cx| {
+                input.bounds_for_range(0..1, chip, window, cx)
+            })
+            .unwrap();
+        assert!(
+            (line.center().y - chip.center().y).abs() < px(0.5),
+            "typed text {line:?} is off the chip's centre {chip:?}"
+        );
+        assert_eq!(line.size.height, chip.size.height);
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn managed_setting_is_locked_and_labelled(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let reply = runtime
+            .submit(|services| async move {
+                for table in ["app_settings", "managed_app_settings"] {
+                    services
+                        .executor
+                        .execute(
+                            format!("INSERT OR REPLACE INTO {table} (id, value_json) VALUES ('automatic_updates', 'false')"),
+                            vec![],
+                        )
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+        let view = cx.new(|cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+
+        view.read_with(cx, |view, cx| {
+            assert!(!view.writable("automatic_updates"));
+            assert!(view.lock_note("automatic_updates", cx).is_some());
+            assert!(view.writable("autostart"));
+            assert!(view.lock_note("autostart", cx).is_none());
+        });
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

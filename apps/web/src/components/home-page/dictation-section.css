@@ -1,11 +1,10 @@
 #dictation .speech-flow-stage {
   position: relative;
-  width: 100vw;
+  width: 100cqw;
   height: clamp(340px, 30vw, 380px);
   margin-top: 12px;
   left: 50%;
   transform: translateX(-50%);
-  overflow: visible;
   isolation: isolate;
 }
 
@@ -13,9 +12,10 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: min(1360px, 144vw);
+  width: min(1360px, 144cqw);
   min-width: 980px;
   overflow: visible;
+  pointer-events: none;
   transform: translate(-50%, -50%);
 }
 

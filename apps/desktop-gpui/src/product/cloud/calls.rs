@@ -97,6 +97,8 @@ pub struct SyncHealth {
 pub struct SyncState {
     /// Shipping's `cloud_sync_enabled` device setting.
     pub enabled: bool,
+    /// `managed_settings.json` pins `enabled` on this device.
+    pub managed: bool,
     pub block: Option<SyncBlock>,
     pub status: SyncStatus,
     pub health: SyncHealth,
@@ -174,7 +176,6 @@ pub enum SyncCommand {
         name: String,
     },
     RemoveDevice(String),
-    ReplaceDevice(String),
     /// Asks another device for approval again, with a new key, nonce and code.
     RequestApproval,
     /// The user saw this code on the other device too; the recovery key it seals is accepted.

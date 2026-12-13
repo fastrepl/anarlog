@@ -18,6 +18,7 @@ use super::{
     menu::EditorRequest,
 };
 use crate::contracts::{EditorInit, LaneContext};
+use crate::test_support::wait_until;
 
 /// The editor beside a draggable timeline note, inside a parent that records the drops the
 /// editor leaves to it (as the note does for a recording).
@@ -112,16 +113,11 @@ fn frame(cx: &mut VisualTestContext) {
 /// Draws, then runs foreground work until `done`, letting the runtime's replies land.
 #[track_caller]
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(20) {
+    wait_until(cx.executor(), "the editor settle", || {
         frame(cx);
         cx.run_until_parked();
-        if done(cx) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("editor did not settle within {:?}", start.elapsed());
+        done(cx)
+    });
 }
 
 fn body(editor: &Entity<EditorPane>, cx: &mut VisualTestContext) -> Value {
@@ -326,6 +322,62 @@ fn image_resizing_keeps_shipping_limits_and_stores_a_percentage(cx: &mut TestApp
         });
         assert_eq!(width(cx), json!(expected));
     }
+}
+
+#[gpui::test]
+fn pasted_images_fill_the_column_at_their_aspect_ratio(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![paragraph("Call")]);
+    let editor = fixture.editor.clone();
+    let vault = fixture.directory.path().join("vault");
+    editor.update(cx, |editor, cx| editor.configure_attachments(vault, cx));
+    for (width, height) in [(3000, 500), (200, 100)] {
+        let mut png = Vec::new();
+        image::RgbaImage::new(width, height)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        editor.update(cx, |editor, cx| {
+            editor.paste_image(gpui::Image::from_bytes(gpui::ImageFormat::Png, png), cx)
+        });
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_attachment_importing())
+        });
+    }
+    // Each image's rendered width, its column's width, and its row's height.
+    let blocks = |cx: &mut VisualTestContext| {
+        editor.read_with(cx, |editor, _| {
+            let root = &editor.model.as_ref().unwrap().document.root;
+            (0..root.children.len())
+                .map(|index| root.children.get(index).unwrap())
+                .filter(|node| node.kind() == "image")
+                .map(|node| {
+                    Some((
+                        editor.image_widths.get(&node.id).copied()?,
+                        editor.image_container_widths.get(&node.id).copied()?,
+                        editor.image_bounds.get(&node.id)?.1.size.height,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+        })
+    };
+    settle(cx, |cx| {
+        blocks(cx).is_some_and(|blocks| {
+            blocks.len() == 2 && blocks.iter().all(|(_, _, height)| *height > px(4.))
+        })
+    });
+    let blocks = blocks(cx).unwrap();
+    let close = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() < px(1.);
+    // Rows are the image plus 4px of padding above and below.
+    let (wide, column, row) = blocks[0];
+    assert!(column < px(3000.));
+    assert!(
+        close(wide, column) && close(row, wide / 6. + px(8.)),
+        "a 6:1 screenshot is {wide:?} wide in a {column:?} column and a {row:?} row"
+    );
+    let (narrow, column, row) = blocks[1];
+    assert!(
+        close(narrow, px(200.)) && close(row, px(108.)),
+        "a 200x100 image is {narrow:?} wide in a {column:?} column and a {row:?} row"
+    );
 }
 
 struct ClosedIssues;
@@ -1734,9 +1786,10 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
 
     let signed_out_account = || crate::product::account::Account::default();
 
+    // Cloud Sync is off while the file is added, so it starts local-only.
     cx.update(|_, cx| {
         crate::product::account::set(pro_account(), cx);
-        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
     });
 
     editor.update(cx, |editor, cx| {
@@ -1761,6 +1814,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         editor.insert_attachments(vec![imported], None, cx);
     });
     frame(cx);
+    cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
 
     // Wire the real attachment sync watcher so `AttachmentSyncTrigger` wakes it and its pass
     // completion drives `bump_attachments_synced(cx)` without manual counter bumps, including
@@ -1860,6 +1914,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                                 return Ok(
                                     crate::product::cloud::attachments::AttachmentSyncPassReport {
                                         processed: 1,
+                                        queued: 0,
                                         uploaded: 0,
                                         deleted: 0,
                                         failed: 1,
@@ -1902,6 +1957,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                             Ok(
                                 crate::product::cloud::attachments::AttachmentSyncPassReport {
                                     processed: 1,
+                                    queued: 0,
                                     uploaded: 1,
                                     deleted: 0,
                                     failed: 0,
@@ -1930,6 +1986,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                                 return Ok(
                                     crate::product::cloud::attachments::AttachmentSyncPassReport {
                                         processed: 1,
+                                        queued: 0,
                                         uploaded: 0,
                                         deleted: 0,
                                         failed: 1,
@@ -1970,6 +2027,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                             Ok(
                                 crate::product::cloud::attachments::AttachmentSyncPassReport {
                                     processed: 1,
+                                    queued: 0,
                                     uploaded: 0,
                                     deleted: 1,
                                     failed: 0,
@@ -1987,7 +2045,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     });
     cx.run_until_parked();
 
-    // Newly imported desktop attachments default to local-only (`cloud_sync_enabled = 0`).
+    // An attachment added while Cloud Sync was off stays local-only (`cloud_sync_enabled = 0`).
     let initial = editor
         .read_with(cx, |editor, _| {
             editor.attachment_backup_state(&doc_id).cloned()
@@ -2202,7 +2260,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         crate::product::account::set(downgraded_account(), cx);
     });
     editor.update(cx, |editor, cx| {
-        editor.set_read_only(true, cx);
+        editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     frame(cx);
     assert!(!editor.read_with(cx, |editor, cx| editor.can_disable_cloud_backup(cx)));
@@ -2216,7 +2274,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     // existing backup, wakes the watcher in DeleteOnly mode, transitions `Removing` -> `LocalOnly`,
     // and then cannot re-enable backup.
     editor.update(cx, |editor, cx| {
-        editor.set_read_only(false, cx);
+        editor.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     frame(cx);
     assert!(!editor.read_with(cx, |editor, cx| editor.can_enable_cloud_backup(cx)));
@@ -2359,7 +2417,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         crate::product::account::set(pro_account(), cx);
     });
     editor.update(cx, |editor, cx| {
-        editor.set_read_only(true, cx);
+        editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
     });
     frame(cx);
@@ -2676,7 +2734,8 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
             },
             cx,
         );
-        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+        // Cloud Sync is off while the files are added, so they start local-only.
+        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
     });
 
     editor.update(cx, |editor, cx| {
@@ -2700,6 +2759,7 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
         editor.insert_attachments(vec![imported_pdf, imported_png], None, cx);
     });
     frame(cx);
+    cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
 
     // Without any pointer hover or image selection, both the PDF and the newly imported LocalOnly
     // image expose keyboard-focusable cloud backup switches.
@@ -2770,7 +2830,7 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
 
     // Read-only mode hides interactive backup controls on both files and images.
     editor.update(cx, |editor, cx| {
-        editor.set_read_only(true, cx);
+        editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     frame(cx);
     assert!(
@@ -3681,7 +3741,7 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
 
     // 2. Spurious IME unmark_text on a read-only editor must never publish/write to SQLite.
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
     });
     cx.run_until_parked();
@@ -3693,7 +3753,7 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
 
     // 3. Real IME composition on a writable editor stays unpublished until unmark_text commits.
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         let start = e.model.as_ref().unwrap().document.edge_caret(true);
         e.model
             .as_mut()
@@ -3786,7 +3846,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
             .unwrap()
             .select(super::model::Selection::caret(end));
         EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::SharedReadOnly, cx);
         EntityInputHandler::unmark_text(e, window, cx);
     });
     frame(vcx);
@@ -3802,7 +3862,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
 
     // Unlocking alone publishes the retained composed revision without requiring another edit.
     ext_editor.update(vcx, |e, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::SharedReadOnly, cx);
     });
     assert_eq!(
         emitted.borrow().len(),
@@ -3850,7 +3910,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
             .unwrap()
             .select(super::model::Selection::caret(end));
         EntityInputHandler::replace_and_mark_text_in_range(e, None, " 漢", None, window, cx);
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
     });
     cx.run_until_parked();
@@ -3866,7 +3926,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     let before_unlock_save_seq =
         editor.read_with(cx, |e, _| e.saved_snapshot().map_or(0, |(seq, _)| seq));
     editor.update(cx, |e, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     settle(cx, |cx| {
         editor.read_with(cx, |e, _| {
@@ -3895,7 +3955,7 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
             .unwrap()
             .select(super::model::Selection::caret(end));
         EntityInputHandler::replace_and_mark_text_in_range(e, None, " end", None, window, cx);
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
     });
     assert!(editor.read_with(cx, |e, _| e.journal.as_ref().unwrap().is_clean()));
@@ -3907,14 +3967,14 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     // Deleted note with an unpublished IME edit: compose -> unlock -> compose -> lock -> unmark ->
     // remote delete watch arrives -> flush returns Conflict immediately instead of hanging.
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         let end = e.model.as_ref().unwrap().document.edge_caret(true);
         e.model
             .as_mut()
             .unwrap()
             .select(super::model::Selection::caret(end));
         EntityInputHandler::replace_and_mark_text_in_range(e, None, " gone", None, window, cx);
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
         e.handle_watch_result(
             Ok(desktop_runtime::DocumentWatchEvent::Absent { observed_seq: None }),
@@ -3979,7 +4039,7 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
     let dropped_png = fixture.directory.path().join("blocked.png");
     std::fs::write(&dropped_png, ONE_PX_PNG).unwrap();
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         e.paste_image(
             gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
             cx,
@@ -4016,7 +4076,9 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
             })
             .unwrap_or(0)
     };
-    editor.update(cx, |e, cx| e.set_read_only(false, cx));
+    editor.update(cx, |e, cx| {
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx)
+    });
     let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
     let gate = runtime
         .submit(move |_| async move {
@@ -4080,7 +4142,7 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
             gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
             cx,
         );
-        e.set_read_only(true, cx);
+        e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
     assert!(editor.read_with(cx, |e, _| e.is_attachment_importing()));
     lock_gate_tx.send(()).unwrap();
@@ -4105,7 +4167,7 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
     // Cancelling a subsequent picker or failing a subsequent drop must preserve the pending preview.
     let missing_file = fixture.directory.path().join("does-not-exist.pdf");
     editor.update_in(cx, |e, window, cx| {
-        e.set_read_only(false, cx);
+        e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         let epoch = e.attachment_epoch;
         let doc_id = e.init.document.id.clone();
         e.begin_attachment_import(epoch);
@@ -4261,18 +4323,14 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
     block_on(flushed).unwrap().unwrap();
     settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
 
-    // Acquire multiple independent lock reasons; legacy set_read_only(false) clears only
-    // ExternalReadOnly and never strips sibling owners.
+    // Acquire multiple independent lock reasons.
     editor.update(cx, |e, cx| {
         e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         e.lock_read_only(super::EditorReadOnlyReason::WindowClosing, cx);
         e.lock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
-        e.set_read_only(true, cx);
-        e.set_read_only(false, cx);
     });
     editor.read_with(cx, |e, _| {
         assert!(e.is_read_only());
-        assert!(!e.has_read_only_reason(super::EditorReadOnlyReason::ExternalReadOnly));
         assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WritersPaused));
         assert!(e.has_read_only_reason(super::EditorReadOnlyReason::WindowClosing));
         assert!(e.has_read_only_reason(super::EditorReadOnlyReason::BriefGenerating));
@@ -4348,7 +4406,7 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
         })
     });
 
-    // Remote deletion locks the editor against any sibling unlock or set_read_only(false).
+    // Remote deletion locks the editor against any sibling unlock.
     let delete_id = doc_id.clone();
     block_on(
         runtime
@@ -4374,7 +4432,6 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
     editor.update(cx, |e, cx| {
         e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
-        e.set_read_only(false, cx);
         e.unlock_read_only(super::EditorReadOnlyReason::RemotelyDeleted, cx);
     });
     editor.read_with(cx, |e, _| {
@@ -4598,4 +4655,188 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
             offset_in_item: px(120.),
         }
     );
+}
+
+#[gpui::test]
+fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mut TestAppContext) {
+    const ONE_PX_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Synced note")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let vault = fixture.directory.path().join("vault");
+    let session = editor.read_with(cx, |e, _| e.init.session_id.clone());
+    editor.update(cx, |e, cx| e.configure_attachments(vault.clone(), cx));
+
+    let account = |pro: bool| crate::product::account::Account {
+        user: Some(crate::product::account::User {
+            id: "user-1".into(),
+            email: Some("owner@example.com".into()),
+            created_at: None,
+        }),
+        claims: pro.then(|| crate::product::account::Claims {
+            entitlements: vec!["hyprnote_pro".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // (local id, cloud_sync_enabled, queued uploads) per attachment, oldest first.
+    let backups = || -> Vec<(String, i64, i64)> {
+        let session = session.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    Ok(sqlx::query_as(
+                        "SELECT substr(a.relative_path, 13), a.cloud_sync_enabled,
+                                (SELECT COUNT(*) FROM attachment_transfer_jobs AS job
+                                 WHERE job.attachment_id = a.id AND job.direction = 'upload'
+                                   AND job.phase = 'queued')
+                         FROM session_attachments AS a
+                         WHERE a.session_id = ?
+                         ORDER BY a.created_at, a.rowid",
+                    )
+                    .bind(session.0.as_ref())
+                    .fetch_all(services.db.pool())
+                    .await
+                    .unwrap())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
+    let paste = |cx: &mut VisualTestContext| {
+        editor.update(cx, |e, cx| {
+            e.paste_image(
+                gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
+                cx,
+            )
+        });
+        settle(cx, |cx| {
+            editor.read_with(cx, |e, _| !e.is_attachment_importing())
+        });
+    };
+    let flags = |rows: Vec<(String, i64, i64)>| -> Vec<(i64, i64)> {
+        rows.into_iter()
+            .map(|(_, enabled, queued)| (enabled, queued))
+            .collect()
+    };
+    // Points the Device home at this note's workspace, or away from it.
+    let set_device_home = |here: bool| {
+        let session = session.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    let moved = sqlx::query(
+                        "UPDATE app_settings SET value_json = json_quote(CASE WHEN ?1
+                           THEN (SELECT workspace_id FROM sessions WHERE id = ?2)
+                           ELSE 'another-home' END)
+                         WHERE id = 'device_home_workspace_id'",
+                    )
+                    .bind(here)
+                    .bind(session.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    assert_eq!(moved.rows_affected(), 1);
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
+
+    // Free plan: the pasted image stays local, as before.
+    cx.update(|_, cx| {
+        crate::product::account::set(account(false), cx);
+        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+    });
+    paste(cx);
+    // Pro with Cloud Sync turned off (or locked off by a managed policy): still local.
+    cx.update(|_, cx| {
+        crate::product::account::set(account(true), cx);
+        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
+    });
+    paste(cx);
+    cx.run_until_parked();
+    assert_eq!(flags(backups()), [(0, 0), (0, 0)]);
+
+    // Pro with Cloud Sync on, but the note lives in the Device home: still local.
+    cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
+    set_device_home(true);
+    paste(cx);
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| !e.has_pending_attachment_tasks())
+    });
+    set_device_home(false);
+    assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0)]);
+
+    // An image imported while the note can't take it waits to be inserted and isn't backed up
+    // until it is.
+    editor.update(cx, |e, cx| {
+        e.paste_image(
+            gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
+            cx,
+        );
+        e.model.as_mut().unwrap().read_only = true;
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.pending_attachment_preview().is_some())
+    });
+    cx.run_until_parked();
+    assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0), (0, 0)]);
+    editor.update(cx, |e, cx| {
+        e.model.as_mut().unwrap().read_only = false;
+        e.insert_pending_attachment(cx);
+    });
+    settle(cx, |_| {
+        backups().last().is_some_and(|row| row.1 == 1 && row.2 == 1)
+    });
+
+    // Pro with Cloud Sync on: the next image is queued for backup without a click and shows as
+    // syncing rather than local-only.
+    paste(cx);
+    settle(cx, |_| {
+        backups().last().is_some_and(|row| row.1 == 1 && row.2 == 1)
+    });
+    let local_id = backups().last().unwrap().0.clone();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            e.attachment_backup_state(&local_id)
+                .is_some_and(|backup| backup.status() == super::AttachmentBackupStatus::Syncing)
+        })
+    });
+    assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0), (1, 1), (1, 1)]);
+}
+
+#[gpui::test]
+fn dictation_the_note_rejects_is_not_taken_and_the_note_is_unchanged(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![json!({"type": "futureWidget"}), paragraph("Keep me")],
+    );
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    cx.simulate_keystrokes("secondary-a");
+    frame(cx);
+
+    let focus = editor.read_with(cx, |editor, _| editor.focus.clone());
+    let eligible =
+        cx.update(|window, cx| crate::ui::input::TypeDictation::send(None, &focus, window, cx));
+    let taken = cx.update(|window, cx| {
+        crate::ui::input::TypeDictation::send(Some("Dictated".into()), &focus, window, cx)
+    });
+
+    assert!(eligible);
+    assert!(!taken);
+    let doc = body(&editor, cx);
+    assert_eq!(doc["content"][0]["type"], "futureWidget");
+    assert_eq!(doc["content"][1]["content"][0]["text"], "Keep me");
 }

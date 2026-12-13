@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg, Transformation, Window,
-    WindowAppearance, anchored, canvas, deferred, div, percentage, point, prelude::*, px, rgb,
-    rgba, svg,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, Div, Entity,
+    FontWeight, Hsla, KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg,
+    Transformation, Window, WindowAppearance, anchored, canvas, deferred, div, percentage, point,
+    prelude::*, px, rgb, rgba, svg,
 };
 
 use super::{
@@ -28,6 +28,11 @@ const CTA_MAX_WIDTH: f32 = 640.;
 const FIELD_HEIGHT: f32 = 40.;
 /// The floating panel's border and padding around its composer, keeping their corners concentric.
 const PANEL_INSET: f32 = 5.;
+/// The collapsed bar's gap above the bottom edge.
+const FLOATING_BOTTOM: f32 = 12.;
+/// On the empty tab shipping's inline CTA wrapper adds a ~6px line-box gap below its
+/// `bottom-3` offset; note pages use a block wrapper without it.
+const HOME_LIFT: f32 = 6.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 const REVEAL: Duration = Duration::from_millis(70);
 
@@ -138,19 +143,33 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     )
 }
 
+/// How far the floating chat bar reaches up from the bottom of Home, so Home's notes can end
+/// above it; nothing when chat is docked in the right panel.
+pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
+    match chat.read(cx).mode {
+        ChatMode::RightPanelOpen => 0.,
+        ChatMode::FloatingClosed | ChatMode::FloatingOpen => {
+            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT
+        }
+    }
+}
+
 /// The floating button or floating chat drawn over the main surface.
+type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// The chat bar over a page, or the open floating panel. `new_note` puts a New note button at
+/// the bar's start that runs it.
 pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
+    new_note: Option<Click>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
     let colors = theme(window);
     let mode = chat.read(cx).mode;
-    // On the empty tab shipping's inline CTA wrapper adds a ~6px line-box gap below its
-    // `bottom-3` offset; note pages use a block wrapper without it.
     let lift = if matches!(route, Route::Home) {
-        px(6.)
+        px(HOME_LIFT)
     } else {
         px(0.)
     };
@@ -170,27 +189,86 @@ pub fn overlay(
                     .flex_col()
                     .justify_end()
                     .items_center()
-                    .px_4()
-                    .pb(px(12.) + lift)
                     .child(
-                        field(window)
-                            .id("chat-cta")
-                            .a11y_button(cta.text)
-                            .a11y_language(cta.locale)
+                        // The bar and the margin around it keep clicks from the list or note
+                        // beneath; the wheel still scrolls it.
+                        div()
                             .w_full()
-                            .max_w(px(CTA_MAX_WIDTH))
+                            .max_w(px(CTA_MAX_WIDTH + 32.))
+                            .px_4()
+                            .pt_2()
+                            .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
-                            .items_center()
-                            .pr_4()
-                            .shadow(vec![shadow(6., 20., if dark(window) { 0.32 } else { 0.1 })])
-                            .cursor_text()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .text_color(colors.muted_foreground)
-                            .on_click(move |_, window, cx| {
-                                open.update(cx, |chat, cx| chat.event(ChatEvent::Open, window, cx))
+                            .gap_2()
+                            .block_mouse_except_scroll()
+                            .when_some(new_note, |bar, new_note| {
+                                let label = crate::i18n::t_resolved("New Note", cx);
+                                let text = if label.locale == crate::i18n::SOURCE_LOCALE {
+                                    "New note"
+                                } else {
+                                    label.text
+                                };
+                                bar.child(
+                                    field(window)
+                                        .id("chat-new-note")
+                                        .group("chat-new-note")
+                                        .a11y_button(text)
+                                        .a11y_language(label.locale)
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .pr_4()
+                                        .shadow(vec![shadow(
+                                            6.,
+                                            20.,
+                                            if dark(window) { 0.32 } else { 0.1 },
+                                        )])
+                                        .cursor_pointer()
+                                        .text_sm()
+                                        .line_height(px(20.))
+                                        .text_color(colors.muted_foreground)
+                                        .hover(|style| style.text_color(colors.foreground))
+                                        .on_click(new_note)
+                                        .child(
+                                            icon(
+                                                "PencilEdit01Icon.svg",
+                                                16.,
+                                                colors.muted_foreground,
+                                            )
+                                            .group_hover("chat-new-note", |style| {
+                                                style.text_color(colors.foreground)
+                                            }),
+                                        )
+                                        .child(text),
+                                )
                             })
-                            .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            .child(
+                                field(window)
+                                    .id("chat-cta")
+                                    .a11y_button(cta.text)
+                                    .a11y_language(cta.locale)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .items_center()
+                                    .pr_4()
+                                    .shadow(vec![shadow(
+                                        6.,
+                                        20.,
+                                        if dark(window) { 0.32 } else { 0.1 },
+                                    )])
+                                    .cursor_text()
+                                    .text_sm()
+                                    .line_height(px(20.))
+                                    .text_color(colors.muted_foreground)
+                                    .on_click(move |_, window, cx| {
+                                        open.update(cx, |chat, cx| {
+                                            chat.event(ChatEvent::Open, window, cx)
+                                        })
+                                    })
+                                    .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                            ),
                     )
                     .into_any_element(),
             )
@@ -437,7 +515,17 @@ impl ChatView {
         div()
             .flex()
             .flex_shrink_0()
-            .when(right, |view| view.h(px(36.)).items_start().pt(px(9.)))
+            .when(right, |view| {
+                view.h(px(36.))
+                    .items_start()
+                    .pt(px(9.))
+                    // Its top padding is in the macOS title bar too, apart from the panel's
+                    // resize grip along its left edge.
+                    .children(
+                        crate::platform::windows::title_bar_space()
+                            .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
+                    )
+            })
             .when(!right, |view| view.h(px(44.)).items_center())
             .child(
                 div()
@@ -454,7 +542,11 @@ impl ChatView {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .child(trigger),
+                            .child(trigger)
+                            // The docked panel's top sits in the macOS title bar.
+                            .when(right, |view| {
+                                view.children(crate::platform::windows::title_bar_space())
+                            }),
                     )
                     .child(div().flex().flex_none().items_center().children(actions)),
             )
@@ -1612,68 +1704,6 @@ impl ChatView {
             .when(!busy && show_send, |view| view.child(send))
     }
 
-    /// Shipping's compact app toast, bottom right of the window.
-    fn toast_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (tone, message, _) = self.toast?;
-        let colors = theme(window);
-        let viewport = window.viewport_size();
-        let tint: Hsla = match tone {
-            voice::Tone::Warning => rgb(0xd97706).into(),
-            voice::Tone::Error => colors.destructive,
-        };
-        Some(
-            deferred(
-                anchored()
-                    .position(point(viewport.width - px(16.), viewport.height - px(16.)))
-                    .anchor(gpui::Anchor::BottomRight)
-                    .child(
-                        div()
-                            .id("chat-toast")
-                            .a11y_status(message, true)
-                            .occlude()
-                            .w(px(320.).min(viewport.width - px(32.)))
-                            .min_h(px(44.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(10.))
-                            .py(px(6.))
-                            .overflow_hidden()
-                            .rounded(radius::XL)
-                            .border_1()
-                            .border_color(colors.border.opacity(0.7))
-                            .bg(colors.popover)
-                            .text_color(colors.popover_foreground)
-                            .shadow_md()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toast = None;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .size(px(32.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon("chat/AlertCircleIcon.svg", 16., tint)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(13.))
-                                    .line_height(px(20.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(message),
-                            ),
-                    ),
-            )
-            .with_priority(3)
-            .into_any_element(),
-        )
-    }
-
     /// Streamdown's fullscreen table: the whole window, its controls and a close button.
     fn fullscreen_table(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, header, rows) = self.markdown.fullscreen.as_ref()?;
@@ -1955,6 +1985,5 @@ impl Render for ChatView {
                     .child(self.composer_surface(window, cx))
             })
             .children(self.fullscreen_table(window, cx))
-            .children(self.toast_card(window, cx))
     }
 }

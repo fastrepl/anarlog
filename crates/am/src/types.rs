@@ -192,21 +192,6 @@ common_derives! {
 }
 
 common_derives! {
-    pub struct UnloadResponse {
-        pub status: UnloadStatus,
-        pub message: String,
-    }
-}
-
-common_derives! {
-    #[derive(Eq, PartialEq)]
-    #[serde(rename_all = "lowercase")]
-    pub enum UnloadStatus {
-        Unloaded,
-    }
-}
-
-common_derives! {
     pub struct ShutdownResponse {
         pub status: ShutdownStatus,
         pub message: String,
@@ -247,12 +232,5 @@ impl std::fmt::Display for ErrorStatus {
             ErrorStatus::AlreadyInitialized => write!(f, "already_initialized"),
             ErrorStatus::NotInitialized => write!(f, "not_initialized"),
         }
-    }
-}
-
-common_derives! {
-    pub struct GenericResponse {
-        pub status: String,
-        pub message: String,
     }
 }

@@ -27,7 +27,7 @@ use super::{
     comments::{
         CommentsController, CommentsEvent, CommentsPopover, CommentsPopoverEvent,
         PublishedShareSnapshot, SharedNoteDraft, SharedNoteSaveSnapshot, SharedNoteSaveUpdate,
-        WebEditBase, anchor_comments,
+        anchor_comments,
     },
     popover::{button, icon},
 };
@@ -119,8 +119,6 @@ struct Note {
     content_revision: u64,
     attachment_ids: Vec<String>,
     attachments: Arc<[SharedAttachmentItem]>,
-    #[allow(dead_code)]
-    web_edit_base: Option<WebEditBase>,
 }
 
 impl Note {
@@ -535,7 +533,6 @@ impl SharedNoteView {
                                 content_revision: snapshot.content_revision.max(1),
                                 attachment_ids,
                                 attachments: attachments.into(),
-                                web_edit_base: None,
                             };
                             this.preview_snapshot = Some(snapshot.clone());
                             this.preview_resolver = resolver.clone();
@@ -2481,19 +2478,6 @@ fn cached_note(row: &Value, cache_rows: &HashMap<String, CachedAttachmentMeta>) 
         });
     }
 
-    let web_edit_base = row["web_edit_base_content_revision"]
-        .as_u64()
-        .and_then(|rev| {
-            let base_title = row["web_edit_base_title"].as_str()?.to_owned();
-            let base_body: Value =
-                serde_json::from_str(row["web_edit_base_body_json"].as_str()?).ok()?;
-            Some(WebEditBase {
-                content_revision: rev,
-                title: base_title,
-                body: base_body,
-            })
-        });
-
     Some(Note {
         title,
         subtitle,
@@ -2505,7 +2489,6 @@ fn cached_note(row: &Value, cache_rows: &HashMap<String, CachedAttachmentMeta>) 
         content_revision,
         attachment_ids,
         attachments: attachments.into(),
-        web_edit_base,
     })
 }
 
@@ -2862,6 +2845,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::test_support::wait_until;
 
     #[test]
     fn cached_rows_describe_access_editability_and_attachments() {
@@ -3315,19 +3299,16 @@ mod tests {
         .unwrap();
     }
 
+    #[track_caller]
     fn settle_view(
         cx: &mut gpui::VisualTestContext,
         done: impl Fn(&mut gpui::VisualTestContext) -> bool,
     ) {
-        for _ in 0..400 {
+        wait_until(cx.executor(), "the shared note view settle", || {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("shared note view did not settle");
+            done(cx)
+        });
     }
 
     fn test_doc(text: &str) -> Value {

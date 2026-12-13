@@ -66,7 +66,7 @@ const polishedSpeechStream = polishedSpeech.repeat(streamCopies);
 export function DictationSection() {
   return (
     <section id="dictation" className="pt-16 md:pt-20">
-      <h2 className="text-color text-2xl leading-tight font-semibold tracking-tight md:text-3xl">
+      <h2 className="text-color text-2xl leading-tight tracking-wide md:text-4xl">
         <span className="opacity-45">Stop typing.</span> Start talking.
       </h2>
       <p className="text-color mx-auto mt-6 max-w-xl text-lg leading-8">
@@ -101,9 +101,11 @@ function SpeechFlowVisual() {
         return;
       if (stageRef.current && svgRef.current) {
         const scale = svgRef.current.clientWidth / 1180;
-        const halfWidth = stageRef.current.clientWidth / scale / 2 + 32;
-        const left = Math.min(-80, 590 - halfWidth);
-        const right = Math.max(1180, 590 + halfWidth);
+        const stage = stageRef.current.getBoundingClientRect();
+        const center = stage.left + stage.width / 2;
+        const viewport = document.documentElement.clientWidth;
+        const left = Math.min(-80, 590 - center / scale - 32);
+        const right = Math.max(1180, 590 + (viewport - center) / scale + 32);
         setEdges((previous) =>
           previous.left === left && previous.right === right
             ? previous
@@ -125,6 +127,7 @@ function SpeechFlowVisual() {
     };
     void document.fonts.ready.then(measure);
     const observer = new ResizeObserver(measure);
+    observer.observe(document.documentElement);
     if (svgRef.current) observer.observe(svgRef.current);
     if (stageRef.current) observer.observe(stageRef.current);
     return () => {

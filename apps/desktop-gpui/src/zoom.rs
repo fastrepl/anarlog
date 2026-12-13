@@ -242,6 +242,12 @@ pub fn window_controls_top(cx: &App) -> Pixels {
     px((23. / factor(cx) - 14.).max(0.))
 }
 
+/// The macOS title-bar row's height, which centres its 28px controls on the traffic lights.
+pub fn title_bar_height(cx: &App) -> Pixels {
+    let inset = window_controls_top(cx);
+    inset + inset + px(28.)
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::{Context, IntoElement, Render, TestAppContext, div};

@@ -1024,6 +1024,7 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
+    use crate::test_support::wait_until;
 
     #[test]
     fn history_lists_unresolved_body_conflicts_with_stored_versions_newest_first() {
@@ -1147,27 +1148,16 @@ mod tests {
         );
         let (note, cx) =
             cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-        let settle = |cx: &mut gpui::VisualTestContext,
-                      done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
-            for _ in 0..400 {
-                cx.run_until_parked();
-                if done(cx) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            panic!("the note did not settle");
-        };
         let first_id = first.summary.id.clone();
         note.update(cx, |note, cx| note.show(first, cx));
-        settle(cx, &|cx| {
+        wait_until(cx.executor(), "the version conflict load", || {
             note.read_with(cx, |note, _| note.versions.conflicts.len() == 1)
         });
         note.update(cx, |note, cx| {
             note.use_other_version(cx);
             note.show(second.clone(), cx);
         });
-        settle(cx, &|_| {
+        wait_until(cx.executor(), "the conflict marked resolved", || {
             execute(
                 "SELECT resolved_at FROM e2ee_field_conflicts WHERE row_id = ?",
                 &first_id,
@@ -1216,20 +1206,9 @@ mod tests {
         );
         let (note, cx) =
             cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-        let settle = |cx: &mut gpui::VisualTestContext,
-                      done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
-            for _ in 0..400 {
-                cx.run_until_parked();
-                if done(cx) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            panic!("the note did not settle");
-        };
         let first_id = first.summary.id.clone();
         note.update(cx, |note, cx| note.show(first, cx));
-        settle(cx, &|cx| {
+        wait_until(cx.executor(), "the version conflict load", || {
             note.read_with(cx, |note, _| note.versions.conflicts.len() == 1)
         });
 
@@ -1267,7 +1246,7 @@ mod tests {
         // Release the gate; once the version operation finishes, guards clear cleanly.
         gate_tx.send(()).unwrap();
         block_on(gate.receive()).unwrap();
-        settle(cx, &|cx| {
+        wait_until(cx.executor(), "the version operation finish", || {
             note.read_with(cx, |note, _| !note.is_versions_busy())
         });
         note.read_with(cx, |note, cx| {

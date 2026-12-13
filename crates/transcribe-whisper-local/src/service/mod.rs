@@ -1,10 +1,8 @@
 mod batch;
 mod message;
-mod recorded;
 mod response;
 mod streaming;
 
-pub use recorded::*;
 pub use streaming::*;
 
 use std::path::Path;

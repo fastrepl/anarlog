@@ -1456,6 +1456,19 @@ impl Render for Composer {
             .id("chat-composer")
             .key_context("ChatComposer")
             .track_focus(&self.focus)
+            .on_action(cx.listener(
+                |this, action: &crate::ui::input::TypeDictation, window, cx| {
+                    if !crate::ui::input::TypeDictation::takes(&this.focus, window, cx) {
+                        return;
+                    }
+                    if let Some(text) = &action.text {
+                        this.replace_text_in_range(None, text, window, cx);
+                    }
+                    action
+                        .taken
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                },
+            ))
             .role(gpui::Role::MultilineTextInput)
             .aria_label("Chat draft")
             .aria_placeholder(self.placeholder.clone())
@@ -1714,6 +1727,7 @@ impl Element for InlineAtoms {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::wait_until;
 
     fn doc(content: Value) -> Value {
         json!({"type": "doc", "content": content})
@@ -1790,8 +1804,7 @@ mod tests {
         });
         cx.simulate_event(gpui::FileDropEvent::Submit { position });
         let mut chips = Vec::new();
-        for _ in 0..200 {
-            cx.run_until_parked();
+        wait_until(cx.executor(), "both dropped files as chips", || {
             chips = composer.read_with(cx, |composer, _| {
                 composer.doc()["content"][0]["content"]
                     .as_array()
@@ -1801,11 +1814,8 @@ mod tests {
                     .map(|node| node["attrs"].clone())
                     .collect::<Vec<_>>()
             });
-            if chips.len() == 2 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+            chips.len() == 2
+        });
         assert_eq!(chips.len(), 2);
         assert_eq!(chips[0]["name"], "whiteboard.png");
         assert!(

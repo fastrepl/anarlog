@@ -3,7 +3,7 @@ import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { ChangelogContent } from "@anlg/changelog";
 import { ArrowLeft } from "@anlg/ui/components/icons";
 
-import { SiteFooter } from "@/components/site-footer";
+import { SiteShell } from "@/components/site-shell";
 import { formatChangelogDate, getChangelogEntry } from "@/lib/changelog";
 import { changelogStreamLabel, isChangelogStream } from "@/lib/changelog-path";
 import { getCanonicalUrl } from "@/lib/seo";
@@ -60,14 +60,8 @@ function Component() {
   const { entry } = Route.useLoaderData();
 
   return (
-    <main className="bg-surface text-fg min-h-screen">
+    <SiteShell className="text-fg" paper={false}>
       <div className="mx-auto w-full max-w-[860px] px-5 py-8 md:px-8 md:py-12">
-        <header className="flex items-center justify-between gap-6">
-          <Link to="/" aria-label="Anarlog home">
-            <img src="/logo.svg" alt="Anarlog" className="h-9 w-auto" />
-          </Link>
-        </header>
-
         <Link
           to="/changelog/"
           search={{ stream: entry.stream }}
@@ -108,8 +102,6 @@ function Component() {
           />
         </article>
       </div>
-
-      <SiteFooter />
-    </main>
+    </SiteShell>
   );
 }

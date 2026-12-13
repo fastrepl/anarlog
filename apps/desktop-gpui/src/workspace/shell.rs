@@ -32,6 +32,7 @@ use crate::{
     chat::{ChatView, state::ChatEvent},
     contracts::{EditorEvent, LaneContext, MeetingIntent, ProductRoute, WorkspaceEvent},
     editor::menu::EditorRequest,
+    product::settings,
 };
 
 #[derive(Clone)]
@@ -82,12 +83,14 @@ pub struct WorkspaceView {
     creating: bool,
     ready: bool,
     pub(super) picker_open: bool,
-    pub(super) sort_menu: Option<super::sidebar::SortMenu>,
     /// Folders whose subfolders the navigation sidebar hides.
     pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
+    /// A New note waiting for the open note's title to save, with whether it records; newer
+    /// navigation replaces it.
+    pending_create: Option<bool>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -95,6 +98,8 @@ pub struct WorkspaceView {
     viewer: Option<Arc<str>>,
     auto_start: Option<SessionId>,
     pub(super) route_content: Option<(Route, AnyView)>,
+    /// On macOS, the `TitleBarLeading` that headers drawn as the title bar start with.
+    pub(super) title_bar: Option<AnyView>,
     /// Native services' startup: `None` while starting, then its outcome.
     pub(super) native_startup: Option<Result<(), SharedString>>,
     pub(crate) startup_retry: FocusHandle,
@@ -104,6 +109,7 @@ pub struct WorkspaceView {
     pub(super) confirm_delete: Option<Arc<[SessionId]>>,
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
+    pub(super) star_prompt: super::star_prompt::StarPrompt,
     subscriptions: Vec<Subscription>,
 }
 
@@ -122,6 +128,8 @@ impl Focusable for WorkspaceView {
 pub struct StartupNoteList(
     pub(super) futures::channel::oneshot::Receiver<desktop_runtime::Result<LibraryPage>>,
     pub(super) CancellationToken,
+    /// How the rows are drawn, read just before the list so a first-frame list already has it.
+    pub(super) futures::channel::oneshot::Receiver<settings::Timeline>,
 );
 
 impl gpui::Global for StartupNoteList {}
@@ -132,23 +140,46 @@ impl StartupNoteList {
         let cancel = CancellationToken::new();
         let read = cancel.clone();
         let (sender, receiver) = futures::channel::oneshot::channel();
+        let (timeline_sender, timeline) = futures::channel::oneshot::channel();
         // The runtime refuses reads until the library opens, so the wait runs off the main thread.
         let _ = std::thread::Builder::new()
             .name("startup-note-list".into())
             .spawn(move || {
-                let _ = sender.send(futures::executor::block_on(read_when_open(&runtime, read)));
+                let _ = sender.send(futures::executor::block_on(read_when_open(
+                    &runtime,
+                    read,
+                    timeline_sender,
+                )));
             });
-        Self(receiver, cancel)
+        Self(receiver, cancel, timeline)
+    }
+
+    /// A read that finished before the main window opened.
+    #[cfg(debug_assertions)]
+    pub fn finished(result: desktop_runtime::Result<LibraryPage>) -> Self {
+        let (sender, receiver) = futures::channel::oneshot::channel();
+        let _ = sender.send(result);
+        let (_, timeline) = futures::channel::oneshot::channel();
+        Self(receiver, CancellationToken::new(), timeline)
     }
 }
 
 async fn read_when_open(
     runtime: &RuntimeHandle,
     cancel: CancellationToken,
+    timeline: futures::channel::oneshot::Sender<settings::Timeline>,
 ) -> desktop_runtime::Result<LibraryPage> {
     let mut state = runtime.state();
     while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
         state.changed().await.map_err(|_| ServiceError::Closed)?;
+    }
+    // A cancelled list needs no settings, and its replacement reload shouldn't wait on them.
+    if !cancel.is_cancelled()
+        && let Ok(reply) = settings::read(runtime)
+        && let Ok(rows) = reply.receive().await
+        && let Ok(snapshot) = settings::decode(&rows)
+    {
+        let _ = timeline.send(settings::Timeline::new(&snapshot));
     }
     runtime.library(startup_query(), cancel)?.receive().await
 }
@@ -210,7 +241,6 @@ impl WorkspaceView {
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.toggle();
-        self.sort_menu = None;
         cx.notify();
     }
 
@@ -362,6 +392,14 @@ impl WorkspaceView {
             }
         });
         let workspace = cx.weak_entity();
+        let title_bar: Option<AnyView> = cfg!(target_os = "macos").then(|| {
+            cx.new(|_| super::sidebar::TitleBarLeading(workspace.clone()))
+                .into()
+        });
+        if let Some(leading) = &title_bar {
+            note.update(cx, |note, _| note.set_title_bar(leading.clone()));
+            folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
+        }
         let chat = cx.new(|cx| ChatView::new(context.runtime.clone(), workspace, cx));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -483,29 +521,52 @@ impl WorkspaceView {
                 }
             },
         );
-        let startup_list = cx
+        let mut startup_list = cx
             .has_global::<StartupNoteList>()
             .then(|| cx.remove_global::<StartupNoteList>());
+        // Usually read before the window opens, so the first frame already lists the notes. The
+        // library watch reads the list again once it starts, as after a startup read below.
+        let first_page = match startup_list.as_mut().map(|list| list.0.try_recv()) {
+            None | Some(Ok(None)) => None,
+            Some(Ok(Some(Ok(page)))) => {
+                crate::startup_timing::mark("library_loaded");
+                let timeline = startup_list
+                    .take()
+                    .and_then(|mut list| list.2.try_recv().ok().flatten());
+                let page = Arc::new(page);
+                library.update(cx, |library, cx| {
+                    if let Some(timeline) = timeline {
+                        library.set_clock(timeline.use_24_hour_time, timeline.timezone, cx);
+                        library.set_metadata(timeline.show_folder, timeline.show_tags, cx);
+                    }
+                    library.set_page(page.clone(), cx)
+                });
+                Some(page)
+            }
+            // The read failed, so the ready handler reads the list itself.
+            Some(_) => {
+                startup_list = None;
+                None
+            }
+        };
+        let first_frame = first_page.is_some();
         cx.spawn(async move |this, cx| {
             let result = ready.receive().await;
             let _ = this.update(cx, |this, cx| match result {
                 Ok(()) => {
+                    crate::startup_timing::mark("runtime_ready");
                     this.ready = true;
                     // The runtime reads one query at a time: the visible note list goes first.
                     match startup_list {
-                        Some(list) if !this.query.oldest => this.show_startup_list(list, cx),
-                        // A sort picked before the library opened needs its own read, which
-                        // would otherwise queue behind the startup read.
-                        Some(list) => {
-                            list.1.cancel();
-                            this.reload(cx);
-                        }
+                        Some(list) => this.show_startup_list(list, cx),
+                        None if first_frame => {}
                         None => this.reload(cx),
                     }
                     this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.watch(cx);
                     this.watch_events(cx);
                     this.folders.update(cx, |folders, cx| folders.watch(cx));
+                    this.watch_star_prompt(cx);
                     this.tick(cx);
                 }
                 Err(error) => {
@@ -534,7 +595,7 @@ impl WorkspaceView {
             navigation,
             sidebar: SidebarState::default(),
             query: startup_query(),
-            page: None,
+            page: first_page,
             generation: Generation::default(),
             cancellation: CancellationToken::new(),
             watch_cancel: CancellationToken::new(),
@@ -544,11 +605,11 @@ impl WorkspaceView {
             creating: false,
             ready: false,
             picker_open: false,
-            sort_menu: None,
             collapsed_folders: std::collections::HashSet::new(),
             return_focus: None,
             resizing: false,
             pending: None,
+            pending_create: None,
             titles: HashMap::new(),
             title_order: VecDeque::new(),
             dirty: HashSet::new(),
@@ -556,12 +617,14 @@ impl WorkspaceView {
             viewer: None,
             auto_start: None,
             route_content: None,
+            title_bar,
             native_startup: None,
             startup_retry: cx.focus_handle().tab_stop(true),
             pin_persistence: false,
             deletions: Vec::new(),
             confirm_delete: None,
             edit_review: None,
+            star_prompt: super::star_prompt::StarPrompt::new(cx),
             automation_client: None,
             subscriptions: vec![
                 open_subscription,
@@ -603,7 +666,11 @@ impl WorkspaceView {
     fn handle_unlocked_note(&mut self, event: &OpenNote, cx: &mut Context<Self>) {
         match event {
             OpenNote::Current(id) => self.open_session(id.clone(), cx),
-            OpenNote::StopListening => cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop)),
+            OpenNote::Calendar => self.navigate(Navigate::Open(Route::Calendar, true), cx),
+            OpenNote::StopListening(session_id) => {
+                let sessions = vec![session_id.clone()];
+                cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
+            }
             OpenNote::Event(event) => {
                 if !self.can_navigate(cx) || self.library.read(cx).opening() {
                     return;
@@ -699,12 +766,23 @@ impl WorkspaceView {
         create: bool,
         cx: &mut Context<Self>,
     ) {
-        // Filing moves the note's folder on disk, which a live recording is writing into.
+        // Filing moves the note's folder on disk, which a live recording is writing into, as is
+        // a recording still saving after a newer one started and left `recording`.
         if !self.can_navigate(cx) {
             return;
         }
         if ids.iter().any(|id| self.recording.contains(id)) {
             self.set_status("Stop the recording before moving this note.".into(), cx);
+            return;
+        }
+        let saving = cx
+            .try_global::<crate::meeting::MeetingServices>()
+            .is_some_and(|services| ids.iter().any(|id| services.capture.is_active(id)));
+        if saving {
+            self.set_status(
+                "Wait for the recording to finish saving before moving this note.".into(),
+                cx,
+            );
             return;
         }
         let runtime = self.runtime.clone();
@@ -785,6 +863,11 @@ impl WorkspaceView {
     ) {
         self.note
             .update(cx, |note, cx| note.set_content(session_id, content, cx));
+    }
+
+    /// What route content's header starts with where it is the macOS title bar.
+    pub(crate) fn title_bar(&self) -> Option<AnyView> {
+        self.title_bar.clone()
     }
 
     pub fn set_route_content(&mut self, route: Route, content: AnyView, cx: &mut Context<Self>) {
@@ -1049,6 +1132,7 @@ impl WorkspaceView {
     }
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
+        self.pending_create = None;
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -1114,9 +1198,6 @@ impl WorkspaceView {
             .current()
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
-        if route != Route::Home {
-            self.sort_menu = None;
-        }
         self.sidebar.set_route(&route);
         self.chat
             .update(cx, |chat, cx| chat.set_route(route.clone(), cx));
@@ -1475,6 +1556,7 @@ impl WorkspaceView {
         {
             return;
         }
+        crate::startup_timing::mark("library_loaded");
         let page = Arc::new(page);
         self.page = Some(page.clone());
         self.library
@@ -1483,7 +1565,29 @@ impl WorkspaceView {
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
-        if !self.ready || !self.can_navigate(cx) {
+        if !self.ready {
+            return;
+        }
+        // A title not yet committed is saved first, as leaving the note does.
+        if !self.creating
+            && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
+        {
+            self.pending = None;
+            self.pending_create = Some(listen);
+            cx.spawn(async move |this, cx| {
+                let saved = matches!(saved.await, Ok(Ok(())));
+                let _ = this.update(cx, |this, cx| {
+                    if let Some(listen) = this.pending_create.take()
+                        && saved
+                    {
+                        this.create(listen, cx);
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        if !self.can_navigate(cx) {
             return;
         }
         let untitled = crate::i18n::t_resolved("Untitled Note", cx);
@@ -1549,10 +1653,6 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let modifiers = event.keystroke.modifiers;
-        if self.sort_menu_key(event, cx) {
-            cx.stop_propagation();
-            return;
-        }
         if self.confirm_delete.is_some() {
             if event.keystroke.key == "escape" {
                 self.close_delete_confirmation(cx);
@@ -1664,6 +1764,7 @@ impl Drop for WorkspaceView {
         self.cancellation.cancel();
         self.watch_cancel.cancel();
         self.events_cancel.cancel();
+        self.star_prompt.watch.cancel();
         self.subscriptions.clear();
     }
 }

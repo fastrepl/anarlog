@@ -310,7 +310,6 @@ impl DocumentWatch {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn refresh_serialized_watch(
     services: &Services,
     target: &WatchTarget,

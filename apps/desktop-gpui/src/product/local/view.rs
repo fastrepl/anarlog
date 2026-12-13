@@ -427,8 +427,8 @@ impl Render for LocalSettingsView {
                 .id("local-settings")
                 .flex()
                 .flex_col()
-                .gap_8()
-                .child(controls::page_title(i18n::t("Permissions", cx)))
+                .gap_4()
+                .child(controls::section_title(i18n::t("Permissions", cx)))
                 .when(!self.error.is_empty(), |view| {
                     view.child(
                         div()

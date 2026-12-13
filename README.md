@@ -4,7 +4,7 @@
 
 <h1>anarlog</h1>
 
-<p><b>Open-source, local-first AI meeting notes.</b></p>
+<p><b>The local-first, open-source AI notepad for meetings.</b></p>
 
 <p>
     <a href="https://anarlog.so">Website</a>
@@ -25,19 +25,27 @@
   </p>
 
 <p>
-    <a href="https://github.com/fastrepl/anarlog/stargazers"><img src="https://img.shields.io/github/stars/fastrepl/anarlog?style=flat&color=ffe09d" alt="GitHub stars" /></a>
+    <a href="https://github.com/fastrepl/anarlog"><img src="https://img.shields.io/github/stars/fastrepl/anarlog?style=flat&color=ffe09d" alt="GitHub stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="MIT license" /></a>
     <a href="https://anarlog.so/discord"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
     <a href="https://deepwiki.com/fastrepl/anarlog"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
   </p>
 
-<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog 2.0 demo: a meeting note with its summary and transcript, then on-device transcription and local model settings." />
+<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog 2.0 demo with made-up data: Home with upcoming meetings, a live meeting transcript, a note's summary and transcript, then the AI settings with Whisper transcription and an Ollama model, both on this device." />
 
 </div>
 
 <br />
 
 anarlog is an open-source alternative to Granola. It takes notes in your meetings without sending a bot to join the call: it listens to your device audio, can transcribe on your machine, and keeps your notes in a local SQLite database.
+
+On macOS 15 or later:
+
+```bash
+brew install --cask anarlog
+```
+
+Windows and Linux builds (beta) and the macOS DMG are on [anarlog.so/download](https://anarlog.so/download). Every option is under [Install](#install).
 
 <a id="get-started"></a>
 
@@ -52,7 +60,7 @@ anarlog is an open-source alternative to Granola. It takes notes in your meeting
 
 Every release, with a SHA-256 checksum for each build, is on [GitHub Releases](https://github.com/fastrepl/anarlog/releases/latest).
 
-Built-in on-device transcription needs a supported Apple Silicon Mac. On Intel Macs, Windows, and Linux, use a local transcription server or a provider you choose.
+Live on-device transcription (Soniqo, Apple Speech) needs a supported Apple Silicon Mac. Built-in Whisper models also transcribe on your device on Apple Silicon, Windows, and Linux (on x86-64, a CPU with AVX2, FMA, F16C, and BMI2), in batches rather than live. On Intel Macs, use a local transcription server or a provider you choose.
 
 ### APT repository (Debian and Ubuntu)
 
@@ -75,6 +83,32 @@ sudo apt update && sudo apt install anarlog
 
 New releases then arrive through `apt upgrade`. Next, [record your first meeting](https://docs.anarlog.so/quickstart).
 
+## Why anarlog
+
+- **No bot joins your call.** anarlog captures audio directly on your device. Nothing appears in the participant list.
+- **Local when you choose it.** Built-in transcription models run on-device: live on supported Apple Silicon Macs, and Whisper in batches on Apple Silicon, Windows, and Linux. With a local model server such as Ollama or LM Studio, summaries and chat run on your computer too; if a signed-in chat uses web search, the search query goes to Anarlog's hosted service.
+- **Your data, in a format you can read.** Notes and transcripts live in local SQLite, recordings are local files, and you can export Markdown whenever you want.
+- **Bring your own AI.** Use your own API key with a supported provider, or any OpenAI-compatible local server.
+- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features, and Anarlog Cloud runs in the US. CloudSync is on by default for Pro and starts once encryption setup finishes; you can turn it off in **Settings → Notes and sync**.
+- **MIT-licensed.** Fork it, audit it, or build it yourself.
+
+## anarlog, Granola, and Otter
+
+All three write AI meeting notes. They differ in where your meetings are stored and processed, and in whether you can read the code.
+
+|                      | anarlog                                                                                         | Granola                                                                                 | Otter                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Bot in the call      | None. It captures your device audio                                                             | None. It captures device audio for real-time transcription and doesn't keep a recording | Optional. Otter Notetaker joins Zoom, Google Meet, or Teams as a visible guest; the desktop app records without it |
+| Where meetings live  | Local SQLite on your computer                                                                   | Your Granola account, on AWS in the US, with a local cache for offline viewing          | Your Otter workspace, hosted on AWS                                                                                |
+| Transcription and AI | Your choice: on-device models, a local server, your own API key, or optional Anarlog Cloud (US) | Granola's cloud. Bring-your-own models aren't available                                 | Otter's cloud. Desktop and offline recordings upload for transcription                                             |
+| Source code          | MIT-licensed, on GitHub                                                                         | No open-source license listed                                                           | No open-source license listed                                                                                      |
+
+They're ahead of anarlog in places: Otter Notetaker can attend a call you skip, Granola runs a managed workspace for shared, AI-enhanced notes, and both have SOC 2 Type II reports. anarlog claims no SOC 2, ISO 27001, or HIPAA, and its optional cloud runs in the US.
+
+Vendor details were checked against their public pages in December 2026: Granola [security](https://www.granola.ai/security), [transcription](https://docs.granola.ai/help-center/taking-notes/transcription), and [data FAQ](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs); Otter [Notetaker](https://help.otter.ai/hc/en-us/articles/4425393298327-Otter-Notetaker-Overview), [desktop app](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows), [offline recording](https://help.otter.ai/hc/en-us/articles/44008744581271-Record-with-Otter-offline-or-without-an-internet-connection), and [privacy and security](https://otter.ai/privacy-security). The full comparisons are [anarlog vs Granola](https://anarlog.so/blog/anarlog-vs-granola/) and [anarlog vs Otter](https://anarlog.so/blog/anarlog-vs-otter/).
+
+If anarlog fits how you work, [star the repository](https://github.com/fastrepl/anarlog). It helps other people find it.
+
 ## Anarlog 2.0: rebuilt in GPUI
 
 Anarlog 2.0 replaces the Tauri and system WebView shell with a native Rust UI built on [GPUI](https://www.gpui.rs/). Your notes stay in the same local SQLite database. On macOS, compared with 1.4.35:
@@ -86,15 +120,6 @@ Anarlog 2.0 replaces the Tauri and system WebView shell with a native Rust UI bu
 
 Linux and Windows results, the test fixture, and caveats are in [Rebuilding Anarlog in GPUI](https://anarlog.so/blog/rebuilding-anarlog-in-gpui/). Release notes live in the [changelog](https://anarlog.so/changelog).
 
-## Why anarlog
-
-- **No bot joins your call.** anarlog captures audio directly on your device. Nothing appears in the participant list.
-- **Local when you choose it.** On supported Apple Silicon Macs, built-in transcription models run on-device. Local Intelligence providers such as Ollama or LM Studio keep summaries and chat on your computer too.
-- **Your data, in a format you can read.** Notes and transcripts live in local SQLite, recordings are local files, and you can export Markdown whenever you want.
-- **Bring your own AI.** Use your own API key with a supported provider, or any OpenAI-compatible local server.
-- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features, and Anarlog Cloud runs in the US. CloudSync is on by default for Pro and starts once encryption setup finishes; you can turn it off in **Settings → Sync**.
-- **MIT-licensed.** Fork it, audit it, or build it yourself.
-
 ## What runs where
 
 | Part of the workflow         | Where it happens                                                                                                                                                                                                                                                                                                                                                                                                           |
@@ -103,23 +128,23 @@ Linux and Windows results, the test fixture, and caveats are in [Rebuilding Anar
 | Transcription                | Your device with an on-device model or local server, or the provider you select                                                                                                                                                                                                                                                                                                                                            |
 | Notes and transcript storage | Local SQLite plus local files                                                                                                                                                                                                                                                                                                                                                                                              |
 | AI summaries and chat        | Your choice: local model, your own API key, or optional Anarlog Cloud (US)                                                                                                                                                                                                                                                                                                                                                 |
-| Sync                         | Local only without Pro. With Pro, CloudSync is on by default and starts once encryption setup finishes; turn it off in **Settings → Sync**                                                                                                                                                                                                                                                                                 |
+| Sync                         | Local only without Pro. With Pro, CloudSync is on by default and starts once encryption setup finishes; turn it off in **Settings → Notes and sync**                                                                                                                                                                                                                                                                       |
 | Sharing                      | Only when you share, or set a folder to share new notes. A note share sends the title, meeting time, participants, and summary, keeps the summary updated while shared, and adds the recording only if you turn on **Share audio**. A folder share sends its instructions and every note inside it (the summary, or the note text when there is none), without recordings. See [Sharing](https://docs.anarlog.so/sharing). |
 
 ## How AI works
 
 anarlog keeps audio transcription separate from the language model used for summaries and chat. You can change either one without changing the other.
 
-| Stage                                       | App setting       | Anarlog Cloud (optional, runs in the US)                                                                                                                                    | Local or bring your own                                                                                   |
-| ------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| Audio → transcript                          | **Transcription** | Managed **Pro (Cloud)** prefers Soniox 6 for live and batch transcription, with Deepgram Nova 3 as primary fallback and other eligible fallbacks based on language and mode. | Soniqo or Apple Speech on supported Apple Silicon Macs, or your selected transcription provider and model |
-| Transcript + memo → summary, title, or chat | **Intelligence**  | Managed **Auto** (also shown as Pro (Cloud)) currently uses the latest Claude Sonnet alias through OpenRouter.                                                              | Your selected API, subscription, OpenAI-compatible server such as Ollama, or eligible Apple Intelligence  |
+| Stage                                       | App setting                 | Anarlog Cloud (optional, runs in the US)                                                                                                                                     | Local or bring your own                                                                                                                                                |
+| ------------------------------------------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Audio → transcript                          | **AI → Transcription**      | Managed **Pro (Cloud)** prefers Soniox 6 for live and batch transcription, with Deepgram Nova 3 as primary fallback and other eligible fallbacks based on language and mode. | Soniqo or Apple Speech (live) on supported Apple Silicon Macs, Whisper (batch) on Apple Silicon, Windows, and Linux, or your selected transcription provider and model |
+| Transcript + memo → summary, title, or chat | **AI → Summaries and chat** | Managed **Auto** (also shown as Pro (Cloud)) currently uses the latest Claude Sonnet alias through OpenRouter.                                                               | Your selected API, subscription, OpenAI-compatible server such as Ollama, or eligible Apple Intelligence                                                               |
 
-Your selected provider and model, or the managed route, are always visible under **Settings → Transcription** and **Settings → Intelligence**. Read [Models and providers](https://docs.anarlog.so/models-and-providers) for the current routes, local model list, and privacy boundaries.
+Your selected provider and model, or the managed route, are always visible under **Settings → AI**. Read [Models and providers](https://docs.anarlog.so/models-and-providers) for the current routes, local model list, and privacy boundaries.
 
 ## CLI and MCP
 
-The `anarlog` command is a CLI and a local MCP server in one executable. It reads the desktop app's local database, so agents can search and read your meetings without a cloud account. Install it from **Settings → Developers** in direct-download builds of the desktop app. The Mac App Store build doesn't include it, so build it from source there:
+The `anarlog` command is a CLI and a local MCP server in one executable. It reads the desktop app's local database, so agents can search and read your meetings without a cloud account. Install it from **Settings → Integrations** (under **Advanced**, then **CLI & MCP**) in direct-download builds of the desktop app. The Mac App Store build doesn't include it, so build it from source there:
 
 ```bash
 cargo install --locked --path apps/cli

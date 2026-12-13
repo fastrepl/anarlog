@@ -14,13 +14,7 @@ pub use progress::{InferencePhase, InferenceProgress};
 macro_rules! common_derives {
     ($item:item) => {
         #[derive(
-            PartialEq,
-            Debug,
-            Clone,
-            serde::Serialize,
-            serde::Deserialize,
-            specta::Type,
-            schemars::JsonSchema,
+            PartialEq, Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
         )]
         #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
         #[schemars(deny_unknown_fields)]
@@ -79,15 +73,6 @@ common_derives! {
 }
 
 common_derives! {
-    #[derive(Default)]
-    pub struct ListenOutputChunk {
-        #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-        pub meta: Option<serde_json::Value>,
-        pub words: Vec<Word2>,
-    }
-}
-
-common_derives! {
     #[serde(tag = "type", content = "value")]
     pub enum ListenInputChunk {
         #[serde(rename = "audio")]
@@ -107,15 +92,7 @@ common_derives! {
     }
 }
 
-#[derive(
-    PartialEq,
-    Debug,
-    Clone,
-    serde::Serialize,
-    serde::Deserialize,
-    specta::Type,
-    schemars::JsonSchema,
-)]
+#[derive(PartialEq, Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[schemars(deny_unknown_fields)]
 pub enum MixedMessage<A, C> {
     Audio(A),

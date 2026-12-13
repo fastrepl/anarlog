@@ -1583,7 +1583,6 @@ fn final_brief(text: &str) -> Option<String> {
 
 /// Shipping's `streamPreMeetingBrief`: the brief's Markdown (`None` when the reply holds no
 /// usable brief), with the reply's text passed to `observe` as it streams.
-#[allow(clippy::too_many_arguments)]
 pub(super) async fn generate(
     ai: &AiServices,
     session: SessionId,
@@ -2063,7 +2062,6 @@ pub(crate) async fn prepare_brief_for_session(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn prepare_brief_for_session_inner(
     runtime: &RuntimeHandle,
     ai: &AiServices,
@@ -2174,7 +2172,6 @@ async fn prepare_brief_for_session_inner(
 /// a linked session, past notes and CRM context are checked and the brief is generated BEFORE
 /// atomically creating the session and writing its brief memo via
 /// `calendar::commit_scheduled_brief_for_event`, avoiding orphan empty notes.
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn prepare_brief_for_event(
     runtime: &RuntimeHandle,
     ai: &AiServices,

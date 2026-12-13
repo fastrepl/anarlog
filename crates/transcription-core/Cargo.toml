@@ -6,10 +6,6 @@ description = ""
 
 [features]
 default = []
-specta = [
-  "anlg-listener-core/specta",
-  "anlg-listener2-core/specta",
-]
 
 [dependencies]
 anlg-audio = { workspace = true }

@@ -17,6 +17,35 @@ pub(crate) struct OpenAICompatibleBatchConfig<'a> {
     pub response_format: Option<&'a str>,
     pub timestamp_field: Option<&'a str>,
     pub include_language: bool,
+    pub include_prompt: bool,
+}
+
+const MAX_PROMPT_TERMS: usize = 30;
+// Whisper reads at most 224 prompt tokens, and Groq documents the same limit without saying
+// what happens past it. Every token covers at least one byte, so 224 bytes always fits.
+const MAX_PROMPT_BYTES: usize = 224;
+
+/// Only Whisper reads the prompt; other models, such as Together's Parakeet, ignore it, so the
+/// meeting's terms are not sent to them.
+fn prompt_from_terms(model: &str, keywords: &[String]) -> Option<String> {
+    if !model.contains("whisper") {
+        return None;
+    }
+    let mut prompt = String::new();
+    for term in keywords
+        .iter()
+        .map(|keyword| keyword.trim())
+        .filter(|keyword| !keyword.is_empty())
+        .take(MAX_PROMPT_TERMS)
+    {
+        let separator = if prompt.is_empty() { "" } else { ", " };
+        if prompt.len() + separator.len() + term.len() > MAX_PROMPT_BYTES {
+            continue;
+        }
+        prompt.push_str(separator);
+        prompt.push_str(term);
+    }
+    (!prompt.is_empty()).then_some(prompt)
 }
 
 pub(crate) fn resolve_model<'a>(params: &'a ListenParams, default_model: &'a str) -> &'a str {
@@ -48,6 +77,11 @@ pub(crate) async fn transcribe(
         && let Some(language) = params.languages.first()
     {
         form = form.text("language", language.iso639().code().to_string());
+    }
+    if config.include_prompt
+        && let Some(prompt) = prompt_from_terms(model, &params.keywords)
+    {
+        form = form.text("prompt", prompt);
     }
     form = form.part("file", streaming_file_part(file_path).await?);
 

@@ -1,11 +1,8 @@
-use std::collections::HashSet;
 use std::fmt::Write as _;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, UNIX_EPOCH};
 
 use crate::error::AudioImportError;
-use crate::path::is_uuid;
 use crate::runtime::{AudioImportEvent, AudioImportRuntime};
 use chrono::{DateTime, Utc};
 use sha2::{Digest, Sha256};
@@ -26,7 +23,7 @@ const AUDIO_ARTIFACTS: [&str; 7] = [
     "audio_spk.wav",
 ];
 
-#[derive(Clone, serde::Serialize, specta::Type)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSourceMetadata {
     pub created_at: Option<String>,
@@ -34,7 +31,7 @@ pub struct AudioSourceMetadata {
     pub duration_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioFileMetadata {
     pub filename: String,
@@ -47,20 +44,6 @@ pub fn exists(session_dir: &Path) -> std::io::Result<bool> {
     AUDIO_FORMATS
         .iter()
         .map(|format| session_dir.join(format))
-        .try_fold(false, |acc, path| {
-            std::fs::exists(&path).map(|exists| acc || exists)
-        })
-}
-
-pub fn has_artifacts(session_dir: &Path) -> std::io::Result<bool> {
-    if std::fs::exists(session_dir.join("audio-recovery"))?
-        || std::fs::exists(session_dir.join(".delete-audio-on-stop"))?
-    {
-        return Ok(true);
-    }
-    AUDIO_ARTIFACTS
-        .iter()
-        .map(|artifact| session_dir.join(artifact))
         .try_fold(false, |acc, path| {
             std::fs::exists(&path).map(|exists| acc || exists)
         })
@@ -366,30 +349,6 @@ fn delete_with(
     Ok(true)
 }
 
-pub fn delete_orphaned_expired(
-    sessions_dir: &Path,
-    known_session_ids: &[String],
-    retention_ms: u64,
-    now_ms: u64,
-) -> std::io::Result<Vec<String>> {
-    if !sessions_dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let known_session_ids: HashSet<&str> = known_session_ids.iter().map(String::as_str).collect();
-    let expires_before_ms = now_ms.saturating_sub(retention_ms);
-    let mut deleted = Vec::new();
-
-    delete_orphaned_expired_in_dir(
-        sessions_dir,
-        &known_session_ids,
-        expires_before_ms,
-        &mut deleted,
-    )?;
-
-    Ok(deleted)
-}
-
 pub fn source_metadata(source_path: &Path) -> std::io::Result<AudioSourceMetadata> {
     use anlg_audio_utils::Source;
 
@@ -407,80 +366,6 @@ pub fn source_metadata(source_path: &Path) -> std::io::Result<AudioSourceMetadat
         modified_at,
         duration_ms,
     })
-}
-
-fn delete_orphaned_expired_in_dir(
-    dir: &Path,
-    known_session_ids: &HashSet<&str>,
-    expires_before_ms: u64,
-    deleted: &mut Vec<String>,
-) -> std::io::Result<()> {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-
-    for entry in entries {
-        let entry = entry?;
-        let path = entry.path();
-        if !path.is_dir() {
-            continue;
-        }
-
-        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-            continue;
-        };
-
-        if is_uuid(name) {
-            if known_session_ids.contains(name) || path.join("_meta.json").exists() {
-                continue;
-            }
-
-            if orphan_audio_expired(&path, expires_before_ms)? {
-                delete(&path)?;
-                deleted.push(name.to_string());
-            }
-            continue;
-        }
-
-        delete_orphaned_expired_in_dir(&path, known_session_ids, expires_before_ms, deleted)?;
-    }
-
-    Ok(())
-}
-
-fn orphan_audio_expired(session_dir: &Path, expires_before_ms: u64) -> std::io::Result<bool> {
-    let mut latest_modified_ms = None;
-    for artifact in AUDIO_ARTIFACTS.into_iter().chain(["audio-recovery"]) {
-        collect_audio_modified(&session_dir.join(artifact), &mut latest_modified_ms)?;
-    }
-    Ok(latest_modified_ms.is_some_and(|modified_ms| modified_ms <= expires_before_ms))
-}
-
-fn collect_audio_modified(path: &Path, latest: &mut Option<u64>) -> std::io::Result<()> {
-    let metadata = match std::fs::symlink_metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    if metadata.is_symlink() {
-        return Ok(());
-    }
-    let modified_ms = metadata
-        .modified()?
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_millis()
-        .try_into()
-        .unwrap_or(u64::MAX);
-    *latest = Some(latest.map_or(modified_ms, |value| value.max(modified_ms)));
-    if metadata.is_dir() {
-        for entry in std::fs::read_dir(path)? {
-            collect_audio_modified(&entry?.path(), latest)?;
-        }
-    }
-    Ok(())
 }
 
 pub fn import_to_session(
@@ -563,22 +448,8 @@ mod tests {
     use super::*;
     use anlg_audio_utils::Source;
     use assert_fs::TempDir;
-    use std::time::SystemTime;
 
     const MIN_MP3_BYTES: u64 = 1024;
-    const KNOWN_SESSION_ID: &str = "11111111-1111-4111-8111-111111111111";
-    const ORPHAN_SESSION_ID: &str = "22222222-2222-4222-8222-222222222222";
-    const META_SESSION_ID: &str = "33333333-3333-4333-8333-333333333333";
-    const FRESH_ORPHAN_SESSION_ID: &str = "44444444-4444-4444-8444-444444444444";
-
-    fn now_ms() -> u64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis()
-            .try_into()
-            .unwrap()
-    }
 
     fn write_audio(path: &Path) {
         std::fs::write(path, b"audio").unwrap();
@@ -671,26 +542,6 @@ mod tests {
         assert!(delete(temp.path()).is_err());
         assert!(!recovery.exists());
         assert!(temp.path().join(".delete-audio-on-stop").exists());
-    }
-
-    #[test]
-    fn orphan_expiry_observes_recent_writes_inside_an_old_recovery_directory() {
-        let temp = TempDir::new().unwrap();
-        let dir = temp.path().join(ORPHAN_SESSION_ID);
-        let recovery = dir.join("audio-recovery");
-        std::fs::create_dir_all(&recovery).unwrap();
-        let chunk = recovery.join("recording.part");
-        write_audio(&chunk);
-        let created_ms = now_ms();
-        let recent = UNIX_EPOCH + Duration::from_millis(created_ms + 100_000);
-        std::fs::File::options()
-            .write(true)
-            .open(&chunk)
-            .unwrap()
-            .set_times(std::fs::FileTimes::new().set_modified(recent))
-            .unwrap();
-        assert!(!orphan_audio_expired(&dir, created_ms + 50_000).unwrap());
-        assert!(orphan_audio_expired(&dir, created_ms + 150_000).unwrap());
     }
 
     #[test]
@@ -853,47 +704,6 @@ mod tests {
             std::io::ErrorKind::PermissionDenied
         );
         assert!(primary_path.exists());
-    }
-
-    #[test]
-    fn test_delete_orphaned_expired_removes_nested_orphan_audio() {
-        let temp = TempDir::new().unwrap();
-        let sessions_dir = temp.path();
-        let orphan_dir = sessions_dir.join("folder").join(ORPHAN_SESSION_ID);
-        let known_dir = sessions_dir.join(KNOWN_SESSION_ID);
-        let meta_dir = sessions_dir.join(META_SESSION_ID);
-        std::fs::create_dir_all(&orphan_dir).unwrap();
-        std::fs::create_dir_all(&known_dir).unwrap();
-        std::fs::create_dir_all(&meta_dir).unwrap();
-        write_audio(&orphan_dir.join("audio.wav"));
-        write_audio(&orphan_dir.join("audio_mic.wav"));
-        write_audio(&known_dir.join("audio.wav"));
-        write_audio(&meta_dir.join("audio.wav"));
-        std::fs::write(meta_dir.join("_meta.json"), b"{}").unwrap();
-
-        let deleted =
-            delete_orphaned_expired(sessions_dir, &[KNOWN_SESSION_ID.to_string()], 0, now_ms())
-                .unwrap();
-
-        assert_eq!(deleted, vec![ORPHAN_SESSION_ID.to_string()]);
-        assert!(!orphan_dir.join("audio.wav").exists());
-        assert!(!orphan_dir.join("audio_mic.wav").exists());
-        assert!(known_dir.join("audio.wav").exists());
-        assert!(meta_dir.join("audio.wav").exists());
-    }
-
-    #[test]
-    fn test_delete_orphaned_expired_keeps_fresh_orphan_audio() {
-        let temp = TempDir::new().unwrap();
-        let sessions_dir = temp.path();
-        let orphan_dir = sessions_dir.join(FRESH_ORPHAN_SESSION_ID);
-        std::fs::create_dir_all(&orphan_dir).unwrap();
-        write_audio(&orphan_dir.join("audio.wav"));
-
-        let deleted = delete_orphaned_expired(sessions_dir, &[], u64::MAX, now_ms()).unwrap();
-
-        assert!(deleted.is_empty());
-        assert!(orphan_dir.join("audio.wav").exists());
     }
 
     macro_rules! test_import_audio {

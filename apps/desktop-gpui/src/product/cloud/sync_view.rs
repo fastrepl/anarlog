@@ -793,7 +793,8 @@ impl SyncView {
         };
         let switch_checked = preferred && block != Some(&SyncBlock::SetupRequired);
         let toggling = matches!(self.pending, Some((Pending::Toggle(_), _)));
-        let switch_enabled = !toggling && state.is_some();
+        let managed = state.is_some_and(|state| state.managed);
+        let switch_enabled = !toggling && state.is_some() && !managed;
         let keychain = block == Some(&SyncBlock::KeychainAccess) || self.keychain_error;
         let sync_now_enabled = preferred
             && block.is_none()
@@ -864,6 +865,19 @@ impl SyncView {
                                             .text_color(colors.muted_foreground)
                                             .child(view.description.clone()),
                                     )
+                                    .when(managed, |view| {
+                                        view.child(
+                                            controls::lock_note(
+                                                "lock:cloud-sync",
+                                                crate::i18n::t_resolved(
+                                                    "Set by your IT administrator",
+                                                    cx,
+                                                ),
+                                                colors,
+                                            )
+                                            .mt_1(),
+                                        )
+                                    })
                                     .children(view.detail.clone().map(|detail| {
                                         div()
                                             .mt_1()
@@ -1970,10 +1984,18 @@ impl Render for SyncView {
                 )
                 .into_any_element();
         }
+        let managed = self.state().is_some_and(|state| state.managed).then(|| {
+            let text = crate::i18n::t_resolved(
+                "Some settings on this page are set by your IT administrator.",
+                cx,
+            );
+            controls::lock_banner(text.text, &colors).a11y_language(text.locale)
+        });
         let status = self.status_section(&colors, cx);
         let devices = self.devices_section(&colors, cx);
         let dialog = self.dialogs(window, &colors, cx);
-        page.child(status)
+        page.children(managed)
+            .child(status)
             .child(devices)
             .children(dialog)
             .into_any_element()

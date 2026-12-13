@@ -97,7 +97,6 @@ import { buildInputRules, buildKeymap } from "./keymap";
 import {
   LinkedItemOpenBehaviorContext,
   type LinkedItemOpenBehavior,
-  useLinkedItemOpenBehavior,
 } from "./linked-item-open-behavior";
 import { schema } from "./schema";
 import { normalizeTitleHeadingDoc, titleHeadingPlugin } from "./title-layout";
@@ -124,7 +123,6 @@ export {
   setActiveCommentAnchor,
   setCommentAnchors,
 } from "../plugins/comment-anchors";
-export { useLinkedItemOpenBehavior };
 export {
   isFragmentEmpty,
   NOTE_FRAGMENT_NAME,

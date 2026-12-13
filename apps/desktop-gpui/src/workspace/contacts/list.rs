@@ -200,7 +200,6 @@ impl ContactsList {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
         id: SharedString,
@@ -533,28 +532,21 @@ impl ContactsList {
             .pr_1()
             .pl(crate::zoom::window_controls_gutter(cx))
             .pt(crate::zoom::window_controls_top(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .child({
-                        let go_home = crate::i18n::t_resolved("Go home", cx);
-                        icon_button(
-                            "contacts-back",
-                            "workspace/ArrowLeft02Icon.svg",
-                            16.,
-                            colors,
-                        )
-                        .a11y_button(go_home.text)
-                        .a11y_language(go_home.locale)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.contacts(cx, |_, cx| cx.emit(ContactsEvent::Back))
-                        }))
-                    }),
-            )
+            .child(div().flex_shrink_0().flex().items_center().gap_1().child({
+                let go_home = crate::i18n::t_resolved("Go home", cx);
+                icon_button(
+                    "contacts-back",
+                    "workspace/ArrowLeft02Icon.svg",
+                    16.,
+                    colors,
+                )
+                .a11y_button(go_home.text)
+                .a11y_language(go_home.locale)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.contacts(cx, |_, cx| cx.emit(ContactsEvent::Back))
+                }))
+            }))
+            .child(crate::platform::windows::title_area())
             .child(
                 div()
                     .ml_1()

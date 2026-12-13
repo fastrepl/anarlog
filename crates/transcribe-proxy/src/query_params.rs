@@ -55,10 +55,6 @@ impl QueryParams {
         self.0.get(key).and_then(|v| v.first())
     }
 
-    pub fn remove(&mut self, key: &str) -> Option<QueryValue> {
-        self.0.remove(key)
-    }
-
     pub fn remove_first(&mut self, key: &str) -> Option<String> {
         self.0.remove(key).map(|v| match v {
             QueryValue::Single(s) => s,

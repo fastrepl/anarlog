@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext } from "react";
 
 import {
   createTaskSourceKey,
@@ -197,25 +197,6 @@ export function createInMemoryTaskStorage(): TaskStorage {
       emitSources(affectedSources);
     },
   };
-}
-
-export function TaskStorageProvider({
-  storage,
-  children,
-}: {
-  storage?: TaskStorage;
-  children: ReactNode;
-}) {
-  const value = useMemo(
-    () => storage ?? createInMemoryTaskStorage(),
-    [storage],
-  );
-
-  return (
-    <TaskStorageContext.Provider value={value}>
-      {children}
-    </TaskStorageContext.Provider>
-  );
 }
 
 export function useTaskStorageOptional(): TaskStorage | null {

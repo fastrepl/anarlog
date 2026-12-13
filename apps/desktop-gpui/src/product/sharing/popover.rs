@@ -1469,7 +1469,6 @@ impl SharePopover {
             )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn invite_section(
         &mut self,
         share: Option<&ManagedShare>,
@@ -1647,7 +1646,6 @@ impl SharePopover {
             })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn invite_form(
         &self,
         input: Entity<TextInput>,

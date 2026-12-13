@@ -317,10 +317,6 @@ impl SharedAttachmentCacheRunner {
         }
     }
 
-    pub fn paths(&self) -> &TransferPaths {
-        &self.paths
-    }
-
     pub async fn run_pass(&self, cancel: &CancellationToken) -> Result<SharedCachePassReport> {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
@@ -848,20 +844,6 @@ impl SharedAttachmentResolver {
             .await
     }
 
-    pub async fn clear_preview(&self, lease_id: &str) -> Result<u64> {
-        let this = self.clone();
-        let lease_id = lease_id.to_owned();
-        self.cloud
-            .runtime()
-            .service(move |_| async move {
-                clear_preview_scope(this.cloud.download_control(), &this.paths, &lease_id)
-                    .await
-                    .map_err(|error| failure(&error.to_string()))
-            })?
-            .receive()
-            .await
-    }
-
     /// Schedules asynchronous cleanup of one handoff preview scope without blocking `Drop`.
     pub fn clear_preview_detached(&self, lease_id: String) {
         let this = self.clone();
@@ -1046,7 +1028,6 @@ async fn load_session_attachment_rows(
 
 /// Uploads one local attachment for a share via `prepare_shared_upload` -> reserve -> upload-grant ->
 /// signed TUS -> validate -> 11-minute finalize -> validate -> cleanup.
-#[allow(clippy::too_many_arguments)]
 pub async fn prepare_session_share_attachment(
     pool: &SqlitePool,
     vault: &Path,
@@ -1715,7 +1696,6 @@ impl super::Core {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn toggle_shared_attachment(
         &self,
         services: &Services,

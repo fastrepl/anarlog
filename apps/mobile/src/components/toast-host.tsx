@@ -1,14 +1,15 @@
 import { useSyncExternalStore } from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, { FadeInUp, FadeOutUp } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
 import { dismissToast, getToast, subscribeToast } from "@/lib/toast";
-import { createStyleHook } from "@/settings/theme-provider";
+import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 export function ToastHost() {
   const styles = useStyles();
+  const Colors = useColors();
   const insets = useSafeAreaInsets();
   const toast = useSyncExternalStore(subscribeToast, getToast, getToast);
   if (!toast) return null;
@@ -28,10 +29,23 @@ export function ToastHost() {
         onPress={() => dismissToast(toast.id)}
         style={styles.toast}
       >
-        <Text style={styles.title}>{toast.title}</Text>
-        {toast.description && (
-          <Text style={styles.description}>{toast.description}</Text>
-        )}
+        <View
+          style={[
+            styles.tone,
+            {
+              backgroundColor:
+                toast.tone === "error"
+                  ? Colors.alertForeground
+                  : Colors.warning,
+            },
+          ]}
+        />
+        <View style={styles.text}>
+          <Text style={styles.title}>{toast.title}</Text>
+          {toast.description && (
+            <Text style={styles.description}>{toast.description}</Text>
+          )}
+        </View>
       </Pressable>
     </Animated.View>
   );
@@ -45,25 +59,35 @@ const useStyles = createStyleHook((Colors) => ({
     zIndex: 1000,
   },
   toast: {
-    gap: Spacing.xs,
-    padding: Spacing.md,
+    flexDirection: "row",
+    gap: Spacing.compact,
+    paddingVertical: Spacing.compact,
+    paddingHorizontal: Spacing.md,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.alertBorder,
+    borderColor: Colors.border,
     borderRadius: Radius.card,
     borderCurve: CornerCurve.squircle,
-    backgroundColor: Colors.alert,
-    shadowColor: Colors.ink,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
+    backgroundColor: Colors.popover,
+    shadowColor: Colors.shadow,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 1,
+    shadowRadius: 12,
     elevation: 4,
+  },
+  tone: {
+    width: 3,
+    borderRadius: Radius.pill,
+  },
+  text: {
+    flex: 1,
+    gap: Spacing.xs,
   },
   title: {
     ...Typography.label,
-    color: Colors.alertForeground,
+    color: Colors.ink,
   },
   description: {
     ...Typography.caption,
-    color: Colors.alertForeground,
+    color: Colors.muted,
   },
 }));

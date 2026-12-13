@@ -8,7 +8,6 @@
     strum::Display,
     serde::Serialize,
     serde::Deserialize,
-    specta::Type,
 )]
 
 pub enum WhisperModel {

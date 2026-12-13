@@ -3,7 +3,7 @@ import { DropdownMenu, DropdownMenuItem } from "@expo/ui/jetpack-compose";
 import { defaultMinSize } from "@expo/ui/jetpack-compose/modifiers";
 import { useState } from "react";
 
-import { ControlSize } from "@/constants/theme";
+import { ControlSize, Spacing } from "@/constants/theme";
 
 import { Text } from "./fields";
 import { ProviderIcon } from "./provider-icon";
@@ -32,8 +32,8 @@ export function ProviderPicker({
       <DropdownMenu.Trigger>
         <Row
           onPress={enabled ? () => setExpanded(true) : undefined}
-          modifiers={[defaultMinSize({ minHeight: ControlSize.default })]}
-          spacing={8}
+          modifiers={[defaultMinSize({ minHeight: ControlSize.row })]}
+          spacing={Spacing.sm}
           alignment="center"
           testID="active-provider"
         >

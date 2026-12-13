@@ -69,13 +69,6 @@ pub trait AudioFormatExt: AsyncSource {
     }
 }
 
-pub fn i16_to_f32_samples(samples: &[i16]) -> Vec<f32> {
-    samples
-        .iter()
-        .map(|&sample| sample as f32 / I16_SCALE)
-        .collect()
-}
-
 pub fn f32_to_i16_samples(samples: &[f32]) -> Vec<i16> {
     samples
         .iter()
@@ -156,33 +149,6 @@ pub fn mix_audio_f32(mic: &[f32], speaker: &[f32]) -> Vec<f32> {
             mix_sample_f32(m, s)
         })
         .collect()
-}
-
-pub fn mix_audio_pcm16le(mic: &[u8], speaker: &[u8]) -> Vec<u8> {
-    let max_len = mic.len().max(speaker.len());
-    let mut mixed = Vec::with_capacity(max_len);
-
-    let mut index = 0;
-    while index < max_len {
-        let mic_sample = if index + 1 < mic.len() {
-            i16::from_le_bytes([mic[index], mic[index + 1]])
-        } else {
-            0
-        };
-
-        let speaker_sample = if index + 1 < speaker.len() {
-            i16::from_le_bytes([speaker[index], speaker[index + 1]])
-        } else {
-            0
-        };
-
-        let mixed_sample = ((mic_sample as i32 + speaker_sample as i32) / 2) as i16;
-
-        mixed.extend_from_slice(&mixed_sample.to_le_bytes());
-        index += 2;
-    }
-
-    mixed
 }
 
 pub use anlg_audio_mime::content_type_to_extension;
@@ -266,24 +232,6 @@ where
         }
     }
 
-    Ok(output)
-}
-
-pub fn resample_audio_channels<S>(source: S, to_rate: u32) -> Result<Vec<Vec<f32>>, crate::Error>
-where
-    S: rodio::Source,
-{
-    let mut output = Vec::<Vec<f32>>::new();
-    let info = for_each_resampled_channel_block::<_, crate::Error>(source, to_rate, |channels| {
-        if output.is_empty() {
-            output.resize_with(channels.len(), Vec::new);
-        }
-        for (output, channel) in output.iter_mut().zip(channels) {
-            output.extend_from_slice(channel);
-        }
-        Ok(())
-    })?;
-    output.resize_with(info.channels, Vec::new);
     Ok(output)
 }
 
@@ -535,57 +483,6 @@ fn process_resampled_chunk(
     Ok((skip, written))
 }
 
-#[derive(Debug)]
-pub struct ChunkedAudio {
-    pub chunks: Vec<Bytes>,
-    pub sample_count: usize,
-    pub frame_count: usize,
-    pub metadata: AudioMetadata,
-}
-
-pub fn chunk_audio_file(
-    path: impl AsRef<std::path::Path>,
-    chunk_ms: u64,
-) -> Result<ChunkedAudio, crate::Error> {
-    let source = source_from_path(path)?;
-    let metadata = metadata_from_source(&source)?;
-    let samples = resample_audio(source, metadata.sample_rate)?;
-
-    if samples.is_empty() {
-        return Ok(ChunkedAudio {
-            chunks: Vec::new(),
-            sample_count: 0,
-            frame_count: 0,
-            metadata,
-        });
-    }
-
-    let channels = metadata.channels.max(1) as usize;
-    let frames_per_chunk = {
-        let frames = (chunk_ms as u128)
-            .saturating_mul(metadata.sample_rate as u128)
-            .div_ceil(1000);
-        frames.max(1).min(usize::MAX as u128) as usize
-    };
-    let samples_per_chunk = frames_per_chunk
-        .saturating_mul(channels)
-        .clamp(1, usize::MAX);
-
-    let sample_count = samples.len();
-    let frame_count = sample_count / channels;
-    let chunks = samples
-        .chunks(samples_per_chunk)
-        .map(|chunk| f32_to_i16_bytes(chunk.iter().copied()))
-        .collect();
-
-    Ok(ChunkedAudio {
-        chunks,
-        sample_count,
-        frame_count,
-        metadata,
-    })
-}
-
 pub fn chunk_size_for_stt(sample_rate: u32) -> usize {
     // https://github.com/orgs/deepgram/discussions/224#discussioncomment-6234166
     const CHUNK_MS: u32 = 120;
@@ -660,66 +557,6 @@ mod tests {
             (actual_frames as f64 - expected_frames).abs() <= 2.0,
             "expected ~{expected_frames} frames, got {actual_frames}"
         );
-    }
-
-    #[test]
-    fn channel_resampling_deinterleaves_without_changing_sample_rate() {
-        let source = rodio::buffer::SamplesBuffer::new(
-            std::num::NonZeroU16::new(2).unwrap(),
-            std::num::NonZeroU32::new(16_000).unwrap(),
-            vec![0.1, 0.9, 0.2, 0.8],
-        );
-
-        let channels = resample_audio_channels(source, 16_000).unwrap();
-
-        assert_eq!(channels, vec![vec![0.1, 0.2], vec![0.9, 0.8]]);
-    }
-
-    #[test]
-    fn channel_resampling_preserves_distinct_channels() {
-        let input_frames = 4_100;
-        let samples = (0..input_frames)
-            .flat_map(|_| [0.25, -0.5])
-            .collect::<Vec<_>>();
-        let channel_source = rodio::buffer::SamplesBuffer::new(
-            std::num::NonZeroU16::new(2).unwrap(),
-            std::num::NonZeroU32::new(44_100).unwrap(),
-            samples,
-        );
-
-        let channels = resample_audio_channels(channel_source, 16_000).unwrap();
-        let expected_frames = (input_frames as f64 * 16_000.0 / 44_100.0).ceil() as usize;
-
-        assert_eq!(channels.len(), 2);
-        assert_eq!(channels[0].len(), expected_frames);
-        assert_eq!(channels[1].len(), expected_frames);
-        assert!(
-            channels[0][100..expected_frames - 100]
-                .iter()
-                .all(|sample| (sample - 0.25).abs() < 0.01)
-        );
-        assert!(
-            channels[1][100..expected_frames - 100]
-                .iter()
-                .all(|sample| (sample + 0.5).abs() < 0.01)
-        );
-    }
-
-    #[test]
-    fn channel_resampling_flushes_a_short_partial_chunk() {
-        let input_frames = 200;
-        let source = rodio::buffer::SamplesBuffer::new(
-            std::num::NonZeroU16::new(2).unwrap(),
-            std::num::NonZeroU32::new(44_100).unwrap(),
-            vec![0.25; input_frames * 2],
-        );
-
-        let channels = resample_audio_channels(source, 16_000).unwrap();
-        let expected_frames = (input_frames as f64 * 16_000.0 / 44_100.0).ceil() as usize;
-
-        assert_eq!(channels.len(), 2);
-        assert_eq!(channels[0].len(), expected_frames);
-        assert_eq!(channels[1].len(), expected_frames);
     }
 
     #[test]

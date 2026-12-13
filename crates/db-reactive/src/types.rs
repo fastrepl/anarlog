@@ -10,7 +10,6 @@ pub trait QueryEventSink: Clone + Send + 'static {
 #[derive(
     Clone, Debug, Eq, Hash, PartialEq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
 )]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "data")]
 pub enum DependencyTarget {
     #[serde(rename = "table")]
@@ -20,7 +19,6 @@ pub enum DependencyTarget {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "data")]
 pub enum DependencyAnalysis {
     #[serde(rename = "reactive")]
@@ -36,7 +34,6 @@ pub enum DependencyAnalysis {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SubscriptionRegistration {
     pub id: String,
     pub analysis: DependencyAnalysis,

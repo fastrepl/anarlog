@@ -5,19 +5,28 @@ use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
 use gpui::{
-    Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState, Pixels, Render,
-    Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
+    AnimationExt, Context, EventEmitter, FocusHandle, Hsla, ListAlignment, ListOffset, ListState,
+    Pixels, Render, Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
 pub(super) use super::timeline::folder_label;
-use super::timeline::{self, EventWindow, Grouping, Row, Source, Timeline, View, local_time};
+use super::timeline::{self, EventWindow, Row, Source, Timeline, local_time};
 use crate::meeting::{
     live::{LiveState, SessionMode},
     widgets::{dancing_sticks, spinner as spinner_icon},
 };
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
+/// A pinned section label's height: the label `LABEL_TOP` below its top, then 8px under it.
 const HEADING_HEIGHT: f32 = 28.;
+/// How far a scroll has to go on past Home's top before Open calendar shows.
+const CALENDAR_PULL: f32 = 32.;
+const CALENDAR_ROW_HEIGHT: f32 = 40.;
+const LABEL_TOP: f32 = 4.;
+/// The space above a section label that follows other rows.
+const SECTION_GAP: f32 = 24.;
+const FADE_HEIGHT: f32 = 28.;
+const SCROLL_TOP_DURATION: std::time::Duration = std::time::Duration::from_millis(250);
 const NOTE_ROW_HEIGHT: f32 = 54.;
 /// More new rows than this replace the list with height estimates instead of splicing them in.
 const BULK_ROWS: usize = 64;
@@ -25,7 +34,6 @@ const BULK_ROWS: usize = 64;
 pub struct LibraryView {
     page: Arc<LibraryPage>,
     events: EventWindow,
-    view: View,
     timeline: Timeline,
     keys: Vec<RowKey>,
     selection: Selection,
@@ -35,6 +43,15 @@ pub struct LibraryView {
     opening: Option<Arc<str>>,
     scroll: ListState,
     focus: FocusHandle,
+    /// Open calendar shows above Home after a scroll on past its top, until a scroll down.
+    shows_calendar: bool,
+    /// How far scrolls have gone on past the top, and where the list's top was last seen.
+    pulled: Pixels,
+    scroll_top: Pixels,
+    /// Scroll to top's own focus, so the keyboard reaches it from the timeline.
+    top_focus: FocusHandle,
+    /// Scroll to top's animation: when it started and how far it had to go.
+    scrolling_to_top: Option<(std::time::Instant, Pixels)>,
     menu: Option<NoteMenu>,
     menu_index: usize,
     use_24_hour_time: bool,
@@ -112,8 +129,9 @@ pub enum OpenNote {
     Event(Arc<str>),
     /// Hide a calendar event or its recurring series.
     Ignore(anlg_db_app::IgnoredCalendarItemKind, Arc<str>),
-    /// The live item's stop control.
-    StopListening,
+    Calendar,
+    /// The live item's stop control, for that item's note.
+    StopListening(SessionId),
 }
 impl EventEmitter<OpenNote> for LibraryView {}
 
@@ -197,9 +215,13 @@ impl LibraryView {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let scroll = ListState::new(0, ListAlignment::Top, px(256.));
         let entity = cx.entity().downgrade();
-        // The sticky heading and the fade depend on the scroll position.
+        // The sticky heading, the fades and Scroll to top depend on the scroll position. Scrolling
+        // by hand stops a scroll to the top.
         scroll.set_scroll_handler(move |_, _, cx| {
-            let _ = entity.update(cx, |_, cx| cx.notify());
+            let _ = entity.update(cx, |this, cx| {
+                this.scrolling_to_top = None;
+                cx.notify()
+            });
         });
         let locale_subscription =
             cx.observe_global::<crate::i18n::LocaleState>(|this, cx| this.rebuild(true, cx));
@@ -210,7 +232,6 @@ impl LibraryView {
                 has_more: false,
             }),
             events: EventWindow::default(),
-            view: View::default(),
             timeline: Timeline::default(),
             keys: Vec::new(),
             selection: Selection::default(),
@@ -219,6 +240,11 @@ impl LibraryView {
             opening: None,
             scroll,
             focus: cx.focus_handle(),
+            shows_calendar: false,
+            pulled: px(0.),
+            scroll_top: px(0.),
+            top_focus: cx.focus_handle().tab_stop(true),
+            scrolling_to_top: None,
             menu: None,
             menu_index: 0,
             use_24_hour_time: false,
@@ -250,18 +276,6 @@ impl LibraryView {
             self.show_tags = show_tags;
             self.scroll.remeasure_items(0..self.keys.len());
             cx.notify();
-        }
-    }
-
-    pub fn view(&self) -> View {
-        self.view
-    }
-
-    pub fn set_view(&mut self, view: View, cx: &mut Context<Self>) {
-        if self.view != view {
-            self.view = view;
-            self.timeline = Timeline::default();
-            self.rebuild(false, cx);
         }
     }
 
@@ -316,7 +330,6 @@ impl LibraryView {
         let timeline = timeline::build_for_locale(
             &self.page.items,
             &events,
-            self.view,
             Utc::now(),
             self.timezone,
             crate::i18n::current_locale(cx),
@@ -525,33 +538,28 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let colors = theme(window);
-        let date_grouping = self.view.grouping == Grouping::Date;
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
-            Some(Row::Section { label, locale }) => div()
-                .id(("timeline-section", row))
-                .a11y_heading(gpui::SharedString::from(label.clone()), 2)
-                .a11y_language(locale)
-                .pl_3()
-                .pt(px(if row == 0 { 4. } else { 24. }))
-                .pb_2()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(gpui::SharedString::from(label))
-                .block_mouse_except_scroll()
-                .into_any_element(),
+            Some(Row::Section { label, locale }) => {
+                section_label(label.clone(), label_top(row), colors)
+                    .id(("timeline-section", row))
+                    .a11y_heading(gpui::SharedString::from(label), 2)
+                    .a11y_language(locale)
+                    .block_mouse_except_scroll()
+                    .into_any_element()
+            }
             Some(Row::Upcoming) => {
                 self.upcoming_card(colors, crate::ui::theme::is_dark(window), cx)
             }
-            Some(Row::Heading { label, locale }) => heading(label.clone(), colors)
-                .id(("timeline-heading", row))
-                .a11y_heading(gpui::SharedString::from(label), 3)
-                .when_some(locale, |heading, locale| heading.a11y_language(locale))
-                .block_mouse_except_scroll()
-                .into_any_element(),
-            Some(Row::Item { item }) => self.render_item(item, date_grouping, colors, cx),
+            Some(Row::Heading { label, locale }) => {
+                section_label(label.clone(), label_top(row), colors)
+                    .id(("timeline-heading", row))
+                    .a11y_heading(gpui::SharedString::from(label), 2)
+                    .when_some(locale, |heading, locale| heading.a11y_language(locale))
+                    .block_mouse_except_scroll()
+                    .into_any_element()
+            }
+            Some(Row::Item { item }) => self.render_item(item, colors, cx),
         }
     }
 
@@ -602,11 +610,14 @@ impl LibraryView {
                 )
                 .into_any_element();
         }
+        let today =
+            local_time(self.timeline.now.unwrap_or_else(Utc::now), self.timezone).date_naive();
         card.children(days.into_iter().enumerate().map(|(index, day)| {
             let date = day.date;
+            let (name, caption) = upcoming_date(date, today);
             div()
                 .id(("upcoming-day", index))
-                .a11y_group(gpui::Role::Group, date.format("%A, %B %-d").to_string())
+                .a11y_group(gpui::Role::Group, name)
                 .flex()
                 .gap_2()
                 .p_2()
@@ -621,15 +632,31 @@ impl LibraryView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .pl_2()
+                        // With the card's border and the row's padding, the day starts where
+                        // the section labels do.
+                        .pl(px(3.))
                         .child(
-                            // Wide enough for two digits, so month and weekday line up.
+                            // Today's circle fits two digits; every day takes its width, so the
+                            // weekdays line up.
                             div()
-                                .min_w(px(28.))
+                                .size(px(36.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
                                 .text_2xl()
                                 .line_height(px(28.))
                                 .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.foreground)
+                                .map(|number| {
+                                    if date == today {
+                                        number
+                                            .justify_center()
+                                            .rounded(radius::FULL)
+                                            .bg(colors.today)
+                                            .text_color(colors.today_foreground)
+                                    } else {
+                                        number.text_color(colors.foreground)
+                                    }
+                                })
                                 .child(date.day().to_string()),
                         )
                         .child(
@@ -639,8 +666,7 @@ impl LibraryView {
                                 .text_xs()
                                 .line_height(px(14.))
                                 .text_color(colors.muted_foreground)
-                                .child(date.format("%b").to_string())
-                                .child(date.format("%a").to_string()),
+                                .children(caption),
                         ),
                 )
                 .child(
@@ -795,7 +821,7 @@ impl LibraryView {
                     colors.muted_foreground,
                 ))
             })
-            .when(live, |view| {
+            .when_some(session.clone().filter(|_| live), |view, session| {
                 let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
                     div()
@@ -811,9 +837,9 @@ impl LibraryView {
                         .justify_center()
                         .hover(|style| style.bg(colors.destructive.opacity(0.15)))
                         .cursor_pointer()
-                        .on_click(cx.listener(|_, _, _, cx| {
+                        .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
-                            cx.emit(OpenNote::StopListening);
+                            cx.emit(OpenNote::StopListening(session.clone()));
                         }))
                         .child(
                             div()
@@ -960,7 +986,6 @@ impl LibraryView {
     fn render_item(
         &mut self,
         item: usize,
-        date_grouping: bool,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
@@ -988,7 +1013,7 @@ impl LibraryView {
                 (
                     gpui::SharedString::from(session.id.0.clone()),
                     session.title.clone(),
-                    if self.show_folder && date_grouping {
+                    if self.show_folder {
                         folder_label(&session.folder_path)
                     } else {
                         String::new()
@@ -1183,7 +1208,7 @@ impl LibraryView {
                         )),
                 )
             })
-            .when(live, |view| {
+            .when_some(session.clone().filter(|_| live), |view, session| {
                 let white = gpui::white();
                 let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
@@ -1207,9 +1232,9 @@ impl LibraryView {
                                 .text_color(white.opacity(0.8))
                                 .hover(|style| style.bg(white.opacity(0.15)).text_color(white))
                                 .cursor_pointer()
-                                .on_click(cx.listener(|_, _, _, cx| {
+                                .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
-                                    cx.emit(OpenNote::StopListening);
+                                    cx.emit(OpenNote::StopListening(session.clone()));
                                 }))
                                 .child(
                                     div()
@@ -1241,16 +1266,23 @@ impl LibraryView {
     }
 
     /// Shipping's `sticky` bucket heading: one pins at a time, and the next bucket pushes it up
-    /// and out of the timeline, which clips it like the scroll container clips CSS sticky.
+    /// and out of the timeline, which clips it like the scroll container clips CSS sticky. Rows
+    /// scrolling up under it fade out instead of being cut.
     fn sticky_heading(&self, colors: Theme) -> Option<gpui::Div> {
         let top = self.scroll.logical_scroll_top();
         if top.item_ix == 0 && top.offset_in_item <= px(0.) {
             return None;
         }
         let (index, label, end) = self.timeline.sticky(top.item_ix)?;
-        if index == top.item_ix && top.offset_in_item <= px(0.) {
-            return None;
-        }
+        // While its own row is the top one, the label covers that row's label until the gap above
+        // it scrolls away, and the fade under it comes in as it does.
+        let gap = px(label_top(index) - LABEL_TOP);
+        let (below, fade_in) = if index == top.item_ix && gap > px(0.) {
+            let below = (gap - top.offset_in_item).max(px(0.));
+            (below, 1. - below / gap)
+        } else {
+            (px(0.), 1.)
+        };
         let viewport = self.scroll.viewport_bounds();
         let shift = end
             .and_then(|end| self.scroll.bounds_for_item(end))
@@ -1261,53 +1293,258 @@ impl LibraryView {
             div().absolute().inset_0().overflow_hidden().child(
                 div()
                     .absolute()
-                    .top(shift)
+                    .top(below + shift)
                     .left_0()
                     .right_0()
-                    .child(heading(label.clone(), colors)),
+                    .child(
+                        section_label(label.clone(), LABEL_TOP, colors)
+                            .bg(colors.card)
+                            // A click on the pinned heading must not open the note scrolled
+                            // under it; the notes showing through the fade stay clickable.
+                            .block_mouse_except_scroll(),
+                    )
+                    .child(fade(colors.card, true).opacity(fade_in)),
             ),
         )
     }
+
+    /// Scrolling on up past Home's top shows Open calendar, and scrolling down hides it again.
+    fn pull_past_top(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(px(20.)).y;
+        let top = -self.scroll.scroll_px_offset_for_scrollbar().y;
+        let before = std::mem::replace(&mut self.scroll_top, top);
+        let shows = if delta < px(0.) || top > px(0.) {
+            self.pulled = px(0.);
+            false
+        } else {
+            self.pulled += (delta - before).max(px(0.));
+            self.shows_calendar || self.pulled >= px(CALENDAR_PULL)
+        };
+        if shows != self.shows_calendar {
+            self.shows_calendar = shows;
+            cx.notify();
+        }
+    }
+
+    /// Open calendar, easing in above the timeline as if Home were pulled down.
+    fn open_calendar_button(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let label = crate::i18n::t_resolved("Open calendar", cx);
+        let row = div()
+            .id("open-calendar-row")
+            .flex_shrink_0()
+            .overflow_hidden()
+            .flex()
+            .justify_center()
+            .pt_2()
+            .child(
+                super::edit_review::button("open-calendar", label.text, false, true, &colors)
+                    .a11y_language(label.locale)
+                    .child(
+                        svg()
+                            .path("workspace/Calendar03Icon.svg")
+                            .size(px(14.))
+                            .text_color(colors.muted_foreground),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shows_calendar = false;
+                        cx.emit(OpenNote::Calendar);
+                    })),
+            );
+        if cx.reduce_motion() {
+            return row.h(px(CALENDAR_ROW_HEIGHT)).into_any_element();
+        }
+        row.with_animation(
+            "open-calendar-reveal",
+            gpui::Animation::new(std::time::Duration::from_millis(70)),
+            |row, delta| row.h(px(CALENDAR_ROW_HEIGHT * delta)),
+        )
+        .into_any_element()
+    }
+
+    /// Scroll to top shows once Home has scrolled more than a screen.
+    fn shows_scroll_top(&self) -> bool {
+        let screen = self.scroll.viewport_bounds().size.height;
+        screen > px(0.) && -self.scroll.scroll_px_offset_for_scrollbar().y > screen
+    }
+
+    /// Back to the top of Home: an eased scroll, or a jump when motion is reduced. The keyboard
+    /// lands back in the timeline.
+    fn scroll_to_top(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.reduce_motion() {
+            self.scroll.scroll_to(ListOffset::default());
+        } else {
+            let offset = -self.scroll.scroll_px_offset_for_scrollbar().y;
+            self.scrolling_to_top = Some((cx.background_executor().now(), offset));
+        }
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Moves a scroll to the top along by the time since it started, easing out.
+    fn step_scroll_to_top(&mut self, window: &Window, cx: &gpui::App) {
+        let Some((start, distance)) = self.scrolling_to_top else {
+            return;
+        };
+        let elapsed = cx
+            .background_executor()
+            .now()
+            .saturating_duration_since(start);
+        let progress = elapsed.as_secs_f32() / SCROLL_TOP_DURATION.as_secs_f32();
+        if progress >= 1. {
+            self.scrolling_to_top = None;
+            self.scroll.scroll_to(ListOffset::default());
+            return;
+        }
+        let goal = distance * (1. - progress).powi(3);
+        self.scroll
+            .scroll_by(goal + self.scroll.scroll_px_offset_for_scrollbar().y);
+        window.request_animation_frame();
+    }
+
+    fn scroll_top_button(
+        &self,
+        colors: Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let label = crate::i18n::t_resolved("Scroll to top", cx);
+        div()
+            .absolute()
+            .top(px(8.))
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .child(
+                super::edit_review::button("timeline-scroll-top", label.text, false, true, &colors)
+                    .a11y_language(label.locale)
+                    .track_focus(&self.top_focus)
+                    .when(self.top_focus.is_focused(window), |button| {
+                        button.border_color(colors.ring)
+                    })
+                    .block_mouse_except_scroll()
+                    .child(
+                        svg()
+                            .path("workspace/ArrowUp02Icon.svg")
+                            .size(px(14.))
+                            .text_color(colors.muted_foreground),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.scroll_to_top(window, cx))),
+            )
+    }
+
+    /// Tab moves between the timeline and Scroll to top while it shows.
+    fn tab_to_scroll_top(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.keystroke.modifiers;
+        if event.keystroke.key != "tab"
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+            || modifiers.function
+            || self.menu.is_some()
+            || !self.shows_scroll_top()
+        {
+            return;
+        }
+        let next = if self.top_focus.is_focused(window) {
+            self.focus.clone()
+        } else if self.focus.is_focused(window) {
+            self.top_focus.clone()
+        } else {
+            return;
+        };
+        next.focus(window, cx);
+        cx.stop_propagation();
+        cx.notify();
+    }
 }
 
-fn heading(label: Arc<str>, colors: Theme) -> gpui::Div {
+/// Upcoming's label, and every bucket's in the same style: `top` is the space above it.
+fn section_label(label: Arc<str>, top: f32, colors: Theme) -> gpui::Div {
     div()
-        .h(px(HEADING_HEIGHT))
-        .pr_1()
-        .pb_1()
         .pl_3()
-        .bg(colors.card)
-        .text_color(colors.foreground)
-        .text_base()
-        .line_height(px(24.))
-        .font_weight(gpui::FontWeight::BOLD)
+        .pt(px(top))
+        .pb_2()
+        .text_xs()
+        .line_height(px(16.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(colors.muted_foreground)
         .child(gpui::SharedString::from(label))
 }
 
-fn fade(color: Hsla) -> gpui::Div {
-    div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .bottom_0()
-        .h(px(28.))
-        .bg(linear_gradient(
-            180.,
-            linear_color_stop(color.opacity(0.), 0.),
-            linear_color_stop(color, 1.),
-        ))
+/// An Upcoming day's name for screen readers, and the words beside its number: the weekday,
+/// under the month only when that isn't today's, as for Jan 2 seen in December.
+fn upcoming_date(date: chrono::NaiveDate, today: chrono::NaiveDate) -> (String, Vec<String>) {
+    let name = date.format("%A, %B %-d").to_string();
+    let name = if date == today {
+        format!("Today, {name}")
+    } else {
+        name
+    };
+    let other_month = (date.year(), date.month()) != (today.year(), today.month());
+    let caption = other_month
+        .then(|| date.format("%b").to_string())
+        .into_iter()
+        .chain([date.format("%a").to_string()])
+        .collect();
+    (name, caption)
+}
+
+/// The space above a section label: a gap from the rows before it, unless it starts Home.
+fn label_top(row: usize) -> f32 {
+    if row == 0 { LABEL_TOP } else { SECTION_GAP }
+}
+
+/// Rows fading into the canvas at an edge instead of being cut: downwards from the top edge or a
+/// pinned label, or upwards to the bottom edge.
+fn fade(color: Hsla, top: bool) -> gpui::Div {
+    let (from, to) = if top {
+        (color, color.opacity(0.))
+    } else {
+        (color.opacity(0.), color)
+    };
+    div().h(px(FADE_HEIGHT)).bg(linear_gradient(
+        180.,
+        linear_color_stop(from, 0.),
+        linear_color_stop(to, 1.),
+    ))
 }
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.centre_row(window);
+        self.step_scroll_to_top(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
+        let top = self.scroll.logical_scroll_top();
+        let scrolled = top.item_ix > 0 || top.offset_in_item > px(0.);
         let sticky = self.sticky_heading(colors);
-        div()
+        // The keyboard and other scrolls move the list too: the next wheel starts from here, and
+        // leaving the top hides Open calendar.
+        self.scroll_top = -self.scroll.scroll_px_offset_for_scrollbar().y;
+        if self.scroll_top > px(0.) {
+            self.shows_calendar = false;
+        }
+        let open_calendar = self
+            .shows_calendar
+            .then(|| self.open_calendar_button(colors, cx));
+        let shows_scroll_top = self.shows_scroll_top();
+        // Hiding a focused Scroll to top hands the keyboard back to the timeline.
+        if !shows_scroll_top && self.top_focus.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
+        let scroll_top = shows_scroll_top.then(|| self.scroll_top_button(colors, window, cx));
+        let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
-            .size_full()
+            .w_full()
+            .flex_1()
+            .min_h_0()
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -1385,8 +1622,27 @@ impl Render for LibraryView {
                 )
                 .size_full(),
             )
-            .when(remaining > px(12.), |view| view.child(fade(colors.card)))
-            .when_some(sticky, |view, sticky| view.child(sticky))
+            .when(remaining > px(12.), |view| {
+                view.child(
+                    fade(colors.card, false)
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0(),
+                )
+            })
+            .map(|view| match sticky {
+                Some(sticky) => view.child(sticky),
+                None => view.when(scrolled, |view| {
+                    view.child(
+                        fade(colors.card, true)
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .top_0(),
+                    )
+                }),
+            })
             .when_some(self.menu.clone(), |view, menu| {
                 view.child(gpui::deferred(
                     gpui::anchored()
@@ -1436,7 +1692,17 @@ impl Render for LibraryView {
                                 )),
                         ),
                 ))
-            })
+            });
+        div()
+            .size_full()
+            .relative()
+            .flex()
+            .flex_col()
+            .on_key_down(cx.listener(Self::tab_to_scroll_top))
+            .on_scroll(cx.listener(Self::pull_past_top))
+            .children(open_calendar)
+            .child(timeline)
+            .children(scroll_top)
     }
 }
 
@@ -1589,6 +1855,31 @@ mod tests {
         assert_eq!(top(cx), scrolled);
     }
 
+    /// Every Upcoming day repeated today's month beside its number, and nothing set today apart.
+    #[test]
+    fn upcoming_marks_today_and_names_only_another_month() {
+        let date = |year, month, day| chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        let today = date(2026, 12, 30);
+        let words = |parts: &[&str]| {
+            parts
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            upcoming_date(today, today),
+            ("Today, Wednesday, December 30".into(), words(&["Wed"]))
+        );
+        assert_eq!(
+            upcoming_date(date(2026, 12, 31), today),
+            ("Thursday, December 31".into(), words(&["Thu"]))
+        );
+        assert_eq!(
+            upcoming_date(date(2027, 1, 2), today),
+            ("Saturday, January 2".into(), words(&["Jan", "Sat"]))
+        );
+    }
+
     #[test]
     fn opening_a_note_sets_the_range_anchor_without_selecting_it_for_deletion() {
         let ids = ["a", "b", "c"].map(|id| SessionId(id.into()));
@@ -1709,11 +2000,6 @@ mod tests {
             Some("es")
         );
         assert_eq!(
-            tree.find(Role::Heading, "Notas anteriores")
-                .effective_language(),
-            Some("es")
-        );
-        assert_eq!(
             tree.find(Role::Heading, "a week ago").effective_language(),
             Some("en")
         );
@@ -1727,30 +2013,6 @@ mod tests {
         assert_eq!(
             ko_tree.find(Role::Heading, "예정").effective_language(),
             Some("ko")
-        );
-
-        window.update_view(|host, _, cx| {
-            host.library.update(cx, |library, cx| {
-                library.set_view(
-                    View {
-                        grouping: Grouping::Folder,
-                        ordering: super::timeline::Ordering::Newest,
-                    },
-                    cx,
-                );
-            });
-        });
-        let folder_tree = window.draw_tree();
-        assert_eq!(
-            folder_tree.find(Role::Heading, "Clients").raw().language(),
-            None
-        );
-        let no_folder = crate::i18n::t_resolved_for("ko", "No folder");
-        assert_eq!(
-            folder_tree
-                .find(Role::Heading, no_folder.text)
-                .effective_language(),
-            Some(no_folder.locale)
         );
     }
 
@@ -1817,14 +2079,7 @@ mod tests {
                 "a connected calendar keeps Upcoming, empty or not"
             );
             library.set_events(standup(now + chrono::Duration::days(2), false), cx);
-            library.set_view(
-                View {
-                    grouping: Grouping::Folder,
-                    ordering: super::timeline::Ordering::Newest,
-                },
-                cx,
-            );
-            assert!(!library.is_empty(), "Upcoming ignores the sort");
+            assert!(!library.is_empty());
             library.set_events(EventWindow::default(), cx);
             assert!(library.is_empty());
             library.set_page(

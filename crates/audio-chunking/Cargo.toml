@@ -12,7 +12,6 @@ vad = [
   "dep:anlg-vad",
   "dep:pin-project",
 ]
-segmentation = []
 
 [dev-dependencies]
 anlg-data = { workspace = true }

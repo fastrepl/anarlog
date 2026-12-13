@@ -114,20 +114,3 @@ pub async fn delete_event(pool: &SqlitePool, id: &str) -> Result<(), sqlx::Error
 
     Ok(())
 }
-
-pub async fn delete_events_by_calendar_id(
-    pool: &SqlitePool,
-    calendar_id: &str,
-) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query(
-        "UPDATE events
-         SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now'),
-             updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
-         WHERE calendar_id = ? AND deleted_at IS NULL",
-    )
-    .bind(calendar_id)
-    .execute(pool)
-    .await?;
-
-    Ok(result.rows_affected())
-}

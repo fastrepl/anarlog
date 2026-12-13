@@ -129,27 +129,6 @@ pub async fn require_auth(
     Ok(next.run(request).await)
 }
 
-pub async fn optional_auth(
-    State(state): State<AuthState>,
-    mut request: Request,
-    next: Next,
-) -> Response {
-    if let Some(auth_header) = request
-        .headers()
-        .get("Authorization")
-        .and_then(|h| h.to_str().ok())
-        && let Some(token) = SupabaseAuth::extract_token(auth_header)
-    {
-        let token = token.to_owned();
-        if let Ok(claims) = state.inner.verify_token(&token).await {
-            request
-                .extensions_mut()
-                .insert(AuthContext { token, claims });
-        }
-    }
-    next.run(request).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

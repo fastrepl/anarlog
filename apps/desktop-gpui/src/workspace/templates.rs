@@ -131,13 +131,6 @@ pub struct Template {
 }
 
 impl Template {
-    pub fn display_title(&self) -> &str {
-        match self.title.trim() {
-            "" => "Untitled",
-            title => title,
-        }
-    }
-
     pub fn localized_display_title(&self, cx: &gpui::App) -> &str {
         match self.title.trim() {
             "" => crate::i18n::t("Untitled", cx),
@@ -275,6 +268,7 @@ pub fn stored_format_for_locale(
         anlg_template_app::EnhanceSystem {
             language: Some("en".into()),
             format_override: stored.clone(),
+            dictionary_terms: Vec::new(),
         },
     ))
     .map_err(|error| error.to_string())?;

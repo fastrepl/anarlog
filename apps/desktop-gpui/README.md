@@ -191,7 +191,11 @@ signing key stays the compiled one.
 
 The feed is checked at startup and every 30 minutes. With "Automatically install updates" on
 (shipping's `automatic_updates` setting), a check outside a meeting also downloads in the
-background, quietly: no toast, and the app never restarts itself while it's in use. The update
+background, quietly, and the app never restarts itself while it's in use. Once the download
+finishes, one toast says "Anarlog X is ready to install" with Restart and Later, never during a
+meeting (it waits for the meeting to end). It always names the latest downloaded version, and a
+newer download replaces it. Once it has shown (Later, Restart, or its timeout), it stays hidden
+for that version, also after a relaunch, until a newer version downloads. The update
 installs when the app quits (Quit from the app menu, the tray or the keyboard; closing the window
 only hides it), unless a meeting is live, and nothing relaunches. The download is also kept in
 the channel's cache folder (`pending-update`, the profile in a sandbox), so one the app didn't
@@ -482,10 +486,8 @@ workspace, and clones `LaneContext` into every other pane.
 - Runtime owns paths/profile policy, native platform adapters, reactive
   subscription lifecycle, cancellation, startup/drain barriers, localization and
   accessibility foundations, and release-build instrumentation/fixtures.
-  `platform::WindowRole::{Main, Settings, MeetingOverlay}` and
-  `PlatformEvent::{DeepLink(String), Shortcut(String), OpenMainWindow,
-  Failed(ServiceError)}` define the native boundary. Concrete adapters are
-  installed by the host; unsupported platform cases remain explicit errors.
+  Concrete adapters are installed by the host; unsupported platform cases
+  remain explicit errors.
 
 ### Assets and theme
 

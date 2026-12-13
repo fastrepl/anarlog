@@ -6,7 +6,7 @@ use std::{
 
 use anlg_db_execute::{DbExecutor, TransactionStatement};
 use anlg_fs_sync_core::{FsSyncCore, normalize_folder_path};
-use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle, ServiceError};
+use desktop_runtime::{CancellationToken, Reply, Result, RuntimeHandle, ServiceError, SessionId};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -15,6 +15,7 @@ use super::{
     calendar_rules,
     mutations::{NOW, cas, failure, statement, transaction},
 };
+use crate::meeting::capture::CaptureService;
 
 pub const MAX_FOLDER_PATH_LENGTH: usize = 200;
 pub const MAX_FOLDER_SEGMENT_LENGTH: usize = 80;
@@ -545,10 +546,50 @@ pub fn create_exact(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc
     })
 }
 
+/// Refuses when a note in the folder or its nested folders is recording or still saving, since
+/// renaming or deleting the folder moves that note's files under the save.
+async fn refuse_recording(
+    executor: &DbExecutor,
+    path: &str,
+    capture: Option<&CaptureService>,
+    message: &str,
+) -> Result<()> {
+    let Some(capture) = capture else {
+        return Ok(());
+    };
+    let rows = executor
+        .execute(
+            "SELECT id,folder_path FROM sessions WHERE deleted_at IS NULL AND (folder_path=?1 OR substr(folder_path,1,length(?1)+1) IN (?1 || '/', ?1 || '\\'))".into(),
+            vec![json!(path)],
+        )
+        .await
+        .map_err(failure)?;
+    let recording = rows.iter().any(|row| {
+        is_in_folder(row["folder_path"].as_str().unwrap_or(""), path)
+            && capture.is_active(&SessionId(row["id"].as_str().unwrap_or("").into()))
+    });
+    if recording {
+        return Err(failure(message));
+    }
+    Ok(())
+}
+
 /// Renames the folder at `old` to `new`, moving nested folders, notes and materials.
-pub fn rename(runtime: &RuntimeHandle, old: Arc<str>, new: Arc<str>) -> Result<Reply<Arc<str>>> {
+pub fn rename(
+    runtime: &RuntimeHandle,
+    old: Arc<str>,
+    new: Arc<str>,
+    capture: Option<CaptureService>,
+) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let new = named(&new)?;
+        refuse_recording(
+            &services.executor,
+            &old,
+            capture.as_ref(),
+            "Stop the recording and wait for it to finish saving before renaming this folder.",
+        )
+        .await?;
         let base = ensure(&services.executor, &old).await?;
         rename_row(&services.executor, &services.vault, base, &new).await?;
         Ok(new.into())
@@ -556,8 +597,19 @@ pub fn rename(runtime: &RuntimeHandle, old: Arc<str>, new: Arc<str>) -> Result<R
 }
 
 /// Deletes the folder and its nested folders; their notes move to the library root.
-pub fn delete(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<()>> {
+pub fn delete(
+    runtime: &RuntimeHandle,
+    path: Arc<str>,
+    capture: Option<CaptureService>,
+) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
+        refuse_recording(
+            &services.executor,
+            &path,
+            capture.as_ref(),
+            "Stop the recording and wait for it to finish saving before deleting this folder.",
+        )
+        .await?;
         let base = ensure(&services.executor, &path).await?;
         remove(&services.executor, &services.vault, base).await?;
         Ok(())

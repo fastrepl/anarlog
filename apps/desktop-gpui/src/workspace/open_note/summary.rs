@@ -1,7 +1,7 @@
 //! The summary states of shipping's `Enhanced` view and its summary tab: Generate summary,
 //! AI setup, streaming, generation errors, and the template picker with Regenerate.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -11,6 +11,7 @@ use gpui::{
     MouseButton, SharedString, StyledText, Window, div, prelude::*, px, rgb,
 };
 use serde_json::{Value, json};
+use tokio_util::sync::DropGuard;
 
 use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
@@ -48,15 +49,12 @@ pub(super) struct ActiveSummaryJob {
     pub(super) reasoning: bool,
     cancellation: CancellationToken,
     reservation: InFlightReservation,
+    /// The `if_empty` of automatic claims that landed while it ran, re-checked once it ends. A
+    /// failure keeps its error over a `true` re-check, which could skip and hide it.
+    recheck: Option<bool>,
 }
 
 impl ActiveSummaryJob {
-    pub(super) fn shows(&self, document: &str) -> bool {
-        self.document
-            .as_ref()
-            .is_none_or(|target| target.0.as_ref() == document)
-    }
-
     fn pull(&mut self) -> bool {
         let (text, reasoning) = self
             .stream
@@ -74,6 +72,7 @@ impl ActiveSummaryJob {
 impl Drop for ActiveSummaryJob {
     fn drop(&mut self) {
         self.cancellation.cancel();
+        self.reservation.cancel_if_queued();
     }
 }
 
@@ -83,32 +82,41 @@ pub(super) struct FailedSummary {
     pub(super) document: Option<DocumentId>,
     trigger: SummaryTrigger,
     pub(super) error: String,
+    /// When it failed, so the oldest failure is evicted past `MAX_FAILED_SUMMARIES`.
+    order: u64,
 }
 
-impl FailedSummary {
-    pub(super) fn shows(&self, document: &str) -> bool {
-        self.document
-            .as_ref()
-            .is_none_or(|target| target.0.as_ref() == document)
-    }
+/// One session's summary lifecycle; an idle session has no slot.
+pub(super) enum Slot {
+    /// An automatic summary's eligibility check is in flight.
+    Claiming {
+        generation: u64,
+        runtime: RuntimeHandle,
+        if_empty: bool,
+    },
+    /// An automatic summary waiting for writers to resume.
+    Deferred {
+        runtime: RuntimeHandle,
+        if_empty: bool,
+    },
+    Running(ActiveSummaryJob),
+    Failed(FailedSummary),
 }
 
-/// Typed per-session summary lifecycle state observed by views.
-pub(super) enum SummaryJobState<'a> {
-    Running(&'a ActiveSummaryJob),
-    Failed(&'a FailedSummary),
-}
-
-impl SummaryJobState<'_> {
+impl Slot {
     pub(super) fn running(&self) -> bool {
         matches!(self, Self::Running(_))
     }
 
     pub(super) fn shows(&self, document: &str) -> bool {
-        match self {
-            Self::Running(job) => job.shows(document),
-            Self::Failed(failed) => failed.shows(document),
-        }
+        let target = match self {
+            Self::Running(job) => &job.document,
+            Self::Failed(failed) => &failed.document,
+            Self::Claiming { .. } | Self::Deferred { .. } => return false,
+        };
+        target
+            .as_ref()
+            .is_none_or(|target| target.0.as_ref() == document)
     }
 }
 
@@ -631,88 +639,91 @@ impl InFlightReservation {
     }
 }
 
-struct PendingAutoClaim {
-    generation: u64,
-    cancellation: CancellationToken,
-    runtime: RuntimeHandle,
-    if_empty: bool,
-}
-
-struct DeferredAutoClaim {
-    runtime: RuntimeHandle,
-    if_empty: bool,
-}
-
+/// A saved summary whose `Completed` event waits until its note is re-validated after a pause.
 struct PendingCompletion {
-    session: SessionId,
     document: DocumentId,
     title: String,
     named_title: Option<Arc<str>>,
     runtime: RuntimeHandle,
 }
 
-struct PausedInFlightJob {
-    runtime: RuntimeHandle,
-    trigger: SummaryTrigger,
+/// A generation writer pause interrupted, kept beside its session's slot until delivered.
+enum Retained {
+    /// Started before the pause: an accepted save may still complete, and a cancelled automatic
+    /// summary replays.
+    PausedInFlight {
+        generation: u64,
+        runtime: RuntimeHandle,
+        trigger: SummaryTrigger,
+    },
+    Pending(PendingCompletion),
+    /// Re-validating the note after resume; dropping it cancels the check.
+    Delivering {
+        generation: u64,
+        completion: PendingCompletion,
+        _cancel: DropGuard,
+    },
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Mode {
+    #[default]
+    Active,
+    Paused,
+}
+
+/// What happens to the summary jobs. Async results carry `(session, generation)` from the claim,
+/// job or delivery that produced them.
+enum Event {
+    Generate {
+        session: SessionId,
+        runtime: RuntimeHandle,
+        target: Option<DocumentId>,
+        template: Option<Option<String>>,
+        trigger: SummaryTrigger,
+    },
+    /// A transcript landed; `true` skips a summary that already has content.
+    Claim(SessionId, RuntimeHandle, bool),
+    Decided(SessionId, u64, AutoSummary),
+    Finished(SessionId, u64, Result<SummaryOutcome>),
+    /// The note's current title, or `None` once the note or summary is gone.
+    Delivered(SessionId, u64, Option<String>),
+    Retry(SessionId),
+    Cancel(Vec<SessionId>),
+    Pause,
+    Resume,
+    CancelAll,
+}
+
+/// The work a transition starts, run by [`SummaryJobs::run`] against the state it left.
+enum Effect {
+    Refused(GenerateOutcome),
+    /// Queue the session's running job with this template.
+    Run(SessionId, Option<Option<String>>),
+    /// Check the session's claim for eligibility.
+    Claim(SessionId),
+    /// Re-validate the session's delivering completion `generation`.
+    Deliver(SessionId, u64, CancellationToken),
+    AutoGenerate(SessionId, RuntimeHandle, bool),
+    Retry(Option<DocumentId>, SummaryTrigger),
+    Emit(SummaryEvent),
+    Toast(SessionId, String),
 }
 
 /// Summary generations by session, scoped to the app so closing a standalone note window does
 /// not cancel in-flight generation or drop its completion notification and workflows.
 ///
-/// Only actively running jobs live in `jobs`; terminal failures move into bounded `failed`
-/// storage and are cleared on retry, session removal, hold, or eviction.
+/// Every change goes through [`Self::apply`]. Terminal failures stay in bounded `Failed` slots
+/// until retry, session removal, hold, or eviction.
+#[derive(Default)]
 pub struct SummaryJobs {
     next_generation: u64,
-    root_cancel: CancellationToken,
-    paused: bool,
+    mode: Mode,
     in_flight: InFlightCounter,
-    jobs: HashMap<SessionId, ActiveSummaryJob>,
-    pending_claims: HashMap<SessionId, PendingAutoClaim>,
-    deferred_claims: HashMap<SessionId, DeferredAutoClaim>,
-    /// Already-started jobs cancelled by `pause_all`; if their accepted `save_document` still
-    /// finishes with `SummaryOutcome::Completed`, completion is retained until resume, and if an
-    /// automatic summary is cancelled before saving, it replays once writers resume.
-    paused_in_flight: HashMap<(SessionId, u64), PausedInFlightJob>,
-    pending_completions: Vec<PendingCompletion>,
-    delivering_completions: HashMap<(SessionId, DocumentId), (u64, CancellationToken)>,
-    failed: HashMap<SessionId, FailedSummary>,
-    failed_order: VecDeque<SessionId>,
+    slots: HashMap<SessionId, Slot>,
+    retained: Vec<(SessionId, Retained)>,
     poll: Option<gpui::Task<()>>,
     _holds_subscription: Option<gpui::Subscription>,
-}
-
-impl Default for SummaryJobs {
-    fn default() -> Self {
-        Self {
-            next_generation: 0,
-            root_cancel: CancellationToken::new(),
-            paused: false,
-            in_flight: InFlightCounter::default(),
-            jobs: HashMap::new(),
-            pending_claims: HashMap::new(),
-            deferred_claims: HashMap::new(),
-            paused_in_flight: HashMap::new(),
-            pending_completions: Vec::new(),
-            delivering_completions: HashMap::new(),
-            failed: HashMap::new(),
-            failed_order: VecDeque::new(),
-            poll: None,
-            _holds_subscription: None,
-        }
-    }
-}
-
-impl Drop for SummaryJobs {
-    fn drop(&mut self) {
-        self.root_cancel.cancel();
-        for (_, job) in self.jobs.drain() {
-            job.cancellation.cancel();
-            job.reservation.cancel_if_queued();
-        }
-        for (_, (_, token)) in self.delivering_completions.drain() {
-            token.cancel();
-        }
-    }
 }
 
 impl gpui::EventEmitter<SummaryEvent> for SummaryJobs {}
@@ -722,9 +733,10 @@ impl SummaryJobs {
         let holds = cx.observe_global::<NoteHolds>(|this, cx| {
             this.cancel_held_sessions(cx);
         });
-        let mut jobs = Self::default();
-        jobs._holds_subscription = Some(holds);
-        jobs
+        Self {
+            _holds_subscription: Some(holds),
+            ..Self::default()
+        }
     }
 
     pub fn global(cx: &mut gpui::App) -> gpui::Entity<Self> {
@@ -741,108 +753,474 @@ impl SummaryJobs {
             .map(|global| global.0.clone())
     }
 
-    pub(super) fn job(&self, session: &SessionId) -> Option<SummaryJobState<'_>> {
-        if let Some(job) = self.jobs.get(session) {
-            Some(SummaryJobState::Running(job))
-        } else {
-            self.failed.get(session).map(SummaryJobState::Failed)
-        }
+    pub(super) fn job(&self, session: &SessionId) -> Option<&Slot> {
+        self.slots
+            .get(session)
+            .filter(|slot| matches!(slot, Slot::Running(_) | Slot::Failed(_)))
     }
 
     #[cfg(test)]
     pub(crate) fn has_job(&self, session: &SessionId) -> bool {
-        self.jobs.contains_key(session)
+        matches!(self.slots.get(session), Some(Slot::Running(_)))
     }
 
     #[cfg(test)]
     fn failed(&self, session: &SessionId) -> Option<&FailedSummary> {
-        self.failed.get(session)
+        match self.slots.get(session) {
+            Some(Slot::Failed(failed)) => Some(failed),
+            _ => None,
+        }
     }
 
     pub(crate) fn is_paused(&self) -> bool {
-        self.paused
+        self.mode == Mode::Paused
     }
 
-    fn record_failure(&mut self, session: SessionId, failure: FailedSummary) {
-        self.failed_order.retain(|existing| existing != &session);
-        self.failed.insert(session.clone(), failure);
-        self.failed_order.push_back(session);
-        while self.failed_order.len() > MAX_FAILED_SUMMARIES {
-            if let Some(oldest) = self.failed_order.pop_front() {
-                self.failed.remove(&oldest);
-            }
-        }
-    }
-
-    fn clear_failure(&mut self, session: &SessionId) -> bool {
-        let removed = self.failed.remove(session).is_some();
-        if removed {
-            self.failed_order.retain(|existing| existing != session);
-        }
-        removed
-    }
-
-    fn cancel_retained_completions_for_session(&mut self, session: &SessionId) -> bool {
-        let mut changed = false;
-        let before_in_flight = self.paused_in_flight.len();
-        self.paused_in_flight.retain(|(id, _), _| id != session);
-        changed |= self.paused_in_flight.len() != before_in_flight;
-
-        let before_pending = self.pending_completions.len();
-        self.pending_completions
-            .retain(|completion| &completion.session != session);
-        changed |= self.pending_completions.len() != before_pending;
-
-        let delivering: Vec<(SessionId, DocumentId)> = self
-            .delivering_completions
-            .keys()
-            .filter(|(id, _)| id == session)
-            .cloned()
-            .collect();
-        for key in delivering {
-            if let Some((_, token)) = self.delivering_completions.remove(&key) {
-                token.cancel();
-                changed = true;
-            }
-        }
-        changed
-    }
-
-    fn queue_pending_completion(&mut self, completion: PendingCompletion) {
-        if let Some(existing) = self.pending_completions.iter_mut().find(|existing| {
-            existing.session == completion.session && existing.document == completion.document
-        }) {
-            *existing = completion;
-        } else {
-            self.pending_completions.push(completion);
-        }
-    }
-
-    fn deliver_paused_completion(&mut self, completion: PendingCompletion, cx: &mut Context<Self>) {
-        if self.paused {
-            self.queue_pending_completion(completion);
-            return;
-        }
-        if NoteHolds::held(cx, &completion.session) {
-            return;
-        }
+    fn next(&mut self) -> u64 {
         self.next_generation = self.next_generation.wrapping_add(1);
-        let delivery_generation = self.next_generation;
-        let token = CancellationToken::new();
-        let key = (completion.session.clone(), completion.document.clone());
-        if let Some((_, previous)) = self
-            .delivering_completions
-            .insert(key.clone(), (delivery_generation, token.clone()))
-        {
-            previous.cancel();
+        self.next_generation
+    }
+
+    /// The summary lifecycle's one transition. An async result whose claim, job or delivery has
+    /// moved on is dropped.
+    fn apply(&mut self, event: Event, cx: &gpui::App) -> Vec<Effect> {
+        match event {
+            Event::Generate {
+                session,
+                runtime,
+                target,
+                template,
+                trigger,
+            } => {
+                let refused = match (self.mode, self.slots.get(&session)) {
+                    (Mode::Paused, _) => Some(GenerateOutcome::Paused),
+                    _ if NoteHolds::held(cx, &session) => Some(GenerateOutcome::Held),
+                    (Mode::Active, Some(Slot::Running(_))) => Some(GenerateOutcome::AlreadyRunning),
+                    (Mode::Active, None | Some(Slot::Claiming { .. })) => None,
+                    (Mode::Active, Some(Slot::Deferred { .. } | Slot::Failed(_))) => None,
+                };
+                if let Some(outcome) = refused {
+                    return vec![Effect::Refused(outcome)];
+                }
+                let job = ActiveSummaryJob {
+                    generation: self.next(),
+                    document: target,
+                    runtime,
+                    trigger,
+                    stream: Arc::default(),
+                    text: String::new(),
+                    reasoning: false,
+                    cancellation: CancellationToken::new(),
+                    reservation: InFlightReservation::new(self.in_flight.enter()),
+                    recheck: None,
+                };
+                self.slots.insert(session.clone(), Slot::Running(job));
+                vec![Effect::Run(session, template)]
+            }
+            Event::Claim(session, runtime, if_empty) => {
+                let if_empty = match self.slots.get_mut(&session) {
+                    Some(Slot::Running(job)) => {
+                        job.recheck = Some(job.recheck.unwrap_or(true) && if_empty);
+                        return Vec::new();
+                    }
+                    Some(
+                        Slot::Claiming { if_empty: kept, .. }
+                        | Slot::Deferred { if_empty: kept, .. },
+                    ) => *kept && if_empty,
+                    None | Some(Slot::Failed(_)) => if_empty,
+                };
+                if self.mode == Mode::Paused {
+                    self.slots
+                        .insert(session, Slot::Deferred { runtime, if_empty });
+                    return Vec::new();
+                }
+                let generation = self.next();
+                let claim = Slot::Claiming {
+                    generation,
+                    runtime,
+                    if_empty,
+                };
+                self.slots.insert(session.clone(), claim);
+                vec![Effect::Claim(session)]
+            }
+            Event::Decided(session, generation, decision) => {
+                let Some(Slot::Claiming {
+                    runtime, if_empty, ..
+                }) = self.take(&session, generation)
+                else {
+                    return Vec::new();
+                };
+                match decision {
+                    _ if NoteHolds::held(cx, &session) => Vec::new(),
+                    AutoSummary::Generate => vec![Effect::AutoGenerate(session, runtime, if_empty)],
+                    AutoSummary::TooShort(reason) => vec![Effect::Toast(session, reason)],
+                    AutoSummary::Skip => Vec::new(),
+                }
+            }
+            Event::Finished(session, generation, result) => {
+                let held = NoteHolds::held(cx, &session);
+                if let Some(Slot::Running(job)) = self.take(&session, generation) {
+                    let recheck = job.recheck.filter(|_| !held);
+                    let mut effects = Vec::new();
+                    match result {
+                        _ if held => {}
+                        Ok(SummaryOutcome::Completed {
+                            document,
+                            title,
+                            named_title,
+                        }) => effects.push(Effect::Emit(SummaryEvent::Completed {
+                            session: session.clone(),
+                            document,
+                            title,
+                            named_title,
+                        })),
+                        Ok(SummaryOutcome::Skipped)
+                        | Err(desktop_runtime::ServiceError::Cancelled) => {}
+                        Err(_) if recheck == Some(false) => {}
+                        Err(error) => {
+                            let failure = FailedSummary {
+                                document: job.document.clone(),
+                                trigger: job.trigger,
+                                error: error.to_string(),
+                                order: self.next(),
+                            };
+                            self.slots.insert(session, Slot::Failed(failure));
+                            let failed: Vec<(u64, SessionId)> = self
+                                .slots
+                                .iter()
+                                .filter_map(|(id, slot)| match slot {
+                                    Slot::Failed(failed) => Some((failed.order, id.clone())),
+                                    _ => None,
+                                })
+                                .collect();
+                            if failed.len() > MAX_FAILED_SUMMARIES
+                                && let Some((_, oldest)) =
+                                    failed.into_iter().min_by_key(|(order, _)| *order)
+                            {
+                                self.slots.remove(&oldest);
+                            }
+                            return Vec::new();
+                        }
+                    }
+                    if let Some(if_empty) = recheck {
+                        let claim = Event::Claim(session, job.runtime.clone(), if_empty);
+                        effects.extend(self.apply(claim, cx));
+                    }
+                    return effects;
+                }
+                let Some(Retained::PausedInFlight {
+                    runtime, trigger, ..
+                }) = self.take_retained(&session, generation)
+                else {
+                    return Vec::new();
+                };
+                match (result, trigger) {
+                    _ if held => Vec::new(),
+                    (
+                        Ok(SummaryOutcome::Completed {
+                            document,
+                            title,
+                            named_title,
+                        }),
+                        _,
+                    ) => {
+                        let completion = PendingCompletion {
+                            document,
+                            title,
+                            named_title,
+                            runtime,
+                        };
+                        self.deliver(session, completion)
+                    }
+                    (
+                        Err(desktop_runtime::ServiceError::Cancelled),
+                        SummaryTrigger::Auto { if_empty },
+                    ) => match self.slots.get(&session) {
+                        Some(Slot::Running(_)) => Vec::new(),
+                        Some(Slot::Claiming {
+                            if_empty: claimed, ..
+                        }) if !claimed || if_empty => Vec::new(),
+                        _ => self.apply(Event::Claim(session, runtime, if_empty), cx),
+                    },
+                    _ => Vec::new(),
+                }
+            }
+            Event::Delivered(session, generation, title) => {
+                let Some(Retained::Delivering { mut completion, .. }) =
+                    self.take_retained(&session, generation)
+                else {
+                    return Vec::new();
+                };
+                match title {
+                    _ if NoteHolds::held(cx, &session) => Vec::new(),
+                    None => Vec::new(),
+                    Some(title) if self.mode == Mode::Paused => {
+                        completion.title = title;
+                        self.deliver(session, completion)
+                    }
+                    Some(title) => vec![Effect::Emit(SummaryEvent::Completed {
+                        session,
+                        document: completion.document,
+                        title,
+                        named_title: completion.named_title,
+                    })],
+                }
+            }
+            Event::Retry(session) => match self.slots.remove(&session) {
+                Some(Slot::Failed(failed)) => vec![Effect::Retry(failed.document, failed.trigger)],
+                Some(slot) => {
+                    self.slots.insert(session, slot);
+                    Vec::new()
+                }
+                None => Vec::new(),
+            },
+            Event::Cancel(sessions) => {
+                for session in &sessions {
+                    self.slots.remove(session);
+                }
+                self.retained
+                    .retain(|(session, _)| !sessions.contains(session));
+                Vec::new()
+            }
+            Event::Pause => {
+                self.mode = Mode::Paused;
+                for (session, slot) in std::mem::take(&mut self.slots) {
+                    let kept = match slot {
+                        Slot::Claiming { .. } | Slot::Running(_)
+                            if NoteHolds::held(cx, &session) =>
+                        {
+                            None
+                        }
+                        Slot::Claiming {
+                            runtime, if_empty, ..
+                        } => Some(Slot::Deferred { runtime, if_empty }),
+                        Slot::Running(job) => {
+                            let runtime = job.runtime.clone();
+                            let replay = match (job.reservation.cancel_if_queued(), job.trigger) {
+                                (true, SummaryTrigger::Auto { if_empty }) => Some(if_empty),
+                                (true, _) => None,
+                                (false, trigger) => {
+                                    let retained = Retained::PausedInFlight {
+                                        generation: job.generation,
+                                        runtime: runtime.clone(),
+                                        trigger,
+                                    };
+                                    self.retained.push((session.clone(), retained));
+                                    None
+                                }
+                            };
+                            let claims = [replay, job.recheck].into_iter().flatten();
+                            let if_empty = claims.reduce(|kept, claimed| kept && claimed);
+                            if_empty.map(|if_empty| Slot::Deferred { runtime, if_empty })
+                        }
+                        slot @ (Slot::Deferred { .. } | Slot::Failed(_)) => Some(slot),
+                    };
+                    if let Some(slot) = kept {
+                        self.slots.insert(session, slot);
+                    }
+                }
+                Vec::new()
+            }
+            Event::Resume => {
+                if self.mode == Mode::Active {
+                    return Vec::new();
+                }
+                self.mode = Mode::Active;
+                let mut effects = Vec::new();
+                for (session, retained) in std::mem::take(&mut self.retained) {
+                    match retained {
+                        Retained::Pending(completion) => {
+                            if !NoteHolds::held(cx, &session) {
+                                effects.extend(self.deliver(session, completion));
+                            }
+                        }
+                        retained => self.retained.push((session, retained)),
+                    }
+                }
+                let deferred: Vec<SessionId> = self
+                    .slots
+                    .iter()
+                    .filter(|(_, slot)| matches!(slot, Slot::Deferred { .. }))
+                    .map(|(session, _)| session.clone())
+                    .collect();
+                for session in deferred {
+                    if let Some(Slot::Deferred { runtime, if_empty }) = self.slots.remove(&session)
+                        && !NoteHolds::held(cx, &session)
+                    {
+                        effects.extend(self.apply(Event::Claim(session, runtime, if_empty), cx));
+                    }
+                }
+                effects
+            }
+            Event::CancelAll => {
+                let paused = self.mode == Mode::Paused;
+                self.slots.retain(|_, slot| match slot {
+                    Slot::Failed(_) => true,
+                    Slot::Deferred { .. } => paused,
+                    Slot::Claiming { .. } | Slot::Running(_) => false,
+                });
+                if !paused {
+                    self.retained.clear();
+                }
+                Vec::new()
+            }
         }
-        let runtime = completion.runtime.clone();
-        let session = completion.session.clone();
+    }
+
+    /// Removes `session`'s claim or job if `generation` started it.
+    fn take(&mut self, session: &SessionId, generation: u64) -> Option<Slot> {
+        let current = match self.slots.get(session)? {
+            Slot::Claiming {
+                generation: claim, ..
+            } => *claim,
+            Slot::Running(job) => job.generation,
+            Slot::Deferred { .. } | Slot::Failed(_) => return None,
+        };
+        (current == generation)
+            .then(|| self.slots.remove(session))
+            .flatten()
+    }
+
+    /// Removes `session`'s paused or delivering completion if `generation` started it.
+    fn take_retained(&mut self, session: &SessionId, generation: u64) -> Option<Retained> {
+        let index = self.retained.iter().position(|(id, retained)| {
+            id == session
+                && match retained {
+                    Retained::PausedInFlight { generation: g, .. }
+                    | Retained::Delivering { generation: g, .. } => *g == generation,
+                    Retained::Pending(_) => false,
+                }
+        })?;
+        Some(self.retained.remove(index).1)
+    }
+
+    /// Keeps a saved summary's completion while paused, or re-validates its note before emitting.
+    fn deliver(&mut self, session: SessionId, completion: PendingCompletion) -> Vec<Effect> {
         let document = completion.document.clone();
+        let same = |id: &SessionId, queued: &PendingCompletion| {
+            id == &session && queued.document == document
+        };
+        if self.mode == Mode::Paused {
+            let queued = self.retained.iter_mut().find(
+                |(id, retained)| matches!(retained, Retained::Pending(queued) if same(id, queued)),
+            );
+            match queued {
+                Some((_, queued)) => *queued = Retained::Pending(completion),
+                None => self.retained.push((session, Retained::Pending(completion))),
+            }
+            return Vec::new();
+        }
+        self.retained.retain(|(id, retained)| {
+            !matches!(retained, Retained::Delivering { completion: queued, .. } if same(id, queued))
+        });
+        let generation = self.next();
+        let cancel = CancellationToken::new();
+        let delivering = Retained::Delivering {
+            generation,
+            completion,
+            _cancel: cancel.clone().drop_guard(),
+        };
+        self.retained.push((session.clone(), delivering));
+        vec![Effect::Deliver(session, generation, cancel)]
+    }
+
+    fn dispatch(&mut self, event: Event, cx: &mut Context<Self>) -> GenerateOutcome {
+        let effects = self.apply(event, cx);
+        self.run(effects, cx)
+    }
+
+    /// Starts the work `apply` asked for; returns how a `Generate` went.
+    fn run(&mut self, effects: Vec<Effect>, cx: &mut Context<Self>) -> GenerateOutcome {
+        let mut outcome = GenerateOutcome::Unavailable;
+        for effect in effects {
+            match effect {
+                Effect::Refused(refused) => outcome = refused,
+                Effect::Run(session, template) => {
+                    let Some(Slot::Running(job)) = self.slots.get(&session) else {
+                        continue;
+                    };
+                    let generation = job.generation;
+                    outcome = match self.start(session.clone(), generation, template, cx) {
+                        Ok(()) => GenerateOutcome::Started { generation },
+                        Err(error) => {
+                            self.dispatch(Event::Finished(session, generation, Err(error)), cx);
+                            GenerateOutcome::Unavailable
+                        }
+                    }
+                }
+                Effect::Claim(session) => {
+                    let Some(Slot::Claiming {
+                        generation,
+                        runtime,
+                        if_empty,
+                    }) = self.slots.get(&session)
+                    else {
+                        continue;
+                    };
+                    let (generation, runtime, if_empty) = (*generation, runtime.clone(), *if_empty);
+                    let pro = crate::product::account::is_pro(cx);
+                    cx.spawn(async move |this, cx| {
+                        let decision = auto_summary(&runtime, session.clone(), if_empty, pro)
+                            .await
+                            .unwrap_or(AutoSummary::Skip);
+                        let decided = Event::Decided(session, generation, decision);
+                        let _ = this.update(cx, |this, cx| this.dispatch(decided, cx));
+                    })
+                    .detach();
+                }
+                Effect::Deliver(session, generation, token) => {
+                    self.validate(session, generation, token, cx)
+                }
+                Effect::AutoGenerate(session, runtime, if_empty) => {
+                    let trigger = SummaryTrigger::Auto { if_empty };
+                    if self
+                        .generate(runtime, session.clone(), None, None, trigger, cx)
+                        .is_started()
+                    {
+                        cx.emit(SummaryEvent::AutoStarted(session));
+                    }
+                }
+                Effect::Retry(..) => {}
+                Effect::Emit(event) => cx.emit(event),
+                Effect::Toast(session, reason) => crate::application::toasts::show(
+                    crate::application::toasts::Toast::warning("Summary wasn't generated")
+                        .id(format!("auto-summary-too-short-{}", session.0))
+                        .description(reason),
+                    cx,
+                ),
+            }
+        }
+        self.sync_poll(cx);
+        cx.notify();
+        outcome
+    }
+
+    /// Re-validates a completion retained across a pause: its note and summary must still exist.
+    fn validate(
+        &self,
+        session: SessionId,
+        generation: u64,
+        token: CancellationToken,
+        cx: &mut Context<Self>,
+    ) {
+        let delivering = self
+            .retained
+            .iter()
+            .find_map(|(_, retained)| match retained {
+                Retained::Delivering {
+                    generation: g,
+                    completion,
+                    ..
+                } if *g == generation => Some(completion),
+                _ => None,
+            });
+        let Some(completion) = delivering else {
+            return;
+        };
+        let (runtime, document) = (completion.runtime.clone(), completion.document.clone());
         let fallback_title = completion.title.clone();
-        let named_title = completion.named_title.clone();
         cx.spawn(async move |this, cx| {
-            let valid_title = loop {
+            let title = loop {
                 if token.is_cancelled() {
                     break None;
                 }
@@ -875,8 +1253,9 @@ impl SummaryJobs {
                         });
                     }
                     Err(desktop_runtime::ServiceError::Busy) => {
-                        let backoff =
-                            std::pin::pin!(cx.background_executor().timer(Duration::from_millis(50)));
+                        let backoff = std::pin::pin!(
+                            cx.background_executor().timer(Duration::from_millis(50))
+                        );
                         let cancelled = std::pin::pin!(token.cancelled());
                         if matches!(
                             futures::future::select(cancelled, backoff).await,
@@ -888,298 +1267,44 @@ impl SummaryJobs {
                     Err(_) => break None,
                 }
             };
-            let _ = this.update(cx, |this, cx| {
-                if this
-                    .delivering_completions
-                    .get(&key)
-                    .is_some_and(|(active_generation, _)| *active_generation == delivery_generation)
-                {
-                    this.delivering_completions.remove(&key);
-                }
-                if token.is_cancelled() || NoteHolds::held(cx, &session) {
-                    return;
-                }
-                let Some(title) = valid_title else {
-                    return;
-                };
-                if this.paused {
-                    this.queue_pending_completion(PendingCompletion {
-                        session,
-                        document,
-                        title,
-                        named_title,
-                        runtime,
-                    });
-                    return;
-                }
-                cx.emit(SummaryEvent::Completed {
-                    session,
-                    document,
-                    title,
-                    named_title,
-                });
-                cx.notify();
-            });
+            let delivered = Event::Delivered(session, generation, title);
+            let _ = this.update(cx, |this, cx| this.dispatch(delivered, cx));
         })
         .detach();
     }
 
-    /// Cancels an active summary job or pending/deferred auto-summary claim (if any) and clears
-    /// any retained failure for `session`.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn cancel_session(&mut self, session: &SessionId, cx: &mut Context<Self>) -> bool {
-        let mut cancelled = false;
-        if let Some(job) = self.jobs.remove(session) {
-            job.cancellation.cancel();
-            job.reservation.cancel_if_queued();
-            cancelled = true;
-        }
-        if let Some(claim) = self.pending_claims.remove(session) {
-            claim.cancellation.cancel();
-            cancelled = true;
-        }
-        if self.deferred_claims.remove(session).is_some() {
-            cancelled = true;
-        }
-        cancelled |= self.cancel_retained_completions_for_session(session);
-        let cleared_failure = self.clear_failure(session);
-        if self.jobs.is_empty() {
-            self.poll = None;
-        }
-        if cancelled || cleared_failure {
-            cx.notify();
-        }
-        cancelled
-    }
-
-    /// Cancels active summary jobs and pending/deferred claims and clears retained failures for
-    /// `ids`.
-    pub(crate) fn cancel_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
-        let mut changed = false;
-        for id in ids {
-            if let Some(job) = self.jobs.remove(id) {
-                job.cancellation.cancel();
-                job.reservation.cancel_if_queued();
-                changed = true;
-            }
-            if let Some(claim) = self.pending_claims.remove(id) {
-                claim.cancellation.cancel();
-                changed = true;
-            }
-            if self.deferred_claims.remove(id).is_some() {
-                changed = true;
-            }
-            changed |= self.cancel_retained_completions_for_session(id);
-            changed |= self.clear_failure(id);
-        }
-        if self.jobs.is_empty() {
-            self.poll = None;
-        }
-        if changed {
-            cx.notify();
-        }
-    }
-
-    fn cancel_held_sessions(&mut self, cx: &mut Context<Self>) {
-        let held: Vec<SessionId> = self
-            .jobs
-            .keys()
-            .chain(self.pending_claims.keys())
-            .chain(self.deferred_claims.keys())
-            .chain(self.paused_in_flight.keys().map(|(id, _)| id))
-            .chain(self.pending_completions.iter().map(|c| &c.session))
-            .chain(self.delivering_completions.keys().map(|(id, _)| id))
-            .chain(self.failed.keys())
-            .filter(|id| NoteHolds::held(cx, id))
-            .cloned()
-            .collect();
-        if !held.is_empty() {
-            self.cancel_sessions(&held, cx);
-        }
-    }
-
-    /// Cancels every active summary job and in-flight auto-summary claim via the root token.
-    pub(crate) fn cancel_all(&mut self, cx: &mut Context<Self>) {
-        self.root_cancel.cancel();
-        for (_, job) in self.jobs.drain() {
-            job.cancellation.cancel();
-            job.reservation.cancel_if_queued();
-        }
-        for (_, claim) in self.pending_claims.drain() {
-            claim.cancellation.cancel();
-        }
-        self.poll = None;
-        if !self.paused {
-            self.deferred_claims.clear();
-            self.paused_in_flight.clear();
-            self.pending_completions.clear();
-            for (_, (_, token)) in self.delivering_completions.drain() {
-                token.cancel();
-            }
-            self.root_cancel = CancellationToken::new();
-        }
-        cx.notify();
-    }
-
-    fn defer_auto_claim(&mut self, session: SessionId, runtime: RuntimeHandle, if_empty: bool) {
-        self.deferred_claims
-            .entry(session)
-            .and_modify(|existing| {
-                existing.runtime = runtime.clone();
-                existing.if_empty &= if_empty;
-            })
-            .or_insert(DeferredAutoClaim { runtime, if_empty });
-    }
-
-    /// Pauses summary generation (cancelling all active jobs, deferring in-flight and queued
-    /// automatic summary claims until [`Self::resume_all`], retaining already-running generations
-    /// so already-accepted saves still emit completion on resume, blocking new starts, and
-    /// returning a future that resolves once any already-started summary tasks have exited so no
-    /// late save can race writer pause).
-    pub(crate) fn pause_all(
+    /// Queues the running job `generation` started on the serial AI worker.
+    fn start(
         &mut self,
-        cx: &mut Context<Self>,
-    ) -> futures::future::BoxFuture<'static, ()> {
-        self.paused = true;
-        let pending: Vec<(SessionId, PendingAutoClaim)> = self.pending_claims.drain().collect();
-        for (session, claim) in pending {
-            claim.cancellation.cancel();
-            if !NoteHolds::held(cx, &session) {
-                self.defer_auto_claim(session, claim.runtime, claim.if_empty);
-            }
-        }
-        let active_jobs: Vec<(SessionId, ActiveSummaryJob)> = self.jobs.drain().collect();
-        for (session, job) in active_jobs {
-            job.cancellation.cancel();
-            let was_queued = job.reservation.cancel_if_queued();
-            if NoteHolds::held(cx, &session) {
-                continue;
-            }
-            if was_queued {
-                if let SummaryTrigger::Auto { if_empty } = job.trigger {
-                    self.defer_auto_claim(session, job.runtime.clone(), if_empty);
-                }
-            } else {
-                self.paused_in_flight.insert(
-                    (session, job.generation),
-                    PausedInFlightJob {
-                        runtime: job.runtime.clone(),
-                        trigger: job.trigger,
-                    },
-                );
-            }
-        }
-        self.cancel_all(cx);
-        self.in_flight.wait_idle()
-    }
-
-    pub(crate) fn resume_all(&mut self, cx: &mut Context<Self>) {
-        if !self.paused {
-            return;
-        }
-        self.paused = false;
-        self.root_cancel = CancellationToken::new();
-        let completions = std::mem::take(&mut self.pending_completions);
-        for completion in completions {
-            self.deliver_paused_completion(completion, cx);
-        }
-        let deferred: Vec<(SessionId, DeferredAutoClaim)> = self.deferred_claims.drain().collect();
-        for (session, claim) in deferred {
-            if !NoteHolds::held(cx, &session) {
-                self.start_auto_summary_claim(claim.runtime, session, claim.if_empty, cx);
-            }
-        }
-        cx.notify();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn start_manual_for_test(
-        &mut self,
-        runtime: RuntimeHandle,
         session: SessionId,
-        target: Option<DocumentId>,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        self.generate(runtime, session, target, None, SummaryTrigger::Manual, cx)
-            .is_started()
-    }
-
-    fn take_error_target(
-        &mut self,
-        session: &SessionId,
-        cx: &mut Context<Self>,
-    ) -> Option<(Option<DocumentId>, SummaryTrigger)> {
-        if self.jobs.contains_key(session) {
-            return None;
-        }
-        let target = self
-            .failed
-            .remove(session)
-            .map(|failed| (failed.document, failed.trigger));
-        if target.is_some() {
-            self.failed_order.retain(|existing| existing != session);
-            cx.notify();
-        }
-        target
-    }
-
-    fn generate(
-        &mut self,
-        runtime: RuntimeHandle,
-        session: SessionId,
-        target: Option<DocumentId>,
+        generation: u64,
         template: Option<Option<String>>,
-        trigger: SummaryTrigger,
         cx: &mut Context<Self>,
-    ) -> GenerateOutcome {
-        if self.paused {
-            return GenerateOutcome::Paused;
-        }
-        if NoteHolds::held(cx, &session) {
-            return GenerateOutcome::Held;
-        }
-        if self.jobs.contains_key(&session) {
-            return GenerateOutcome::AlreadyRunning;
-        }
-        self.clear_failure(&session);
-        let Some(services) = cx.try_global::<AiViewServices>().cloned() else {
-            self.record_failure(
-                session,
-                FailedSummary {
-                    document: target,
-                    trigger,
-                    error: "Summary generation is not ready yet.".into(),
-                },
-            );
-            cx.notify();
-            return GenerateOutcome::Unavailable;
+    ) -> Result<()> {
+        let Some(Slot::Running(job)) = self.slots.get(&session) else {
+            return Err(desktop_runtime::ServiceError::Cancelled);
         };
+        let (runtime, target, trigger) = (job.runtime.clone(), job.document.clone(), job.trigger);
+        let (stream, cancellation) = (job.stream.clone(), job.cancellation.clone());
+        let task_reservation = job.reservation.clone();
+        let services = cx
+            .try_global::<AiViewServices>()
+            .cloned()
+            .ok_or_else(|| failure("Summary generation is not ready yet."))?;
         let is_auto = matches!(trigger, SummaryTrigger::Auto { .. });
         let if_empty = matches!(trigger, SummaryTrigger::Auto { if_empty: true });
         let if_unwritten = matches!(trigger, SummaryTrigger::ManualIfUnwritten);
-        let stream = Arc::new(Mutex::new((String::new(), String::new())));
-        let cancellation = self.root_cancel.child_token();
-        let job_cancel = cancellation.clone();
-        self.next_generation = self.next_generation.wrapping_add(1);
-        let generation = self.next_generation;
-        let target_document = target.clone();
-        let observer: StreamObserver = Arc::new({
-            let stream = stream.clone();
-            move |update| {
-                if let Ok(mut stream) = stream.lock() {
-                    stream.0.push_str(&update.text);
-                    stream.1.push_str(&update.reasoning);
-                }
+        let observer: StreamObserver = Arc::new(move |update| {
+            if let Ok(mut stream) = stream.lock() {
+                stream.0.push_str(&update.text);
+                stream.1.push_str(&update.reasoning);
             }
         });
         let ai = services.ai.clone();
         let id = session.clone();
-        let reservation = InFlightReservation::new(self.in_flight.enter());
-        let task_reservation = reservation.clone();
-        let job_runtime = runtime.clone();
         let revisions = cx.default_global::<EditorRevisions>().clone();
         let revision = revisions.current(&session);
-        let reply = match services.ai.enqueue(Box::pin(async move {
+        let reply = services.ai.enqueue(Box::pin(async move {
             let Some(_in_flight) = task_reservation.start() else {
                 return Err(desktop_runtime::ServiceError::Cancelled);
             };
@@ -1272,169 +1397,142 @@ impl SummaryJobs {
                 title,
                 named_title,
             })
-        })) {
-            Ok(reply) => reply,
-            Err(error) => {
-                self.record_failure(
-                    session,
-                    FailedSummary {
-                        document: target_document,
-                        trigger,
-                        error: error.to_string(),
-                    },
-                );
-                cx.notify();
-                return GenerateOutcome::Unavailable;
-            }
-        };
-        let job = ActiveSummaryJob {
-            generation,
-            document: target_document,
-            runtime: job_runtime,
-            trigger,
-            stream,
-            text: String::new(),
-            reasoning: false,
-            cancellation: job_cancel.clone(),
-            reservation,
-        };
-        self.jobs.insert(session.clone(), job);
-        self.poll_jobs(cx);
+        }))?;
         cx.spawn(async move |this, cx| {
             let result = reply.await.map_err(failure).and_then(|result| result);
-            let _ = this.update(cx, |this, cx| {
-                let paused_job = this.paused_in_flight.remove(&(session.clone(), generation));
-                let is_current = this
-                    .jobs
-                    .get(&session)
-                    .is_some_and(|job| job.generation == generation);
-                if !is_current {
-                    if let Some(paused_job) = paused_job
-                        && !NoteHolds::held(cx, &session)
-                    {
-                        match result {
-                            Ok(SummaryOutcome::Completed {
-                                document,
-                                title,
-                                named_title,
-                            }) => {
-                                this.deliver_paused_completion(
-                                    PendingCompletion {
-                                        session,
-                                        document,
-                                        title,
-                                        named_title,
-                                        runtime: paused_job.runtime,
-                                    },
-                                    cx,
-                                );
-                            }
-                            Err(desktop_runtime::ServiceError::Cancelled) => {
-                                if let SummaryTrigger::Auto { if_empty } = paused_job.trigger {
-                                    if this.paused {
-                                        this.defer_auto_claim(
-                                            session,
-                                            paused_job.runtime,
-                                            if_empty,
-                                        );
-                                    } else if !this.jobs.contains_key(&session) {
-                                        match this.pending_claims.get(&session) {
-                                            None => {
-                                                this.start_auto_summary_claim(
-                                                    paused_job.runtime,
-                                                    session,
-                                                    if_empty,
-                                                    cx,
-                                                );
-                                            }
-                                            Some(existing) if existing.if_empty && !if_empty => {
-                                                this.start_auto_summary_claim(
-                                                    paused_job.runtime,
-                                                    session,
-                                                    false,
-                                                    cx,
-                                                );
-                                            }
-                                            Some(_) => {}
-                                        }
-                                    }
-                                }
-                            }
-                            Ok(SummaryOutcome::Skipped) | Err(_) => {}
-                        }
-                    }
-                    return;
-                }
-                let Some(active) = this.jobs.remove(&session) else {
-                    return;
-                };
-                if this.jobs.is_empty() {
-                    this.poll = None;
-                }
-                if job_cancel.is_cancelled() || this.paused || NoteHolds::held(cx, &session) {
-                    if this.paused && !NoteHolds::held(cx, &session) {
-                        match result {
-                            Ok(SummaryOutcome::Completed {
-                                document,
-                                title,
-                                named_title,
-                            }) => {
-                                this.queue_pending_completion(PendingCompletion {
-                                    session,
-                                    document,
-                                    title,
-                                    named_title,
-                                    runtime: active.runtime.clone(),
-                                });
-                            }
-                            Err(desktop_runtime::ServiceError::Cancelled) => {
-                                if let SummaryTrigger::Auto { if_empty } = active.trigger {
-                                    this.defer_auto_claim(
-                                        session,
-                                        active.runtime.clone(),
-                                        if_empty,
-                                    );
-                                }
-                            }
-                            Ok(SummaryOutcome::Skipped) | Err(_) => {}
-                        }
-                    }
-                    cx.notify();
-                    return;
-                }
-                match result {
-                    Ok(SummaryOutcome::Completed {
-                        document,
-                        title,
-                        named_title,
-                    }) => {
-                        this.clear_failure(&session);
-                        cx.emit(SummaryEvent::Completed {
-                            session,
-                            document,
-                            title,
-                            named_title,
-                        });
-                    }
-                    Ok(SummaryOutcome::Skipped) | Err(desktop_runtime::ServiceError::Cancelled) => {
-                    }
-                    Err(error) => {
-                        this.record_failure(
-                            session,
-                            FailedSummary {
-                                document: active.document.clone(),
-                                trigger: active.trigger,
-                                error: error.to_string(),
-                            },
-                        );
-                    }
-                }
-                cx.notify();
-            });
+            let finished = Event::Finished(session, generation, result);
+            let _ = this.update(cx, |this, cx| this.dispatch(finished, cx));
         })
         .detach();
+        Ok(())
+    }
+
+    /// Copies streamed text into running jobs at about 30 fps while any runs.
+    fn sync_poll(&mut self, cx: &mut Context<Self>) {
+        if !self.slots.values().any(Slot::running) {
+            self.poll = None;
+            return;
+        }
+        self.poll.get_or_insert_with(|| {
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(33))
+                        .await;
+                    let pulled = this.update(cx, |this, cx| {
+                        let mut changed = false;
+                        for slot in this.slots.values_mut() {
+                            if let Slot::Running(job) = slot {
+                                changed |= job.pull();
+                            }
+                        }
+                        if changed {
+                            cx.notify();
+                        }
+                    });
+                    if pulled.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    /// Cancels an active summary job or pending/deferred auto-summary claim (if any) and clears
+    /// any retained failure for `session`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn cancel_session(&mut self, session: &SessionId, cx: &mut Context<Self>) -> bool {
+        let cancelled = !matches!(self.slots.get(session), None | Some(Slot::Failed(_)))
+            || self.retained.iter().any(|(id, _)| id == session);
+        self.dispatch(Event::Cancel(vec![session.clone()]), cx);
+        cancelled
+    }
+
+    /// Cancels active summary jobs and pending/deferred claims and clears retained failures for
+    /// `ids`.
+    pub(crate) fn cancel_sessions(&mut self, ids: &[SessionId], cx: &mut Context<Self>) {
+        self.dispatch(Event::Cancel(ids.to_vec()), cx);
+    }
+
+    fn cancel_held_sessions(&mut self, cx: &mut Context<Self>) {
+        let held: Vec<SessionId> = self
+            .slots
+            .keys()
+            .chain(self.retained.iter().map(|(id, _)| id))
+            .filter(|id| NoteHolds::held(cx, id))
+            .cloned()
+            .collect();
+        if !held.is_empty() {
+            self.cancel_sessions(&held, cx);
+        }
+    }
+
+    /// Cancels every active summary job and in-flight auto-summary claim; while active, also
+    /// drops deferred claims and retained completions.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn cancel_all(&mut self, cx: &mut Context<Self>) {
+        self.dispatch(Event::CancelAll, cx);
+    }
+
+    /// Pauses summary generation (cancelling all active jobs, deferring in-flight and queued
+    /// automatic summary claims until [`Self::resume_all`], retaining already-running generations
+    /// so already-accepted saves still emit completion on resume, blocking new starts, and
+    /// returning a future that resolves once any already-started summary tasks have exited so no
+    /// late save can race writer pause).
+    pub(crate) fn pause_all(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> futures::future::BoxFuture<'static, ()> {
+        self.dispatch(Event::Pause, cx);
+        self.in_flight.wait_idle()
+    }
+
+    pub(crate) fn resume_all(&mut self, cx: &mut Context<Self>) {
+        self.dispatch(Event::Resume, cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_manual_for_test(
+        &mut self,
+        runtime: RuntimeHandle,
+        session: SessionId,
+        target: Option<DocumentId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.generate(runtime, session, target, None, SummaryTrigger::Manual, cx)
+            .is_started()
+    }
+
+    fn take_error_target(
+        &mut self,
+        session: &SessionId,
+        cx: &mut Context<Self>,
+    ) -> Option<(Option<DocumentId>, SummaryTrigger)> {
+        let effects = self.apply(Event::Retry(session.clone()), cx);
         cx.notify();
-        GenerateOutcome::Started { generation }
+        effects.into_iter().find_map(|effect| match effect {
+            Effect::Retry(document, trigger) => Some((document, trigger)),
+            _ => None,
+        })
+    }
+
+    fn generate(
+        &mut self,
+        runtime: RuntimeHandle,
+        session: SessionId,
+        target: Option<DocumentId>,
+        template: Option<Option<String>>,
+        trigger: SummaryTrigger,
+        cx: &mut Context<Self>,
+    ) -> GenerateOutcome {
+        let event = Event::Generate {
+            session,
+            runtime,
+            target,
+            template,
+            trigger,
+        };
+        self.dispatch(event, cx)
     }
 
     pub(crate) fn claim_auto_summary(
@@ -1451,112 +1549,7 @@ impl SummaryJobs {
         else {
             return;
         };
-        if self.paused {
-            self.defer_auto_claim(session, runtime, if_empty);
-            return;
-        }
-        self.start_auto_summary_claim(runtime, session, if_empty, cx);
-    }
-
-    fn start_auto_summary_claim(
-        &mut self,
-        runtime: RuntimeHandle,
-        session: SessionId,
-        if_empty: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let pro = crate::product::account::is_pro(cx);
-        self.next_generation = self.next_generation.wrapping_add(1);
-        let claim_generation = self.next_generation;
-        let claim_cancel = self.root_cancel.child_token();
-        if let Some(previous) = self.pending_claims.insert(
-            session.clone(),
-            PendingAutoClaim {
-                generation: claim_generation,
-                cancellation: claim_cancel.clone(),
-                runtime: runtime.clone(),
-                if_empty,
-            },
-        ) {
-            previous.cancellation.cancel();
-        }
-        cx.spawn(async move |this, cx| {
-            let decision = auto_summary(&runtime, session.clone(), if_empty, pro).await;
-            let _ = this.update(cx, |this, cx| {
-                if this
-                    .pending_claims
-                    .get(&session)
-                    .is_some_and(|claim| claim.generation == claim_generation)
-                {
-                    this.pending_claims.remove(&session);
-                }
-                if claim_cancel.is_cancelled() || this.paused || NoteHolds::held(cx, &session) {
-                    return;
-                }
-                match decision {
-                    Ok(AutoSummary::Generate) => {
-                        if this
-                            .generate(
-                                runtime,
-                                session.clone(),
-                                None,
-                                None,
-                                SummaryTrigger::Auto { if_empty },
-                                cx,
-                            )
-                            .is_started()
-                        {
-                            cx.emit(SummaryEvent::AutoStarted(session));
-                        }
-                    }
-                    Ok(AutoSummary::TooShort(reason)) => {
-                        if !this.paused && !NoteHolds::held(cx, &session) {
-                            crate::application::toasts::show(
-                                crate::application::toasts::Toast::warning(
-                                    "Summary wasn't generated",
-                                )
-                                .id(format!("auto-summary-too-short-{}", session.0))
-                                .description(reason),
-                                cx,
-                            );
-                        }
-                    }
-                    Ok(AutoSummary::Skip) | Err(_) => {}
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Copies streamed text into running jobs at about 30 fps while any runs.
-    fn poll_jobs(&mut self, cx: &mut Context<Self>) {
-        if self.poll.is_some() {
-            return;
-        }
-        self.poll = Some(cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(33))
-                    .await;
-                let running = this.update(cx, |this, cx| {
-                    let mut changed = false;
-                    for job in this.jobs.values_mut() {
-                        changed |= job.pull();
-                    }
-                    if changed {
-                        cx.notify();
-                    }
-                    let running = !this.jobs.is_empty();
-                    if !running {
-                        this.poll = None;
-                    }
-                    running
-                });
-                if !matches!(running, Ok(true)) {
-                    break;
-                }
-            }
-        }));
+        self.dispatch(Event::Claim(session, runtime, if_empty), cx);
     }
 }
 
@@ -1704,17 +1697,18 @@ impl NoteView {
     ) -> Option<AnyElement> {
         let session = self.current.as_ref()?.summary.id.clone();
         if let Some(jobs) = SummaryJobs::try_global(cx)
-            && let Some(state) = jobs
+            && let Some(slot) = jobs
                 .read(cx)
                 .job(&session)
-                .filter(|state| document.is_none_or(|document| state.shows(&document.0)))
+                .filter(|slot| document.is_none_or(|document| slot.shows(&document.0)))
         {
-            return Some(match state {
-                SummaryJobState::Failed(failed) => {
-                    self.enhance_error(failed.error.clone(), colors, cx)
+            match slot {
+                Slot::Failed(failed) => {
+                    return Some(self.enhance_error(failed.error.clone(), colors, cx));
                 }
-                SummaryJobState::Running(job) => self.streaming(job, title, colors, cx),
-            });
+                Slot::Running(job) => return Some(self.streaming(job, title, colors, cx)),
+                Slot::Claiming { .. } | Slot::Deferred { .. } => {}
+            }
         }
         // Shipping's `shouldShowEmptySummaryConfigError`.
         let pro = crate::product::account::is_pro(cx);
@@ -1935,7 +1929,7 @@ impl NoteView {
         cx: &gpui::App,
     ) -> AnyElement {
         let local = self.model.is_some_and(|model| model.local);
-        let frame = div().px_3().pt_2().pb_2();
+        let frame = div().px_3().pt_2();
         if job.text.trim().is_empty() {
             let (status, tip) = if job.reasoning {
                 (
@@ -1960,6 +1954,7 @@ impl NoteView {
                 )
             };
             return frame
+                .pb_2()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -1990,7 +1985,9 @@ impl NoteView {
                 )
                 .into_any_element();
         }
-        frame
+        let body = frame
+            .pb(px(96.))
+            .debug_selector(|| "summary-streaming".into())
             .child(
                 div()
                     .mb_4()
@@ -2043,7 +2040,14 @@ impl NoteView {
                             })
                             .child(inline_bold(&text))
                     }),
-            )
+            );
+        // Shipping streamed into the note's scroll box (`overflow-y-auto pb-24`). Saved summaries
+        // scroll inside their editor, so the preview needs its own box to read past the window.
+        div()
+            .id("summary-streaming")
+            .size_full()
+            .overflow_y_scroll()
+            .child(body)
             .into_any_element()
     }
 
@@ -2369,6 +2373,7 @@ fn centered() -> gpui::Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
 
     fn template(id: &str, title: &str, pinned: bool, pin_order: Option<i64>) -> Template {
         Template {
@@ -3224,8 +3229,12 @@ mod tests {
                         GenerateOutcome::Unavailable
                     );
                 }
-                assert!(jobs.jobs.is_empty());
-                assert_eq!(jobs.failed.len(), MAX_FAILED_SUMMARIES);
+                assert!(!jobs.slots.values().any(Slot::running));
+                let failed = jobs
+                    .slots
+                    .values()
+                    .filter(|slot| matches!(slot, Slot::Failed(_)));
+                assert_eq!(failed.count(), MAX_FAILED_SUMMARIES);
             });
         });
 
@@ -4588,6 +4597,892 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    enum Script {
+        Fail,
+        Text(&'static str),
+        Hang(std::sync::mpsc::Sender<()>),
+        /// Holds the database worker until `release`, so the summary save stays queued.
+        Gated {
+            runtime: RuntimeHandle,
+            entered: std::sync::mpsc::Sender<()>,
+            release: futures::channel::oneshot::Receiver<()>,
+        },
+    }
+
+    struct Scripted(Mutex<VecDeque<Script>>);
+
+    impl crate::meeting::ai::ProviderAdapter for Scripted {
+        fn stream(
+            &self,
+            _request: crate::meeting::ai::Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            Result<futures::stream::BoxStream<'static, Result<crate::meeting::ai::ProviderEvent>>>,
+        > {
+            use futures::StreamExt;
+
+            let script = self
+                .0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .expect("scripted provider");
+            Box::pin(async move {
+                match script {
+                    Script::Fail => Err(failure("provider failed")),
+                    Script::Text(text) => Ok(futures::stream::once(async move {
+                        Ok(crate::meeting::ai::ProviderEvent::Text(text.into()))
+                    })
+                    .boxed()),
+                    Script::Hang(entered) => {
+                        let _ = entered.send(());
+                        Ok(futures::stream::pending().boxed())
+                    }
+                    Script::Gated {
+                        runtime,
+                        entered,
+                        release,
+                    } => {
+                        let _gate = runtime
+                            .submit(move |_| async move {
+                                let _ = entered.send(());
+                                let _ = release.await;
+                                Ok(())
+                            })
+                            .unwrap();
+                        Ok(futures::stream::once(async move {
+                            Ok(crate::meeting::ai::ProviderEvent::Text(
+                                "# Saved during the pause".into(),
+                            ))
+                        })
+                        .boxed())
+                    }
+                }
+            })
+        }
+    }
+
+    /// Session `s1` with an eligible transcript and an empty summary `d1`, summarized by `scripts`.
+    fn summary_fixture(
+        cx: &mut gpui::TestAppContext,
+        scripts: impl FnOnce(&RuntimeHandle) -> Vec<Script>,
+    ) -> (
+        tempfile::TempDir,
+        RuntimeHandle,
+        gpui::Entity<SummaryJobs>,
+        Arc<Mutex<Vec<SummaryEvent>>>,
+    ) {
+        cx.executor().allow_parking();
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("summary.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let words: Vec<Value> = "We agreed to ship the pricing page next week after legal review. "
+            .repeat(4)
+            .split_whitespace()
+            .enumerate()
+            .map(|(index, word)| {
+                json!({
+                    "id": format!("w-{index}"),
+                    "text": word,
+                    "start_ms": index as i64 * 100,
+                    "end_ms": index as i64 * 100 + 80,
+                    "channel": 0,
+                })
+            })
+            .collect();
+        for (query, params) in [
+            (
+                "INSERT INTO app_settings(id,value_json) VALUES ('current_llm_provider','\"openai\"'),('current_llm_model','\"gpt-5\"')",
+                vec![],
+            ),
+            (
+                "INSERT INTO sessions(id,title) VALUES ('s1', 'Sync')",
+                vec![],
+            ),
+            (
+                "INSERT INTO transcripts(id,session_id,words_json) VALUES ('t1', 's1', ?)",
+                vec![json!(json!(words).to_string())],
+            ),
+            (
+                "INSERT INTO session_documents(id,session_id,kind,template_id,title,body_format,body) VALUES ('d1', 's1', 'summary', '', 'Summary', 'prosemirror_json', ?)",
+                vec![json!(json!({"type": "doc", "content": []}).to_string())],
+            ),
+        ] {
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), params)
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap();
+        }
+        let provider: Arc<dyn crate::meeting::ai::ProviderAdapter> =
+            Arc::new(Scripted(Mutex::new(scripts(&runtime).into())));
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(async move { Ok(provider) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let jobs = cx.update(|cx| {
+            cx.set_global(AiViewServices {
+                ai,
+                context: context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            let jobs = SummaryJobs::global(cx);
+            let events = events.clone();
+            cx.subscribe(&jobs, move |_, event, _| {
+                events.lock().unwrap().push(event.clone());
+            })
+            .detach();
+            jobs
+        });
+        (dir, runtime, jobs, events)
+    }
+
+    fn settle(
+        cx: &mut gpui::TestAppContext,
+        mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
+    ) {
+        for _ in 0..1000 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            if ready(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("summary jobs did not settle");
+    }
+
+    #[gpui::test]
+    fn retry_of_failed_auto_keeps_trigger(cx: &mut gpui::TestAppContext) {
+        let (_dir, runtime, jobs, _events) = summary_fixture(cx, |_| vec![Script::Fail]);
+        let session = SessionId("s1".into());
+        let auto = SummaryTrigger::Auto { if_empty: true };
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                let outcome = jobs.generate(runtime.clone(), session.clone(), None, None, auto, cx);
+                assert!(outcome.is_started());
+            });
+        });
+        settle(cx, |cx| {
+            cx.read(|cx| jobs.read(cx).failed(&session).is_some())
+        });
+
+        let retry =
+            cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.take_error_target(&session, cx)));
+        assert_eq!(retry, Some((None, auto)));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn paused_generation_completion_emits_once(cx: &mut gpui::TestAppContext) {
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = futures::channel::oneshot::channel();
+        let (_dir, runtime, jobs, events) = summary_fixture(cx, |runtime| {
+            vec![Script::Gated {
+                runtime: runtime.clone(),
+                entered: entered_tx,
+                release: release_rx,
+            }]
+        });
+        let session = SessionId("s1".into());
+        let document = Some(DocumentId("d1".into()));
+        let generate = |trigger, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                jobs.update(cx, |jobs, cx| {
+                    jobs.generate(
+                        runtime.clone(),
+                        session.clone(),
+                        document.clone(),
+                        None,
+                        trigger,
+                        cx,
+                    )
+                })
+            })
+        };
+        assert!(generate(SummaryTrigger::Manual, cx).is_started());
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        settle(cx, |_| runtime.metrics().queued > 0);
+
+        // Writers pause while the save is queued and resume before it lands; a newer run on the
+        // same note then starts behind it.
+        let _drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        assert!(generate(SummaryTrigger::ManualIfUnwritten, cx).is_started());
+        let _ = release_tx.send(());
+
+        let completions = || {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, SummaryEvent::Completed { session: id, .. } if id == &session))
+                .count()
+        };
+        settle(cx, |cx| {
+            completions() > 0 && cx.read(|cx| !jobs.read(cx).has_job(&session))
+        });
+        for _ in 0..20 {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(completions(), 1);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn poll_runs_only_while_a_job_runs(cx: &mut gpui::TestAppContext) {
+        let (first_tx, first_rx) = std::sync::mpsc::channel();
+        let (paused_tx, paused_rx) = std::sync::mpsc::channel();
+        let (_dir, runtime, jobs, _events) = summary_fixture(cx, |_| {
+            vec![
+                Script::Hang(first_tx),
+                Script::Text("# Finished summary"),
+                Script::Hang(paused_tx),
+            ]
+        });
+        let session = SessionId("s1".into());
+        let state = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                let jobs = jobs.read(cx);
+                (jobs.has_job(&session), jobs.poll.is_some())
+            })
+        };
+        let start = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                jobs.update(cx, |jobs, cx| {
+                    let target = Some(DocumentId("d1".into()));
+                    jobs.start_manual_for_test(runtime.clone(), session.clone(), target, cx)
+                })
+            })
+        };
+
+        assert!(start(cx));
+        first_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(state(cx), (true, true));
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.cancel_session(&session, cx)));
+        assert_eq!(state(cx), (false, false));
+
+        assert!(start(cx));
+        assert_eq!(state(cx), (true, true));
+        settle(cx, |cx| !state(cx).0);
+        assert_eq!(state(cx), (false, false));
+
+        assert!(start(cx));
+        paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let drain = cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
+        assert_eq!(state(cx), (false, false));
+        futures::executor::block_on(drain);
+        cx.update(|cx| jobs.update(cx, |jobs, cx| jobs.resume_all(cx)));
+        cx.run_until_parked();
+        assert_eq!(state(cx), (false, false));
+
+        cx.update(|cx| cx.remove_global::<AiViewServices>());
+        assert!(!start(cx));
+        assert_eq!(state(cx), (false, false));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_import_during_a_summary_is_rechecked_once_it_ends(cx: &mut gpui::TestAppContext) {
+        let (_dir, runtime, jobs, events) = summary_fixture(cx, |_| {
+            vec![
+                Script::Text("# Before the import"),
+                Script::Text("# After the import"),
+            ]
+        });
+        let session = SessionId("s1".into());
+        cx.update(|cx| {
+            jobs.update(cx, |jobs, cx| {
+                let target = Some(DocumentId("d1".into()));
+                assert!(jobs.start_manual_for_test(runtime.clone(), session.clone(), target, cx));
+                jobs.dispatch(Event::Claim(session.clone(), runtime.clone(), false), cx);
+            });
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            uploads.update(cx, |uploads, cx| {
+                uploads.capture_transcribed(session.clone(), cx)
+            });
+            jobs.update(cx, |jobs, cx| {
+                jobs.claim_auto_summary(runtime.clone(), session.clone(), cx);
+            });
+        });
+        let completions = || {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, SummaryEvent::Completed { .. }))
+                .count()
+        };
+        settle(cx, |cx| {
+            completions() > 0 && cx.read(|cx| !jobs.read(cx).slots.contains_key(&session))
+        });
+        assert_eq!(completions(), 2);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_transcript_during_an_import_check_keeps_the_import(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("claims.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let session = SessionId("s".into());
+        let claim = |if_empty| Event::Claim(session.clone(), runtime.clone(), if_empty);
+        cx.update(|cx| {
+            let mut jobs = SummaryJobs::default();
+            let generate = Event::Generate {
+                session: session.clone(),
+                runtime: runtime.clone(),
+                target: None,
+                template: None,
+                trigger: SummaryTrigger::Manual,
+            };
+            jobs.apply(generate, cx);
+            jobs.apply(claim(false), cx);
+            let skipped = Ok(SummaryOutcome::Skipped);
+            jobs.apply(Event::Finished(session.clone(), 1, skipped), cx);
+            jobs.apply(claim(true), cx);
+            assert!(matches!(
+                jobs.slots.get(&session),
+                Some(Slot::Claiming {
+                    if_empty: false,
+                    ..
+                })
+            ));
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn summary_slot_transitions(cx: &mut gpui::TestAppContext) {
+        enum Step {
+            Generate(SummaryTrigger),
+            Claim,
+            Import,
+            Decide(AutoSummary),
+            StaleDecide,
+            Finish(Result<SummaryOutcome>),
+            FinishPaused(Result<SummaryOutcome>),
+            StaleFinish,
+            Validate,
+            WorkerStarts,
+            Retry,
+            Cancel,
+            Pause,
+            Resume,
+            CancelAll,
+        }
+        use Step::*;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("slots.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let session = SessionId("s".into());
+        let manual = SummaryTrigger::Manual;
+        let auto = SummaryTrigger::Auto { if_empty: true };
+        let completed = || {
+            Ok(SummaryOutcome::Completed {
+                document: DocumentId("d".into()),
+                title: "Sync".into(),
+                named_title: None,
+            })
+        };
+        let failed = || Err(failure("provider failed"));
+        let cancelled = || Err(desktop_runtime::ServiceError::Cancelled);
+        let slot = |jobs: &SummaryJobs| match jobs.slots.get(&session) {
+            None => ("idle", 0),
+            Some(Slot::Claiming { generation, .. }) => ("claiming", *generation),
+            Some(Slot::Deferred { .. }) => ("deferred", 0),
+            Some(Slot::Running(job)) => ("running", job.generation),
+            Some(Slot::Failed(_)) => ("failed", 0),
+        };
+        let retained = |jobs: &SummaryJobs| -> Vec<(&'static str, u64)> {
+            jobs.retained
+                .iter()
+                .map(|(_, retained)| match retained {
+                    Retained::PausedInFlight { generation, .. } => ("paused", *generation),
+                    Retained::Pending(_) => ("pending", 0),
+                    Retained::Delivering { generation, .. } => ("delivering", *generation),
+                })
+                .collect()
+        };
+        let apply = |jobs: &mut SummaryJobs, step: Step, cx: &gpui::App| -> Vec<&'static str> {
+            let kept = retained(jobs)
+                .last()
+                .map_or(0, |(_, generation)| *generation);
+            let event = match step {
+                Generate(trigger) => Event::Generate {
+                    session: session.clone(),
+                    runtime: runtime.clone(),
+                    target: None,
+                    template: None,
+                    trigger,
+                },
+                Claim => Event::Claim(session.clone(), runtime.clone(), true),
+                Import => Event::Claim(session.clone(), runtime.clone(), false),
+                Decide(decision) => Event::Decided(session.clone(), slot(jobs).1, decision),
+                StaleDecide => Event::Decided(session.clone(), 0, AutoSummary::Generate),
+                Finish(result) => Event::Finished(session.clone(), slot(jobs).1, result),
+                FinishPaused(result) => Event::Finished(session.clone(), kept, result),
+                StaleFinish => Event::Finished(session.clone(), 0, completed()),
+                Validate => Event::Delivered(session.clone(), kept, Some("Sync".into())),
+                WorkerStarts => {
+                    if let Some(Slot::Running(job)) = jobs.slots.get(&session) {
+                        let _ = job.reservation.start();
+                    }
+                    return Vec::new();
+                }
+                Retry => Event::Retry(session.clone()),
+                Cancel => Event::Cancel(vec![session.clone()]),
+                Pause => Event::Pause,
+                Resume => Event::Resume,
+                CancelAll => Event::CancelAll,
+            };
+            jobs.apply(event, cx)
+                .iter()
+                .map(|effect| match effect {
+                    Effect::Refused(_) => "refused",
+                    Effect::Run(..) => "run",
+                    Effect::Claim(_) => "claim",
+                    Effect::Deliver(..) => "deliver",
+                    Effect::AutoGenerate(..) => "auto",
+                    Effect::Retry(..) => "retry",
+                    Effect::Emit(_) => "emit",
+                    Effect::Toast(..) => "toast",
+                })
+                .collect()
+        };
+        let after = |mut steps: Vec<Step>, more: Vec<Step>| {
+            steps.extend(more);
+            steps
+        };
+        let started = || vec![Generate(manual), WorkerStarts, Pause];
+        let kept_completion = || after(started(), vec![FinishPaused(completed())]);
+        let validating = || after(kept_completion(), vec![Resume]);
+        let rows = vec![
+            (
+                "a transcript is checked",
+                vec![],
+                Claim,
+                "claiming",
+                vec![],
+                vec!["claim"],
+            ),
+            (
+                "a paused claim waits",
+                vec![Pause],
+                Claim,
+                "deferred",
+                vec![],
+                vec![],
+            ),
+            (
+                "a claim leaves a running job",
+                vec![Generate(manual)],
+                Claim,
+                "running",
+                vec![],
+                vec![],
+            ),
+            (
+                "a claim replaces a failure",
+                vec![Generate(manual), Finish(failed())],
+                Claim,
+                "claiming",
+                vec![],
+                vec!["claim"],
+            ),
+            (
+                "an eligible claim runs",
+                vec![Claim],
+                Decide(AutoSummary::Generate),
+                "idle",
+                vec![],
+                vec!["auto"],
+            ),
+            (
+                "a short transcript warns",
+                vec![Claim],
+                Decide(AutoSummary::TooShort("short".into())),
+                "idle",
+                vec![],
+                vec!["toast"],
+            ),
+            (
+                "a skipped claim ends",
+                vec![Claim],
+                Decide(AutoSummary::Skip),
+                "idle",
+                vec![],
+                vec![],
+            ),
+            (
+                "a stale decision is dropped",
+                vec![Claim],
+                StaleDecide,
+                "claiming",
+                vec![],
+                vec![],
+            ),
+            (
+                "generate queues a job",
+                vec![],
+                Generate(manual),
+                "running",
+                vec![],
+                vec!["run"],
+            ),
+            (
+                "generate replaces a claim",
+                vec![Claim],
+                Generate(manual),
+                "running",
+                vec![],
+                vec!["run"],
+            ),
+            (
+                "generate refuses a running job",
+                vec![Generate(manual)],
+                Generate(manual),
+                "running",
+                vec![],
+                vec!["refused"],
+            ),
+            (
+                "generate refuses while paused",
+                vec![Pause],
+                Generate(manual),
+                "idle",
+                vec![],
+                vec!["refused"],
+            ),
+            (
+                "a completed job emits",
+                vec![Generate(manual)],
+                Finish(completed()),
+                "idle",
+                vec![],
+                vec!["emit"],
+            ),
+            (
+                "a failed job is kept",
+                vec![Generate(auto)],
+                Finish(failed()),
+                "failed",
+                vec![],
+                vec![],
+            ),
+            (
+                "a cancelled job ends",
+                vec![Generate(manual)],
+                Finish(cancelled()),
+                "idle",
+                vec![],
+                vec![],
+            ),
+            (
+                "a stale completion is dropped",
+                vec![Generate(manual)],
+                StaleFinish,
+                "running",
+                vec![],
+                vec![],
+            ),
+            (
+                "retry takes the failure",
+                vec![Generate(auto), Finish(failed())],
+                Retry,
+                "idle",
+                vec![],
+                vec!["retry"],
+            ),
+            (
+                "retry leaves a running job",
+                vec![Generate(manual)],
+                Retry,
+                "running",
+                vec![],
+                vec![],
+            ),
+            (
+                "pause defers a claim",
+                vec![Claim],
+                Pause,
+                "deferred",
+                vec![],
+                vec![],
+            ),
+            (
+                "pause defers a queued auto job",
+                vec![Generate(auto)],
+                Pause,
+                "deferred",
+                vec![],
+                vec![],
+            ),
+            (
+                "pause drops a queued manual job",
+                vec![Generate(manual)],
+                Pause,
+                "idle",
+                vec![],
+                vec![],
+            ),
+            (
+                "pause keeps a started job",
+                vec![Generate(manual), WorkerStarts],
+                Pause,
+                "idle",
+                vec!["paused"],
+                vec![],
+            ),
+            (
+                "pause keeps a failure",
+                vec![Generate(manual), Finish(failed())],
+                Pause,
+                "failed",
+                vec![],
+                vec![],
+            ),
+            (
+                "a paused save waits",
+                started(),
+                FinishPaused(completed()),
+                "idle",
+                vec!["pending"],
+                vec![],
+            ),
+            (
+                "a paused auto job replays",
+                vec![Generate(auto), WorkerStarts, Pause],
+                FinishPaused(cancelled()),
+                "deferred",
+                vec![],
+                vec![],
+            ),
+            (
+                "a paused manual job ends",
+                started(),
+                FinishPaused(cancelled()),
+                "idle",
+                vec![],
+                vec![],
+            ),
+            (
+                "resume validates a kept save",
+                kept_completion(),
+                Resume,
+                "idle",
+                vec!["delivering"],
+                vec!["deliver"],
+            ),
+            (
+                "resume restarts a claim",
+                vec![Claim, Pause],
+                Resume,
+                "claiming",
+                vec![],
+                vec!["claim"],
+            ),
+            (
+                "a validated save emits",
+                validating(),
+                Validate,
+                "idle",
+                vec![],
+                vec!["emit"],
+            ),
+            (
+                "a save validated while paused waits",
+                after(validating(), vec![Pause]),
+                Validate,
+                "idle",
+                vec!["pending"],
+                vec![],
+            ),
+            (
+                "a paused save behind a newer job delivers",
+                after(started(), vec![Resume, Generate(manual)]),
+                FinishPaused(completed()),
+                "running",
+                vec!["delivering"],
+                vec!["deliver"],
+            ),
+            (
+                "cancel clears the note",
+                after(started(), vec![Claim]),
+                Cancel,
+                "idle",
+                vec![],
+                vec![],
+            ),
+            (
+                "cancel all stops a job",
+                vec![Generate(manual)],
+                CancelAll,
+                "idle",
+                vec![],
+                vec![],
+            ),
+            (
+                "cancel all keeps a failure",
+                vec![Generate(manual), Finish(failed())],
+                CancelAll,
+                "failed",
+                vec![],
+                vec![],
+            ),
+            (
+                "cancel all while paused keeps a claim",
+                vec![Claim, Pause],
+                CancelAll,
+                "deferred",
+                vec![],
+                vec![],
+            ),
+            (
+                "a finished job re-checks a claim it carried",
+                vec![Generate(manual), Claim],
+                Finish(completed()),
+                "claiming",
+                vec![],
+                vec!["emit", "claim"],
+            ),
+            (
+                "a skipped job re-checks a carried claim",
+                vec![Generate(manual), Claim],
+                Finish(Ok(SummaryOutcome::Skipped)),
+                "claiming",
+                vec![],
+                vec!["claim"],
+            ),
+            (
+                "a failed job keeps its error over a carried claim",
+                vec![Generate(auto), Claim],
+                Finish(failed()),
+                "failed",
+                vec![],
+                vec![],
+            ),
+            (
+                "a failed job re-checks a carried import instead",
+                vec![Generate(auto), Claim, Import],
+                Finish(failed()),
+                "claiming",
+                vec![],
+                vec!["claim"],
+            ),
+            (
+                "a stale completion keeps a carried claim",
+                vec![Generate(manual), Claim, StaleFinish],
+                Finish(completed()),
+                "claiming",
+                vec![],
+                vec!["emit", "claim"],
+            ),
+            (
+                "pause defers a claim a queued job carried",
+                vec![Generate(manual), Claim],
+                Pause,
+                "deferred",
+                vec![],
+                vec![],
+            ),
+            (
+                "pause defers a claim a started job carried",
+                vec![Generate(manual), WorkerStarts, Claim],
+                Pause,
+                "deferred",
+                vec!["paused"],
+                vec![],
+            ),
+            (
+                "resume re-checks a claim a paused job carried",
+                vec![Generate(manual), WorkerStarts, Claim, Pause],
+                Resume,
+                "claiming",
+                vec!["paused"],
+                vec!["claim"],
+            ),
+            (
+                "cancel drops a carried claim",
+                vec![Generate(manual), Claim, Cancel, Generate(manual)],
+                Finish(completed()),
+                "idle",
+                vec![],
+                vec!["emit"],
+            ),
+            (
+                "cancel all drops a carried claim",
+                vec![Generate(manual), Claim, CancelAll, Generate(manual)],
+                Finish(completed()),
+                "idle",
+                vec![],
+                vec!["emit"],
+            ),
+            (
+                "a paused job's replay leaves a newer job alone",
+                after(
+                    vec![
+                        Generate(auto),
+                        WorkerStarts,
+                        Pause,
+                        Resume,
+                        Generate(manual),
+                    ],
+                    vec![FinishPaused(cancelled())],
+                ),
+                Finish(completed()),
+                "idle",
+                vec![],
+                vec!["emit"],
+            ),
+        ];
+        cx.update(|cx| {
+            for (name, setup, step, expected_slot, expected_retained, expected_effects) in rows {
+                let mut jobs = SummaryJobs::default();
+                for setup in setup {
+                    apply(&mut jobs, setup, cx);
+                }
+                let effects = apply(&mut jobs, step, cx);
+                let kept: Vec<&str> = retained(&jobs).into_iter().map(|(kind, _)| kind).collect();
+                assert_eq!(
+                    (slot(&jobs).0, kept, effects),
+                    (expected_slot, expected_retained, expected_effects),
+                    "{name}"
+                );
+            }
+        });
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

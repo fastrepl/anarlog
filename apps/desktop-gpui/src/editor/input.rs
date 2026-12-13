@@ -691,6 +691,41 @@ impl EditorPane {
     }
 }
 
+impl EditorPane {
+    /// Replaces `range` (the composition or selection when `None`) with `text`; whether the
+    /// document took it.
+    pub(super) fn replace_text(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.link_input.is_some() {
+            return false;
+        }
+        self.spell_menu = None;
+        self.selected_image = None;
+        self.wrap_end = false;
+        self.preferred_x = None;
+        let Some(model) = &mut self.model else {
+            return false;
+        };
+        let before = model.revision;
+        let range = range
+            .or_else(|| model.marked_range())
+            .unwrap_or_else(|| model.selection.range());
+        let result = model.type_text(range, text);
+        let accepted = result.is_ok();
+        if accepted {
+            model.commit_composition();
+        }
+        self.edited(before, result, cx);
+        self.update_slash();
+        self.update_mention(cx);
+        accepted
+    }
+}
+
 impl EntityInputHandler for EditorPane {
     fn text_for_range(
         &mut self,
@@ -765,27 +800,7 @@ impl EntityInputHandler for EditorPane {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.link_input.is_some() {
-            return;
-        }
-        self.spell_menu = None;
-        self.selected_image = None;
-        self.wrap_end = false;
-        self.preferred_x = None;
-        let Some(model) = &mut self.model else {
-            return;
-        };
-        let before = model.revision;
-        let range = range
-            .or_else(|| model.marked_range())
-            .unwrap_or_else(|| model.selection.range());
-        let result = model.type_text(range, text);
-        if result.is_ok() {
-            model.commit_composition();
-        }
-        self.edited(before, result, cx);
-        self.update_slash();
-        self.update_mention(cx);
+        self.replace_text(range, text, cx);
     }
     fn replace_and_mark_text_in_range(
         &mut self,

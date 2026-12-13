@@ -37,7 +37,19 @@ fn setting_row(
     control: impl IntoElement,
     colors: &Theme,
 ) -> gpui::Stateful<Div> {
-    controls::setting_row(title.text, detail, fixed, control, colors).a11y_language(title.locale)
+    locked_setting_row(title, detail, None, fixed, control, colors)
+}
+
+fn locked_setting_row(
+    title: i18n::LocalizedText,
+    detail: Option<SharedString>,
+    lock: Option<i18n::LocalizedText>,
+    fixed: bool,
+    control: impl IntoElement,
+    colors: &Theme,
+) -> gpui::Stateful<Div> {
+    controls::locked_setting_row(title.text, detail, lock, fixed, control, colors)
+        .a11y_language(title.locale)
 }
 
 fn tildify_path(path: &str) -> String {
@@ -97,6 +109,7 @@ impl PreferencesView {
             _ => "system",
         };
         page(i18n::t_resolved("General", cx), 32.)
+            .children(self.lock_banner(&["automatic_updates"], &colors, cx))
             .child(
                 div()
                     .flex()
@@ -112,28 +125,17 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "automatic_updates",
-                        i18n::t_resolved("Automatically install updates", cx),
+                        i18n::t_resolved("Install updates automatically", cx),
                         None,
                         true,
                         &colors,
                         cx,
                     ))
                     .children(self.ready_update(&colors, cx))
-                    .child(self.switch_row(
-                        "model_catalog_updates",
-                        i18n::t_resolved("Update model lists", cx),
-                        Some(i18n::t(
-                            "Download the latest provider model lists from GitHub at most once a day, when model settings open. Turn off to use the lists built into this version.",
-                            cx,
-                        )),
-                        true,
-                        &colors,
-                        cx,
-                    ))
                     .when(macos, |view| {
                         view.child(self.switch_row(
                             "show_app_in_dock",
-                            i18n::t_resolved("Show app in Dock", cx),
+                            i18n::t_resolved("Show in Dock", cx),
                             None,
                             true,
                             &colors,
@@ -142,7 +144,14 @@ impl PreferencesView {
                     })
                     .child(self.switch_row(
                         "show_tray_icon",
-                        i18n::t_resolved("Show tray icon", cx),
+                        i18n::t_resolved(
+                            if macos {
+                                "Show in menu bar"
+                            } else {
+                                "Show in system tray"
+                            },
+                            cx,
+                        ),
                         None,
                         true,
                         &colors,
@@ -158,8 +167,11 @@ impl PreferencesView {
                             .flex_col()
                             .gap_4()
                             .child(setting_row(
-                                i18n::t_resolved("Main language", cx),
-                                None,
+                                i18n::t_resolved("Language", cx),
+                                Some(
+                                    i18n::t("Used for the app, transcripts, and summaries", cx)
+                                        .into(),
+                                ),
                                 true,
                                 self.dropdown_select(
                                     "ai_language",
@@ -327,7 +339,83 @@ impl PreferencesView {
                         .child(self.export_location(&colors, cx))
                     }),
             )
+            .child({
+                let whats_new = i18n::t_resolved("What's new", cx);
+                div()
+                    .child(section_title(i18n::t_resolved("About", cx)).mb_4())
+                    .child(controls::setting_row(
+                        format!("Anarlog {}", crate::platform::package::VERSION),
+                        None,
+                        false,
+                        controls::outline_button(
+                            "settings-whats-new",
+                            whats_new.text,
+                            true,
+                            &colors,
+                            Some(Box::new(cx.listener(|_, _, _, cx| {
+                                cx.emit(super::OpenSettingsPage("changelog"))
+                            }))),
+                        )
+                        .a11y_language(whats_new.locale)
+                        .debug_selector(|| "settings-whats-new".into()),
+                        &colors,
+                    ))
+                    .when(cfg!(target_os = "linux"), |about| {
+                        about.child(self.menu_items(&colors, cx))
+                    })
+            })
             .into_any_element()
+    }
+
+    /// Linux draws no app menu bar, so the menu items with no other home live under About:
+    /// Help's links, and Quit for desktops that show no tray icon.
+    fn menu_items(&self, colors: &Theme, cx: &Context<Self>) -> Div {
+        let open = i18n::t_resolved("Open", cx);
+        let quit = i18n::t_resolved("Quit", cx);
+        div()
+            .mt_4()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(
+                [
+                    ("Documentation", "https://docs.anarlog.so"),
+                    ("Report a Bug", "https://anarlog.so/discord"),
+                    ("Suggest a Feature", "https://anarlog.so/discord"),
+                ]
+                .map(|(label, url)| {
+                    setting_row(
+                        i18n::t_resolved(label, cx),
+                        None,
+                        false,
+                        controls::outline_button(
+                            SharedString::from(format!("settings-help:{label}")),
+                            open.text,
+                            true,
+                            colors,
+                            Some(Box::new(move |_, _, cx| cx.open_url(url))),
+                        )
+                        .a11y_language(open.locale),
+                        colors,
+                    )
+                }),
+            )
+            .child(setting_row(
+                i18n::t_resolved("Quit Anarlog", cx),
+                None,
+                false,
+                controls::outline_button(
+                    "settings-quit",
+                    quit.text,
+                    true,
+                    colors,
+                    Some(Box::new(|_, window, cx| {
+                        window.dispatch_action(Box::new(crate::native_events::Quit), cx)
+                    })),
+                )
+                .a11y_language(quit.locale),
+                colors,
+            ))
     }
 
     /// `settings/general/spoken-languages.tsx`: chips plus a search field that suggests
@@ -355,6 +443,8 @@ impl PreferencesView {
             .border_color(colors.border)
             .bg(colors.card)
             .text_sm()
+            // The shared input's line is 24px; chips and the placeholder share it.
+            .line_height(px(24.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| {
                 this.spoken_input
@@ -370,14 +460,14 @@ impl PreferencesView {
                     .cloned()
                     .collect::<Vec<_>>();
                 div()
+                    .debug_selector(|| format!("spoken-language-{code}"))
+                    .h(px(24.))
                     .px_2()
-                    .py(px(2.))
                     .flex()
                     .items_center()
                     .gap_1()
                     .rounded(radius::FULL)
                     .bg(colors.muted)
-                    .text_xs()
                     .child(locale::language_name(code))
                     .child({
                         let (remove_label, remove_locale) = i18n::tf_resolved(
@@ -417,8 +507,7 @@ impl PreferencesView {
                     .relative()
                     .flex_1()
                     .min_w(px(120.))
-                    .h(px(20.))
-                    .line_height(px(20.))
+                    .h(px(24.))
                     .when(selected.is_empty() && query.is_empty(), |view| {
                         let add_language = i18n::t_resolved("Add language", cx);
                         view.child(i18n::locale_scope(
@@ -498,7 +587,7 @@ impl PreferencesView {
             )
             .with_priority(1)
         });
-        let additional_spoken = i18n::t_resolved("Additional spoken languages", cx);
+        let additional_spoken = i18n::t_resolved("Other languages in your meetings", cx);
         div()
             .child(
                 div()
@@ -1022,25 +1111,15 @@ impl PreferencesView {
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .child(self.switch_row(
+                    .child(self.inverted_switch_row(
                         "notification_disabled",
-                        i18n::t_resolved("Disable all notifications", cx),
-                        None,
-                        true,
+                        i18n::t_resolved("Allow notifications", cx),
                         &colors,
                         cx,
                     ))
                     .child(self.switch_row(
                         "notification_summary_complete",
-                        i18n::t_resolved("Summary complete", cx),
-                        None,
-                        enabled,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "notification_cloudsync_complete",
-                        i18n::t_resolved("Cloud sync complete", cx),
+                        i18n::t_resolved("Summary ready", cx),
                         None,
                         enabled,
                         &colors,
@@ -1048,7 +1127,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "notification_event",
-                        i18n::t_resolved("Event notifications", cx),
+                        i18n::t_resolved("Upcoming meetings", cx),
                         None,
                         enabled,
                         &colors,
@@ -1056,7 +1135,7 @@ impl PreferencesView {
                     ))
                     .child(self.switch_row(
                         "notification_recording",
-                        i18n::t_resolved("Recording status prompts", cx),
+                        i18n::t_resolved("Recording reminders", cx),
                         None,
                         enabled,
                         &colors,
@@ -1069,7 +1148,10 @@ impl PreferencesView {
                             .gap_4()
                             .child(self.switch_row(
                                 "notification_completion_sound",
-                                i18n::t_resolved("Completion sound", cx),
+                                i18n::t_resolved(
+                                    "Play a sound when a summary or sync finishes",
+                                    cx,
+                                ),
                                 None,
                                 enabled,
                                 &colors,
@@ -1152,93 +1234,53 @@ impl PreferencesView {
                                     )),
                                 )
                             }),
-                    )
-                    .when(bounce, |view| {
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_6()
+                    .child(self.advanced_toggle(&colors, cx))
+                    .when(self.advanced_open(), |view| {
                         view.child(self.switch_row(
-                            "notification_bounce",
-                            i18n::t_resolved("Bounce app icon", cx),
+                            "notification_cloudsync_complete",
+                            i18n::t_resolved("Sync finished", cx),
                             None,
                             enabled,
                             &colors,
                             cx,
                         ))
-                    })
-                    .when(!cfg!(target_os = "windows"), |view| {
-                        view.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_4()
-                                .child(self.switch_row(
-                                    "notification_detect",
-                                    i18n::t_resolved("Microphone detection", cx),
-                                    None,
-                                    enabled,
-                                    &colors,
-                                    cx,
-                                ))
-                                .when(detect && enabled, |view| {
-                                    view.child(self.detection_settings(&colors, window, cx))
-                                }),
-                        )
-                    })
-                    .when(cfg!(target_os = "macos"), |view| {
-                        view.child(
-                            div()
-                                .flex()
-                                .flex_col()
-                                .gap_6()
-                                .child(
-                                    div()
-                                        .pt_4()
-                                        .pb_2()
-                                        .flex()
-                                        .items_center()
-                                        .gap_4()
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .border_t_1()
-                                                .border_color(colors.muted),
-                                        )
-                                        .child({
-                                            let enabled_label =
-                                                i18n::t_resolved("For enabled notifications", cx);
-                                            div()
-                                                .id("enabled-notifications-divider")
-                                                .a11y_text(enabled_label.text)
-                                                .a11y_language(enabled_label.locale)
-                                                .flex_shrink_0()
-                                                .text_xs()
-                                                .font_weight(crate::ui::theme::MEDIUM)
-                                                .text_color(colors.muted_foreground)
-                                                .child(enabled_label.text)
-                                        })
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .border_t_1()
-                                                .border_color(colors.muted),
-                                        ),
-                                )
-                                .child(self.switch_row(
-                                    "respect_dnd",
-                                    i18n::t_resolved("Respect Do-Not-Disturb mode", cx),
-                                    None,
-                                    enabled && (self.flag("notification_event") || detect),
-                                    &colors,
-                                    cx,
-                                )),
-                        )
+                        .when(bounce, |view| {
+                            view.child(self.switch_row(
+                                "notification_bounce",
+                                i18n::t_resolved("Bounce the app icon", cx),
+                                None,
+                                enabled,
+                                &colors,
+                                cx,
+                            ))
+                        })
+                        .when(cfg!(target_os = "macos"), |view| {
+                            view.child(self.switch_row(
+                                "respect_dnd",
+                                i18n::t_resolved("Stay quiet during Do Not Disturb", cx),
+                                None,
+                                enabled && (self.flag("notification_event") || detect),
+                                &colors,
+                                cx,
+                            ))
+                        })
                     }),
             )
             .into_any_element()
     }
 
+    /// Microphone detection's delay and excluded apps, for Meetings' Advanced group; they can't
+    /// be changed while detection is off.
     fn detection_settings(
         &self,
+        enabled: bool,
         colors: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -1248,64 +1290,50 @@ impl PreferencesView {
             .as_f64()
             .map(|value| (value as i64).to_string())
             .unwrap_or_default();
-        let delay_label = i18n::t_resolved("Detection delay", cx);
-        controls::nested(colors)
-            .pt_2()
-            .child(
-                div()
-                    .id("detection-delay")
-                    .a11y_group(gpui::Role::Group, delay_label.text)
-                    .a11y_language(delay_label.locale)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_sm()
-                            .line_height(px(20.))
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .child(delay_label.text),
-                    )
-                    .child(
-                        div().w(px(100.)).child(
-                            self.dropdown_select(
-                                "mic_active_threshold",
-                                [
-                                    ("5", i18n::t_resolved("5 sec", cx)),
-                                    ("10", i18n::t_resolved("10 sec", cx)),
-                                    ("15", i18n::t_resolved("15 sec", cx)),
-                                    ("30", i18n::t_resolved("30 sec", cx)),
-                                    ("60", i18n::t_resolved("1 min", cx)),
-                                    ("120", i18n::t_resolved("2 min", cx)),
-                                ]
-                                .into_iter()
-                                .map(|(value, label)| SelectOption::localized(value, label))
-                                .collect(),
-                                &threshold,
-                                i18n::LocalizedText::english(""),
-                                self.writable("mic_active_threshold"),
-                                false,
-                                100.,
-                                |this, value, cx| {
-                                    if let Ok(seconds) = value.parse::<u64>() {
-                                        this.set("mic_active_threshold", json!(seconds), cx)
-                                    }
-                                },
-                                window,
-                                cx,
-                            ),
-                        ),
-                    ),
-            )
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(setting_row(
+                i18n::t_resolved("Ask after the microphone is in use for", cx),
+                None,
+                true,
+                self.dropdown_select(
+                    "mic_active_threshold",
+                    [
+                        ("5", i18n::t_resolved("5 sec", cx)),
+                        ("10", i18n::t_resolved("10 sec", cx)),
+                        ("15", i18n::t_resolved("15 sec", cx)),
+                        ("30", i18n::t_resolved("30 sec", cx)),
+                        ("60", i18n::t_resolved("1 min", cx)),
+                        ("120", i18n::t_resolved("2 min", cx)),
+                    ]
+                    .into_iter()
+                    .map(|(value, label)| SelectOption::localized(value, label))
+                    .collect(),
+                    &threshold,
+                    i18n::LocalizedText::english(""),
+                    enabled && self.writable("mic_active_threshold"),
+                    false,
+                    controls::CONTROL_WIDTH,
+                    |this, value, cx| {
+                        if let Ok(seconds) = value.parse::<u64>() {
+                            this.set("mic_active_threshold", json!(seconds), cx)
+                        }
+                    },
+                    window,
+                    cx,
+                ),
+                colors,
+            ))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_3()
+                    .when(!enabled, |view| view.opacity(0.5))
                     .child({
-                        let exclude_label = i18n::t_resolved("Exclude apps from detection", cx);
+                        let exclude_label = i18n::t_resolved("Apps to ignore", cx);
                         div()
                             .id("exclude-apps-label")
                             .a11y_text(exclude_label.text)
@@ -1314,18 +1342,27 @@ impl PreferencesView {
                             .font_weight(crate::ui::theme::MEDIUM)
                             .child(exclude_label.text)
                     })
-                    .child(self.excluded_apps(colors, window, cx)),
+                    .child(self.excluded_apps(enabled, colors, window, cx)),
             )
     }
 
     /// The excluded-apps badges and their installed-apps search popover.
-    fn excluded_apps(&self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn excluded_apps(
+        &self,
+        enabled: bool,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         use crate::meeting::automation::detect;
         const MENU: &str = "excluded-apps";
         let installed = crate::meeting::automation::installed_apps(cx);
         let ignored = detect::parse_ids(&self.text("ignored_platforms"));
         let included = detect::parse_ids(&self.text("included_platforms"));
-        let writable = self.writable("ignored_platforms") && self.writable("included_platforms");
+        let writable =
+            enabled && self.writable("ignored_platforms") && self.writable("included_platforms");
+        self.close_disabled_menu(MENU, writable, window, cx);
+        let open = writable && self.menu == Some(MENU);
         let name = |id: &str| {
             installed
                 .iter()
@@ -1396,8 +1433,8 @@ impl PreferencesView {
             .id(MENU)
             .role(gpui::Role::ComboBox)
             .aria_label(search_apps.text)
-            .aria_expanded(self.menu == Some(MENU))
-            .a11y_language(search_apps.locale)
+            .aria_expanded(open)
+            .a11y_disabled_language(!writable, search_apps.locale)
             .min_h(px(38.))
             .w_full()
             .p_2()
@@ -1427,7 +1464,7 @@ impl PreferencesView {
                     cx.notify();
                 }))
             });
-        let menu = (self.menu == Some(MENU)).then(|| {
+        let menu = open.then(|| {
             let query = self.menu_search.read(cx).buffer.text.clone();
             let apps = detect::excludable(&installed, &ignored, &included, &query);
             let empty = apps.is_empty();
@@ -1563,16 +1600,18 @@ impl PreferencesView {
         let macos = cfg!(target_os = "macos");
         let windows = cfg!(target_os = "windows");
         let share = self.text("default_meeting_share_access");
-        let retention = self.text("audio_retention");
         let only_me = i18n::t_resolved("Only me", cx);
+        let notify = !self.flag("notification_disabled");
+        let detect = self.flag("notification_detect");
         page(i18n::t_resolved("Meetings", cx), 32.)
+            .children(self.lock_banner(&["auto_start_scheduled_meetings"], &colors, cx))
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap_4()
                     .child(setting_row(
-                        i18n::t_resolved("Default sharing", cx),
+                        i18n::t_resolved("Who can open new meeting notes", cx),
                         None,
                         true,
                         self.dropdown_select(
@@ -1609,7 +1648,7 @@ impl PreferencesView {
                             .gap_4()
                             .child(self.gated_switch_row(
                                 "auto_start_scheduled_meetings",
-                                i18n::t_resolved("Start when meeting begins", cx),
+                                i18n::t_resolved("Record scheduled meetings automatically", cx),
                                 None,
                                 pro,
                                 true,
@@ -1618,7 +1657,7 @@ impl PreferencesView {
                             ))
                             .child(self.gated_switch_row(
                                 "auto_join_scheduled_meetings",
-                                i18n::t_resolved("Join scheduled meetings", cx),
+                                i18n::t_resolved("Open the meeting link when recording starts", cx),
                                 None,
                                 pro,
                                 self.flag("auto_start_scheduled_meetings"),
@@ -1630,9 +1669,17 @@ impl PreferencesView {
                     .when(!windows, |view| {
                         view.child(self.switch_row(
                             "auto_stop_meetings",
-                            i18n::t_resolved("Stop when meeting ends", cx),
+                            i18n::t_resolved("Stop recording when the meeting ends", cx),
                             None,
                             true,
+                            &colors,
+                            cx,
+                        ))
+                        .child(self.switch_row(
+                            "notification_detect",
+                            i18n::t_resolved("Ask to record when a call starts", cx),
+                            None,
+                            notify,
                             &colors,
                             cx,
                         ))
@@ -1640,7 +1687,7 @@ impl PreferencesView {
                     .when(!windows, |view| {
                         view.child(self.switch_row(
                             "consent_auto_send_chat",
-                            i18n::t_resolved("Post recording disclosure in meeting chat", cx),
+                            i18n::t_resolved("Post a recording notice in the meeting chat", cx),
                             None,
                             true,
                             &colors,
@@ -1648,7 +1695,7 @@ impl PreferencesView {
                         ))
                         .child(self.switch_row(
                             "capture_meeting_chat",
-                            i18n::t_resolved("Capture meeting chat in Memos", cx),
+                            i18n::t_resolved("Save the meeting chat to Memos", cx),
                             None,
                             true,
                             &colors,
@@ -1658,7 +1705,7 @@ impl PreferencesView {
                     .when(macos || windows, |view| {
                         view.child(self.switch_row(
                             "capture_shared_screens",
-                            i18n::t_resolved("Capture shared screens in Memos", cx),
+                            i18n::t_resolved("Save shared screens to Memos", cx),
                             None,
                             true,
                             &colors,
@@ -1667,7 +1714,7 @@ impl PreferencesView {
                     })
                     .child(self.switch_row(
                         "floating_bar_enabled",
-                        i18n::t_resolved("Show floating bar", cx),
+                        i18n::t_resolved("Show the floating recording bar", cx),
                         None,
                         true,
                         &colors,
@@ -1683,40 +1730,27 @@ impl PreferencesView {
                             .flex()
                             .flex_col()
                             .gap_4()
-                            .child(self.microphone_row(window, cx))
-                            .child(setting_row(
-                                i18n::t_resolved("Audio file retention", cx),
-                                None,
-                                true,
-                                self.dropdown_select(
-                                    "audio_retention",
-                                    [
-                                        ("none", i18n::t_resolved("Don't save", cx)),
-                                        ("oneDay", i18n::t_resolved("1 day", cx)),
-                                        ("threeDays", i18n::t_resolved("3 days", cx)),
-                                        ("oneWeek", i18n::t_resolved("1 week", cx)),
-                                        ("oneMonth", i18n::t_resolved("1 month", cx)),
-                                        ("forever", i18n::t_resolved("Forever", cx)),
-                                    ]
-                                    .into_iter()
-                                    .map(|(value, label)| SelectOption::localized(value, label))
-                                    .collect(),
-                                    &retention,
-                                    i18n::LocalizedText::english(""),
-                                    self.writable("audio_retention"),
-                                    false,
-                                    controls::CONTROL_WIDTH,
-                                    |this, value, cx| {
-                                        this.set("save_recordings", json!(value != "none"), cx);
-                                        this.set("audio_retention", json!(value), cx);
-                                    },
-                                    window,
-                                    cx,
-                                ),
-                                &colors,
-                            )),
+                            .child(self.microphone_row(window, cx)),
                     ),
             )
+            .when(!windows, |view| {
+                view.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_4()
+                        .child(self.advanced_toggle(&colors, cx))
+                        .when(self.advanced_open(), |view| {
+                            view.child(self.detection_settings(
+                                detect && notify,
+                                &colors,
+                                window,
+                                cx,
+                            ))
+                            .children(self.camera_section(window, cx))
+                        }),
+                )
+            })
             .into_any_element()
     }
 
@@ -1951,17 +1985,92 @@ impl PreferencesView {
     /// `settings/privacy/index.tsx`.
     pub(super) fn privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
-        let lock_label = i18n::t_resolved("Lock app", cx);
-        page(i18n::t_resolved("Privacy", cx), 32.)
+        let lock_label = i18n::t_resolved("Require unlocking to open Anarlog", cx);
+        let retention = self.text("audio_retention");
+        let retention_keys = ["audio_retention", "save_recordings"];
+        page(i18n::t_resolved("Privacy and data", cx), 32.)
+            .children(self.lock_banner(
+                &[
+                    "telemetry_consent",
+                    "crash_reporting_consent",
+                    "audio_retention",
+                    "save_recordings",
+                ],
+                &colors,
+                cx,
+            ))
             .child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child({
-                        let available = self.lock_available;
-                        let checked = self.flag("lock_app") && available;
-                        setting_row(
+                    .child(section_title(i18n::t_resolved("Shared with Anarlog", cx)).mb_4())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(self.switch_row(
+                                "telemetry_consent",
+                                i18n::t_resolved("Share usage data", cx),
+                                None,
+                                true,
+                                &colors,
+                                cx,
+                            ))
+                            .child(self.switch_row(
+                                "crash_reporting_consent",
+                                i18n::t_resolved("Share error reports", cx),
+                                None,
+                                true,
+                                &colors,
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .child(section_title(i18n::t_resolved("On this device", cx)).mb_4())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .child(locked_setting_row(
+                                i18n::t_resolved("Keep recordings", cx),
+                                None,
+                                retention_keys
+                                    .into_iter()
+                                    .find_map(|key| self.lock_note(key, cx)),
+                                true,
+                                self.dropdown_select(
+                                    "audio_retention",
+                                    [
+                                        ("none", i18n::t_resolved("Don't save", cx)),
+                                        ("oneDay", i18n::t_resolved("1 day", cx)),
+                                        ("threeDays", i18n::t_resolved("3 days", cx)),
+                                        ("oneWeek", i18n::t_resolved("1 week", cx)),
+                                        ("oneMonth", i18n::t_resolved("1 month", cx)),
+                                        ("forever", i18n::t_resolved("Forever", cx)),
+                                    ]
+                                    .into_iter()
+                                    .map(|(value, label)| SelectOption::localized(value, label))
+                                    .collect(),
+                                    &retention,
+                                    i18n::LocalizedText::english(""),
+                                    retention_keys.into_iter().all(|key| self.writable(key)),
+                                    false,
+                                    controls::CONTROL_WIDTH,
+                                    |this, value, cx| {
+                                        this.set("save_recordings", json!(value != "none"), cx);
+                                        this.set("audio_retention", json!(value), cx);
+                                    },
+                                    window,
+                                    cx,
+                                ),
+                                &colors,
+                            ))
+                            .child({
+                                let available = self.lock_available;
+                                let checked = self.flag("lock_app") && available;
+                                setting_row(
                             lock_label,
                             (!available).then_some(
                                 i18n::t(
@@ -1981,23 +2090,8 @@ impl PreferencesView {
                             .aria_label(lock_label.text),
                             &colors,
                         )
-                    })
-                    .child(self.switch_row(
-                        "telemetry_consent",
-                        i18n::t_resolved("Share usage data", cx),
-                        None,
-                        true,
-                        &colors,
-                        cx,
-                    ))
-                    .child(self.switch_row(
-                        "crash_reporting_consent",
-                        i18n::t_resolved("Share error reports", cx),
-                        None,
-                        true,
-                        &colors,
-                        cx,
-                    )),
+                            }),
+                    ),
             )
             .into_any_element()
     }
@@ -2178,32 +2272,25 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
-                    .child(
-                        div().flex().flex_wrap().gap_2().children(
-                            [
-                                ("Permissions", "permissions"),
-                                ("Language & transcription", "transcription"),
-                                ("Dictionary", "dictionary"),
-                            ]
-                            .map(|(label, page)| {
-                                let open = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                    cx.emit(super::OpenSettingsPage(page))
-                                });
-                                let resolved = i18n::t_resolved(label, cx);
-                                i18n::locale_scope(
-                                    SharedString::from(format!("locale:dictation-link-{page}")),
-                                    resolved.locale,
-                                    controls::outline_button(
-                                        label,
-                                        resolved.text,
-                                        true,
-                                        &colors,
-                                        Some(Box::new(open)),
-                                    ),
-                                )
-                            }),
-                        ),
-                    )
+                    .child(div().flex().flex_wrap().gap_2().children(
+                        [("Permissions", "permissions"), ("AI", "ai")].map(|(label, page)| {
+                            let open = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                                cx.emit(super::OpenSettingsPage(page))
+                            });
+                            let resolved = i18n::t_resolved(label, cx);
+                            i18n::locale_scope(
+                                SharedString::from(format!("locale:dictation-link-{page}")),
+                                resolved.locale,
+                                controls::outline_button(
+                                    label,
+                                    resolved.text,
+                                    true,
+                                    &colors,
+                                    Some(Box::new(open)),
+                                ),
+                            )
+                        }),
+                    ))
                     .when(self.flag("dictation_enabled"), |view| {
                         view.child(self.dictation_status(&colors, cx))
                     })
@@ -2392,12 +2479,17 @@ impl PreferencesView {
     }
 
     /// `settings/dictionary/index.tsx`.
-    pub(super) fn dictionary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// AI's Vocabulary section: the dictionary terms transcription prefers.
+    pub(super) fn vocabulary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let terms = stored_terms(&self.text("personalization_dictionary_terms"));
         let enabled =
             super::account::is_pro(cx) && self.writable("personalization_dictionary_terms");
-        page(i18n::t_resolved("Dictionary", cx), 32.)
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(section_title(i18n::t_resolved("Vocabulary", cx)))
             .child(plan_gate(
                 super::account::is_pro(cx),
                 div()
@@ -2423,6 +2515,8 @@ impl PreferencesView {
                                     .min_w_0()
                                     .h(px(20.))
                                     .line_height(px(20.))
+                                    .flex()
+                                    .items_center()
                                     .child(self.dictionary_input.clone()),
                             )
                             .child({

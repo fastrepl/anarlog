@@ -1,0 +1,11 @@
+[profile.ci]
+fail-fast = false
+# Retries would hide the flaky tests this profile exists to surface.
+retries = 0
+# The slowest tests take about 13s on Linux runners and up to 50s on macOS ones. A test is
+# reported as slow at 60s and killed at 240s, which leaves room for slower macOS runners.
+slow-timeout = { period = "60s", terminate-after = 4 }
+failure-output = "immediate-final"
+
+[profile.ci.junit]
+path = "junit.xml"

@@ -20,10 +20,6 @@ pub const CHAT_SQL: &str = "SELECT id, body, created_at FROM (
         ORDER BY sort_order DESC, created_at DESC, id DESC LIMIT 1000)
     ORDER BY sort_order, created_at, id";
 
-pub const SCREENS_SQL: &str = "SELECT id, body FROM session_documents
-    WHERE session_id = ? AND kind = 'meeting_screen' AND deleted_at IS NULL
-    ORDER BY sort_order ASC, created_at ASC";
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatRecord {

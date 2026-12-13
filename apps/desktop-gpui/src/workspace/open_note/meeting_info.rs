@@ -1744,6 +1744,7 @@ fn without_assignments(hints: &str, human: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::wait_until;
 
     fn human(id: &str, name: &str, email: &str) -> Candidate {
         Candidate {
@@ -1883,17 +1884,6 @@ mod tests {
         let created_at = open.summary.created_at.clone();
         let (note, cx) = cx
             .add_window_view(|window, cx| super::super::NoteView::new(runtime.clone(), window, cx));
-        let settle = |cx: &mut gpui::VisualTestContext,
-                      done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
-            for _ in 0..400 {
-                cx.run_until_parked();
-                if done(cx) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            panic!("the note did not settle");
-        };
         note.update(cx, |note, cx| {
             note.show(open, cx);
             note.open_meeting_info(cx);
@@ -1907,7 +1897,7 @@ mod tests {
             });
             info.save_date(cx);
         });
-        settle(cx, &|cx| {
+        wait_until(cx.executor(), "the new date saved", || {
             note.read_with(cx, |note, _| {
                 note.current.as_ref().unwrap().summary.created_at != created_at
             })
@@ -1917,7 +1907,9 @@ mod tests {
                 .update(cx, |title, cx| title.set_text("Renamed".into(), cx));
             note.rename(cx);
         });
-        settle(cx, &|cx| note.read_with(cx, |note, _| !note.is_renaming()));
+        wait_until(cx.executor(), "the rename finish", || {
+            note.read_with(cx, |note, _| !note.is_renaming())
+        });
         note.read_with(cx, |note, _| {
             assert!(!note.rename_state.is_failed(), "{}", note.message);
             assert_eq!(
@@ -2010,17 +2002,12 @@ mod tests {
             });
             info.save_date(cx);
         });
-        for _ in 0..2000 {
-            cx.run_until_parked();
-            let refreshed = note.read_with(cx, |note, _| {
+        wait_until(cx.executor(), "the note read the session back", || {
+            note.read_with(cx, |note, _| {
                 note.newer_session.is_some()
                     || note.current.as_ref().unwrap().summary.title.as_ref() == "Renamed elsewhere"
-            });
-            if refreshed {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+            })
+        });
         (note, runtime, directory, cx)
     }
 
@@ -2032,15 +2019,12 @@ mod tests {
         std::thread::spawn(move || {
             let _ = done.send(futures::executor::block_on(runtime.shutdown()));
         });
-        for _ in 0..2000 {
-            cx.run_until_parked();
-            if let Ok(result) = result.try_recv() {
-                result.unwrap();
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("shutdown timed out");
+        let mut shutdown = None;
+        wait_until(cx.executor(), "the runtime shut down", || {
+            shutdown = result.try_recv().ok();
+            shutdown.is_some()
+        });
+        shutdown.unwrap().unwrap();
     }
 
     #[test]

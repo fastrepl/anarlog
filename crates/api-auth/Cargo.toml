@@ -7,6 +7,3 @@ edition = "2024"
 anlg-supabase-auth = { workspace = true, features = ["server"] }
 
 axum = { workspace = true }
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }

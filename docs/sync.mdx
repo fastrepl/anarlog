@@ -38,7 +38,7 @@ Also set up on each device:
 - Downloaded local models
 - Device-specific options such as audio devices, autostart, notifications, and recording retention
 
-Saved recordings and file attachments remain on that computer. See [Where local data lives](#where-local-data-lives).
+Saved recordings stay on that computer. While Cloud Sync is on, images and files in your notes are backed up too, including ones added before you turned it on. They're end-to-end encrypted like the note, and your other signed-in devices download them. Each attachment can be up to 512 MB. To keep one attachment on this computer only, select its cloud icon (**Remove attachment from cloud backup**). See [Where local data lives](#where-local-data-lives).
 
 See [Data, privacy, and retention](/data-and-privacy) for what can leave your computer for hosted AI, sharing, and other features.
 
@@ -114,12 +114,7 @@ To fix it:
 
 **No sync activity yet** does not mean that sync has never run. The in-app log contains recent activity from the current app session and can remain empty while encrypted sync is being set up or recovered.
 
-Email [team@fastrepl.com](mailto:team@fastrepl.com) with those details and any in-app log entries. If the log is empty, include the native `app.log` from the affected computer. For the stable desktop app:
-
-- **macOS:** In Finder, choose **Go → Go to Folder** and enter `~/Library/Logs/com.hyprnote.stable/`.
-- **Windows:** In File Explorer's address bar, enter `%LOCALAPPDATA%\com.hyprnote.stable\logs`.
-
-Staging and the retired Nightly app keep separate logs; use `com.hyprnote.staging` or `com.hyprnote.nightly` in place of `com.hyprnote.stable`. Review logs before sharing them, and never send your recovery key, API keys, or sign-in tokens.
+Email [team@fastrepl.com](mailto:team@fastrepl.com) with those details and any in-app log entries. Review logs before sharing them, and never send your recovery key, API keys, or sign-in tokens.
 
 <Warning>
   Do not delete your local data or create a replacement recovery key to troubleshoot delayed sync. Keep the existing notes and recovery key until sync completes and you have verified your notes on another device.

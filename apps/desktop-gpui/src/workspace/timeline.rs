@@ -1,7 +1,7 @@
 //! Home's timeline model: upcoming calendar events and notes by day, then the notes that have
-//! started in date (or folder) buckets, with the upcoming-meeting status.
+//! started in date buckets, with the upcoming-meeting status.
 
-use std::{cmp::Ordering as CmpOrdering, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 
 use anlg_fs_sync_core::normalize_folder_path;
 use chrono::{
@@ -381,26 +381,6 @@ fn day_label(day: NaiveDate, current_year: i32) -> String {
     .to_string()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Grouping {
-    #[default]
-    Date,
-    Folder,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Ordering {
-    #[default]
-    Newest,
-    Oldest,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct View {
-    pub grouping: Grouping,
-    pub ordering: Ordering,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     Session(usize),
@@ -417,7 +397,7 @@ pub struct Item {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Row {
-    /// A section's label: Upcoming or Past notes.
+    /// A section's label: Upcoming.
     Section {
         label: Arc<str>,
         locale: &'static str,
@@ -578,14 +558,12 @@ fn activity(session: &SessionSummary) -> SessionActivity<'_> {
 pub fn build(
     sessions: &[SessionSummary],
     events: &EventWindow,
-    view: View,
     now: DateTime<Utc>,
     timezone: Option<Tz>,
 ) -> Timeline {
     build_for_locale(
         sessions,
         events,
-        view,
         now,
         timezone,
         crate::i18n::SOURCE_LOCALE,
@@ -596,7 +574,6 @@ pub fn build(
 pub fn build_for_locale(
     sessions: &[SessionSummary],
     events: &EventWindow,
-    view: View,
     now: DateTime<Utc>,
     timezone: Option<Tz>,
     locale: &str,
@@ -726,74 +703,26 @@ pub fn build_for_locale(
             .cmp(&on(right))
             .then_with(|| all_day(right).cmp(&all_day(left)))
             .then_with(|| left.start.cmp(&right.start));
-        let order = match view.ordering {
-            Ordering::Newest => order.reverse(),
-            Ordering::Oldest => order,
-        };
-        order.then_with(|| title(left).cmp(title(right)))
+        order.reverse().then_with(|| title(left).cmp(title(right)))
     });
     let mut buckets: Vec<Bucket> = Vec::new();
-    match view.grouping {
-        Grouping::Date => {
-            for index in past.iter().copied() {
-                let (label, resolved_locale, precision) = match items[index].start {
-                    Some(start) => bucket_for_locale(date(&items[index], start), today, locale),
-                    None => (
-                        "Undated".into(),
-                        crate::i18n::SOURCE_LOCALE,
-                        Precision::Date,
-                    ),
-                };
-                items[index].precision = precision;
-                match buckets.last_mut() {
-                    Some(bucket) if *bucket.label == *label => bucket.items.push(index),
-                    _ => buckets.push(Bucket {
-                        label: label.into(),
-                        locale: Some(resolved_locale),
-                        items: vec![index],
-                    }),
-                }
-            }
-        }
-        Grouping::Folder => {
-            let mut folders: Vec<(String, Vec<usize>)> = Vec::new();
-            for index in past.iter().copied() {
-                let Source::Session(session) = items[index].source else {
-                    continue;
-                };
-                let key = folder_label(&sessions[session].folder_path);
-                match folders.iter_mut().find(|(folder, _)| *folder == key) {
-                    Some((_, members)) => members.push(index),
-                    None => folders.push((key, vec![index])),
-                }
-            }
-            folders.sort_by(
-                |(left, _), (right, _)| match (left.is_empty(), right.is_empty()) {
-                    (true, false) => CmpOrdering::Greater,
-                    (false, true) => CmpOrdering::Less,
-                    _ => left
-                        .to_lowercase()
-                        .cmp(&right.to_lowercase())
-                        .then(left.cmp(right)),
-                },
-            );
-            let no_folder = crate::i18n::t_resolved_for(locale, "No folder");
-            let no_folder_label: Arc<str> = no_folder.text.into();
-            buckets = folders
-                .into_iter()
-                .map(|(folder, items)| {
-                    let (label, locale) = if folder.is_empty() {
-                        (no_folder_label.clone(), Some(no_folder.locale))
-                    } else {
-                        (folder.into(), None)
-                    };
-                    Bucket {
-                        label,
-                        locale,
-                        items,
-                    }
-                })
-                .collect();
+    for index in past.iter().copied() {
+        let (label, resolved_locale, precision) = match items[index].start {
+            Some(start) => bucket_for_locale(date(&items[index], start), today, locale),
+            None => (
+                "Undated".into(),
+                crate::i18n::SOURCE_LOCALE,
+                Precision::Date,
+            ),
+        };
+        items[index].precision = precision;
+        match buckets.last_mut() {
+            Some(bucket) if *bucket.label == *label => bucket.items.push(index),
+            _ => buckets.push(Bucket {
+                label: label.into(),
+                locale: Some(resolved_locale),
+                items: vec![index],
+            }),
         }
     }
 
@@ -808,9 +737,6 @@ pub fn build_for_locale(
     let mut rows = Vec::new();
     if upcoming.is_some() {
         rows.extend([section("Upcoming"), Row::Upcoming]);
-    }
-    if !past.is_empty() {
-        rows.push(section("Past notes"));
     }
     for bucket in buckets {
         rows.push(Row::Heading {
@@ -978,7 +904,7 @@ mod tests {
             event("Retro", "2026-11-20T09:00:00Z", "2026-11-20T10:00:00Z"),
             event("Finished", "2026-11-16T08:00:00Z", "2026-11-16T09:00:00Z"),
         ]);
-        let timeline = build(&sessions, &events, View::default(), now, UTC);
+        let timeline = build(&sessions, &events, now, UTC);
         // Today and the three days after it, not just through tomorrow; Prep notes stays out
         // of Past notes until its meeting is over.
         assert_eq!(
@@ -989,7 +915,6 @@ mod tests {
                 "11-17 Prep notes",
                 "11-17 Standup",
                 "11-19 Planning",
-                "## Past notes",
                 "# Today",
                 "Morning notes",
                 "# a week ago",
@@ -1014,7 +939,7 @@ mod tests {
             event("Lunch", "2026-11-16T12:30:00Z", "2026-11-16T13:00:00Z"),
             event("Sync", "2026-11-16T12:00:00Z", "2026-11-16T13:00:00Z"),
         ]);
-        let timeline = build(&sessions, &events, View::default(), now, UTC);
+        let timeline = build(&sessions, &events, now, UTC);
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
@@ -1051,7 +976,7 @@ mod tests {
         }))
         .unwrap();
         let events = window(vec![holiday]);
-        let timeline = build(&sessions, &events, View::default(), now, los_angeles);
+        let timeline = build(&sessions, &events, now, los_angeles);
         assert_eq!(
             labels(&timeline, &sessions, &events),
             ["## Upcoming", "12-10 Holiday", "12-11 Retreat notes"]
@@ -1077,7 +1002,7 @@ mod tests {
         });
         let events = window(vec![]);
         let shown = |now: &str| {
-            let timeline = build(&sessions, &events, View::default(), at(now), los_angeles);
+            let timeline = build(&sessions, &events, at(now), los_angeles);
             labels(&timeline, &sessions, &events)
         };
         // The last second of December 10 in Los Angeles, then its midnight.
@@ -1120,11 +1045,10 @@ mod tests {
             note
         });
         let events = window(vec![]);
-        let timeline = build(&sessions, &events, View::default(), now, los_angeles);
+        let timeline = build(&sessions, &events, now, los_angeles);
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "## Past notes",
                 "# 2 days ago",
                 "Morning",
                 "Holiday",
@@ -1310,7 +1234,7 @@ mod tests {
             event("Soon", "2026-11-16T11:59:00Z", "2026-11-16T12:30:00Z"),
             event("Later", "2026-11-16T12:01:00Z", "2026-11-16T12:30:00Z"),
         ]);
-        let timeline = build(&[], &events, View::default(), now, UTC);
+        let timeline = build(&[], &events, now, UTC);
         assert_eq!(
             timeline.items[timeline.meeting.unwrap()].start,
             Some(at("2026-11-16T11:59:00Z"))
@@ -1318,7 +1242,7 @@ mod tests {
         // Later comes within five minutes at 11:56.
         assert_eq!(timeline.next_refresh(), Duration::from_secs(30));
 
-        let quiet = build(&[], &EventWindow::default(), View::default(), now, UTC);
+        let quiet = build(&[], &EventWindow::default(), now, UTC);
         assert_eq!(quiet.meeting, None);
         assert_eq!(quiet.next_refresh(), Duration::from_millis(30_100));
     }
@@ -1333,24 +1257,20 @@ mod tests {
             ..EventWindow::default()
         };
 
-        let notes_only = build(&past, &nothing, View::default(), now, UTC);
+        let notes_only = build(&past, &nothing, now, UTC);
         assert_eq!(notes_only.upcoming, None);
         assert_eq!(
             labels(&notes_only, &past, &nothing),
-            ["## Past notes", "# Today", "Morning notes"]
+            ["# Today", "Morning notes"]
         );
 
-        let quiet_calendar = build(&[], &connected, View::default(), now, UTC);
+        let quiet_calendar = build(&[], &connected, now, UTC);
         assert_eq!(
             labels(&quiet_calendar, &[], &connected),
             ["## Upcoming", "(nothing upcoming)"]
         );
 
-        assert!(
-            build(&[], &nothing, View::default(), now, UTC)
-                .rows
-                .is_empty()
-        );
+        assert!(build(&[], &nothing, now, UTC).rows.is_empty());
 
         let events = window(vec![event(
             "Standup",
@@ -1358,11 +1278,7 @@ mod tests {
             "2026-11-18T09:45:00Z",
         )]);
         assert_eq!(
-            labels(
-                &build(&[], &events, View::default(), now, UTC),
-                &[],
-                &events
-            ),
+            labels(&build(&[], &events, now, UTC), &[], &events),
             ["## Upcoming", "11-18 Standup"]
         );
     }
@@ -1374,12 +1290,16 @@ mod tests {
             session("a", "Yesterday note", "2026-11-15T09:00:00Z", ""),
             session("b", "Older", "2026-11-12T09:00:00Z", ""),
         ];
-        let events = EventWindow::default();
-        let timeline = build(&sessions, &events, View::default(), now, UTC);
+        let events = EventWindow {
+            connected: true,
+            ..EventWindow::default()
+        };
+        let timeline = build(&sessions, &events, now, UTC);
         assert_eq!(
             labels(&timeline, &sessions, &events),
             [
-                "## Past notes",
+                "## Upcoming",
+                "(nothing upcoming)",
                 "# Yesterday",
                 "Yesterday note",
                 "# 4 days ago",
@@ -1391,77 +1311,9 @@ mod tests {
                 .sticky(row)
                 .map(|(index, label, end)| (index, label.to_string(), end))
         };
-        assert_eq!(sticky(0), None);
-        assert_eq!(sticky(2), Some((1, "Yesterday".into(), Some(3))));
-        assert_eq!(sticky(4), Some((3, "4 days ago".into(), None)));
-    }
-
-    #[test]
-    fn folder_grouping_sorts_past_notes_with_unfiled_last_and_leaves_upcoming_alone() {
-        let now = at("2026-11-16T12:00:00Z");
-        let sessions = [
-            session("a", "Plain", "2026-11-16T09:00:00Z", ""),
-            session("b", "Research one", "2026-11-10T09:00:00Z", "research"),
-            session("c", "Admin", "2026-11-11T09:00:00Z", "Admin"),
-            session("d", "Research two", "2026-11-12T09:00:00Z", "research"),
-            session("e", "Future", "2026-11-18T09:00:00Z", ""),
-        ];
-        let events = window(vec![event(
-            "Review",
-            "2026-11-16T14:00:00Z",
-            "2026-11-16T15:00:00Z",
-        )]);
-        let view = View {
-            grouping: Grouping::Folder,
-            ordering: Ordering::Oldest,
-        };
-        let timeline = build(&sessions, &events, view, now, UTC);
-        assert_eq!(
-            labels(&timeline, &sessions, &events),
-            [
-                "## Upcoming",
-                "11-16 Review",
-                "11-18 Future",
-                "## Past notes",
-                "# Admin",
-                "Admin",
-                "# research",
-                "Research one",
-                "Research two",
-                "# No folder",
-                "Plain",
-            ]
-        );
-    }
-
-    #[test]
-    fn oldest_first_orders_only_past_notes() {
-        let now = at("2026-11-16T12:00:00Z");
-        let sessions = [
-            session("a", "Late", "2026-11-16T10:00:00Z", ""),
-            session("b", "Early", "2026-11-16T08:00:00Z", ""),
-        ];
-        let events = window(vec![
-            event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
-            event("Debrief", "2026-11-16T16:00:00Z", "2026-11-16T17:00:00Z"),
-        ]);
-        let view = View {
-            grouping: Grouping::Date,
-            ordering: Ordering::Oldest,
-        };
-        let timeline = build(&sessions, &events, view, now, UTC);
-        assert_eq!(
-            labels(&timeline, &sessions, &events),
-            [
-                "## Upcoming",
-                "11-16 Review",
-                "11-16 Debrief",
-                "## Past notes",
-                "# Today",
-                "Early",
-                "Late"
-            ]
-        );
+        assert_eq!(sticky(1), None);
+        assert_eq!(sticky(3), Some((2, "Yesterday".into(), Some(4))));
+        assert_eq!(sticky(5), Some((4, "4 days ago".into(), None)));
     }
 
     #[test]
@@ -1560,26 +1412,16 @@ mod tests {
             event("Review", "2026-11-16T14:00:00Z", "2026-11-16T15:00:00Z"),
             event("Standup", "2026-11-17T09:30:00Z", "2026-11-17T09:45:00Z"),
         ]);
-        for (locale, upcoming, past, today) in [
-            ("ko", "## 예정", "## 지난 노트", "# 오늘"),
-            ("es", "## Próximos", "## Notas anteriores", "# Hoy"),
-        ] {
-            let timeline = build_for_locale(
-                &sessions,
-                &events,
-                View::default(),
-                now,
-                UTC,
-                locale,
-                |_| false,
-            );
+        for (locale, upcoming, today) in
+            [("ko", "## 예정", "# 오늘"), ("es", "## Próximos", "# Hoy")]
+        {
+            let timeline = build_for_locale(&sessions, &events, now, UTC, locale, |_| false);
             assert_eq!(
                 labels(&timeline, &sessions, &events),
                 [
                     upcoming,
                     "11-16 Review",
                     "11-17 Standup",
-                    past,
                     today,
                     "Morning notes",
                     "# a week ago",
@@ -1623,40 +1465,16 @@ mod tests {
         ];
         let events = EventWindow::default();
 
-        let date_timeline = build(&sessions, &events, View::default(), now, UTC);
+        let date_timeline = build(&sessions, &events, now, UTC);
         assert_eq!(
             labels(&date_timeline, &sessions, &events),
             [
                 "## Upcoming",
                 "11-16 DEFCON 1",
-                "## Past notes",
                 "# Today",
                 "1:1 Sync",
                 "# Yesterday",
                 "Scratchpad",
-            ]
-        );
-
-        let folder_timeline = build(
-            &sessions,
-            &events,
-            View {
-                grouping: Grouping::Folder,
-                ordering: Ordering::Newest,
-            },
-            now,
-            UTC,
-        );
-        assert_eq!(
-            labels(&folder_timeline, &sessions, &events),
-            [
-                "## Upcoming",
-                "11-16 DEFCON 1",
-                "## Past notes",
-                "# Work",
-                "1:1 Sync",
-                "# No folder",
-                "Scratchpad"
             ]
         );
 
@@ -1665,7 +1483,6 @@ mod tests {
         let kept_while_active = build_for_locale(
             &sessions,
             &events,
-            View::default(),
             now,
             UTC,
             crate::i18n::SOURCE_LOCALE,

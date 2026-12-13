@@ -422,3 +422,85 @@ test("local-only recording saves audio without starting live transcription, batc
   assert.equal(fixture.liveCaptures.length, liveBefore + 2);
   assert.equal(fixture.summaries.length, summariesBefore + 1);
 });
+
+test("a stream that stops delivering buffers while recording shows stalled until audio resumes, and Stop saves every captured buffer (FAS-138)", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  fixture.cleanups = [];
+  fixture.duration = 0;
+  const publishedBefore = fixture.published.length;
+
+  const recorder = useSessionRecorder("stalled-stream", false);
+  await recorder.start();
+  t.mock.timers.tick(5_000);
+  assert.equal(fixture.lastMachineState.phase, "stalled");
+
+  fixture.send();
+  assert.equal(fixture.lastMachineState.phase, "recording");
+  t.mock.timers.tick(30_000);
+  assert.equal(fixture.lastMachineState.phase, "stalled");
+  assert.equal(getMobileCaptureActive(), true);
+
+  fixture.send();
+  assert.equal(fixture.lastMachineState.phase, "recording");
+  t.mock.timers.tick(30_000);
+
+  assert.equal(await recorder.stop(), "saved");
+  assert.equal(fixture.lastMachineState.phase, "saved");
+  assert.equal(fixture.published.length, publishedBefore + 1);
+  assert.equal(fixture.published.at(-1).duration, 200);
+  assert.equal(getMobileCaptureActive(), false);
+});
+
+test("unmounting in save_error keeps the WAV and its pending capture for launch recovery when the save fails again", async () => {
+  fixture.cleanups = [];
+  fixture.throwOnOperationalError = false;
+  fixture.duration = 0;
+  fixture.clearedPending = [];
+  const publishedBefore = fixture.published.length;
+  try {
+    const recorder = useSessionRecorder("unmount-save-error", false);
+    await recorder.start();
+    fixture.send();
+    fixture.failNextCatalog = true;
+    assert.equal(await recorder.stop(), "failed");
+
+    fixture.failNextCatalog = true;
+    for (const cleanup of fixture.cleanups) cleanup();
+    await new Promise(setImmediate);
+
+    assert.equal(fixture.failNextCatalog, false);
+    assert.equal(fixture.published.length, publishedBefore);
+    assert.equal(fixture.writer.file.exists, true);
+    assert.equal(fixture.clearedPending.includes("unmount-save-error"), false);
+    assert.equal(getMobileCaptureActive(), false);
+  } finally {
+    fixture.failNextCatalog = false;
+    fixture.throwOnOperationalError = true;
+  }
+});
+
+test("retrying a save that failed after finalize publishes the recording once with its full duration", async () => {
+  fixture.cleanups = [];
+  fixture.throwOnOperationalError = false;
+  fixture.duration = 0;
+  const publishedBefore = fixture.published.length;
+  try {
+    const recorder = useSessionRecorder("retry-after-finalize", false);
+    await recorder.start();
+    fixture.send();
+    fixture.send();
+    fixture.failNextCatalog = true;
+    assert.equal(await recorder.stop(), "failed");
+    assert.equal(fixture.lastMachineState.phase, "save_error");
+    assert.equal(fixture.writer.closed, true);
+
+    assert.equal(await recorder.retry(), "saved");
+    assert.equal(fixture.lastMachineState.phase, "saved");
+    assert.equal(fixture.published.length, publishedBefore + 1);
+    assert.equal(fixture.published.at(-1).duration, 200);
+    assert.equal(getMobileCaptureActive(), false);
+  } finally {
+    fixture.failNextCatalog = false;
+    fixture.throwOnOperationalError = true;
+  }
+});

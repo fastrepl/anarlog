@@ -2,8 +2,6 @@ const EDITOR_WIDTH_PREFIX = "char-editor-width=";
 const MIN_EDITOR_WIDTH = 15;
 const MAX_EDITOR_WIDTH = 100;
 
-export const DEFAULT_EDITOR_WIDTH = 80;
-
 function clampEditorWidth(value: number) {
   return Math.min(MAX_EDITOR_WIDTH, Math.max(MIN_EDITOR_WIDTH, value));
 }
@@ -14,21 +12,6 @@ function normalizeEditorWidth(value: unknown) {
   }
 
   return clampEditorWidth(Math.round(value));
-}
-
-export function parseImageTitleMetadata(title?: string | null) {
-  if (!title) {
-    return { editorWidth: null, title: null };
-  }
-
-  const match = title.match(/^char-editor-width=(\d{1,3})(?:\|(.*))?$/s);
-  if (!match) {
-    return { editorWidth: null, title };
-  }
-
-  const editorWidth = normalizeEditorWidth(Number(match[1]));
-  const parsedTitle = match[2] || null;
-  return { editorWidth, title: parsedTitle };
 }
 
 function serializeImageTitleMetadata({

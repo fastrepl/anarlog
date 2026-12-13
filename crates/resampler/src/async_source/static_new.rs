@@ -7,18 +7,6 @@ use anlg_audio_interface::AsyncSource;
 
 use crate::{Async, FixedAsync, PolynomialDegree, RubatoChunkResampler};
 
-pub trait AsyncSourceChunkResampleExt: AsyncSource + Sized {
-    fn resampled_chunks(
-        self,
-        target_rate: u32,
-        output_chunk_size: usize,
-    ) -> Result<ResamplerStaticNew<Self>, crate::Error> {
-        ResamplerStaticNew::new(self, target_rate, output_chunk_size)
-    }
-}
-
-impl<T> AsyncSourceChunkResampleExt for T where T: AsyncSource + Sized {}
-
 #[pin_project]
 pub struct ResamplerStaticNew<S>
 where

@@ -494,7 +494,6 @@ pub async fn run(
     Ok(totals)
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn import_file(
     runtime: &RuntimeHandle,
     provider: &str,

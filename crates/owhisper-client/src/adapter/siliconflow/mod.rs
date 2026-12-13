@@ -55,6 +55,7 @@ impl BatchSttAdapter for SiliconFlowAdapter {
                     response_format: None,
                     timestamp_field: None,
                     include_language: false,
+                    include_prompt: false,
                 },
             )
             .await

@@ -1,6 +1,6 @@
 use crate::{
     AmModel, Error, ErrorResponse, InitRequest, InitResponse, ResetResponse, Secret, ServerStatus,
-    ShutdownResponse, UnloadResponse,
+    ShutdownResponse,
 };
 use reqwest::{Response, StatusCode};
 
@@ -86,17 +86,6 @@ impl Client {
             Ok(response.json().await?)
         } else {
             Err(self.handle_error_response(response).await)
-        }
-    }
-
-    pub async fn unload(&self) -> Result<UnloadResponse, Error> {
-        let url = format!("{}/unload", self.base_url);
-        let response = self.client.post(&url).send().await?;
-
-        match response.status() {
-            StatusCode::OK => Ok(response.json().await?),
-            StatusCode::BAD_REQUEST => Err(self.handle_error_response(response).await),
-            _ => Err(Error::UnexpectedResponse),
         }
     }
 

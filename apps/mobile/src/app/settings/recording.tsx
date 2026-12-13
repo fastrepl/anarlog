@@ -19,7 +19,7 @@ export default function RecordingSettings() {
         <FieldGroup.Section>
           <SettingsRow
             title="Action Button"
-            description="Start or stop listening in one press"
+            description="Start or stop listening"
             onPress={() => router.push("/action-button")}
           />
         </FieldGroup.Section>
@@ -32,7 +32,7 @@ export default function RecordingSettings() {
               ? "Checking…"
               : permission.data?.granted
                 ? "Allowed"
-                : "Allow microphone access"
+                : "Allow access"
           }
           onPress={() => request.mutate()}
         />
@@ -41,13 +41,12 @@ export default function RecordingSettings() {
       <FieldGroup.Section>
         <SettingsRow
           title="Recording storage"
-          description="View recordings saved on this device"
           onPress={() => router.push("/settings/sync")}
         />
         <FieldGroup.SectionFooter>
           <Text>
-            Recordings are saved on this device first. Keep Anarlog open to
-            finish backing them up.
+            Recordings save to this device first. Keep Anarlog open to finish
+            backing up.
           </Text>
         </FieldGroup.SectionFooter>
       </FieldGroup.Section>

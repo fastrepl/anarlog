@@ -13,17 +13,17 @@ I've tested the platform, analyzed dozens of user reviews, and compared it again
 
 ## What is tl;dv and how does it work?
 
-[tl;dv](https://tldv.io) (yes, lowercase, it stands for "too long; didn't view") is a cloud-based AI note-taker designed primarily for virtual meetings on Zoom, Google Meet, and Microsoft Teams. A bot joins your meeting, records everything, transcribes the conversation in real-time, and generates AI summaries once the call ends.
+[tl;dv](https://tldv.io) (yes, lowercase, it stands for "too long; didn't view") is a cloud-based AI note-taker designed primarily for virtual meetings on Zoom, Google Meet, and Microsoft Teams. Calendar auto-record still sends a bot. The [desktop app](https://tldv.io/desktop-app/) can also [record system audio without a bot](https://support.tldv.io/en/articles/14433337-recording-without-a-bot). For both paths, the [transcript and AI notes are generated after the call ends](https://tldv.io/blog/tldv-vs-fathom/).
 
 The platform has attracted over 2 million users worldwide, including teams at Fortune 500 companies like Cloudflare, Forbes, and Salesforce. It's particularly popular among sales and customer success teams who need to track conversations, coach reps, and push insights into their CRMs.
 
-tl;dv is entirely cloud-based and bot-dependent. Your data goes to their servers for processing, then to Anthropic (their AI partner) for generating summaries and insights. This architecture shapes both its strengths and limitations.
+tl;dv is entirely cloud-based. Capture can be a meeting bot or the desktop app's system-audio recorder. Your data still goes to their servers for processing, then to Anthropic (their AI partner) for generating summaries and insights. This architecture shapes both its strengths and limitations.
 
 ## tl;dv's top features and my verdict on them
 
-### 1. Real-time transcription
+### 1. Transcription
 
-tl;dv delivers live transcription as people speak during meetings. The claimed accuracy is 96% for clear English audio, and you can watch the transcript appear in real-time.
+tl;dv does not show a live transcript during the meeting. Its [own comparison](https://tldv.io/blog/tldv-vs-fathom/) says the transcript and AI notes appear after the call. The claimed accuracy is 96% for clear English audio.
 
 After the meeting, you get a full searchable transcript with timestamps. The transcription supports 30+ languages including Spanish, Portuguese, German, Japanese, and Korean.
 
@@ -31,7 +31,7 @@ After the meeting, you get a full searchable transcript with timestamps. The tra
 
 The biggest problem is the lack of custom vocabulary options. Teams in biotech, fintech, or specialized fields spend considerable time manually correcting transcripts after every meeting.
 
-<Image src="anarlog/blog/articles/tldv-review/tldv-1.webp" alt="tl;dv real-time transcription interface" />
+<Image src="anarlog/blog/articles/tldv-review/tldv-1.webp" alt="tl;dv transcription interface" />
 Source: [G2](https://www.g2.com/products/tl-dv/reviews/tl-dv-review-11538783)
 
 ### 2. Automatic speaker recognition
@@ -113,13 +113,13 @@ You cannot add custom terms, product names, or industry jargon to improve transc
 
 tl;dv is entirely cloud-dependent. No internet means no recording, no transcription, no access to past meetings. If you travel frequently or work in areas with spotty connectivity, this becomes a real problem.
 
-### 3. Virtual meetings only
+### 3. Calendar bots are Zoom, Meet, and Teams
 
-The platform only works with Zoom, Google Meet, and Microsoft Teams. In-person meetings, phone calls, and conversations on other platforms like Discord or Slack cannot be captured.
+The notetaker bot joins Zoom, Google Meet, and Microsoft Teams. The [desktop app](https://support.tldv.io/en/articles/14433922-record-on-any-platform-desktop-app) can record other apps from system audio, including Slack huddles and Discord, and can start an unscheduled recording for conversations outside a meeting room. Processing still happens in tl;dv's cloud. There is no offline mode.
 
 ### 4. No seamless manual note-taking experience
 
-While you can add timestamped notes, there's no true notepad experience where you can actively type alongside live transcription in a unified interface. It functions more as an annotation tool than an integrated note-taking workspace.
+While you can add timestamped notes, there's no true notepad experience where you can actively type alongside a transcript in a unified interface. It functions more as an annotation tool than an integrated note-taking workspace.
 
 ## tl;dv pros and cons
 
@@ -143,7 +143,7 @@ While you can add timestamped notes, there's no true notepad experience where yo
 - Speaker identification fails with overlapping or fast-paced conversation
 - Integration quality issues - HubSpot and Slack specifically called out
 - Cloud dependency - no offline capability
-- Platform limited to Zoom, Meet, and Teams
+- Calendar bot is Zoom, Meet, and Teams. Other apps need the desktop recorder.
 
 <CtaCard/>
 
@@ -174,15 +174,15 @@ But tl;dv is priced at a premium without offering premium features until you hit
 **Choose tl;dv if you:**
 
 - Run a sales or CS team that specifically needs coaching scorecards and playbook monitoring
-- Use Zoom, Google Meet, or Teams exclusively
-- Are comfortable with cloud tools, bot-based recording, and data leaving your device
+- Use Zoom, Google Meet, or Teams, or will record other apps from the desktop app
+- Are comfortable with cloud tools and data leaving your device, including a calendar bot or the desktop app's system-audio recorder
 - Speak standard English without heavy accents and don't work in technical fields requiring custom vocabulary
-- Don't need offline capability or in-person meeting capture
+- Don't need offline capability or a live in-meeting transcript
 
 **Look elsewhere if you:**
 
-- Work in healthcare, legal, finance, or other privacy-sensitive fields where bot visibility and cloud processing create compliance issues. Anarlog might be worth exploring.
-- Need to capture in-person meetings, use diverse platforms beyond the big three, or require offline functionality.
+- Work in healthcare, legal, finance, or other privacy-sensitive fields where cloud processing creates compliance issues. Calendar auto-record still sends a bot. Anarlog might be worth exploring.
+- Need offline functionality, a live in-meeting transcript, or local processing. The desktop app can record Slack, Discord, and unscheduled conversations. Audio still goes to tl;dv's cloud.
 - Want better value. At $29/month for Pro, you're paying 50-95% more than competitors like Anarlog ($14), Fireflies ($18), Otter ($16.99), or MeetGeek ($19) for similar conversation intelligence.
 - Work in technical fields needing custom vocabulary or have multilingual teams with strong accents.
 - Just need basic transcription and highlights. Fathom offers this completely free.
@@ -194,8 +194,8 @@ Anarlog doesn't record meeting video, so it's not a one-to-one tl;dv alternative
 **Core advantages over tl;dv:**
 
 - **Local-first privacy.** Everything processes on your device using on-device AI models. Your conversations never touch the cloud unless you explicitly connect an external LLM provider of your choice.
-- **Bot-free recording.** Captures system audio and microphone directly. No visible bot in your meetings, no client discomfort, no disruption.
-- **Universal platform support.** Works with any meeting software—Zoom, Meet, Teams, Discord, Slack—and captures in-person conversations.
+- **Local capture, never a bot.** Anarlog records system audio and the microphone on-device. tl;dv's [desktop app](https://tldv.io/desktop-app/) can also record without a bot, but the audio still goes to their cloud. Calendar auto-record still sends a bot.
+- **Local capture on any app.** Works with any meeting software, including Discord and Slack, and captures in-person conversations on-device. tl;dv's [desktop app](https://support.tldv.io/en/articles/14433922-record-on-any-platform-desktop-app) can record those too. Processing stays in their cloud.
 - **Offline capability.** Record, transcribe, and summarize meetings anywhere without internet. Perfect for travel, secure environments, or unreliable connectivity.
 - **No vendor lock-in.** Choose your own AI providers—OpenAI, Anthropic, Gemini, Ollama, or custom endpoints.
 - **Open source.** Inspect the code, audit security, and customize for your organization's needs.
@@ -215,7 +215,7 @@ Anarlog doesn't record meeting video, so it's not a one-to-one tl;dv alternative
 
 **Bottom line:** If you're a sales team needing video recording and coaching features, tl;dv makes more sense.
 
-If privacy matters, you need bot-free recording, or you want offline capability, Anarlog delivers better value at a fraction of the cost while keeping your data completely under your control.
+If you need local processing, offline capability, or a recorder that never joins as a bot, Anarlog keeps the files on your machine. tl;dv's desktop app can skip the bot. Processing still happens in their cloud.
 
 Download Anarlog or explore our full comparison of AI meeting summary tools to see how other alternatives stack up.
 

@@ -89,6 +89,72 @@ impl DetectorState {
     }
 }
 
+// `max` escalates: Listening < Polling < Off; a reason outranks one that ends sooner.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum WatchMode {
+    #[default]
+    Listening,
+    Polling(PollReason),
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum PollReason {
+    StateUnavailable,
+    DeviceListStale,
+    ListenerAddFailed,
+}
+
+// Leaked keeps a removed device's context for queued notifications; Retained also blocks restarts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum ContextRetention {
+    #[default]
+    Released,
+    Leaked,
+    Retained,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) enum WatchEvent {
+    StateRead,
+    Poll(PollReason),
+    Synced { orphaned: bool },
+    DeviceGone,
+    Stop,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Watch {
+    pub(super) mode: WatchMode,
+    pub(super) retention: ContextRetention,
+}
+
+impl Watch {
+    fn apply(&mut self, event: WatchEvent, callbacks_active: &AtomicBool) {
+        use {PollReason::*, WatchEvent as E, WatchMode::*};
+        self.mode = match (self.mode, event) {
+            (_, E::Stop) => {
+                callbacks_active.store(false, Ordering::SeqCst);
+                Off
+            }
+            (mode, E::DeviceGone) => mode,
+            (Off, _) => {
+                tracing::debug!(?event, "mic_watch_event_after_stop");
+                Off
+            }
+            (mode, E::Poll(reason)) => mode.max(Polling(reason)),
+            (Polling(DeviceListStale), E::Synced { .. }) => Polling(StateUnavailable),
+            (Polling(StateUnavailable), E::StateRead) => Listening,
+            (mode, E::StateRead | E::Synced { .. }) => mode,
+        };
+        self.retention = self.retention.max(match event {
+            E::DeviceGone => ContextRetention::Leaked,
+            E::Synced { orphaned: true } => ContextRetention::Retained,
+            _ => ContextRetention::Released,
+        });
+    }
+}
+
 pub(super) struct SharedContext {
     pub(super) callback: Arc<Mutex<crate::DetectCallback>>,
     pub(super) input_devices: Arc<Mutex<Vec<cidre::core_audio::Device>>>,
@@ -97,11 +163,8 @@ pub(super) struct SharedContext {
     sync_lock: Arc<Mutex<()>>,
     pub(super) state: Arc<Mutex<DetectorState>>,
     pub(super) polling_active: Arc<AtomicBool>,
-    polling_fallback_active: Arc<AtomicBool>,
-    polling_fallback_required: Arc<AtomicBool>,
-    device_list_stale: Arc<AtomicBool>,
-    device_listener_context_retention_required: Arc<AtomicBool>,
-    device_listener_context_leaked: Arc<AtomicBool>,
+    // A leaf lock, never held across a CoreAudio call; the gate below mirrors its Off mode.
+    watch: Arc<Mutex<Watch>>,
     listener_callbacks_active: Arc<AtomicBool>,
     worker_signal: Option<mpsc::SyncSender<WorkerSignal>>,
 }
@@ -130,11 +193,7 @@ impl SharedContext {
             sync_lock: Arc::new(Mutex::new(())),
             state: Arc::new(Mutex::new(DetectorState::new())),
             polling_active: Arc::new(AtomicBool::new(false)),
-            polling_fallback_active: Arc::new(AtomicBool::new(false)),
-            polling_fallback_required: Arc::new(AtomicBool::new(false)),
-            device_list_stale: Arc::new(AtomicBool::new(false)),
-            device_listener_context_retention_required: Arc::new(AtomicBool::new(false)),
-            device_listener_context_leaked: Arc::new(AtomicBool::new(false)),
+            watch: Arc::new(Mutex::new(Watch::default())),
             listener_callbacks_active: Arc::new(AtomicBool::new(true)),
             worker_signal,
         }
@@ -148,13 +207,7 @@ impl SharedContext {
             sync_lock: self.sync_lock.clone(),
             state: self.state.clone(),
             polling_active: self.polling_active.clone(),
-            polling_fallback_active: self.polling_fallback_active.clone(),
-            polling_fallback_required: self.polling_fallback_required.clone(),
-            device_list_stale: self.device_list_stale.clone(),
-            device_listener_context_retention_required: self
-                .device_listener_context_retention_required
-                .clone(),
-            device_listener_context_leaked: self.device_listener_context_leaked.clone(),
+            watch: self.watch.clone(),
             listener_callbacks_active: self.listener_callbacks_active.clone(),
             worker_signal: self.worker_signal.clone(),
         }
@@ -185,80 +238,33 @@ impl SharedContext {
         }
     }
 
-    pub(super) fn deactivate_listener_callbacks(&self) {
-        self.listener_callbacks_active
-            .store(false, Ordering::SeqCst);
-        self.polling_active.store(false, Ordering::SeqCst);
-        self.polling_fallback_active.store(false, Ordering::SeqCst);
-        self.polling_fallback_required
-            .store(false, Ordering::SeqCst);
-        self.device_list_stale.store(false, Ordering::SeqCst);
+    pub(super) fn watch(&self) -> Watch {
+        *self.watch.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn on(&self, event: WatchEvent) {
+        let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
+        let before = watch.mode;
+        watch.apply(event, &self.listener_callbacks_active);
+        let after = watch.mode;
+        drop(watch);
+        if after == WatchMode::Off {
+            self.polling_active.store(false, Ordering::SeqCst);
+        } else if after != before {
+            self.wake_worker();
+        }
     }
 
     pub(super) fn listener_callbacks_active(&self) -> bool {
         self.listener_callbacks_active.load(Ordering::SeqCst)
     }
 
-    pub(super) fn enable_polling_fallback(&self) {
-        self.polling_fallback_active.store(true, Ordering::SeqCst);
-        self.wake_worker();
-    }
-
-    pub(super) fn require_polling_fallback(&self) {
-        self.polling_fallback_required.store(true, Ordering::SeqCst);
-        self.enable_polling_fallback();
-    }
-
-    pub(super) fn polling_fallback_required(&self) -> bool {
-        self.polling_fallback_required.load(Ordering::SeqCst)
-    }
-
-    pub(super) fn set_device_list_stale(&self, stale: bool) {
-        self.device_list_stale.store(stale, Ordering::SeqCst);
-        if stale {
-            self.enable_polling_fallback();
-        }
-    }
-
-    pub(super) fn device_list_stale(&self) -> bool {
-        self.device_list_stale.load(Ordering::SeqCst)
-    }
-
-    pub(super) fn disable_polling_fallback(&self) {
-        if !self.polling_fallback_required() && !self.device_list_stale() {
-            self.polling_fallback_active.store(false, Ordering::SeqCst);
-            self.wake_worker();
-        }
-    }
-
     pub(super) fn polling_fallback_active(&self) -> bool {
-        self.polling_fallback_active.load(Ordering::SeqCst)
+        matches!(self.watch().mode, WatchMode::Polling(_))
     }
 
     pub(super) fn app_polling_active(&self) -> bool {
-        self.polling_active.load(Ordering::SeqCst)
-            || self.polling_fallback_active.load(Ordering::SeqCst)
-    }
-
-    pub(super) fn require_device_listener_context_retention(&self) {
-        self.device_listener_context_retention_required
-            .store(true, Ordering::SeqCst);
-    }
-
-    pub(super) fn device_listener_context_retention_required(&self) -> bool {
-        self.device_listener_context_retention_required
-            .load(Ordering::SeqCst)
-    }
-
-    // A removed device may still have a notification queued, so its context is leaked, not
-    // freed. Restarts stay enabled: this context is never reactivated.
-    pub(super) fn leak_device_listener_context(&self) {
-        self.device_listener_context_leaked
-            .store(true, Ordering::SeqCst);
-    }
-
-    pub(super) fn device_listener_context_leaked(&self) -> bool {
-        self.device_listener_context_leaked.load(Ordering::SeqCst)
+        self.polling_active.load(Ordering::SeqCst) || self.polling_fallback_active()
     }
 
     pub(super) fn emit(&self, event: DetectEvent) {
@@ -435,6 +441,48 @@ mod tests {
         }
 
         (ctx, events)
+    }
+
+    impl SharedContext {
+        fn enable_polling_fallback(&self) {
+            self.on(WatchEvent::Poll(PollReason::StateUnavailable));
+        }
+
+        fn require_polling_fallback(&self) {
+            self.on(WatchEvent::Poll(PollReason::ListenerAddFailed));
+        }
+
+        fn disable_polling_fallback(&self) {
+            self.on(WatchEvent::StateRead);
+        }
+
+        fn set_device_list_stale(&self, stale: bool) {
+            self.on(if stale {
+                WatchEvent::Poll(PollReason::DeviceListStale)
+            } else {
+                WatchEvent::Synced { orphaned: false }
+            });
+        }
+
+        fn deactivate_listener_callbacks(&self) {
+            self.on(WatchEvent::Stop);
+        }
+
+        fn leak_device_listener_context(&self) {
+            self.on(WatchEvent::DeviceGone);
+        }
+
+        fn require_device_listener_context_retention(&self) {
+            self.on(WatchEvent::Synced { orphaned: true });
+        }
+
+        fn device_listener_context_leaked(&self) -> bool {
+            self.watch().retention == ContextRetention::Leaked
+        }
+
+        fn device_listener_context_retention_required(&self) -> bool {
+            self.watch().retention == ContextRetention::Retained
+        }
     }
 
     #[test]
@@ -669,5 +717,90 @@ mod tests {
         ctx.set_device_list_stale(false);
         ctx.disable_polling_fallback();
         assert!(!ctx.polling_fallback_active());
+    }
+
+    #[test]
+    fn watch_mode_transitions_never_drop_a_stickier_poll_reason_or_leave_off() {
+        use ContextRetention::*;
+        use PollReason::*;
+        use WatchMode::*;
+
+        let events = [
+            WatchEvent::StateRead,
+            WatchEvent::Poll(StateUnavailable),
+            WatchEvent::Poll(DeviceListStale),
+            WatchEvent::Poll(ListenerAddFailed),
+            WatchEvent::Synced { orphaned: false },
+            WatchEvent::Synced { orphaned: true },
+            WatchEvent::DeviceGone,
+            WatchEvent::Stop,
+        ];
+        let listen = Listening;
+        let unread = Polling(StateUnavailable);
+        let stale = Polling(DeviceListStale);
+        let failed = Polling(ListenerAddFailed);
+        let table = [
+            (
+                listen,
+                [listen, unread, stale, failed, listen, listen, listen, Off],
+            ),
+            (
+                unread,
+                [listen, unread, stale, failed, unread, unread, unread, Off],
+            ),
+            (
+                stale,
+                [stale, stale, stale, failed, unread, unread, stale, Off],
+            ),
+            (
+                failed,
+                [failed, failed, failed, failed, failed, failed, failed, Off],
+            ),
+            (Off, [Off; 8]),
+        ];
+
+        for (from, expected) in table {
+            for (event, to) in events.into_iter().zip(expected) {
+                let mut watch = Watch {
+                    mode: from,
+                    retention: Released,
+                };
+                watch.apply(event, &AtomicBool::new(true));
+                assert_eq!(watch.mode, to, "{from:?} on {event:?}");
+            }
+        }
+
+        let (gone, orphaned) = (
+            WatchEvent::DeviceGone,
+            WatchEvent::Synced { orphaned: true },
+        );
+        for (mode, from, event, to) in [
+            (listen, Released, gone, Leaked),
+            (Off, Released, gone, Leaked),
+            (Off, Leaked, orphaned, Retained),
+            (listen, Retained, gone, Retained),
+            (stale, Leaked, WatchEvent::Stop, Leaked),
+        ] {
+            let mut watch = Watch {
+                mode,
+                retention: from,
+            };
+            watch.apply(event, &AtomicBool::new(true));
+            assert_eq!(watch.retention, to, "{from:?} in {mode:?} on {event:?}");
+        }
+    }
+
+    #[test]
+    fn stop_closes_the_callback_gate_before_releasing_the_watch_lock() {
+        for event in [
+            WatchEvent::StateRead,
+            WatchEvent::DeviceGone,
+            WatchEvent::Stop,
+        ] {
+            let callbacks_active = AtomicBool::new(true);
+            Watch::default().apply(event, &callbacks_active);
+            let closed = !callbacks_active.load(Ordering::SeqCst);
+            assert_eq!(closed, matches!(event, WatchEvent::Stop), "{event:?}");
+        }
     }
 }

@@ -1082,9 +1082,6 @@ mod tests {
                 "This document was removed remotely; local content retained."
             );
         });
-        // Even an external unlock attempt must keep a remotely deleted note read-only.
-        editor_b.update(cx, |editor, cx| editor.set_read_only(false, cx));
-        editor_b.read_with(cx, |editor, _| assert!(editor.is_read_only()));
 
         // Subcase C: watch delivers a newer revision R1 and then stops with an error while still
         // Loading — R1 must still be reconciled after load without hiding the watch warning even
@@ -2455,7 +2452,7 @@ mod tests {
                 EntityInputHandler::replace_and_mark_text_in_range(
                     editor, None, " 漢", None, window, cx,
                 );
-                editor.set_read_only(true, cx);
+                editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
                 EntityInputHandler::unmark_text(editor, window, cx);
                 assert!(!editor.model.as_ref().unwrap().composing());
                 assert!(editor.pending_composition_publish);
@@ -2508,7 +2505,7 @@ mod tests {
             );
         });
         editor.update(cx, |editor, cx| {
-            editor.set_read_only(false, cx);
+            editor.unlock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
             assert!(!editor.is_read_only());
             assert!(!editor.pending_composition_publish);
             editor.retry_save(cx);
@@ -2867,6 +2864,14 @@ mod tests {
             );
             assert!(editor.shows_merge_external());
             assert!(editor.is_dirty());
+        });
+
+        // Let revision 2's debounced save hit the trigger before the remote revert lands. Landing
+        // after it, the save loses its CAS instead, and the save-conflict banner replaces merge.
+        wait(cx, "revision 2 autosave is blocked", |cx| {
+            editor.read_with(cx, |editor, _| {
+                editor.shows_retry_save() && editor.shows_merge_external()
+            })
         });
 
         // Persist the remote revert in SQLite, let watch deliver it, and retry merge_external:

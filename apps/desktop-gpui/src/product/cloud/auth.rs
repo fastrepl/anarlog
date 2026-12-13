@@ -1,7 +1,7 @@
 use std::{
     fmt,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anlg_supabase_auth::{Claims, session::Session};
@@ -13,12 +13,16 @@ use serde_json::json;
 use tokio::sync::{Mutex, watch};
 use zeroize::Zeroizing;
 
-use super::transport::{Transport, failure, text};
+use super::transport::{SESSION_EXPIRED, Transport, failure, is_session_expired_response, text};
 
 pub(crate) const SIGN_IN_TO_CONTINUE: &str = "Sign in to continue";
 pub(crate) const SIGN_IN_TO_RENEW: &str = "Sign in again to renew this session";
 pub(crate) const SESSION_EXPIRED_LOCAL: &str = "Session expired";
 pub(crate) const STORED_SESSION_INVALID: &str = "Stored session is invalid. Sign out to clear it";
+/// Supabase never accepts a refresh token it rejected, and every lease caller would otherwise
+/// resend it. A gateway 401 can clear, so the same token is tried again after this long; a
+/// different token, from a new sign-in or another app sharing the session, is sent at once.
+const REJECTED_REFRESH_RETRY: Duration = Duration::from_secs(600);
 
 pub trait SecureStore: Send + Sync {
     fn read(&self, key: String) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>>;
@@ -235,11 +239,6 @@ impl fmt::Debug for AuthLease {
 }
 
 impl AuthLease {
-    pub fn authorize(&self, request: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> {
-        self.check()?;
-        Ok(request.bearer_auth(self.token.as_str()))
-    }
-
     pub fn access_token(&self) -> Result<&str> {
         self.check()?;
         Ok(self.token.as_str())
@@ -267,6 +266,12 @@ pub trait SecureAuthProvider: Send + Sync {
 struct State {
     session: Option<Session>,
     cancel: CancellationToken,
+    rejected_refresh: Option<(Zeroizing<String>, Instant)>,
+    /// The refresh tokens Supabase spent since the store last saved a renewal; the store may
+    /// still hold any of them. Empty when nothing is unsaved.
+    unsaved: Vec<Zeroizing<String>>,
+    /// Every refresh token Supabase spent since sign-in. A stored session holding one is stale.
+    spent: Vec<Zeroizing<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -274,6 +279,16 @@ struct PendingLogin {
     state: String,
     started: u64,
     verifier: String,
+    /// The redeemed code and its refresh token, so the same callback delivered again after a
+    /// later step failed finishes sign-in instead of presenting the spent single-use code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    redeemed: Option<RedeemedCode>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RedeemedCode {
+    code: String,
+    refresh_token: String,
 }
 
 pub(crate) struct Auth {
@@ -281,6 +296,7 @@ pub(crate) struct Auth {
     pub transport: Transport,
     session: Arc<dyn SessionStore>,
     state: Mutex<State>,
+    writing: Arc<Mutex<()>>,
     identity: watch::Sender<Identity>,
 }
 
@@ -309,7 +325,11 @@ impl Auth {
             state: Mutex::new(State {
                 session: None,
                 cancel: CancellationToken::new(),
+                rejected_refresh: None,
+                unsaved: Vec::new(),
+                spent: Vec::new(),
             }),
+            writing: Arc::default(),
         });
         if let Some(session) = this.session.load().await? {
             this.validate_session(&session)?;
@@ -368,6 +388,9 @@ impl Auth {
         if self.identity.borrow().account_id.as_deref() != Some(account) {
             return Err(ServiceError::Conflict);
         }
+        if !state.unsaved.is_empty() {
+            self.settle_unsaved(&mut state, account, true).await;
+        }
         let needs_refresh = |session: &Session| {
             force || session.requires_refresh(SystemTime::now(), Duration::from_secs(90))
         };
@@ -375,11 +398,15 @@ impl Auth {
             .session
             .as_ref()
             .ok_or_else(|| failure(SIGN_IN_TO_CONTINUE))?;
-        if needs_refresh(session) {
+        if needs_refresh(session) && state.unsaved.is_empty() {
             // Another app sharing the session, such as the CLI, may have rotated it since it
-            // was read; refreshing with the old token would fail and sign this app out.
+            // was read; refreshing with the old token would fail and sign this app out. With a
+            // renewal still unsaved, the store was read above and holds nothing newer.
             if let Some(stored) = self.session.load().await?
                 && stored.user.as_ref().map(|user| user.id.as_str()) == Some(account)
+                && !stored
+                    .refresh_token()
+                    .is_some_and(|token| state.spent.iter().any(|spent| **spent == token))
             {
                 state.session = Some(stored);
             }
@@ -393,6 +420,11 @@ impl Auth {
                 .refresh_token()
                 .ok_or_else(|| failure(SIGN_IN_TO_RENEW))?
                 .to_owned();
+            if state.rejected_refresh.as_ref().is_some_and(|(token, at)| {
+                token.as_str() == refresh_token && at.elapsed() < REJECTED_REFRESH_RETRY
+            }) {
+                return Err(failure(SESSION_EXPIRED));
+            }
             let url = self
                 .transport
                 .config
@@ -409,6 +441,10 @@ impl Auth {
                     &[("apikey", self.transport.config.anon_key.clone())],
                 )
                 .await?;
+            if is_session_expired_response(response.status, &response.body) {
+                state.rejected_refresh =
+                    Some((Zeroizing::new(refresh_token.clone()), Instant::now()));
+            }
             let mut renewed: Session = serde_json::from_value(Transport::checked(response)?)
                 .map_err(|_| failure("Invalid refreshed session"))?;
             self.validate_session(&renewed)?;
@@ -416,8 +452,21 @@ impl Auth {
                 return Err(ServiceError::Conflict);
             }
             normalize_expiry(&mut renewed);
-            self.persist(&renewed).await?;
-            state.session = Some(renewed);
+            // Kept and marked unsaved before the save, so a lease dropped mid-save still has it.
+            state.session = Some(renewed.clone());
+            let first = state.unsaved.is_empty();
+            state.spent.push(Zeroizing::new(refresh_token.clone()));
+            state.unsaved.push(Zeroizing::new(refresh_token));
+            if !first {
+                self.settle_unsaved(&mut state, account, false).await;
+            } else if self
+                .persist(&renewed)
+                .await
+                .inspect_err(|error| tracing::warn!(%error, "renewed session not saved"))
+                .is_ok()
+            {
+                state.unsaved.clear();
+            }
         }
         let session = state
             .session
@@ -435,7 +484,58 @@ impl Auth {
     }
 
     async fn persist(&self, session: &Session) -> Result<()> {
-        self.session.save(session).await
+        self.write_session(self.session.save(session)).await
+    }
+
+    /// Session saves run one at a time and to completion even when their caller is dropped. One
+    /// that would start while another is still in flight, such as a save a dropped lease left,
+    /// fails at once, so it neither lands out of order nor waits on a write that may never finish.
+    async fn write_session(&self, write: BoxFuture<'static, Result<()>>) -> Result<()> {
+        let turn = self
+            .writing
+            .clone()
+            .try_lock_owned()
+            .map_err(|_| storage_error())?;
+        tokio::spawn(async move {
+            let _turn = turn;
+            write.await
+        })
+        .await
+        .map_err(|_| storage_error())?
+    }
+
+    /// Settles an unsaved renewal with the store, which may still hold a token Supabase spent:
+    /// the renewal is saved over one, and a store already holding it counts as saved. With
+    /// `adopt`, a newer session of this account that another app such as the CLI saved is
+    /// taken up, as it is before any refresh. Anything else (an empty or unreadable store, or
+    /// another account's session) is left as it is, and the renewal is served from memory.
+    async fn settle_unsaved(&self, state: &mut State, account: &str, adopt: bool) {
+        // Nothing is settled while a write is still in flight, such as one a dropped lease left:
+        // it may yet land a spent token over whatever this finds.
+        if self.writing.try_lock().is_err() {
+            return;
+        }
+        let Some(session) = state.session.as_ref() else {
+            return;
+        };
+        let Ok(Some(stored)) = self.session.load().await else {
+            return;
+        };
+        if stored.user.as_ref().map(|user| user.id.as_str()) != Some(account) {
+            return;
+        }
+        let token = stored.refresh_token();
+        if token.is_some_and(|token| state.spent.iter().any(|spent| spent.as_str() == token)) {
+            if self.persist(session).await.is_err() {
+                return;
+            }
+        } else if token != session.refresh_token() {
+            if !adopt {
+                return;
+            }
+            state.session = Some(stored);
+        }
+        state.unsaved.clear();
     }
 
     /// Shipping's browser hand-off: the web `/auth` page signs in and returns to the app with
@@ -453,6 +553,7 @@ impl Auth {
             state: uuid::Uuid::new_v4().to_string(),
             started: now(),
             verifier: pkce.verifier,
+            redeemed: None,
         };
         self.store
             .write(
@@ -486,13 +587,18 @@ impl Auth {
             return Err(failure("Unexpected sign-in callback"));
         }
         let mut state = self.state.lock().await;
+        // A sign-in can't be saved while an earlier save is still in flight, so it is refused
+        // before its single-use code is spent.
+        if self.writing.try_lock().is_err() {
+            return Err(storage_error());
+        }
         let pending = self
             .store
             .read(self.secrets().pending_sign_in())
             .await?
             .ok_or_else(|| failure("No sign-in request is pending"))?;
         // A request saved by a build without PKCE has no verifier and can't be completed.
-        let pending: PendingLogin = serde_json::from_str(&pending)
+        let mut pending: PendingLogin = serde_json::from_str(&pending)
             .map_err(|_| failure("Sign-in request is no longer valid. Start sign-in again"))?;
         let pairs = url.query_pairs().collect::<Vec<_>>();
         let parameter = |name| -> Result<String> {
@@ -510,26 +616,47 @@ impl Auth {
                 "Sign-in request expired or belongs to another device",
             ));
         }
-        let exchange = self
-            .transport
-            .send(
-                Method::POST,
-                self.transport
-                    .config
-                    .web
-                    .join("/api/desktop-auth/token")
-                    .map_err(|_| failure("Invalid auth endpoint"))?,
-                None,
-                Some(&json!({"code": parameter("code")?, "code_verifier": pending.verifier})),
-                &[],
-            )
-            .await?;
-        if exchange.status == StatusCode::BAD_REQUEST {
-            return Err(failure(
-                "Sign-in code expired or was already used. Start sign-in again",
-            ));
-        }
-        let exchange = Transport::checked(exchange)?;
+        let code = parameter("code")?;
+        let refresh_token = match &pending.redeemed {
+            Some(redeemed) if redeemed.code == code => redeemed.refresh_token.clone(),
+            _ => {
+                let exchange = self
+                    .transport
+                    .send(
+                        Method::POST,
+                        self.transport
+                            .config
+                            .web
+                            .join("/api/desktop-auth/token")
+                            .map_err(|_| failure("Invalid auth endpoint"))?,
+                        None,
+                        Some(&json!({"code": code, "code_verifier": pending.verifier})),
+                        &[],
+                    )
+                    .await?;
+                if exchange.status == StatusCode::BAD_REQUEST {
+                    return Err(failure(
+                        "Sign-in code expired or was already used. Start sign-in again",
+                    ));
+                }
+                let exchange = Transport::checked(exchange)?;
+                let refresh_token = text(&exchange, "refresh_token")?.to_owned();
+                pending.redeemed = Some(RedeemedCode {
+                    code,
+                    refresh_token: refresh_token.clone(),
+                });
+                self.store
+                    .write(
+                        self.secrets().pending_sign_in(),
+                        Zeroizing::new(
+                            serde_json::to_string(&pending)
+                                .map_err(|_| failure("Could not continue sign in"))?,
+                        ),
+                    )
+                    .await?;
+                refresh_token
+            }
+        };
         // Exchanging the redeemed refresh token proves it and returns the account.
         let response = self
             .transport
@@ -541,7 +668,7 @@ impl Auth {
                     .join("/auth/v1/token?grant_type=refresh_token")
                     .map_err(|_| failure("Invalid auth endpoint"))?,
                 None,
-                Some(&json!({"refresh_token": text(&exchange, "refresh_token")?})),
+                Some(&json!({"refresh_token": refresh_token})),
                 &[("apikey", self.transport.config.anon_key.clone())],
             )
             .await?;
@@ -550,6 +677,9 @@ impl Auth {
         normalize_expiry(&mut session);
         self.validate_session(&session)?;
         self.persist(&session).await?;
+        // The stored sign-in replaces any unsaved renewal, even if the cleanup below fails.
+        state.unsaved.clear();
+        state.spent.clear();
         self.store.remove(self.secrets().pending_sign_in()).await?;
         self.announce(&mut state, Some(&session));
         state.session = Some(session);
@@ -575,6 +705,8 @@ impl Auth {
     pub async fn sign_out(&self) -> Result<()> {
         let mut state = self.state.lock().await;
         let old = state.session.take();
+        state.unsaved.clear();
+        state.spent.clear();
         self.announce(&mut state, None);
         let removed = self.session.clear().await;
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;
@@ -599,6 +731,15 @@ impl Auth {
         pending_removed
     }
 
+    #[cfg(test)]
+    pub(crate) async fn expire_refresh_rejection(&self) {
+        if let Some((_, at)) = self.state.lock().await.rejected_refresh.as_mut()
+            && let Some(earlier) = at.checked_sub(REJECTED_REFRESH_RETRY)
+        {
+            *at = earlier;
+        }
+    }
+
     pub async fn claims(&self, account: &str) -> Result<Claims> {
         let lease = self.lease(account, false).await?;
         Claims::decode_insecure(lease.access_token()?)
@@ -606,11 +747,11 @@ impl Auth {
     }
 }
 
+/// Supabase's `expires_at` is on the server's clock. On a device whose clock runs ahead, a
+/// renewed session would already look expired, so every lease would renew it again.
 fn normalize_expiry(session: &mut Session) {
-    if session.expires_at.is_none() {
-        session.expires_at = session
-            .expires_in
-            .map(|duration| now().saturating_add(duration));
+    if let Some(duration) = session.expires_in {
+        session.expires_at = Some(now().saturating_add(duration));
     }
 }
 
