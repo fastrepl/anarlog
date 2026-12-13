@@ -165,9 +165,10 @@ impl MeetingAutomation {
                     // A capture that starts answers every pending prompt.
                     platform.clear();
                 }
-                // A recording's triggers end with it, and one starts with only its note's or a new
-                // note's, so triggers a notification set while the last recording saved outlive it.
-                if this.live.is_some() && this.triggers_for == this.live {
+                // A recording's triggers end with it, and so do a new meeting's that no recording
+                // took. Apps a notification bound to its own note outlive the last one's save.
+                if live.is_none() && (this.triggers_for.is_none() || this.triggers_for == this.live)
+                {
                     this.triggers.clear();
                     this.triggers_for = None;
                 }
@@ -613,9 +614,12 @@ impl MeetingAutomation {
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    // The apps go to the note this opens, and nowhere when it fails to open.
+                    // The apps go to the note this opens unless another note's capture is under
+                    // way, and nowhere when the note fails to open.
                     Ok((session, listen)) => {
-                        if !triggers.is_empty() {
+                        let elsewhere = this.capturing(cx)
+                            && Self::capture(cx).and_then(|(_, id)| id).as_ref() != Some(&session);
+                        if !triggers.is_empty() && !elsewhere {
                             this.triggers = triggers;
                             this.triggers_for = Some(session.clone());
                         }
@@ -1142,45 +1146,86 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    fn zoom_event(runtime: &RuntimeHandle) {
+        let reply = runtime
+            .submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT INTO events(id, title, started_at, ended_at, is_all_day, participants_json) \
+                         VALUES ('ev-zoom', 'Zoom sync', '2026-12-13T01:00:00Z', '2026-12-13T02:00:00Z', 0, '[]')"
+                            .into(),
+                        vec![],
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(failure)
+            })
+            .unwrap();
+        futures::executor::block_on(reply.receive()).unwrap();
+    }
+
+    /// The runtime answers in order, so a notification's note lookup is done after this.
+    fn answered(runtime: &RuntimeHandle, cx: &mut gpui::VisualTestContext) {
+        cx.run_until_parked();
+        let flushed = runtime.submit(|_| async { Ok(()) }).unwrap();
+        futures::executor::block_on(flushed.receive()).unwrap();
+        cx.run_until_parked();
+    }
+
     #[gpui::test]
     fn triggers_set_by_join_survive_the_previous_recordings_end(cx: &mut gpui::TestAppContext) {
         use crate::meeting::live::{LiveMeeting, SessionMode};
         use futures::executor::block_on;
 
+        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
+        zoom_event(&runtime);
+        let next =
+            crate::workspace::calendar::open_event(&runtime, "ev-zoom".into(), None).unwrap();
+        let next = block_on(next.receive()).unwrap();
         let live = cx.update(LiveState::install);
         let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
         let automation = cx.update(|window, cx| {
             cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
         });
-        let set = |session: &str, mode: Option<SessionMode>, cx: &mut gpui::VisualTestContext| {
-            let meeting = mode.map(|mode| LiveMeeting::new(SessionId(session.into()), mode));
-            live.update(cx, |live, cx| live.set(meeting, cx));
-            cx.run_until_parked();
-        };
+        let set =
+            |session: &SessionId, mode: Option<SessionMode>, cx: &mut gpui::VisualTestContext| {
+                let meeting = mode.map(|mode| LiveMeeting::new(session.clone(), mode));
+                live.update(cx, |live, cx| live.set(meeting, cx));
+                cx.run_until_parked();
+            };
         let triggers = |cx: &mut gpui::VisualTestContext| {
             automation.read_with(cx, |automation, _| automation.trigger_apps().to_vec())
         };
 
-        // The last recording still saves when a detection notification starts the next one.
-        set("s-last", Some(SessionMode::Active), cx);
-        set("s-last", Some(SessionMode::Finalizing), cx);
+        // The last recording still saves when a detection notification joins the next meeting.
+        let last = SessionId("s-last".into());
+        set(&last, Some(SessionMode::Active), cx);
+        set(&last, Some(SessionMode::Finalizing), cx);
         automation.update(cx, |automation, cx| {
-            automation.listen(None, vec!["us.zoom.xos".into()], Some(true), false, cx)
+            automation.listen(
+                Some("ev-zoom".into()),
+                vec!["us.zoom.xos".into()],
+                Some(true),
+                false,
+                cx,
+            )
         });
-        set("s-last", None, cx);
+        answered(&runtime, cx);
+        set(&last, None, cx);
         assert_eq!(triggers(cx), ["us.zoom.xos"]);
 
-        // The next recording takes them, and they still end with it.
-        set("s-next", Some(SessionMode::Active), cx);
+        // The meeting's note takes them, and they still end with it.
+        set(&next, Some(SessionMode::Active), cx);
         assert_eq!(triggers(cx), ["us.zoom.xos"]);
-        set("s-next", Some(SessionMode::Finalizing), cx);
-        set("s-next", None, cx);
+        set(&next, Some(SessionMode::Finalizing), cx);
+        set(&next, None, cx);
         assert!(triggers(cx).is_empty());
 
         block_on(runtime.shutdown()).unwrap();
@@ -1198,22 +1243,7 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
-        let reply = runtime
-            .submit(|services| async move {
-                services
-                    .executor
-                    .execute(
-                        "INSERT INTO events(id, title, started_at, ended_at, is_all_day, participants_json) \
-                         VALUES ('ev-zoom', 'Zoom sync', '2026-12-13T01:00:00Z', '2026-12-13T02:00:00Z', 0, '[]')"
-                            .into(),
-                        vec![],
-                    )
-                    .await
-                    .map(|_| ())
-                    .map_err(failure)
-            })
-            .unwrap();
-        block_on(reply.receive()).unwrap();
+        zoom_event(&runtime);
         let saving =
             crate::workspace::calendar::open_event(&runtime, "ev-zoom".into(), None).unwrap();
         let saving = block_on(saving.receive()).unwrap();
@@ -1251,13 +1281,7 @@ mod tests {
                 cx,
             )
         });
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if !opened.lock().unwrap().is_empty() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        answered(&runtime, cx);
         assert_eq!(*opened.lock().unwrap(), [(saving.clone(), true)]);
         set(&saving, None, cx);
 
@@ -1281,17 +1305,25 @@ mod tests {
                 cx,
             )
         });
-        let answered = runtime.submit(|_| async { Ok(()) }).unwrap();
-        block_on(answered.receive()).unwrap();
-        for _ in 0..20 {
-            cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        answered(&runtime, cx);
         set(&manual, None, cx);
-        set(&SessionId("s-later".into()), Some(SessionMode::Active), cx);
+        let later = SessionId("s-later".into());
+        set(&later, Some(SessionMode::Active), cx);
         assert!(
             automation.read_with(cx, |automation, _| automation.trigger_apps().is_empty()),
             "a recording starts without the apps of a notification that never opened its note"
+        );
+
+        // A New meeting that never starts leaves its apps to no recording once the last one saves.
+        set(&later, Some(SessionMode::Finalizing), cx);
+        automation.update(cx, |automation, cx| {
+            automation.listen(None, vec!["us.zoom.xos".into()], Some(true), false, cx)
+        });
+        set(&later, None, cx);
+        set(&SessionId("s-after".into()), Some(SessionMode::Active), cx);
+        assert!(
+            automation.read_with(cx, |automation, _| automation.trigger_apps().is_empty()),
+            "a recording starts without the apps of a New meeting that never started"
         );
 
         block_on(runtime.shutdown()).unwrap();
@@ -1323,6 +1355,7 @@ mod tests {
         })
         .unwrap();
         block_on(ready.receive()).unwrap();
+        zoom_event(&runtime);
         // The next recording's start is held, so capture keeps loading it.
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let held = held.shared();
@@ -1370,16 +1403,28 @@ mod tests {
             cx.run_until_parked();
         };
 
-        // The last recording is still the live one when the next one's Zoom call is detected, and
-        // the next poll already sees the next recording listening.
+        // The last recording is still the live one when the next one's Teams call is detected. A
+        // Zoom notification accepted during the save resolves only then, and the next poll already
+        // sees the next recording listening.
         set("s-last", SessionMode::Finalizing, cx);
         automation.update(cx, |automation, cx| {
-            automation.mic_detected("k".into(), vec![MicApp::new("us.zoom.xos", "Zoom")], cx)
+            automation.listen(
+                Some("ev-zoom".into()),
+                vec!["us.zoom.xos".into()],
+                Some(true),
+                false,
+                cx,
+            )
         });
+        automation.update(cx, |automation, cx| {
+            let teams = MicApp::new("com.microsoft.teams2", "Microsoft Teams");
+            automation.mic_detected("k".into(), vec![teams], cx)
+        });
+        answered(&runtime, cx);
         set("s-next", SessionMode::Active, cx);
         assert_eq!(
             automation.read_with(cx, |automation, _| automation.trigger_apps().to_vec()),
-            ["us.zoom.xos"]
+            ["com.microsoft.teams2"]
         );
 
         release.send(()).unwrap();
