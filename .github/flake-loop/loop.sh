@@ -1,25 +1,29 @@
 #!/usr/bin/env bash
-# Throwaway: loop the a11y binary, alternating #8790's still-clock tail on and off.
+# Throwaway: CI order (desktop-gpui lib tests, then the a11y binary), alternating #8790's
+# still-clock tail on and off for the a11y run.
 set -u
 iterations=${ITERATIONS:-10}
 out=${GITHUB_WORKSPACE}/flake-out
 mkdir -p "$out"
-bin=$(find target/debug/deps -maxdepth 1 -type f -name 'a11y-*' ! -name '*.d' -perm -u+x -print0 | xargs -0 ls -t | head -1)
-echo "binary: $bin"
 for i in $(seq 1 "$iterations"); do
-  if [ $((i % 2)) -eq 1 ]; then order="still no_still"; else order="no_still still"; fi
-  for variant in $order; do
-    log="$out/${variant}_${i}.log"
-    start=$(date +%s)
-    if [ "$variant" = no_still ]; then
-      PROBE_NO_STILL=1 "$bin" --show-output > "$log" 2>&1
-    else
-      "$bin" --show-output > "$log" 2>&1
-    fi
-    rc=$?
-    line="$variant $i rc=$rc dur=$(( $(date +%s) - start ))s $(grep -o 'never saw [^:]*' "$log" | head -1) $(grep -E '^test .*FAILED$' "$log" | tr '\n' ' ')"
-    echo "$line" | tee -a "$out/summary.txt"
-  done
+  if [ $((i % 2)) -eq 1 ]; then variant=still; else variant=no_still; fi
+  if [ "${SHARD:-1}" = 2 ]; then
+    if [ "$variant" = still ]; then variant=no_still; else variant=still; fi
+  fi
+  lstart=$(date +%s)
+  cargo test --locked -p desktop-gpui --lib -q > "$out/lib_${i}.log" 2>&1
+  lrc=$?
+  lib="lib rc=$lrc dur=$(( $(date +%s) - lstart ))s"
+  log="$out/${variant}_${i}.log"
+  start=$(date +%s)
+  if [ "$variant" = no_still ]; then
+    PROBE_NO_STILL=1 cargo test --locked -p desktop-gpui --test a11y -- --show-output > "$log" 2>&1
+  else
+    cargo test --locked -p desktop-gpui --test a11y -- --show-output > "$log" 2>&1
+  fi
+  rc=$?
+  line="$variant $i rc=$rc dur=$(( $(date +%s) - start ))s [$lib] $(grep -o 'never saw [^:]*' "$log" | head -1) $(grep -E '^test .*FAILED$' "$log" | tr '\n' ' ')"
+  echo "$line" | tee -a "$out/summary.txt"
 done
 echo "=== totals"
 for variant in still no_still; do

@@ -174,3 +174,101 @@ index 74b67551c..451ec2e62 100644
          for _ in 0..50 {
              if let Some(value) = found(&self.tree()) {
                  return value;
+diff --git a/crates/listener-core/src/actors/session/supervisor.rs b/crates/listener-core/src/actors/session/supervisor.rs
+index 4e622917d..14bd4a513 100644
+--- a/crates/listener-core/src/actors/session/supervisor.rs
++++ b/crates/listener-core/src/actors/session/supervisor.rs
+@@ -243,6 +243,7 @@ impl Actor for SessionActor {
+         match message {
+             SessionMsg::SourceHealthy => state.source_restarts.reset(),
+             SessionMsg::SourceRoutingChanged => {
++                eprintln!("PROBE {} lc source_routing_changed", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+                 refresh_listener_on_isolation_change(&myself, state).await;
+             }
+             SessionMsg::Shutdown => {
+@@ -500,6 +501,7 @@ async fn update_config(
+ }
+ 
+ async fn refresh_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
++    eprintln!("PROBE {} lc refresh_listener", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+     let replay = children::stop_listener(state, "config_update").await;
+     if !state.is_stopping() && matches!(state.listener, ListenerSlot::Connecting) {
+         connect_listener(myself, state, Some(replay), "listener_refresh_failed").await;
+@@ -541,6 +543,7 @@ fn expected_speaker_count(
+ }
+ 
+ async fn retry_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
++    eprintln!("PROBE {} lc retry_listener", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+     let replay = children::prepare_listener_refresh(state).await;
+     connect_listener(myself, state, Some(replay), "listener_retry_failed").await;
+ }
+@@ -579,6 +582,7 @@ async fn apply_listener_event(
+     event: Result<(ActorCell, bool), (DegradedError, Option<Duration>)>,
+ ) {
+     let previous = std::mem::replace(&mut state.listener, ListenerSlot::Off);
++    eprintln!("PROBE {} lc apply_listener_event previous={} outcome={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, match &previous { ListenerSlot::Off => "Off", ListenerSlot::Connecting => "Connecting", ListenerSlot::Attached { .. } => "Attached", ListenerSlot::Fallback { .. } => "Fallback" }, match &event { Ok((_, iso)) => format!("Ok(mic_isolated={iso})"), Err((d, r)) => format!("Err({d:?}, {r:?})") });
+     let error = match (previous, event) {
+         (ListenerSlot::Connecting, Ok((cell, mic_isolated))) => {
+             state.listener = ListenerSlot::Attached { cell, mic_isolated };
+diff --git a/crates/listener-core/src/actors/source/mod.rs b/crates/listener-core/src/actors/source/mod.rs
+index 18ce259ce..f001155a4 100644
+--- a/crates/listener-core/src/actors/source/mod.rs
++++ b/crates/listener-core/src/actors/source/mod.rs
+@@ -379,6 +379,7 @@ impl Actor for SourceActor {
+                     let _ = reply.send(st.capture_health);
+                 }
+                 SourceMsg::PrepareListenerRefresh(reply) => {
++                    eprintln!("PROBE {} lc prepare_listener_refresh", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+                     st.listener_routing = ListenerRouting::Buffering;
+                     let replay = st.pipeline.prepare_listener_refresh();
+                     if !reply.is_closed() {
+@@ -386,6 +387,7 @@ impl Actor for SourceActor {
+                     }
+                 }
+                 SourceMsg::SetListenerRouting(routing) => {
++                    eprintln!("PROBE {} lc set_listener_routing {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, match &routing { ListenerRouting::Buffering => "Buffering", ListenerRouting::Attached(_) => "Attached", ListenerRouting::Dropped => "Dropped" });
+                     st.listener_routing = routing;
+                     st.pipeline
+                         .on_listener_routing_changed(&st.listener_routing);
+@@ -394,6 +396,7 @@ impl Actor for SourceActor {
+                     st.recorder = recorder;
+                 }
+                 SourceMsg::OutputChanged => {
++                    eprintln!("PROBE {} lc output_changed", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+                     if st.current_mode == ChannelMode::SpeakerOnly {
+                         myself.stop(Some("device_change".into()));
+                     } else if st.current_mode == ChannelMode::MicAndSpeaker {
+@@ -410,6 +413,7 @@ impl Actor for SourceActor {
+                     }
+                 }
+                 SourceMsg::InputChanged => {
++                    eprintln!("PROBE {} lc input_changed", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+                     if st.mic_device.is_some() {
+                         return Ok(());
+                     }
+@@ -550,6 +554,7 @@ impl Actor for SourceActor {
+                     }
+                 }
+                 SourceMsg::StreamFailed(reason) => {
++                    eprintln!("PROBE {} lc stream_failed {reason}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+                     tracing::warn!(%reason, "source_stream_failed_stopping");
+                     st.runtime.emit_error(SessionErrorEvent::AudioError {
+                         session_id: st.session_id.clone(),
+diff --git a/crates/listener-core/src/actors/source/pipeline.rs b/crates/listener-core/src/actors/source/pipeline.rs
+index ef6162483..323f2d884 100644
+--- a/crates/listener-core/src/actors/source/pipeline.rs
++++ b/crates/listener-core/src/actors/source/pipeline.rs
+@@ -170,6 +170,13 @@ impl Pipeline {
+                 );
+             }
+             ListenerRouting::Attached(actor) => {
++                {
++                    static SENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
++                    let n = SENT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                    if n.is_power_of_two() || n == 0 {
++                        eprintln!("PROBE {} lc frame_to_listener n={n} buffered={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, self.audio_buffer.len());
++                    }
++                }
+                 if self.audio_buffer.is_empty() {
+                     if !self.send_to_listener(actor, &item.mic, &item.spk, item.mode) {
+                         self.audio_buffer.push_item(item);
