@@ -1097,7 +1097,7 @@ async fn recover_marker_row(
                 if let Err(catalog_error) = &cataloged {
                     tracing::error!(
                         session_id = %session.0,
-                        %catalog_error,
+                        error = %catalog_error,
                         "failed to catalog recovered audio"
                     );
                 }
