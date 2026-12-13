@@ -1458,7 +1458,15 @@ impl Render for Composer {
             .track_focus(&self.focus)
             .on_action(cx.listener(
                 |this, action: &crate::ui::input::TypeDictation, window, cx| {
-                    this.replace_text_in_range(None, &action.0, window, cx)
+                    if !crate::ui::input::TypeDictation::takes(&this.focus, window, cx) {
+                        return;
+                    }
+                    if let Some(text) = &action.text {
+                        this.replace_text_in_range(None, text, window, cx);
+                    }
+                    action
+                        .taken
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
                 },
             ))
             .role(gpui::Role::MultilineTextInput)

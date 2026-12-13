@@ -6606,15 +6606,23 @@ impl Render for EditorPane {
             .font_family(crate::ui::theme::system_font(cx))
             .text_color(colors.foreground)
             .track_focus(&self.focus)
-            .when(!read_only, |view| {
-                view.on_action(cx.listener(
-                    |this, action: &crate::ui::input::TypeDictation, window, cx| {
+            .on_action(cx.listener(
+                |this, action: &crate::ui::input::TypeDictation, window, cx| {
+                    if this.read_only
+                        || !crate::ui::input::TypeDictation::takes(&this.focus, window, cx)
+                    {
+                        return;
+                    }
+                    if let Some(text) = &action.text {
                         gpui::EntityInputHandler::replace_text_in_range(
-                            this, None, &action.0, window, cx,
-                        )
-                    },
-                ))
-            })
+                            this, None, text, window, cx,
+                        );
+                    }
+                    action
+                        .taken
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                },
+            ))
             .role(gpui::Role::MultilineTextInput)
             .when_some(self.placeholder.clone(), |view, placeholder| {
                 view.aria_placeholder(placeholder)

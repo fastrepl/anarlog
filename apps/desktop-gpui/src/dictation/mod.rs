@@ -13,7 +13,10 @@ pub mod shortcut;
 pub(crate) mod transcribe;
 mod window;
 
-use std::sync::Arc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use anlg_audio::AudioProvider;
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
@@ -272,6 +275,9 @@ enum Target {
     InApp {
         window: AnyWindowHandle,
         focus: WeakFocusHandle,
+        /// Set once focus leaves the field: a reused field may show another note or draft when
+        /// it comes back.
+        left: Arc<AtomicBool>,
     },
 }
 
@@ -290,6 +296,7 @@ struct Run {
     starting: Option<tokio::sync::oneshot::Receiver<bool>>,
     _start: Task<()>,
     _updates: Task<()>,
+    _focus_watch: Option<Subscription>,
 }
 
 pub struct Dictation {
@@ -1044,9 +1051,9 @@ impl Dictation {
             ..Panel::default()
         };
         self.update_status(cx, |status| status.error = None);
-        let in_app = match in_app_target(cx) {
-            InApp::Other => None,
-            InApp::Field(target) => Some(target),
+        let (in_app, focus_watch) = match in_app_target(cx) {
+            InApp::Other => (None, None),
+            InApp::Field(target, watch) => (Some(target), Some(watch)),
             InApp::NoField => {
                 self.fail(&failed(NO_FIELD_ERROR), cx);
                 let effect = self.controller.started(false);
@@ -1187,6 +1194,7 @@ impl Dictation {
             starting: Some(start_done_rx),
             _start: start_task,
             _updates: updates_task,
+            _focus_watch: focus_watch,
         });
     }
 
@@ -1439,8 +1447,13 @@ impl Dictation {
                                     .runtime
                                     .spawn_blocking(move || insertion.insert(&target, &text))
                             }
-                            Target::InApp { window, focus } => {
-                                let inserted = insert_in_app(window, &focus, &text, cx);
+                            Target::InApp {
+                                window,
+                                focus,
+                                left,
+                                ..
+                            } => {
+                                let inserted = insert_in_app(window, &focus, &left, &text, cx);
                                 this.services.runtime.spawn(async move { inserted })
                             }
                         })
@@ -1705,56 +1718,72 @@ const NO_FIELD_ERROR: &str = "Click into a text field, then start dictation agai
 enum InApp {
     /// Another app is frontmost: the platform captures its focused field.
     Other,
-    Field(Target),
+    /// The field, and the watch that marks it left once focus moves away.
+    Field(Target, Subscription),
     NoField,
 }
 
 /// The focused field of Anarlog's active window when Anarlog itself is frontmost. The dictation
-/// panel never takes focus, so it is never the one found. Secret, read-only and non-text focus
-/// don't handle `TypeDictation`, so they count as no field and nothing is recorded.
+/// panel never takes focus, so it is never the one found. Focus on anything that doesn't take
+/// dictation (a secret, read-only or non-text element) counts as no field and nothing is recorded.
 fn in_app_target(cx: &mut App) -> InApp {
-    let Some(window) = cx.active_window() else {
+    let Some(handle) = cx.active_window() else {
         return InApp::Other;
     };
-    let focus = window.update(cx, |_, window, cx| {
+    let target = handle.update(cx, |_, window, cx| {
         window.is_window_active().then(|| {
-            window
+            let focus = window
                 .focused(cx)
-                .filter(|focus| window.is_action_available_in(&TypeDictation(String::new()), focus))
+                .filter(|focus| TypeDictation::send(None, focus, window, cx))?;
+            let left = Arc::new(AtomicBool::new(false));
+            let watch = window.on_focus_out(&focus, cx, {
+                let left = left.clone();
+                move |_, _, _| left.store(true, Ordering::SeqCst)
+            });
+            Some((
+                Target::InApp {
+                    window: handle,
+                    focus: focus.downgrade(),
+                    left,
+                },
+                watch,
+            ))
         })
     });
-    match focus {
-        Ok(Some(Some(focus))) => InApp::Field(Target::InApp {
-            window,
-            focus: focus.downgrade(),
-        }),
+    match target {
+        Ok(Some(Some((target, watch)))) => InApp::Field(target, watch),
         Ok(Some(None)) => InApp::NoField,
         _ => InApp::Other,
     }
 }
 
-/// Types the transcript into the Anarlog field focused when dictation started, only while that
-/// window is still active and the field still focused. The text goes to that field's own handler
-/// in the frame already drawn, so a focus change waiting for the next draw can't redirect it.
+/// Types the transcript into the Anarlog field focused when dictation started, only if focus
+/// never left it and its window is still active. The text goes to that field's own handler in
+/// the frame already drawn, so a focus change waiting for the next draw can't redirect it.
 fn insert_in_app(
     window: AnyWindowHandle,
     focus: &WeakFocusHandle,
+    left: &AtomicBool,
     text: &str,
     cx: &mut App,
 ) -> Result<()> {
     insertion::validate(text)?;
-    let action = TypeDictation(text.to_owned());
     let typed = window.update(cx, |_, window, cx| {
         let focus = focus.upgrade().filter(|focus| {
-            window.is_window_active()
-                && focus.is_focused(window)
-                && window.is_action_available_in(&action, focus)
+            !left.load(Ordering::SeqCst) && window.is_window_active() && focus.is_focused(window)
         })?;
-        focus.dispatch_action(&action, window, cx);
-        Some(())
+        Some(TypeDictation::send(
+            Some(text.to_owned()),
+            &focus,
+            window,
+            cx,
+        ))
     });
     match typed {
-        Ok(Some(())) => Ok(()),
+        Ok(Some(true)) => Ok(()),
+        Ok(Some(false)) => Err(failed(
+            "This field can't take dictation right now. Copy your last dictation from Settings > Dictation.",
+        )),
         _ => Err(failed(
             "The focused field changed. Copy your last dictation from Settings > Dictation.",
         )),
@@ -2874,13 +2903,14 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Focuses `field` in an active Anarlog window, then holds and releases the dictation
-    /// shortcut. Returns the field's text, the status error and how often the platform capture or
-    /// insertion ran.
+    /// Focuses `field` in an active Anarlog window, then holds the dictation shortcut, runs
+    /// `while_held` and releases it. Returns the field's text, the status error and how often the
+    /// platform capture or insertion ran.
     fn dictate_into_anarlog_field(
         cx: &mut gpui::TestAppContext,
         field: impl FnOnce(&mut Context<crate::ui::input::TextInput>) -> crate::ui::input::TextInput
         + 'static,
+        while_held: impl FnOnce(&mut gpui::TestAppContext, AnyWindowHandle, &gpui::FocusHandle),
     ) -> (String, Option<SharedString>, usize) {
         use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -2978,6 +3008,8 @@ mod tests {
                 status.phase == Phase::Recording || status.error.is_some()
             })
         });
+        while_held(cx, field.into(), &focus);
+        cx.run_until_parked();
         dictation.update(cx, |this, cx| this.shortcut(ShortcutEvent::Released, cx));
         settle_until(cx, "dictation did not settle back to Idle", |cx| {
             status.read_with(cx, |status, _| status.phase == Phase::Idle)
@@ -2994,8 +3026,11 @@ mod tests {
     fn dictating_into_a_focused_anarlog_field_types_there_without_the_platform_capture(
         cx: &mut gpui::TestAppContext,
     ) {
-        let (typed, error, platform_calls) =
-            dictate_into_anarlog_field(cx, |cx| crate::ui::input::TextInput::new("", cx));
+        let (typed, error, platform_calls) = dictate_into_anarlog_field(
+            cx,
+            |cx| crate::ui::input::TextInput::new("", cx),
+            |_, _, _| {},
+        );
         assert_eq!(typed, "Hello from dictation");
         assert_eq!(error, None);
         assert_eq!(platform_calls, 0);
@@ -3003,11 +3038,52 @@ mod tests {
 
     #[gpui::test]
     fn a_focused_secret_anarlog_field_is_never_dictated_into(cx: &mut gpui::TestAppContext) {
-        let (typed, error, platform_calls) =
-            dictate_into_anarlog_field(cx, |cx| crate::ui::input::TextInput::new("", cx).secret());
+        let (typed, error, platform_calls) = dictate_into_anarlog_field(
+            cx,
+            |cx| crate::ui::input::TextInput::new("", cx).secret(),
+            |_, _, _| {},
+        );
         assert_eq!(typed, "");
         assert_eq!(error.as_deref(), Some(NO_FIELD_ERROR));
         assert_eq!(platform_calls, 0);
+    }
+
+    #[gpui::test]
+    fn a_field_focus_left_during_dictation_is_not_typed_into_when_it_comes_back(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (typed, error, _) = dictate_into_anarlog_field(
+            cx,
+            |cx| crate::ui::input::TextInput::new("", cx),
+            |cx, window, focus| {
+                cx.update(|cx| {
+                    cx.update_window(window, |_, window, cx| window.blur(cx))
+                        .unwrap()
+                });
+                cx.run_until_parked();
+                cx.update(|cx| {
+                    cx.update_window(window, |_, window, cx| focus.focus(window, cx))
+                        .unwrap()
+                });
+            },
+        );
+        assert_eq!(typed, "");
+        assert!(error.is_some_and(|error| error.contains("focused field changed")));
+    }
+
+    #[gpui::test]
+    fn a_field_whose_window_stops_taking_input_during_dictation_is_not_typed_into(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (typed, error, _) = dictate_into_anarlog_field(
+            cx,
+            |cx| crate::ui::input::TextInput::new("", cx),
+            |cx, window, _| {
+                cx.update(|cx| crate::ui::a11y::set_window_input_blocked(window, true, cx))
+            },
+        );
+        assert_eq!(typed, "");
+        assert!(error.is_some_and(|error| error.contains("can't take dictation")));
     }
 
     #[gpui::test]

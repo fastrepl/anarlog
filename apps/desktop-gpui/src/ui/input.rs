@@ -1,4 +1,13 @@
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use gpui::{
     AnyWindowHandle, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context,
@@ -17,11 +26,43 @@ use super::{
     theme::{is_dark, radius, theme},
 };
 
-/// A finished dictation for the field it was dictated into. Only editable fields that aren't
-/// secret handle it, so its availability on a focus handle says whether dictation may target it.
-#[derive(Clone, PartialEq, gpui::Action)]
+/// A finished dictation for the field it was dictated into, or without text, the question
+/// whether that field takes dictation. Only the focused field itself takes it, and only while it
+/// is editable, not secret, and its window takes input.
+#[derive(Clone, gpui::Action)]
 #[action(namespace = dictation, no_json, no_register)]
-pub struct TypeDictation(pub String);
+pub struct TypeDictation {
+    pub text: Option<String>,
+    pub taken: Arc<AtomicBool>,
+}
+
+impl PartialEq for TypeDictation {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && Arc::ptr_eq(&self.taken, &other.taken)
+    }
+}
+
+impl TypeDictation {
+    /// Offers `text` (or with `None`, only asks) to the field `focus` belongs to; whether it took it.
+    pub fn send(
+        text: Option<String>,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let action = Self {
+            text,
+            taken: Arc::default(),
+        };
+        focus.dispatch_action(&action, window, cx);
+        action.taken.load(Ordering::SeqCst)
+    }
+
+    /// Whether the field owning `focus` may take it now.
+    pub fn takes(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+        focus.is_focused(window) && !crate::ui::a11y::is_window_input_blocked(window, cx)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum InputEvent {
@@ -1299,11 +1340,15 @@ impl Render for TextInput {
                     .bg(colors.card)
             })
             .track_focus(&self.focus)
-            .when(!self.secret && !self.read_only, |view| {
-                view.on_action(cx.listener(|this, action: &TypeDictation, window, cx| {
-                    this.replace_text_in_range(None, &action.0, window, cx)
-                }))
-            })
+            .on_action(cx.listener(|this, action: &TypeDictation, window, cx| {
+                if this.secret || this.read_only || !TypeDictation::takes(&this.focus, window, cx) {
+                    return;
+                }
+                if let Some(text) = &action.text {
+                    this.replace_text_in_range(None, text, window, cx);
+                }
+                action.taken.store(true, Ordering::SeqCst);
+            }))
             .role(if self.secret {
                 Role::PasswordInput
             } else if self.multiline {
