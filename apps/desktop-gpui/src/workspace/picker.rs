@@ -1,6 +1,6 @@
 //! Shipping's open-note dialog (`apps/desktop/src/shared/open-note-dialog.tsx`), opened by the
 //! sidebar search button and Mod+K. `search` decides what it lists; this view draws it and owns
-//! the notes and people snapshot, the persisted recently opened notes and the cmdk-style
+//! the notes and entities snapshot, the persisted recently opened notes and the cmdk-style
 //! selection.
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
@@ -19,7 +19,7 @@ use serde_json::json;
 use super::{
     mutations::failure,
     navigation::Route,
-    search::{self, MAX_RECENT, Move, Note, Person, Row},
+    search::{self, Kind, MAX_RECENT, Move, Note, Row},
 };
 use crate::shipping_store::{DESKTOP, RECENTLY_OPENED_SESSIONS};
 use crate::ui::a11y::Accessible;
@@ -100,9 +100,11 @@ SELECT kind, id, title, created_at, event_start, event_end, has_event, has_relat
             SELECT 1 FROM sessions s WHERE s.id = c.session_id AND s.deleted_at IS NULL))
 ) ORDER BY julianday(date) DESC, source, date DESC, id";
 
-/// The contacts the Contacts list shows, all but the library's owner (the viewer, else shipping's
-/// `useOwnerUserId`), by name, else email.
-pub(super) const PEOPLE_QUERY: &str = "SELECT id, name, email FROM humans
+/// What else the dialog finds, by name, else email: catalog folders (only those have a page), the
+/// contacts the Contacts list shows, all but the library's owner (the viewer, else shipping's
+/// `useOwnerUserId`), and organizations.
+pub(super) const ENTITIES_QUERY: &str = "SELECT * FROM (
+SELECT 'person' AS kind, id, name, email FROM humans
 WHERE deleted_at IS NULL AND id <> COALESCE(?1, (SELECT user_id FROM (
     SELECT owner_user_id AS user_id, updated_at, 0 AS source_priority FROM sessions
       WHERE owner_user_id <> '' AND deleted_at IS NULL
@@ -111,7 +113,9 @@ WHERE deleted_at IS NULL AND id <> COALESCE(?1, (SELECT user_id FROM (
     UNION ALL SELECT owner_user_id, updated_at, 2 FROM chat_groups
       WHERE owner_user_id <> '' AND deleted_at IS NULL
   ) ORDER BY source_priority, updated_at DESC, user_id LIMIT 1), '00000000-0000-0000-0000-000000000000')
-ORDER BY CASE WHEN name <> '' THEN name ELSE email END COLLATE NOCASE, id";
+UNION ALL SELECT 'organization', id, name, '' FROM organizations WHERE deleted_at IS NULL
+UNION ALL SELECT 'folder', id, path, '' FROM folders WHERE deleted_at IS NULL AND path <> ''
+) ORDER BY CASE WHEN name <> '' THEN name ELSE email END COLLATE NOCASE, id";
 
 /// A sandbox's list; a channel run uses shipping's `RecentlyOpenedSessions`.
 const RECENT_KEY: &str = "gpui_recent_sessions";
@@ -127,7 +131,7 @@ pub struct NotePicker {
     runtime: RuntimeHandle,
     input: Entity<TextInput>,
     notes: Arc<[Note]>,
-    people: Arc<[Person]>,
+    entities: Arc<[search::Entity]>,
     recent: VecDeque<SessionId>,
     shipping: Option<Arc<StoreJson>>,
     /// Until the stored list is read, opened notes are kept in memory and not written back.
@@ -179,7 +183,7 @@ impl NotePicker {
             runtime,
             input,
             notes: Arc::from([]),
-            people: Arc::from([]),
+            entities: Arc::from([]),
             recent: VecDeque::new(),
             shipping: crate::shipping_store::ShippingStore::get(cx),
             restored: false,
@@ -204,7 +208,7 @@ impl NotePicker {
         self.generation.advance();
         self.viewer = viewer;
         self.notes = Arc::from([]);
-        self.people = Arc::from([]);
+        self.entities = Arc::from([]);
         self.refilter(true, cx);
     }
 
@@ -237,7 +241,7 @@ impl NotePicker {
         self.load(cx);
     }
 
-    /// Reads the notes and people and, the first time, the stored recently opened notes.
+    /// Reads the notes and entities and, the first time, the stored recently opened notes.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
@@ -254,9 +258,9 @@ impl NotePicker {
                     .execute(NOTES_QUERY.into(), vec![json!(viewer)])
                     .await
                     .map_err(failure)?;
-                let people = services
+                let entities = services
                     .executor
-                    .execute(PEOPLE_QUERY.into(), vec![json!(viewer)])
+                    .execute(ENTITIES_QUERY.into(), vec![json!(viewer)])
                     .await
                     .map_err(failure)?;
                 let notes = rows
@@ -289,7 +293,13 @@ impl NotePicker {
                     })
                     .map(note)
                     .collect::<Arc<[Note]>>();
-                Ok((notes, people.iter().map(person).collect::<Arc<[Person]>>()))
+                Ok((
+                    notes,
+                    entities
+                        .iter()
+                        .map(entity)
+                        .collect::<Arc<[search::Entity]>>(),
+                ))
             });
         let stored = (!self.restored)
             .then(|| load_recent(&self.runtime, self.shipping.clone(), self.cancel.clone()));
@@ -325,9 +335,9 @@ impl NotePicker {
                     }
                 }
                 match notes {
-                    Ok((notes, people)) => {
+                    Ok((notes, entities)) => {
                         this.notes = notes;
-                        this.people = people;
+                        this.entities = entities;
                     }
                     Err(ServiceError::Cancelled) => return,
                     Err(error) => tracing::warn!(%error, "open-note dialog could not read notes"),
@@ -362,7 +372,7 @@ impl NotePicker {
         let recent = self.recent.iter().cloned().collect::<Vec<_>>();
         let rows = search::rows_for_locale(
             &self.notes,
-            &self.people,
+            &self.entities,
             &recent,
             &self.input.read(cx).buffer.text,
             crate::i18n::current_locale(cx),
@@ -405,9 +415,9 @@ impl NotePicker {
                                         _ => "session",
                                     });
                                 }
-                                Row::Person(_) => {
+                                Row::Entity(entity) => {
                                     result_count += 1;
-                                    entity_types.insert("human");
+                                    entity_types.insert(entity.kind.key());
                                 }
                                 Row::Heading { .. } | Row::Gap => {}
                             }
@@ -452,7 +462,7 @@ impl NotePicker {
                     Route::SharedSession(_) => "shared_session",
                     _ => "session",
                 },
-                Row::Person(_) => "human",
+                Row::Entity(entity) => entity.kind.key(),
                 Row::Heading { .. } | Row::Gap => "unknown",
             };
             let had_query = !self.input.read(cx).buffer.text.trim().is_empty();
@@ -561,12 +571,11 @@ impl NotePicker {
                         false,
                     )
                 }
-                Row::Person(person) => (
-                    "product/UserIcon.svg",
-                    person.label().clone().into(),
+                Row::Entity(entity) => (
+                    entity.kind.icon(),
+                    entity.label.clone().into(),
                     crate::i18n::SOURCE_LOCALE,
-                    (!person.name.is_empty() && !person.email.is_empty())
-                        .then(|| person.email.clone().into()),
+                    (!entity.hint.is_empty()).then(|| entity.hint.clone().into()),
                     false,
                 ),
             };
@@ -575,7 +584,7 @@ impl NotePicker {
             .id(index)
             .a11y_option(
                 match &self.rows[index] {
-                    Row::Person(person) => SharedString::from(person.spoken_label()),
+                    Row::Entity(entity) => SharedString::from(entity.spoken_label()),
                     _ if locked => SharedString::from(format!("{title}, {requires_pro}")),
                     _ => title.clone(),
                 },
@@ -653,15 +662,26 @@ pub(super) fn note(row: &serde_json::Value) -> Note {
     }
 }
 
-/// A `PEOPLE_QUERY` row as the dialog searches it.
-pub(super) fn person(row: &serde_json::Value) -> Person {
+/// An `ENTITIES_QUERY` row as the dialog searches it, by its label and hint: a folder's name and
+/// parent path, a person's name and email (or the email alone), an organization's name.
+pub(super) fn entity(row: &serde_json::Value) -> search::Entity {
     let name = row["name"].as_str().unwrap_or_default();
     let email = row["email"].as_str().unwrap_or_default();
-    Person {
+    let (kind, label, hint) = match row["kind"].as_str() {
+        Some("folder") => {
+            let (parent, folder) = name.rsplit_once('/').unwrap_or(("", name));
+            (Kind::Folder, folder, parent)
+        }
+        Some("organization") => (Kind::Organization, name, ""),
+        _ if name.is_empty() => (Kind::Person, email, ""),
+        _ => (Kind::Person, name, email),
+    };
+    search::Entity {
+        kind,
         id: row["id"].as_str().unwrap_or_default().into(),
-        name: name.into(),
-        email: email.into(),
-        words: search::participant_words(&format!("{name} {email}")),
+        label: label.into(),
+        hint: hint.into(),
+        words: search::participant_words(&format!("{label} {hint}")),
     }
 }
 
@@ -697,7 +717,7 @@ fn tracked(text: &str, size: f32, window: &Window, cx: &App) -> Vec<gpui::Div> {
 fn row_height(row: &Row) -> f32 {
     match row {
         Row::Heading { separator, .. } => 28. + if *separator { 13. } else { 0. },
-        Row::Page(_) | Row::Note { .. } | Row::Person(_) => 40.,
+        Row::Page(_) | Row::Note { .. } | Row::Entity(_) => 40.,
         Row::Gap => 6.,
     }
 }
@@ -868,7 +888,7 @@ impl Render for NotePicker {
             } else {
                 SharedString::from(note.title.clone())
             }),
-            Row::Person(person) => Some(SharedString::from(person.spoken_label())),
+            Row::Entity(entity) => Some(SharedString::from(entity.spoken_label())),
             _ => None,
         });
         let dialog_title = crate::i18n::t_resolved("Search notes and pages...", cx);
