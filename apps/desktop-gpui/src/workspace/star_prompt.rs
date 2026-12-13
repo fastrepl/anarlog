@@ -239,33 +239,41 @@ impl WorkspaceView {
                         ),
                 )
                 .child(
+                    // The focus ring sits outside the filled button, where it contrasts.
                     div()
-                        .id("github-star-prompt-star")
-                        .debug_selector(|| "github-star-prompt-star".into())
-                        .track_focus(&self.star_prompt.star)
-                        .a11y_button(star.text)
-                        .a11y_language(star.locale)
                         .flex_shrink_0()
-                        .h(px(28.))
-                        .px_3()
+                        .p(px(2.))
                         .rounded(radius::FULL)
-                        .flex()
-                        .items_center()
-                        .text_xs()
-                        .line_height(px(16.))
-                        .font_weight(MEDIUM)
-                        .cursor_pointer()
                         .border_1()
                         .border_color(if self.star_prompt.star.is_focused(window) {
                             colors.ring
                         } else {
                             gpui::transparent_black()
                         })
-                        .bg(colors.foreground)
-                        .text_color(colors.background)
-                        .hover(|style| style.bg(colors.foreground.opacity(0.9)))
-                        .on_click(cx.listener(|this, _, _, cx| this.answer_star_prompt(true, cx)))
-                        .child(star.text),
+                        .child(
+                            div()
+                                .id("github-star-prompt-star")
+                                .debug_selector(|| "github-star-prompt-star".into())
+                                .track_focus(&self.star_prompt.star)
+                                .a11y_button(star.text)
+                                .a11y_language(star.locale)
+                                .h(px(28.))
+                                .px_3()
+                                .rounded(radius::FULL)
+                                .flex()
+                                .items_center()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .font_weight(MEDIUM)
+                                .cursor_pointer()
+                                .bg(colors.foreground)
+                                .text_color(colors.background)
+                                .hover(|style| style.bg(colors.foreground.opacity(0.9)))
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.answer_star_prompt(true, cx)),
+                                )
+                                .child(star.text),
+                        ),
                 )
                 .child(
                     div()
