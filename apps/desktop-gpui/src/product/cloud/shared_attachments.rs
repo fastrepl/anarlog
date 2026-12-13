@@ -848,8 +848,9 @@ impl SharedAttachmentResolver {
     pub fn clear_preview_detached(&self, lease_id: String) {
         let this = self.clone();
         let _ = self.cloud.runtime().service(move |_| async move {
-            let _ =
-                clear_preview_scope(this.cloud.download_control(), &this.paths, &lease_id).await;
+            crate::log_err!(
+                clear_preview_scope(this.cloud.download_control(), &this.paths, &lease_id).await
+            );
             Ok(())
         });
     }

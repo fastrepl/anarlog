@@ -3383,10 +3383,12 @@ async fn persist_pending_auto_publish(
 }
 
 async fn clear_persisted_auto_publish(pool: &SqlitePool, account_id: &str, session_id: &SessionId) {
-    let _ = sqlx::query("DELETE FROM app_settings WHERE id = ?")
-        .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
-        .execute(pool)
-        .await;
+    crate::log_err!(
+        sqlx::query("DELETE FROM app_settings WHERE id = ?")
+            .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
+            .execute(pool)
+            .await
+    );
 }
 
 #[cfg(test)]
