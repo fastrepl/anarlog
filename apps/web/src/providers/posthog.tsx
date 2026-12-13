@@ -49,10 +49,6 @@ export function usePostHogClient() {
   return useContext(PostHogContext).client;
 }
 
-export function usePostHogOperation() {
-  return useContext(PostHogContext).runOrQueue;
-}
-
 export function PostHogProvider({
   children,
   enabled,

@@ -8,8 +8,6 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 
-import { Toaster } from "@anlg/ui/components/ui/toast";
-
 import { WebProviders } from "@/components/web-providers";
 import geistFont from "@/fonts/geist/geist-latin-wght-normal.woff2?url";
 import geistMonoFont from "@/fonts/geist/geist-mono-latin-wght-normal.woff2?url";
@@ -138,7 +136,6 @@ function RootDocument({ children }: { children: React.ReactNode }) {
       </head>
       <body>
         {children}
-        <Toaster position="bottom-right" />
         <Scripts />
       </body>
     </html>
