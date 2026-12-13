@@ -54,6 +54,16 @@ impl Person {
             &self.name
         }
     }
+
+    /// What a screen reader reads for its row: the name and, like the row, the email beside it,
+    /// so two people with the same name can be told apart.
+    pub fn spoken_label(&self) -> String {
+        if self.name.is_empty() || self.email.is_empty() {
+            self.label().to_string()
+        } else {
+            format!("{}, {}", self.name, self.email)
+        }
+    }
 }
 
 /// The lowercase words, space-separated, that a query's words must prefix to find a note by its
@@ -579,6 +589,11 @@ mod tests {
                 "person:sam3",
                 "person:sam4"
             ]
+        );
+        assert_ne!(
+            person("a", "Sam Ortiz", "sam@example.com").spoken_label(),
+            person("b", "Sam Ortiz", "sam.ortiz@example.org").spoken_label(),
+            "a screen reader tells same-named people apart"
         );
     }
 

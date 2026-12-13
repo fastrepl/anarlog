@@ -574,10 +574,10 @@ impl NotePicker {
         div()
             .id(index)
             .a11y_option(
-                if locked {
-                    SharedString::from(format!("{title}, {requires_pro}"))
-                } else {
-                    title.clone()
+                match &self.rows[index] {
+                    Row::Person(person) => SharedString::from(person.spoken_label()),
+                    _ if locked => SharedString::from(format!("{title}, {requires_pro}")),
+                    _ => title.clone(),
                 },
                 self.selected == Some(index),
             )
@@ -868,7 +868,7 @@ impl Render for NotePicker {
             } else {
                 SharedString::from(note.title.clone())
             }),
-            Row::Person(person) => Some(SharedString::from(person.label().clone())),
+            Row::Person(person) => Some(SharedString::from(person.spoken_label())),
             _ => None,
         });
         let dialog_title = crate::i18n::t_resolved("Search notes and pages...", cx);
