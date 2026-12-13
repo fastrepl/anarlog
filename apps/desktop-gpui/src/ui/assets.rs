@@ -13,7 +13,6 @@ impl AssetSource for Assets {
             "FileAddIcon.svg" => Some(include_bytes!("../../assets/FileAddIcon.svg")),
             "Search01Icon.svg" => Some(include_bytes!("../../assets/Search01Icon.svg")),
             "PencilEdit01Icon.svg" => Some(include_bytes!("../../assets/PencilEdit01Icon.svg")),
-            "InfoIcon.svg" => Some(include_bytes!("../../assets/InfoIcon.svg")),
             "ArrowUp01Icon.svg" => Some(include_bytes!("../../assets/ArrowUp01Icon.svg")),
             "ArrowDown01Icon.svg" => Some(include_bytes!("../../assets/ArrowDown01Icon.svg")),
             _ => None,
@@ -26,7 +25,6 @@ impl AssetSource for Assets {
             "FileAddIcon.svg",
             "Search01Icon.svg",
             "PencilEdit01Icon.svg",
-            "InfoIcon.svg",
             "ArrowUp01Icon.svg",
             "ArrowDown01Icon.svg",
         ]

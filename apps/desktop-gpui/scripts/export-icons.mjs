@@ -2,7 +2,6 @@ import {
   FileAddIcon,
   Search01Icon,
   PencilEdit01Icon,
-  InfoIcon,
   ArrowUp01Icon,
   ArrowDown01Icon,
 } from "@hugeicons/core-free-icons";
@@ -17,7 +16,6 @@ for (const [name, data] of Object.entries({
   FileAddIcon,
   Search01Icon,
   PencilEdit01Icon,
-  InfoIcon,
   ArrowUp01Icon,
   ArrowDown01Icon,
 })) {

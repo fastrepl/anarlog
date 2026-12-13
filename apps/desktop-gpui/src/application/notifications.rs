@@ -129,7 +129,6 @@ struct Notice {
     lifecycle: Lifecycle,
     error: bool,
     loading: bool,
-    logo: bool,
 }
 
 impl Notice {
@@ -150,7 +149,6 @@ impl Notice {
             lifecycle,
             error: false,
             loading: false,
-            logo: false,
         }
     }
 
@@ -365,7 +363,6 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
         notices.push(Notice {
             dismissal: "auth-promotion".into(),
             action: Some((crate::i18n::t_resolved_for(locale, "Sign in"), Act::SignIn)),
-            logo: true,
             ..Notice::new(
                 "sign-in-benefits",
                 message.text,
@@ -736,9 +733,6 @@ impl ApplicationView {
         .dismissible(notice.lifecycle != Lifecycle::Condition);
         if let Some(detail) = notice.detail.clone() {
             toast = toast.description(detail);
-        }
-        if notice.logo {
-            toast = toast.image("product/AnarlogIcon.png");
         }
         if let Some((label, act)) = notice.action {
             // What's new removes its notice once the release notes open, and keeps it while

@@ -11,8 +11,8 @@ use std::{
 use gpui::{
     Animation, AnimationExt, App, AppContext, Context, ElementId, Entity, FontWeight, Global, Hsla,
     InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Task, Transformation, Window, div, img, percentage,
-    prelude::FluentBuilder, px, relative, rgb, svg,
+    StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder, px, relative,
+    rgb,
 };
 
 use crate::ui::a11y::Accessible;
@@ -55,7 +55,6 @@ pub struct Toast {
     description: Option<SharedString>,
     tone: Tone,
     loading: bool,
-    image: Option<SharedString>,
     action: Option<ToastAction>,
     duration: Option<Duration>,
     dismissible: bool,
@@ -74,7 +73,6 @@ impl Toast {
             description: None,
             tone,
             loading: false,
-            image: None,
             action: None,
             duration,
             dismissible: true,
@@ -178,12 +176,6 @@ impl Toast {
     /// condition that only clears on its own, such as an expired session.
     pub fn keep_on_action(mut self) -> Self {
         self.action_dismisses = false;
-        self
-    }
-
-    /// An image in place of the tone icon.
-    pub fn image(mut self, path: impl Into<SharedString>) -> Self {
-        self.image = Some(path.into());
         self
     }
 
@@ -437,12 +429,14 @@ pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> boo
     true
 }
 
-fn tone_icon(tone: Tone, colors: &crate::ui::theme::Theme) -> (&'static str, Hsla) {
+/// The toast's kind, shown as the colour of its leading bar and its timer. Each keeps 3:1
+/// against the card in light and dark.
+fn tone_color(tone: Tone, colors: &crate::ui::theme::Theme) -> Hsla {
     match tone {
-        Tone::Success => ("product/CheckmarkCircle02Icon.svg", rgb(0x009966).into()),
-        Tone::Warning => ("product/AlertCircleIcon.svg", rgb(0xe17100).into()),
-        Tone::Error => ("product/AlertCircleIcon.svg", colors.destructive),
-        Tone::Info => ("InfoIcon.svg", rgb(0x155dfc).into()),
+        Tone::Info => rgb(0x2b7fff).into(),
+        Tone::Success => rgb(0x009966).into(),
+        Tone::Warning => rgb(0xe17100).into(),
+        Tone::Error => colors.alert_foreground,
     }
 }
 
@@ -517,31 +511,19 @@ impl Toasts {
         let behind = stacked && depth > 0;
         let expanded = item.expanded && !behind;
         let remaining = item.remaining(now);
-        let (icon, color) = tone_icon(toast.tone, &colors);
-        let leading = if let Some(image) = &toast.image {
-            img(image.clone())
-                .size(px(20.))
-                .rounded(radius::SM)
-                .into_any_element()
-        } else if toast.loading {
-            svg()
-                .path("product/LoaderCircleIcon.svg")
-                .size(px(16.))
-                .text_color(colors.popover_foreground)
-                .with_animation(
-                    ElementId::Name(format!("toast-spin-{id}").into()),
-                    Animation::new(Duration::from_secs(1)).repeat(),
-                    |icon, delta| {
-                        icon.with_transformation(Transformation::rotate(percentage(delta)))
-                    },
-                )
-                .into_any_element()
+        let color = tone_color(toast.tone, &colors);
+        // The kind's colour as a bar beside the text, like Upcoming's events; it pulses while
+        // a loading toast's work runs.
+        let bar = div().w(px(3.)).flex_none().rounded(radius::FULL).bg(color);
+        let bar = if toast.loading {
+            bar.with_animation(
+                ElementId::Name(format!("toast-pulse-{id}").into()),
+                Animation::new(Duration::from_millis(1_200)).repeat(),
+                |bar, delta| bar.opacity(0.4 + 0.6 * (delta * 2. - 1.).abs()),
+            )
+            .into_any_element()
         } else {
-            svg()
-                .path(icon)
-                .size(px(16.))
-                .text_color(color)
-                .into_any_element()
+            bar.into_any_element()
         };
         let toggle = {
             let id = id.clone();
@@ -611,11 +593,6 @@ impl Toasts {
             let progress = (remaining.as_secs_f32() / total.max(f32::EPSILON)).clamp(0., 1.);
             let seconds = remaining.as_millis().div_ceil(1_000);
             let paused = item.deadline.is_none();
-            let bar = match toast.tone {
-                Tone::Error => colors.destructive,
-                Tone::Success => rgb(0x00bc7d).into(),
-                _ => rgb(0x2b7fff).into(),
-            };
             let id = id.clone();
             div()
                 .id(SharedString::from(format!("toast-timer-{id}")))
@@ -677,7 +654,7 @@ impl Toasts {
                     progress,
                     2.,
                     colors.border.opacity(0.4),
-                    bar,
+                    color,
                 ))
         });
         let scale = (1. - depth as f32 * STACK_SCALE_STEP).max(0.88);
@@ -723,44 +700,38 @@ impl Toasts {
             .child(
                 div()
                     .flex()
-                    .items_center()
-                    .min_h(px(44.))
                     .gap(px(8.))
                     .px(px(10.))
-                    .py(px(6.))
+                    .py(px(12.))
                     .when(item.has_details(), |header| header.cursor_pointer())
-                    .child(
-                        div()
-                            .size(px(32.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(leading),
-                    )
+                    .child(bar)
                     .child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(13.))
-                            .line_height(px(20.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(toast.message.clone()),
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .child(
+                                div()
+                                    .text_size(px(13.))
+                                    .line_height(px(20.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(toast.message.clone()),
+                            )
+                            .when_some(
+                                toast.description.clone().filter(|_| expanded),
+                                |text, description| {
+                                    text.child(
+                                        div()
+                                            .text_xs()
+                                            .line_height(px(16.))
+                                            .text_color(colors.muted_foreground)
+                                            .child(description),
+                                    )
+                                },
+                            ),
                     ),
-            )
-            .when_some(
-                toast.description.clone().filter(|_| expanded),
-                |card, text| {
-                    card.child(
-                        div()
-                            .px(px(10.))
-                            .pb(px(10.))
-                            .text_xs()
-                            .line_height(px(16.))
-                            .text_color(colors.muted_foreground)
-                            .child(text),
-                    )
-                },
             )
             // The undo gauge sits in the description slot, whose padding remains.
             .when(gauge.is_some(), |card| card.child(div().h(px(10.))))
