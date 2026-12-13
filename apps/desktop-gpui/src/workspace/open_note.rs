@@ -262,6 +262,8 @@ pub struct NoteView {
     versions: versions::Versions,
     /// Shown in its own window, which has no "Open in New Window" and clears the traffic lights.
     standalone: bool,
+    /// In the main window on macOS, the header is the title bar and starts with this.
+    title_bar: Option<AnyView>,
     /// Shipping's ⌘F / ⌘H find & replace bar over the shown tab.
     find: Entity<FindBar>,
     /// The open note's pre-meeting brief sources, and a brief being written.
@@ -897,6 +899,7 @@ impl NoteView {
             pending_edits,
             versions: Default::default(),
             standalone: false,
+            title_bar: None,
             find: cx.new(FindBar::new),
             brief: None,
             brief_job: brief::BriefJob::default(),
@@ -914,6 +917,10 @@ impl NoteView {
 
     pub fn set_standalone(&mut self) {
         self.standalone = true;
+    }
+
+    pub(super) fn set_title_bar(&mut self, leading: AnyView) {
+        self.title_bar = Some(leading);
     }
 
     /// Shipping's `SessionShareButton` toggles its popover under the button.
@@ -3796,11 +3803,14 @@ impl NoteView {
             let untitled = crate::i18n::t("Untitled", cx);
             (measure(&title).max(measure(untitled)) + px(2.)).min(px(224.))
         };
-        div()
+        let in_title_bar = self.title_bar.is_some();
+        let header = div()
             .flex()
-            .h(px(48.))
-            .flex_shrink_0()
-            .pb(px(2.))
+            .when_else(
+                in_title_bar,
+                |header| header.flex_1().min_w_0().h_full(),
+                |header| header.h(px(48.)).flex_shrink_0().pb(px(2.)),
+            )
             // A standalone window's header starts after the macOS traffic lights.
             .pl(if self.standalone && cfg!(target_os = "macos") {
                 crate::zoom::window_controls_gutter(cx) + px(4.)
@@ -3847,8 +3857,8 @@ impl NoteView {
                         ),
                 )
             })
-            // A standalone window's header is its macOS title bar.
-            .child(if self.standalone {
+            // A standalone window's header is its macOS title bar, as is the main window's there.
+            .child(if self.standalone || in_title_bar {
                 crate::platform::windows::title_area()
             } else {
                 div().flex_1().min_w_0()
@@ -3949,7 +3959,11 @@ impl NoteView {
                                 }),
                             )
                     }),
-            )
+            );
+        match &self.title_bar {
+            Some(leading) => super::sidebar::title_bar(leading, header, cx).into_any_element(),
+            None => header.into_any_element(),
+        }
     }
 
     fn menu(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
@@ -3962,7 +3976,11 @@ impl NoteView {
             .a11y_group(gpui::Role::Menu, more.text)
             .a11y_language(more.locale)
             .absolute()
-            .top(px(39.))
+            // Just under the More button, centred in the header.
+            .top(match self.title_bar {
+                Some(_) => super::sidebar::title_bar_height(cx) / 2. + px(16.),
+                None => px(39.),
+            })
             .right(px(8.))
             .w(px(224.))
             .occlude()
@@ -4316,7 +4334,19 @@ impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
-            return gate;
+            return match &self.title_bar {
+                Some(leading) => div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(super::sidebar::title_bar(
+                        leading,
+                        crate::platform::windows::title_area(),
+                        cx,
+                    ))
+                    .child(gate),
+                None => gate,
+            };
         }
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
@@ -4451,6 +4481,16 @@ impl Render for NoteView {
             .when(ready, |view| {
                 view.child(self.header(title_in_body, window, cx))
             })
+            .when_some(
+                self.title_bar.as_ref().filter(|_| !ready),
+                |view, leading| {
+                    view.child(super::sidebar::title_bar(
+                        leading,
+                        crate::platform::windows::title_area(),
+                        cx,
+                    ))
+                },
+            )
             .when(ready, |view| view.child(self.pending_edits.clone()))
             .when(find_shown, |view| {
                 view.child(div().px_3().pt_1().child(self.find.clone()))

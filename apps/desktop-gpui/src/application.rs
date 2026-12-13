@@ -1010,8 +1010,14 @@ impl ApplicationView {
             return;
         }
         let runtime = self.runtime.clone();
+        let title_bar = self.workspace.read(cx).title_bar();
         let view = cx.new(|cx| {
-            crate::product::sharing::shared_note::SharedNoteView::new(runtime, id, preview, cx)
+            let mut view =
+                crate::product::sharing::shared_note::SharedNoteView::new(runtime, id, preview, cx);
+            if let Some(leading) = title_bar {
+                view.set_title_bar(leading);
+            }
+            view
         });
         self.workspace.update(cx, |workspace, cx| {
             workspace.set_route_content(route, view.into(), cx)
