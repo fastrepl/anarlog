@@ -28,6 +28,11 @@ const CTA_MAX_WIDTH: f32 = 640.;
 const FIELD_HEIGHT: f32 = 40.;
 /// The floating panel's border and padding around its composer, keeping their corners concentric.
 const PANEL_INSET: f32 = 5.;
+/// The collapsed bar's gap above the bottom edge.
+const FLOATING_BOTTOM: f32 = 12.;
+/// On the empty tab shipping's inline CTA wrapper adds a ~6px line-box gap below its
+/// `bottom-3` offset; note pages use a block wrapper without it.
+const HOME_LIFT: f32 = 6.;
 const RIGHT_PANEL_MIN_WIDTH: f32 = 320.;
 const REVEAL: Duration = Duration::from_millis(70);
 
@@ -138,6 +143,17 @@ pub fn right_panel(chat: &Entity<ChatView>, window: &Window, cx: &App) -> Option
     )
 }
 
+/// How far the floating chat bar reaches up from the bottom of Home, so Home's notes can end
+/// above it; nothing when chat is docked in the right panel.
+pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
+    match chat.read(cx).mode {
+        ChatMode::RightPanelOpen => 0.,
+        ChatMode::FloatingClosed | ChatMode::FloatingOpen => {
+            FLOATING_BOTTOM + HOME_LIFT + FIELD_HEIGHT
+        }
+    }
+}
+
 /// The floating button or floating chat drawn over the main surface.
 type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -152,10 +168,8 @@ pub fn overlay(
 ) -> Option<AnyElement> {
     let colors = theme(window);
     let mode = chat.read(cx).mode;
-    // On the empty tab shipping's inline CTA wrapper adds a ~6px line-box gap below its
-    // `bottom-3` offset; note pages use a block wrapper without it.
     let lift = if matches!(route, Route::Home) {
-        px(6.)
+        px(HOME_LIFT)
     } else {
         px(0.)
     };
@@ -183,7 +197,7 @@ pub fn overlay(
                             .max_w(px(CTA_MAX_WIDTH + 32.))
                             .px_4()
                             .pt_2()
-                            .pb(px(12.) + lift)
+                            .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
                             .gap_2()
                             .block_mouse_except_scroll()
