@@ -2194,14 +2194,15 @@ fn memo_templates_narrow(
     click(cx, window, 100., 23.);
 }
 
-/// The note header's folder picker, Meeting info, Export modal and the summary tab's menu.
+/// The more menu's folder picker and Meeting info, the Export modal and the summary tab's menu.
 fn note_header(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 52., 70.);
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 145.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
@@ -2222,7 +2223,7 @@ fn note_header(
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 70.);
-    click(cx, window, 800., 227.);
+    click(cx, window, 800., 259.);
     capture(cx, window, out, "export-modal");
     type_text(cx, window, &["escape"]);
     // The active summary tab's right-click menu.
@@ -2233,12 +2234,22 @@ fn note_header(
 }
 
 /// The note's ••• menu with its Meeting info submenu, for a note without and with a calendar
-/// event, then with chat docked on the right, and in the narrowest windows.
+/// event, then with chat docked on the right, and in the narrowest windows; the header of a filed
+/// note before and after a summary, and Move to's folder picker.
 fn note_menu(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    capture(cx, window, out, "note-header-filed");
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    capture(cx, window, out, "note-header-summary");
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 145.);
+    capture(cx, window, out, "note-menu-move-to");
+    type_text(cx, window, &["escape"]);
     for (session, name) in [
         ("s-sync", "note-menu-meeting-info"),
         ("s-hiring", "note-menu-meeting-info-event"),
@@ -2270,6 +2281,10 @@ fn note_menu(
         click(cx, window, width - 22., 70.);
         click(cx, window, width - 110., 113.);
         capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
+        type_text(cx, window, &["escape"]);
+        click(cx, window, width - 22., 70.);
+        click(cx, window, width - 110., 145.);
+        capture(cx, window, out, &format!("note-menu-move-to-{width}"));
         type_text(cx, window, &["escape"]);
     }
 }
@@ -3870,7 +3885,7 @@ fn note_windows(
     capture(cx, window, out, "note-conflict");
     click(cx, window, 888., 70.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 143.);
+    click(cx, window, 800., 175.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {
