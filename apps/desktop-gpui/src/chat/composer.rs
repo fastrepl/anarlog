@@ -1456,6 +1456,11 @@ impl Render for Composer {
             .id("chat-composer")
             .key_context("ChatComposer")
             .track_focus(&self.focus)
+            .on_action(cx.listener(
+                |this, action: &crate::ui::input::TypeDictation, window, cx| {
+                    this.replace_text_in_range(None, &action.0, window, cx)
+                },
+            ))
             .role(gpui::Role::MultilineTextInput)
             .aria_label("Chat draft")
             .aria_placeholder(self.placeholder.clone())

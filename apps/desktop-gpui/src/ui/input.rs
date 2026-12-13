@@ -17,6 +17,12 @@ use super::{
     theme::{is_dark, radius, theme},
 };
 
+/// A finished dictation for the field it was dictated into. Only editable fields that aren't
+/// secret handle it, so its availability on a focus handle says whether dictation may target it.
+#[derive(Clone, PartialEq, gpui::Action)]
+#[action(namespace = dictation, no_json, no_register)]
+pub struct TypeDictation(pub String);
+
 #[derive(Clone, Debug)]
 pub enum InputEvent {
     Changed,
@@ -1293,6 +1299,11 @@ impl Render for TextInput {
                     .bg(colors.card)
             })
             .track_focus(&self.focus)
+            .when(!self.secret && !self.read_only, |view| {
+                view.on_action(cx.listener(|this, action: &TypeDictation, window, cx| {
+                    this.replace_text_in_range(None, &action.0, window, cx)
+                }))
+            })
             .role(if self.secret {
                 Role::PasswordInput
             } else if self.multiline {
