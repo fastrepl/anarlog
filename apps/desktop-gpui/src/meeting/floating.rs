@@ -1470,6 +1470,64 @@ mod tests {
         );
         assert_eq!(selves(cx), [false; 6]);
 
+        // A voice assigned by hand keeps its name for live words the journal has not folded yet.
+        cx.update(|_, cx| {
+            let live = LiveState::global(cx).unwrap();
+            live.update(cx, |state, cx| {
+                let mut meeting = state.current().unwrap().clone();
+                let mut segments = meeting.segments.to_vec();
+                let mut unfolded = segment(
+                    "g",
+                    ChannelProfile::DirectMic,
+                    None,
+                    (9000, 9100),
+                    &["Later"],
+                );
+                Arc::get_mut(&mut unfolded).unwrap().words[0].id = Some("wn".into());
+                segments[0] = unfolded;
+                meeting.segments = segments.into();
+                state.set(Some(meeting), cx);
+            });
+        });
+        futures::executor::block_on(
+            super::super::store::TranscriptStore(runtime.clone())
+                .journal(
+                    "t".into(),
+                    "assigned-journal".into(),
+                    anlg_listener_core::LiveTranscriptDelta {
+                        new_words: vec![anlg_transcript::FinalizedWord {
+                            id: "wn".into(),
+                            text: "Later".into(),
+                            start_ms: 9000,
+                            end_ms: 9100,
+                            channel: 0,
+                            state: anlg_transcript::WordState::Final,
+                            speaker_index: Some(1),
+                        }],
+                        replaced_ids: Vec::new(),
+                        partials: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        sql(
+            r#"UPDATE transcripts SET speaker_hints_json = json_insert(speaker_hints_json, '$[#]', json('{"id":"wa:user_speaker_assignment","word_id":"wa","type":"user_speaker_assignment","value":"{\"human_id\":\"h-ben\",\"scope\":\"speaker\",\"channel\":0,\"speaker_index\":1}"}')), content_revision = content_revision + 1 WHERE id = 't'"#,
+        );
+        settle(
+            cx,
+            [
+                "Ben Ortiz",
+                "Ana Lima",
+                "Speaker 3",
+                "Ana Lima",
+                "Ana Lima",
+                "Ana Lima",
+            ],
+        );
+        assert_eq!(selves(cx), [false; 6]);
+
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

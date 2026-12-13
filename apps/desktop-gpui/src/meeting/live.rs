@@ -45,23 +45,28 @@ pub struct NoteSpeakers {
 }
 
 impl NoteSpeakers {
-    fn from_transcript(transcript: SessionTranscript) -> Self {
+    /// `folded` is the transcript without live words still in the journal: the note infers the
+    /// microphone's owner from those words alone.
+    fn from_transcript(transcript: SessionTranscript, folded: SessionTranscript) -> Self {
         let mut assigned = HashMap::new();
-        let mut microphone_owner = HashMap::new();
         for segment in &transcript.segments {
             let Some(human_id) = segment.key.speaker_human_id.as_deref() else {
-                if segment.key.channel == anlg_transcript::ChannelProfile::DirectMic {
-                    let owner = super::speaker::owns_microphone(segment);
-                    for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
-                        microphone_owner.insert(id.clone(), owner);
-                    }
-                }
                 continue;
             };
             let label = SharedString::from(segment.speaker_label.clone());
             let is_self = transcript.self_identity.human_id.as_deref() == Some(human_id);
             for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
                 assigned.insert(id.clone(), (label.clone(), is_self));
+            }
+        }
+        let mut microphone_owner = HashMap::new();
+        for segment in folded.segments.iter().filter(|segment| {
+            segment.key.channel == anlg_transcript::ChannelProfile::DirectMic
+                && segment.key.speaker_human_id.is_none()
+        }) {
+            let owner = super::speaker::owns_microphone(segment);
+            for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
+                microphone_owner.insert(id.clone(), owner);
             }
         }
         Self {
@@ -218,15 +223,22 @@ impl LiveState {
             };
             loop {
                 watch.snapshots.borrow_and_update();
-                // Live words still in the journal stay out, as they do from the note's labels.
-                let speakers = match store.load_folded(followed.clone(), reads.clone()) {
-                    Ok(reply) => reply.receive().await.ok(),
-                    Err(_) => None,
+                let speakers = match (
+                    store.load(followed.clone(), reads.clone()),
+                    store.load_folded(followed.clone(), reads.clone()),
+                ) {
+                    (Ok(transcript), Ok(folded)) => {
+                        match (transcript.receive().await, folded.receive().await) {
+                            (Ok(transcript), Ok(folded)) => Some((transcript, folded)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
                 }
-                .map(|transcript| {
+                .map(|(transcript, folded)| {
                     (
                         followed.clone(),
-                        Arc::new(NoteSpeakers::from_transcript(transcript)),
+                        Arc::new(NoteSpeakers::from_transcript(transcript, folded)),
                     )
                 });
                 if this
