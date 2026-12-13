@@ -8,7 +8,7 @@ use reqwest::multipart::Form;
 use crate::adapter::http::{ensure_success, streaming_file_part};
 use crate::adapter::{
     BatchFuture, BatchSttAdapter, ClientWithMiddleware, LanguageQuality, LanguageSupport,
-    append_path_if_missing,
+    MIXED_CAPTURE_CHANNEL, append_path_if_missing,
 };
 use crate::error::Error;
 
@@ -56,37 +56,9 @@ async fn do_transcribe_file(
     params: &ListenParams,
     file_path: PathBuf,
 ) -> Result<Response, Error> {
-    let language = params
-        .languages
-        .first()
-        .map(anlg_language::Language::iso639_code)
-        .unwrap_or("en");
-    let model = match params.model.as_deref() {
-        Some(model) if !crate::providers::is_meta_model(model) => model,
-        _ => "enhanced",
-    };
-    let mut transcription_config = serde_json::json!({
-        "language": language,
-        "model": model,
-    });
-    if params.num_speakers.is_some()
-        || params.min_speakers.is_some()
-        || params.max_speakers.is_some()
-    {
-        transcription_config["diarization"] = serde_json::json!("speaker");
-    }
-    if !params.keywords.is_empty() {
-        transcription_config["additional_vocab"] = serde_json::json!(
-            params
-                .keywords
-                .iter()
-                .map(|content| serde_json::json!({ "content": content }))
-                .collect::<Vec<_>>()
-        );
-    }
     let config = serde_json::json!({
         "type": "transcription",
-        "transcription_config": transcription_config,
+        "transcription_config": transcription_config(params),
     });
     let form = Form::new()
         .text("config", config.to_string())
@@ -117,6 +89,35 @@ async fn do_transcribe_file(
     };
 
     Ok(convert_response(transcript))
+}
+
+fn transcription_config(params: &ListenParams) -> serde_json::Value {
+    let language = params
+        .languages
+        .first()
+        .map(anlg_language::Language::iso639_code)
+        .unwrap_or("en");
+    let model = match params.model.as_deref() {
+        Some(model) if !crate::providers::is_meta_model(model) => model,
+        _ => "enhanced",
+    };
+    // Speechmatics labels speakers only when asked, and meetings arrive without a speaker
+    // count, so every speaker would share one label.
+    let mut transcription_config = serde_json::json!({
+        "language": language,
+        "model": model,
+        "diarization": "speaker",
+    });
+    if !params.keywords.is_empty() {
+        transcription_config["additional_vocab"] = serde_json::json!(
+            params
+                .keywords
+                .iter()
+                .map(|content| serde_json::json!({ "content": content }))
+                .collect::<Vec<_>>()
+        );
+    }
+    transcription_config
 }
 
 fn jobs_url(api_base: &str) -> Result<url::Url, Error> {
@@ -313,6 +314,17 @@ fn convert_response(transcript: SpeechmaticsTranscript) -> Response {
         }
     }
 
+    // Channel 0 (DirectMic) renders as exactly one speaker, the local user. Speechmatics
+    // diarizes the mixed upload, so several voices move to the mixed-capture channel to keep
+    // their labels, unlabeled words included, as the AssemblyAI adapter does.
+    let speakers: std::collections::HashSet<usize> =
+        words.iter().filter_map(|word| word.speaker).collect();
+    if speakers.len() > 1 {
+        for word in &mut words {
+            word.channel = MIXED_CAPTURE_CHANNEL;
+        }
+    }
+
     Response {
         metadata: serde_json::json!({ "provider": "speechmatics" }),
         results: Results {
@@ -342,6 +354,66 @@ mod tests {
     use super::*;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn meetings_without_a_speaker_count_are_diarized() {
+        assert_eq!(
+            transcription_config(&ListenParams::default()),
+            serde_json::json!({
+                "language": "en",
+                "model": "enhanced",
+                "diarization": "speaker",
+            })
+        );
+        assert_eq!(
+            transcription_config(&ListenParams {
+                model: Some("standard".to_string()),
+                languages: vec![anlg_language::ISO639::De.into()],
+                keywords: vec!["Anarlog".to_string()],
+                ..ListenParams::default()
+            }),
+            serde_json::json!({
+                "language": "de",
+                "model": "standard",
+                "diarization": "speaker",
+                "additional_vocab": [{ "content": "Anarlog" }],
+            })
+        );
+    }
+
+    #[test]
+    fn several_voices_keep_their_labels_on_the_mixed_capture_channel() {
+        let word = |content: &str, speaker: &str| {
+            serde_json::json!({
+                "type": "word",
+                "start_time": 0.1,
+                "end_time": 0.4,
+                "alternatives": [{ "content": content, "speaker": speaker }]
+            })
+        };
+        let words = |results: Vec<serde_json::Value>| {
+            let transcript: SpeechmaticsTranscript =
+                serde_json::from_value(serde_json::json!({ "results": results })).unwrap();
+            convert_response(transcript).results.channels[0].alternatives[0]
+                .words
+                .iter()
+                .map(|word| (word.channel, word.speaker))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            words(vec![word("Hi", "S1"), word("Hey", "S2"), word("um", "UU")]),
+            vec![
+                (MIXED_CAPTURE_CHANNEL, Some(1)),
+                (MIXED_CAPTURE_CHANNEL, Some(2)),
+                (MIXED_CAPTURE_CHANNEL, None),
+            ]
+        );
+        assert_eq!(
+            words(vec![word("Hi", "S1"), word("there", "S1")]),
+            vec![(0, Some(1)), (0, Some(1))]
+        );
+    }
 
     #[test]
     fn converts_json_v2_words_and_speakers() {
