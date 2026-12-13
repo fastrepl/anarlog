@@ -39,10 +39,18 @@ mod windows;
 #[cfg(any(target_os = "macos", test))]
 fn capture_failure(reason: &str, os_version: &str) -> String {
     match reason {
-        "access" => format!(
-            "Turn on Anarlog in System Settings > Privacy & Security > {}. If it's already on, quit and reopen Anarlog.",
-            crate::platform::permissions::accessibility_pane(os_version)
-        ),
+        "access" => {
+            let pane = crate::platform::permissions::accessibility_pane(os_version);
+            // From macOS 27.3 the grant can be limited to apps the person chooses.
+            let scope = if pane == "System & App Protection Override" {
+                ", including the app you're dictating into"
+            } else {
+                ""
+            };
+            format!(
+                "Turn on Anarlog in System Settings > Privacy & Security > {pane}{scope}. If it's already on, quit and reopen Anarlog."
+            )
+        }
         "secure" => "Dictation doesn't type into password fields.".into(),
         _ => "Click into a text field, then start dictation again.".into(),
     }
@@ -91,7 +99,7 @@ mod tests {
             ),
             (
                 "27.3",
-                "Privacy & Security > System & App Protection Override.",
+                "Privacy & Security > System & App Protection Override, including the app you're dictating into.",
             ),
         ] {
             assert!(

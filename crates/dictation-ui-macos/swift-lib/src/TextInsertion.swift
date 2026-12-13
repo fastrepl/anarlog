@@ -39,6 +39,7 @@ private enum PasteFailure: Error {
   case clipboard
   case prepare
   case keystroke
+  case focus
 }
 
 private final class DictationTarget {
@@ -80,21 +81,35 @@ private final class DictationTarget {
     return pid
   }
 
+  /// The focused element: the system-wide answer, or the frontmost app's own when the
+  /// system-wide one isn't a text field. Capture and every later focus check use this resolver,
+  /// so a field found through its app still counts as focused afterwards.
+  private func currentFocus() -> AXUIElement? {
+    let system = focusedElement()
+    if let system, acceptsText(system) || isSecure(system) { return system }
+    guard let pid = frontmostOtherApp() else { return system }
+    return focused(in: AXUIElementCreateApplication(pid), timeout: 0.5).0 ?? system
+  }
+
   /// Chromium and Electron build their tree only once an assistive app asks, and a web view can
   /// answer before its focused field exists. `AXManualAccessibility` asks without the window
-  /// animation and placement side effects of `AXEnhancedUserInterface`.
-  private func focusedWakingTree(_ pid: pid_t) -> AXUIElement? {
+  /// animation and placement side effects of `AXEnhancedUserInterface`. `.apiDisabled` when
+  /// Anarlog may not control this app, as with a macOS 27.3 grant limited to chosen apps.
+  private func focusedWakingTree(_ pid: pid_t) -> (AXUIElement?, AXError) {
     let app = AXUIElementCreateApplication(pid)
-    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
-    for attempt in 0..<4 {
-      if attempt > 0 { Thread.sleep(forTimeInterval: 0.05) }
-      if let element = focused(in: app, timeout: 0.5).0 ?? focusedElement(),
-        acceptsText(element) || isSecure(element)
-      {
-        return element
-      }
+    if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+      == .apiDisabled
+    {
+      return (nil, .apiDisabled)
     }
-    return nil
+    let deadline = Date().addingTimeInterval(0.3)
+    repeat {
+      let (element, error) = focused(in: app, timeout: 0.25)
+      if error == .apiDisabled { return (nil, error) }
+      if let element, acceptsText(element) || isSecure(element) { return (element, .success) }
+      Thread.sleep(forTimeInterval: 0.05)
+    } while Date() < deadline
+    return (nil, .noValue)
   }
 
   func isSecure(_ element: AXUIElement) -> Bool {
@@ -123,7 +138,9 @@ private final class DictationTarget {
     if error == .apiDisabled { return "access" }
     var field = systemFocus
     if field.map({ !acceptsText($0) && !isSecure($0) }) ?? true, let pid = frontmostOtherApp() {
-      field = focusedWakingTree(pid) ?? field
+      let (woken, appError) = focusedWakingTree(pid)
+      if appError == .apiDisabled { return "access" }
+      field = woken ?? field
     }
     guard let field else { return "none" }
     if isSecure(field) { return "secure" }
@@ -148,7 +165,7 @@ private final class DictationTarget {
 
   /// The captured field itself is still the focused text field: never whatever is focused now.
   func isFocused(_ token: String) -> Bool {
-    guard let target = target(token), let focused = focusedElement() else { return false }
+    guard let target = target(token), let focused = currentFocus() else { return false }
     return CFEqual(target, focused) && acceptsText(target)
   }
 
@@ -274,7 +291,9 @@ private final class DictationTarget {
   /// Pastes into the captured field while it has focus; the paste's id, or -1 when no
   /// keystroke was sent.
   func paste(_ token: String, text: String) -> Int {
-    guard isFocused(token), case .success(let id) = startPaste(text) else { return -1 }
+    guard isFocused(token), case .success(let id) = startPaste(text, into: token) else {
+      return -1
+    }
     return id
   }
 
@@ -369,7 +388,7 @@ private final class DictationTarget {
   }
 
   func insert(token: String, text: String) -> String {
-    guard token == self.token, let target = element, let focused = focusedElement(),
+    guard token == self.token, let target = element, let focused = currentFocus(),
       CFEqual(target, focused), acceptsText(focused)
     else {
       return "The focused text field changed. Copy your last dictation from Settings > Dictation."
@@ -387,8 +406,10 @@ private final class DictationTarget {
     guard isFocused(token) else {
       return "The focused text field changed. Copy your last dictation from Settings > Dictation."
     }
-    switch startPaste(text) {
+    switch startPaste(text, into: token) {
     case .success: return ""
+    case .failure(.focus):
+      return "The focused text field changed. Copy your last dictation from Settings > Dictation."
     case .failure(.keystroke):
       return "Could not insert text. Copy your last dictation from Settings > Dictation."
     case .failure(.clipboard):
@@ -398,10 +419,10 @@ private final class DictationTarget {
     }
   }
 
-  /// Puts `text` on the clipboard as a promise, sends Command-V, and restores the person's
-  /// clipboard once the read paste is finished (or after 30 s unread), unless they changed it
-  /// meanwhile.
-  private func startPaste(_ text: String) -> Result<Int, PasteFailure> {
+  /// Puts `text` on this Mac's clipboard as a promise, sends Command-V while the captured field
+  /// still has focus, and restores the person's clipboard once the read paste is finished (or
+  /// after 30 s unread), unless they changed it meanwhile.
+  private func startPaste(_ text: String, into token: String) -> Result<Int, PasteFailure> {
     guard let source = CGEventSource(stateID: .combinedSessionState),
       let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
       let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
@@ -419,7 +440,8 @@ private final class DictationTarget {
     item.setDataProvider(provider, forTypes: [.string])
     item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
     item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-    let clearedCount = pasteboard.clearContents()
+    // Never offered to the person's other devices through Universal Clipboard.
+    let clearedCount = pasteboard.prepareForNewContents(with: .currentHostOnly)
     guard pasteboard.writeObjects([item]) else {
       clipboardSnapshot = saved
       clipboardChangeCount = clearedCount
@@ -430,6 +452,11 @@ private final class DictationTarget {
     clipboardSnapshot = saved
     clipboardChangeCount = changeCount
     clipboardProvider = provider
+    // Reading the clipboard can take a while; the person may have moved to another field.
+    guard isFocused(token) else {
+      restoreClipboard(saved, expectedChangeCount: changeCount, retries: 2)
+      return .failure(.focus)
+    }
     let id = nextPaste
     nextPaste += 1
     pastes[id] = PasteRecord(provider: provider, saved: saved, changeCount: changeCount)
