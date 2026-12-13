@@ -17,24 +17,6 @@ export type MarketingPlanPrice =
     }
   | { kind: "custom" };
 
-// Behavioral variants only: consumers render their own (translated) labels,
-// so no navigation or analytics decision can depend on display copy.
-export type TierAction =
-  | { kind: "current" }
-  | { kind: "startTrial"; plan: "pro" }
-  | { kind: "checkout"; plan: "pro"; direction: "upgrade" | "downgrade" }
-  | null;
-
-export interface PlanTierData {
-  id: MarketingPlanTier;
-  name: string;
-  price: string;
-  period: string;
-  subtitle: string | null;
-  description: string;
-  features: PlanFeature[];
-}
-
 export interface MarketingPlanData {
   id: MarketingPlanTier;
   name: string;
@@ -165,64 +147,4 @@ export function getFixedPlanPrice(
     return null;
   }
   return { monthly: price.monthly, yearly: price.yearly };
-}
-
-export const PLAN_TIERS: PlanTierData[] = MARKETING_PLAN_TIERS.map((plan) => {
-  if (plan.price.kind === "fixed") {
-    const billingUnit = plan.price.billingUnit === "person" ? "/person" : "";
-    return {
-      id: plan.id,
-      name: plan.name,
-      price: `$${plan.price.monthly}`,
-      period: `${billingUnit}/month`,
-      subtitle: plan.price.yearly
-        ? `or $${plan.price.yearly}${billingUnit}/year`
-        : null,
-      description: plan.description,
-      features: plan.features.filter((feature) => feature.included),
-    };
-  }
-
-  return {
-    id: plan.id,
-    name: plan.name,
-    price: plan.price.kind === "free" ? "$0" : "Custom",
-    period: plan.price.kind === "free" ? "/month" : "",
-    subtitle: plan.price.kind === "custom" ? "Founder-led rollout" : null,
-    description: plan.description,
-    features: plan.features.filter((feature) => feature.included),
-  };
-});
-
-export const TIER_ORDER: Record<PlanTier, number> = {
-  free: 0,
-  pro: 1,
-};
-
-export function getActionForTier(
-  tierId: PlanTier,
-  currentPlan: PlanTier,
-  canStartTrial: boolean,
-): TierAction {
-  if (tierId === currentPlan) {
-    return { kind: "current" };
-  }
-
-  if (currentPlan === "free") {
-    if (tierId === "pro" && canStartTrial) {
-      return { kind: "startTrial", plan: "pro" };
-    }
-    return { kind: "checkout", plan: "pro", direction: "upgrade" };
-  }
-
-  if (tierId === "free") {
-    return null;
-  }
-
-  return {
-    kind: "checkout",
-    plan: tierId,
-    direction:
-      TIER_ORDER[tierId] > TIER_ORDER[currentPlan] ? "upgrade" : "downgrade",
-  };
 }
