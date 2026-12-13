@@ -5336,20 +5336,23 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
 
     type SentryReports = Arc<std::sync::Mutex<Vec<::sentry::protocol::Event<'static>>>>;
 
-    fn capture_sentry_reports() -> (SentryReports, ::sentry::ClientInitGuard) {
+    /// A hub of the test's own, bound with `SentryFutureExt::bind_hub`, so reports from other
+    /// tests running at the same time never reach this test's sink.
+    fn capture_sentry_reports() -> (SentryReports, Arc<::sentry::Hub>) {
         let reports = SentryReports::default();
         let sink = reports.clone();
-        let guard = ::sentry::init((
-            "https://public@example.ingest.sentry.io/123456",
-            ::sentry::ClientOptions {
-                before_send: Some(Arc::new(move |event| {
-                    sink.lock().unwrap().push(event);
-                    None
-                })),
-                ..Default::default()
-            },
-        ));
-        (reports, guard)
+        let client = ::sentry::Client::from(::sentry::apply_defaults(::sentry::ClientOptions {
+            dsn: "https://public@example.ingest.sentry.io/123456"
+                .parse()
+                .ok(),
+            before_send: Some(Arc::new(move |event| {
+                sink.lock().unwrap().push(event);
+                None
+            })),
+            ..Default::default()
+        }));
+        let hub = Arc::new(::sentry::Hub::new(Some(Arc::new(client)), Arc::default()));
+        (reports, hub)
     }
 
     /// A batch provider that answers every request with 503 once it has read the body.
@@ -5428,9 +5431,11 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn a_failed_finalizing_repair_sends_one_report_tagged_with_its_kind() {
+        use ::sentry::SentryFutureExt;
+
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let _consent = crate::telemetry::consent_test_guard();
-        let (reports, _sentry) = capture_sentry_reports();
+        let (reports, hub) = capture_sentry_reports();
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: dir.path().join("finalizing-failure.sqlite"),
@@ -5465,40 +5470,44 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         write_silent_chunk(chunks.join(format!("{started}-0-1000-0.mp3")));
 
         crate::telemetry::set_crash_reporting_enabled(true);
-        for event in [
-            SessionLifecycleEvent::Finalizing {
-                session_id: session.0.to_string(),
-            },
-            SessionLifecycleEvent::Active {
-                session_id: session.0.to_string(),
-                requested_transcription_mode: TranscriptionMode::Live,
-                current_transcription_mode: TranscriptionMode::Batch,
-                error: Some(DegradedError::ConnectionTimeout),
-            },
-        ] {
+        let finished = async {
+            for event in [
+                SessionLifecycleEvent::Finalizing {
+                    session_id: session.0.to_string(),
+                },
+                SessionLifecycleEvent::Active {
+                    session_id: session.0.to_string(),
+                    requested_transcription_mode: TranscriptionMode::Live,
+                    current_transcription_mode: TranscriptionMode::Batch,
+                    error: Some(DegradedError::ConnectionTimeout),
+                },
+            ] {
+                handle_lifecycle(
+                    &runtime,
+                    &state,
+                    &meeting_router,
+                    &storage,
+                    event,
+                    Some("cap-fin-fail".into()),
+                )
+                .await
+                .unwrap();
+            }
             handle_lifecycle(
                 &runtime,
                 &state,
                 &meeting_router,
                 &storage,
-                event,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session.0.to_string(),
+                    audio_path: None,
+                    error: None,
+                },
                 Some("cap-fin-fail".into()),
             )
             .await
-            .unwrap();
         }
-        let finished = handle_lifecycle(
-            &runtime,
-            &state,
-            &meeting_router,
-            &storage,
-            SessionLifecycleEvent::Inactive {
-                session_id: session.0.to_string(),
-                audio_path: None,
-                error: None,
-            },
-            Some("cap-fin-fail".into()),
-        )
+        .bind_hub(hub)
         .await;
         crate::telemetry::set_crash_reporting_enabled(false);
         server_task.abort();
@@ -5613,9 +5622,11 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn a_failed_inherited_repair_sends_one_report_tagged_with_its_kind() {
+        use ::sentry::SentryFutureExt;
+
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let _consent = crate::telemetry::consent_test_guard();
-        let (reports, _sentry) = capture_sentry_reports();
+        let (reports, hub) = capture_sentry_reports();
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: dir.path().join("inherited-failure.sqlite"),
@@ -5669,7 +5680,9 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         write_silent_chunk(chunks.join(format!("{earlier}-0-1000-0.mp3")));
 
         crate::telemetry::set_crash_reporting_enabled(true);
-        repair_inherited_once(&runtime, &session, &repair, &primary).await;
+        repair_inherited_once(&runtime, &session, &repair, &primary)
+            .bind_hub(hub)
+            .await;
         crate::telemetry::set_crash_reporting_enabled(false);
         server_task.abort();
         runtime.shutdown().await.unwrap();
