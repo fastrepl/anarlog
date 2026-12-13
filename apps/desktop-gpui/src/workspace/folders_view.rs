@@ -5,9 +5,8 @@ use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
-    Anchor, AnyElement, AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable,
-    KeyDownEvent, PathPromptOptions, Render, SharedString, Subscription, Window, div, prelude::*,
-    px,
+    Anchor, AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
+    PathPromptOptions, Render, SharedString, Subscription, Window, div, prelude::*, px,
 };
 
 use super::{
@@ -79,8 +78,6 @@ pub struct FoldersView {
     selected: Option<Arc<str>>,
     /// The catalog id `Route::Folder` shows, so a rename elsewhere keeps that folder open.
     route: Option<Arc<str>>,
-    /// On macOS, what the `Route::Folder` header starts with as the title bar.
-    title_bar: Option<AnyView>,
     search: Entity<TextInput>,
     editor: Option<Editor>,
     editor_generation: u64,
@@ -137,7 +134,6 @@ impl FoldersView {
             library: Arc::default(),
             selected: None,
             route: None,
-            title_bar: None,
             search,
             editor: None,
             editor_generation: 0,
@@ -175,15 +171,6 @@ impl FoldersView {
         });
         self.sharing = Some((dialog, subscription));
         cx.notify();
-    }
-
-    pub(super) fn set_title_bar(&mut self, leading: AnyView) {
-        self.title_bar = Some(leading);
-    }
-
-    /// Whether `Route::Folder` draws its header as the title bar: only while it shows a folder.
-    pub(super) fn in_title_bar(&self) -> bool {
-        self.title_bar.is_some() && self.route.is_some()
     }
 
     pub fn set_signed_in(&mut self, signed_in: bool, cx: &mut Context<Self>) {
@@ -852,41 +839,14 @@ impl FoldersView {
         let glyph = self.icon(&path);
         let name_focused = editor.name.focus_handle(cx).is_focused(window);
         let instructions_focused = editor.instructions.focus_handle(cx).is_focused(window);
-        let title_bar = self.title_bar.as_ref().filter(|_| self.route.is_some());
-        // In the title bar the name fits its text, leaving the rest of the row empty.
-        let name_width = title_bar.map(|_| {
-            let font = gpui::Font {
-                weight: gpui::FontWeight::SEMIBOLD,
-                ..gpui::font(crate::ui::theme::system_font(cx))
-            };
-            let measure = |text: &str| {
-                let run = gpui::TextRun {
-                    len: text.len(),
-                    font: font.clone(),
-                    color: colors.foreground,
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
-                };
-                window
-                    .text_system()
-                    .shape_line(text.to_owned().into(), px(14.), &[run], None)
-                    .width
-            };
-            let name = editor.name.read(cx).buffer.text.clone();
-            measure(&name).max(measure(crate::i18n::t("Folder name", cx))) + px(2.)
-        });
         div()
             .size_full()
             .flex()
             .flex_col()
-            .child({
-                let header = div()
-                    .when_else(
-                        title_bar.is_some(),
-                        |header| header.flex_1().min_w_0().h_full(),
-                        |header| header.h(px(48.)).flex_shrink_0(),
-                    )
+            .child(
+                div()
+                    .h(px(48.))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_between()
@@ -922,10 +882,7 @@ impl FoldersView {
                             )
                             .child(
                                 div()
-                                    .map(|name| match name_width {
-                                        Some(width) => name.w(width),
-                                        None => name.flex_1(),
-                                    })
+                                    .flex_1()
                                     .min_w_0()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -951,10 +908,7 @@ impl FoldersView {
                                         )
                                     })
                                     .child(editor.name.clone()),
-                            )
-                            .when(title_bar.is_some(), |group| {
-                                group.child(crate::platform::windows::title_area())
-                            }),
+                            ),
                     )
                     .child(
                         div()
@@ -1000,14 +954,8 @@ impl FoldersView {
                                         ))
                                     }),
                             ),
-                    );
-                match title_bar {
-                    Some(leading) => {
-                        super::sidebar::title_bar(leading, header, cx).into_any_element()
-                    }
-                    None => header.into_any_element(),
-                }
-            })
+                    ),
+            )
             .child(
                 div()
                     .id("folder-body")
@@ -1318,18 +1266,6 @@ impl Render for FoldersView {
         div()
             .relative()
             .size_full()
-            .when_some(
-                self.title_bar
-                    .as_ref()
-                    .filter(|_| self.route.is_some() && self.editor.is_none()),
-                |view, leading| {
-                    view.flex().flex_col().child(super::sidebar::title_bar(
-                        leading,
-                        crate::platform::windows::title_area(),
-                        cx,
-                    ))
-                },
-            )
             .child(content)
             .when(!self.message.is_empty(), |view| {
                 view.child(
