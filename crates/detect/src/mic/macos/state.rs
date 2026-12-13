@@ -130,10 +130,13 @@ pub(super) struct Watch {
 }
 
 impl Watch {
-    fn apply(&mut self, event: WatchEvent) {
+    fn apply(&mut self, event: WatchEvent, callbacks_active: &AtomicBool) {
         use {PollReason::*, WatchEvent as E, WatchMode::*};
         self.mode = match (self.mode, event) {
-            (_, E::Stop) => Off,
+            (_, E::Stop) => {
+                callbacks_active.store(false, Ordering::SeqCst);
+                Off
+            }
             (mode, E::DeviceGone) => mode,
             (Off, _) => {
                 tracing::debug!(?event, "mic_watch_event_after_stop");
@@ -242,15 +245,12 @@ impl SharedContext {
     pub(super) fn on(&self, event: WatchEvent) {
         let mut watch = self.watch.lock().unwrap_or_else(PoisonError::into_inner);
         let before = watch.mode;
-        watch.apply(event);
+        watch.apply(event, &self.listener_callbacks_active);
         let after = watch.mode;
-        if after == WatchMode::Off {
-            self.listener_callbacks_active
-                .store(false, Ordering::SeqCst);
-            self.polling_active.store(false, Ordering::SeqCst);
-        }
         drop(watch);
-        if after != before && after != WatchMode::Off {
+        if after == WatchMode::Off {
+            self.polling_active.store(false, Ordering::SeqCst);
+        } else if after != before {
             self.wake_worker();
         }
     }
@@ -765,7 +765,7 @@ mod tests {
                     mode: from,
                     retention: Released,
                 };
-                watch.apply(event);
+                watch.apply(event, &AtomicBool::new(true));
                 assert_eq!(watch.mode, to, "{from:?} on {event:?}");
             }
         }
@@ -785,8 +785,22 @@ mod tests {
                 mode,
                 retention: from,
             };
-            watch.apply(event);
+            watch.apply(event, &AtomicBool::new(true));
             assert_eq!(watch.retention, to, "{from:?} in {mode:?} on {event:?}");
+        }
+    }
+
+    #[test]
+    fn stop_closes_the_callback_gate_before_releasing_the_watch_lock() {
+        for event in [
+            WatchEvent::StateRead,
+            WatchEvent::DeviceGone,
+            WatchEvent::Stop,
+        ] {
+            let callbacks_active = AtomicBool::new(true);
+            Watch::default().apply(event, &callbacks_active);
+            let closed = !callbacks_active.load(Ordering::SeqCst);
+            assert_eq!(closed, matches!(event, WatchEvent::Stop), "{event:?}");
         }
     }
 }
