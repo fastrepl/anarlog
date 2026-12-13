@@ -25,6 +25,8 @@ function statusLabel(phase: RecorderPhase, durationMs: number): string {
   switch (phase) {
     case "recording":
       return `Listening · ${formatDuration(durationMs)}`;
+    case "stalled":
+      return `Microphone interrupted · ${formatDuration(durationMs)}`;
     case "saving":
       return "Saving recording…";
     case "unavailable":
