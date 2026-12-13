@@ -1724,4 +1724,76 @@ mod tests {
         root.stop(None);
         root_task.await.unwrap();
     }
+
+    async fn end_linked_session(root: &ActorRef<RootMsg>) {
+        let (probe, probe_task) =
+            Actor::spawn_linked(None, StoppedSupervisorProbe, (), root.get_cell())
+                .await
+                .unwrap();
+        probe.stop(None);
+        probe_task.await.unwrap();
+    }
+
+    async fn cleanup_passes(root: &ActorRef<RootMsg>, runtime: &Runtime) -> usize {
+        ractor::call!(root, RootMsg::GetState).unwrap();
+        let events = runtime.1.lock().unwrap();
+        events.iter().filter(|(id, _)| id.is_empty()).count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cleanup_retry_transition_table_keeps_one_timer_until_audio_is_clean() {
+        enum Step {
+            UnblockDeletion,
+            EndSession,
+            Wait(u64),
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let session = dir
+            .path()
+            .join("sessions")
+            .join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(session.join(".delete-audio-on-stop"), b"").unwrap();
+        std::fs::write(session.join("audio-recovery"), b"blocked directory").unwrap();
+        let runtime = Arc::new(Runtime(dir.path().to_path_buf(), Default::default()));
+        let (root, task) = Actor::spawn(
+            None,
+            RootActor,
+            RootArgs {
+                runtime: runtime.clone(),
+                audio: runtime.clone(),
+            },
+        )
+        .await
+        .unwrap();
+
+        // Each row is one trigger and the cleanup passes run so far, counting the startup pass.
+        let table = [
+            // Startup failure schedules a retry, and a failing retry schedules the next one.
+            (Step::Wait(31), 2),
+            (Step::UnblockDeletion, 2),
+            // A clean retry leaves no timer behind.
+            (Step::Wait(30), 3),
+            (Step::Wait(60), 3),
+            // A session end while clean schedules one retry.
+            (Step::EndSession, 3),
+            (Step::Wait(15), 3),
+            // A session end while a retry is scheduled keeps that one timer.
+            (Step::EndSession, 3),
+            (Step::Wait(16), 4),
+            (Step::Wait(60), 4),
+        ];
+        for (row, (step, passes)) in table.into_iter().enumerate() {
+            match step {
+                Step::UnblockDeletion => {
+                    std::fs::remove_file(session.join("audio-recovery")).unwrap();
+                }
+                Step::EndSession => end_linked_session(&root).await,
+                Step::Wait(secs) => tokio::time::sleep(std::time::Duration::from_secs(secs)).await,
+            }
+            assert_eq!(cleanup_passes(&root, &runtime).await, passes, "row {row}");
+        }
+        root.stop(None);
+        task.await.unwrap();
+    }
 }
