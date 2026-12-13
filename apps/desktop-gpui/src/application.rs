@@ -1038,6 +1038,12 @@ impl ApplicationView {
         self.meeting_host.tick(services, cx);
         let update = services.capture.take_update(u64::MAX);
         let saved_in_background = services.capture.take_saved_in_background();
+        let capturing = matches!(
+            update.phase,
+            Phase::Loading | Phase::Listening | Phase::Finalizing
+        ) || !services.capture.saving_in_background().is_empty();
+        self.workspace
+            .update(cx, |workspace, cx| workspace.set_capturing(capturing, cx));
         // A new recording can start while the last one still saves in the background; that one
         // reports its own end.
         if update.session.is_some()

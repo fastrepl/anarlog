@@ -1,5 +1,6 @@
 //! Home's one-time request for a GitHub star once a few meetings are finished. Starring or
-//! dismissing it retires it for good, and it never shows while a meeting records.
+//! dismissing it retires it for good, and it never shows while a capture starts, records or
+//! saves.
 
 use gpui::{Context, Window, div, prelude::*, px, svg};
 use serde_json::json;
@@ -11,8 +12,9 @@ use crate::ui::theme::{MEDIUM, is_dark, radius, theme};
 pub(super) const REPOSITORY: &str = "https://github.com/fastrepl/anarlog";
 /// Set once the card is starred or dismissed.
 const ANSWERED_KEY: &str = "github_star_prompt_answered";
-/// Whether three meetings finished recording or got a generated note, leaving out deleted ones
-/// and the onboarding demo. It stops counting at three.
+/// Whether three meetings finished recording or have a written summary or template note, leaving
+/// out deleted ones and the onboarding demo. A summary that failed or was cancelled before any
+/// text arrived stays an empty document, so it doesn't count. It stops counting at three.
 const DUE_SQL: &str = "SELECT COUNT(*) >= 3 AS due FROM (
   SELECT 1 FROM sessions AS session
   WHERE session.deleted_at IS NULL
@@ -22,7 +24,10 @@ const DUE_SQL: &str = "SELECT COUNT(*) >= 3 AS due FROM (
       EXISTS (SELECT 1 FROM transcripts AS transcript WHERE transcript.session_id = session.id
         AND transcript.deleted_at IS NULL AND transcript.ended_at_ms IS NOT NULL)
       OR EXISTS (SELECT 1 FROM session_documents AS document WHERE document.session_id = session.id
-        AND document.deleted_at IS NULL AND document.kind IN ('summary', 'template_output'))
+        AND document.deleted_at IS NULL AND document.kind IN ('summary', 'template_output')
+        AND CASE WHEN document.body_format = 'prosemirror_json' AND json_valid(document.body)
+          THEN EXISTS (SELECT 1 FROM json_tree(document.body) WHERE key = 'text' AND trim(value) != '')
+          ELSE trim(document.body) != '' END)
     )
   LIMIT 3
 )";
@@ -33,10 +38,19 @@ pub(super) struct StarPrompt {
     due: Option<bool>,
     /// `github_star_prompt_shown` went out this launch.
     shown: bool,
-    watch: desktop_runtime::CancellationToken,
+    /// A capture is starting, recording or saving.
+    capturing: bool,
+    pub(super) watch: desktop_runtime::CancellationToken,
 }
 
 impl WorkspaceView {
+    pub fn set_capturing(&mut self, capturing: bool, cx: &mut Context<Self>) {
+        if self.star_prompt.capturing != capturing {
+            self.star_prompt.capturing = capturing;
+            cx.notify();
+        }
+    }
+
     /// Follows the finished meetings until the card is due, unless it was already answered.
     pub(super) fn watch_star_prompt(&mut self, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
@@ -99,13 +113,16 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// The card above Home's timeline, while it is due and no meeting records.
+    /// The card above Home's timeline, while it is due and no capture is under way.
     pub(super) fn star_prompt_card(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        if self.star_prompt.due != Some(true) || !self.recording.is_empty() {
+        if self.star_prompt.due != Some(true)
+            || self.star_prompt.capturing
+            || !self.recording.is_empty()
+        {
             return None;
         }
         if !self.star_prompt.shown {
@@ -122,6 +139,7 @@ impl WorkspaceView {
                 .id("github-star-prompt")
                 .debug_selector(|| "github-star-prompt".into())
                 .a11y_group(gpui::Role::Group, title.text)
+                .a11y_language(title.locale)
                 .w_full()
                 .mb_2()
                 .flex()
@@ -153,8 +171,6 @@ impl WorkspaceView {
                         .flex_col()
                         .child(
                             div()
-                                .id("github-star-prompt-title")
-                                .a11y_language(title.locale)
                                 .text_sm()
                                 .line_height(px(20.))
                                 .font_weight(MEDIUM)
@@ -164,6 +180,7 @@ impl WorkspaceView {
                         .child(
                             div()
                                 .id("github-star-prompt-body")
+                                .a11y_text(body.text)
                                 .a11y_language(body.locale)
                                 .text_xs()
                                 .line_height(px(16.))
@@ -318,8 +335,9 @@ mod tests {
         settle(cx, |_| result.try_recv().is_ok_and(|result| result.is_ok()));
     }
 
-    /// Typed notes, the onboarding demo, deleted meetings and a recording still running don't
-    /// count toward the three finished meetings, and a meeting recording hides the card.
+    /// Typed notes, the onboarding demo, deleted meetings, a recording still running and a summary
+    /// that never got its text don't count toward the three finished meetings, and a capture
+    /// starting, recording or saving hides the card.
     #[gpui::test]
     fn star_prompt_waits_for_the_third_finished_meeting_and_hides_while_recording(
         cx: &mut TestAppContext,
@@ -350,11 +368,17 @@ mod tests {
             "INSERT INTO transcripts (id, session_id, started_at_ms) VALUES (?1 || '-transcript', ?1, 0)",
             vec![json!(recording)],
         );
+        let unwritten = note(&runtime, "Summary that failed");
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, body) VALUES (?1 || '-summary', ?1, 'summary', '{\"type\":\"doc\",\"content\":[]}')",
+            vec![json!(unwritten)],
+        );
         finished(&runtime, "Standup");
         let summarized = note(&runtime, "Planning");
         execute(
             &runtime,
-            "INSERT INTO session_documents (id, session_id, kind, body) VALUES (?1 || '-summary', ?1, 'summary', '{}')",
+            "INSERT INTO session_documents (id, session_id, kind, body) VALUES (?1 || '-summary', ?1, 'summary', '{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Ship the beta\"}]}]}')",
             vec![json!(summarized)],
         );
 
@@ -375,6 +399,10 @@ mod tests {
         workspace.update(cx, |workspace, cx| {
             workspace.set_recording(SessionId(recording.as_str().into()), false, cx)
         });
+        assert!(card(cx));
+        workspace.update(cx, |workspace, cx| workspace.set_capturing(true, cx));
+        assert!(!card(cx), "nor while a capture starts or saves");
+        workspace.update(cx, |workspace, cx| workspace.set_capturing(false, cx));
         assert!(card(cx));
         shut_down(&runtime, cx);
     }

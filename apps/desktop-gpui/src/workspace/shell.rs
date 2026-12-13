@@ -1745,6 +1745,7 @@ impl Drop for WorkspaceView {
         self.cancellation.cancel();
         self.watch_cancel.cancel();
         self.events_cancel.cancel();
+        self.star_prompt.watch.cancel();
         self.subscriptions.clear();
     }
 }
