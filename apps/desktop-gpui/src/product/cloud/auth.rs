@@ -473,9 +473,9 @@ impl Auth {
         let signed_in = state.signed_in()?;
         if refresh(&signed_in.session) {
             let token = signed_in.session.refresh_token();
-            let token = token.ok_or_else(|| failure(SIGN_IN_TO_RENEW))?.to_owned();
+            let token = Zeroizing::new(token.ok_or_else(|| failure(SIGN_IN_TO_RENEW))?.to_owned());
             if signed_in.rejected.as_ref().is_some_and(|(rejected, at)| {
-                **rejected == token && at.elapsed() < REJECTED_REFRESH_RETRY
+                *rejected == token && at.elapsed() < REJECTED_REFRESH_RETRY
             }) {
                 return Err(failure(SESSION_EXPIRED));
             }
