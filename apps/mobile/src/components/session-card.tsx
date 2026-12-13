@@ -1,7 +1,7 @@
 import MenuView, { type MenuAction } from "@expo/ui/community/menu";
 import { Ionicons } from "@expo/vector-icons";
 import { useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
@@ -85,7 +85,7 @@ export function SessionCard({
       >
         {title}
       </Text>
-      <Text style={styles.subtitle}>{relativeLabel(session.startedAt)}</Text>
+      <Text style={styles.time}>{relativeLabel(session.startedAt)}</Text>
       {tags && (
         <Text style={styles.tags} numberOfLines={1}>
           {tags}
@@ -206,8 +206,8 @@ const useStyles = createStyleHook((Colors) => ({
   titleEmpty: {
     color: Colors.muted,
   },
-  subtitle: {
-    ...Typography.caption,
+  time: {
+    ...Typography.meta,
     color: Colors.muted,
   },
   tags: {

@@ -97,19 +97,19 @@ export function ActionButtonCard({
           <View
             accessible
             accessibilityActions={[{ name: "dismiss", label: "Dismiss" }]}
-            accessibilityLabel="Listen with the Action Button"
+            accessibilityLabel="Action Button"
             onAccessibilityAction={(event) => {
               if (event.nativeEvent.actionName === "dismiss") onDismiss();
             }}
             style={styles.heading}
           >
             <IPhoneDeviceFrame width={30} />
-            <Text style={styles.title}>Listen with the Action Button</Text>
+            <Text style={styles.title}>Action Button</Text>
           </View>
           <Text style={styles.description}>
-            Long-press once to start a meeting recording and again to stop.
+            Long-press to start or stop recording.
           </Text>
-          <Button label="Configure Action Button" onPress={onConfigure} />
+          <Button label="Set up" onPress={onConfigure} />
         </Card>
       </Animated.View>
     </GestureDetector>

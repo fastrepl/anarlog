@@ -188,11 +188,11 @@ export function SearchPalette({
                 ListEmptyComponent={
                   <Text style={styles.empty} accessibilityLiveRegion="polite">
                     {!hasQuery
-                      ? "Search by title or note content"
+                      ? "Titles and notes"
                       : !isSettled || search.isLoading
                         ? "Searching…"
                         : search.error
-                          ? "Couldn't search meetings. Try again."
+                          ? "Couldn't search"
                           : "No matches"}
                   </Text>
                 }

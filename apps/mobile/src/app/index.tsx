@@ -251,23 +251,14 @@ export default function HomeScreen() {
                     ? "Couldn't load meetings"
                     : "No meetings yet"}
               </Text>
-              {!isLoading && !error && (
-                <Text style={styles.emptyBody}>
-                  Start listening or create a new note.
-                </Text>
-              )}
             </View>
           }
           ListFooterComponent={
             error ? (
-              <Button
-                label="Retry loading meetings"
-                onPress={retry}
-                variant="ghost"
-              />
+              <Button label="Retry" onPress={retry} variant="ghost" />
             ) : items.length > 0 && (isLoading || hasMore) ? (
               <Button
-                label="Load more meetings"
+                label="Load more"
                 onPress={loadMore}
                 loading={isLoading}
                 variant="ghost"
@@ -373,11 +364,6 @@ const useStyles = createStyleHook((Colors) => ({
   emptyTitle: {
     ...Typography.bodyStrong,
     color: Colors.ink,
-  },
-  emptyBody: {
-    ...Typography.body,
-    color: Colors.muted,
-    textAlign: "center",
   },
   sectionLabel: {
     ...Typography.groupLabel,
