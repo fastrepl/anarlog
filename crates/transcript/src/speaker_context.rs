@@ -95,6 +95,17 @@ impl SpeakerContext {
         self.intervals.is_empty() && self.meetings.is_empty()
     }
 
+    /// Whether an unassigned microphone word spoken over `start_ms..end_ms` (epoch ms) is the
+    /// owner's under the interval rules [`Self::label_segments`] applies, taking it to be the
+    /// microphone's only voice: words live captions show before any diarization is stored.
+    pub fn owner_microphone_at(&self, start_ms: i64, end_ms: i64) -> bool {
+        self.intervals.is_empty()
+            || self
+                .interval_at(start_ms, end_ms)
+                .and_then(|index| resolve_direct_mic_reason(&self.intervals[index], true))
+                .is_some()
+    }
+
     fn interval_at(&self, start_ms: i64, end_ms: i64) -> Option<usize> {
         let mut matches = self.intervals.iter().enumerate().filter(|(_, interval)| {
             interval.start_ms <= start_ms

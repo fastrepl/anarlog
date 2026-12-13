@@ -61,17 +61,6 @@ pub fn self_display_label_for(locale: &str, name: Option<&str>) -> String {
     }
 }
 
-/// A capture shared its microphone with other people in the room, so a microphone voice nobody
-/// assigned is not taken to be the user's.
-pub fn shares_microphone(speaker_context: Option<&SpeakerContext>) -> bool {
-    speaker_context.is_some_and(|context| {
-        context
-            .intervals
-            .iter()
-            .any(|interval| interval.shared_microphone)
-    })
-}
-
 pub fn parse_self_human_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -616,7 +605,12 @@ pub fn render_session_transcript(
         .map(str::to_owned);
     // A shared microphone carries other people in the room, so the one other participant may
     // not be the remote voice.
-    let names_remote = !shares_microphone(speaker_context.as_ref());
+    let names_remote = !speaker_context.as_ref().is_some_and(|context| {
+        context
+            .intervals
+            .iter()
+            .any(|interval| interval.shared_microphone)
+    });
     if entries.is_empty() {
         let remote = names_remote
             .then(|| sole_remote_participant(participants, default_self.as_deref(), []))

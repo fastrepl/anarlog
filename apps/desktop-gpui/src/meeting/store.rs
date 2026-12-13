@@ -19,8 +19,8 @@ pub struct SessionTranscript {
     pub segments: Vec<Arc<RenderedTranscriptSegment>>,
     pub transcripts: Vec<Transcript>,
     pub self_identity: super::speaker::SelfIdentity,
-    /// A capture shared its microphone, so live microphone voices are not assumed to be the user.
-    pub shared_microphone: bool,
+    /// The captures' microphone evidence, deciding whether live microphone voices are the user.
+    pub speaker_context: Option<anlg_transcript::SpeakerContext>,
     /// The note's only participant besides the user, naming live remote voices.
     pub sole_remote: Option<RenderTranscriptHuman>,
 }
@@ -163,10 +163,9 @@ impl TranscriptStore {
                     })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let shared_microphone = super::speaker::shares_microphone(speaker_context.as_ref());
             let (segments, sole_remote) = super::speaker::render_session_transcript(
                 entries,
-                speaker_context,
+                speaker_context.clone(),
                 &participants,
                 self_identity.human_id.clone(),
                 humans,
@@ -175,7 +174,7 @@ impl TranscriptStore {
                 segments: segments.into_iter().map(Arc::new).collect(),
                 transcripts,
                 self_identity,
-                shared_microphone,
+                speaker_context,
                 sole_remote,
             })
         })

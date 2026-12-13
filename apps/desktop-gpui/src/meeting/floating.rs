@@ -333,7 +333,11 @@ pub fn bubbles_for_locale(
         locale,
         speakers.and_then(|speakers| speakers.self_name.as_deref()),
     );
-    let shared_microphone = speakers.is_some_and(|speakers| speakers.shared_microphone);
+    let speaker_context = speakers.map(|speakers| anlg_transcript::SpeakerContext {
+        intervals: speakers.speaker_intervals.clone(),
+        meetings: Vec::new(),
+    });
+    let live_started_at = speakers.map_or(0, |speakers| speakers.live_started_at);
     let mut bubbles: Vec<Bubble> = segments[start..]
         .iter()
         .filter_map(|segment| {
@@ -344,7 +348,13 @@ pub fn bubbles_for_locale(
             // Every voice takes a number in first-heard order, the microphone included, so
             // remote voices keep the transcript tab's numbers.
             let number = labeler.unknown_speaker_number(&anonymous(&segment.key));
-            let is_self = segment.key.channel == ChannelProfile::DirectMic;
+            let microphone_self = segment.key.channel == ChannelProfile::DirectMic
+                && speaker_context.as_ref().is_none_or(|context| {
+                    context.owner_microphone_at(
+                        live_started_at.saturating_add(segment.start_ms),
+                        live_started_at.saturating_add(segment.end_ms),
+                    )
+                });
             // A bubble takes a hand-assigned name only when the note gives it to all of its
             // words, a partial word following the word before it; a bubble the note splits
             // between speakers names no one.
@@ -371,23 +381,23 @@ pub fn bubbles_for_locale(
                 .filter(|first| assigned.iter().all(|label| *label == Some(*first)));
             let split = shared.is_none() && assigned.iter().any(Option::is_some);
             let remote = speakers.and_then(|speakers| speakers.remote.as_ref());
-            let speaker = if let Some((label, assigned_self)) = shared {
+            let (speaker, is_self) = if let Some((label, assigned_self)) = shared {
                 if *assigned_self {
-                    self_label.clone()
+                    (self_label.clone(), true)
                 } else {
-                    label.to_string()
+                    (label.to_string(), false)
                 }
             } else if split {
-                format!("Speaker {number}")
-            } else if is_self && !shared_microphone {
-                self_label.clone()
+                (format!("Speaker {number}"), false)
+            } else if microphone_self {
+                (self_label.clone(), true)
             } else if segment.key.channel == ChannelProfile::RemoteParty
                 && segment.key.speaker_human_id.is_none()
                 && let Some(remote) = remote
             {
-                remote.to_string()
+                (remote.to_string(), false)
             } else {
-                format!("Speaker {number}")
+                (format!("Speaker {number}"), false)
             };
             Some(Bubble {
                 id: segment.id.clone(),
@@ -1309,6 +1319,49 @@ mod tests {
                 "Speaker 2",
             ],
         );
+        let selves = |cx: &mut gpui::VisualTestContext| {
+            bar.read_with(cx, |bar, _| {
+                bar.bubbles
+                    .iter()
+                    .map(|bubble| bubble.is_self)
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(selves(cx), [true, true, false, false, false, false]);
+
+        // The microphone is the user's only while the recording's own interval says so: a room
+        // microphone shared with others is not, whichever comes first.
+        sql(
+            r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]},{"start_ms":1000,"end_ms":7000,"active_call":false,"calendar_call":false,"mic_isolated":true,"shared_microphone":false,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
+        );
+        settle(
+            cx,
+            [
+                "Speaker 1",
+                "Ben Ortiz (you)",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        assert_eq!(selves(cx), [false, true, false, false, false, false]);
+        sql(
+            r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":true,"shared_microphone":false,"title":"","self_names":[],"participants":[]},{"start_ms":1000,"end_ms":7000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
+        );
+        settle(
+            cx,
+            [
+                "Ben Ortiz (you)",
+                "Ben Ortiz (you)",
+                "Speaker 3",
+                "Speaker 4",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        assert_eq!(selves(cx), [true, true, false, false, false, false]);
+        sql("UPDATE sessions SET metadata_json = '{}' WHERE id = 's'");
         sql("DELETE FROM app_settings WHERE id = 'self_human_id'");
 
         sql(

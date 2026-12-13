@@ -35,8 +35,10 @@ pub struct NoteSpeakers {
     pub assigned: HashMap<String, (SharedString, bool)>,
     /// The "This is me" contact's name.
     pub self_name: Option<SharedString>,
-    /// A capture shared its microphone, so microphone voices are not taken to be the user's.
-    pub shared_microphone: bool,
+    /// The captures' microphone evidence, deciding whether microphone voices are the user's.
+    pub speaker_intervals: Vec<anlg_transcript::SpeakerContextInterval>,
+    /// When the newest transcript, the one live words belong to, started (epoch ms).
+    pub live_started_at: i64,
 }
 
 impl NoteSpeakers {
@@ -58,7 +60,14 @@ impl NoteSpeakers {
                 .map(|remote| SharedString::from(remote.name)),
             assigned,
             self_name: transcript.self_identity.name.map(SharedString::from),
-            shared_microphone: transcript.shared_microphone,
+            speaker_intervals: transcript
+                .speaker_context
+                .map(|context| context.intervals)
+                .unwrap_or_default(),
+            live_started_at: transcript
+                .transcripts
+                .last()
+                .map_or(0, |live| live.started_at),
         }
     }
 }
