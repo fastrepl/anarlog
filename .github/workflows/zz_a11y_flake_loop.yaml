@@ -41,7 +41,7 @@ jobs:
       - run: cargo test --locked -p desktop-gpui --lib --test a11y --no-run
       - run: bash ../../.github/flake-loop/loop.sh
         env:
-          ITERATIONS: "13"
+          ITERATIONS: "12"
           SHARD: ${{ matrix.shard }}
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

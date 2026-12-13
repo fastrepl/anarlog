@@ -11,15 +11,15 @@ for i in $(seq 1 "$iterations"); do
     if [ "$variant" = still ]; then variant=no_still; else variant=still; fi
   fi
   lstart=$(date +%s)
-  cargo test --locked -p desktop-gpui --lib -q > "$out/lib_${i}.log" 2>&1
+  perl -e 'alarm shift; exec @ARGV' 900 cargo test --locked -p desktop-gpui --lib -q > "$out/lib_${i}.log" 2>&1
   lrc=$?
   lib="lib rc=$lrc dur=$(( $(date +%s) - lstart ))s"
   log="$out/${variant}_${i}.log"
   start=$(date +%s)
   if [ "$variant" = no_still ]; then
-    PROBE_NO_STILL=1 cargo test --locked -p desktop-gpui --test a11y -- --show-output > "$log" 2>&1
+    ANAR94_PROBE=1 PROBE_NO_STILL=1 perl -e 'alarm shift; exec @ARGV' 600 cargo test --locked -p desktop-gpui --test a11y -- --show-output > "$log" 2>&1
   else
-    cargo test --locked -p desktop-gpui --test a11y -- --show-output > "$log" 2>&1
+    ANAR94_PROBE=1 perl -e 'alarm shift; exec @ARGV' 600 cargo test --locked -p desktop-gpui --test a11y -- --show-output > "$log" 2>&1
   fi
   rc=$?
   line="$variant $i rc=$rc dur=$(( $(date +%s) - start ))s [$lib] $(grep -o 'never saw [^:]*' "$log" | head -1) $(grep -E '^test .*FAILED$' "$log" | tr '\n' ' ')"
