@@ -4606,6 +4606,49 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    /// A start the capture cleans up before it records ends without its setup, and its
+    /// no-transcript notice still goes away.
+    #[gpui::test]
+    fn a_start_cleaned_up_before_it_records_drops_its_no_transcript_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{capture::CaptureEvent, config::Setup};
+
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let started = CaptureEvent::Started {
+            session: session.clone(),
+            provider: "deepgram".into(),
+            setup: Some(Setup::Provider),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&started, cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let failed = CaptureEvent::Ended {
+            session,
+            setup: None,
+            background: false,
+            outcome: Err((
+                "start",
+                ServiceError::Failed("Capture ended before starting.".into()),
+            )),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&failed, cx));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
     #[gpui::test]
     fn recording_without_transcription_setup_keeps_its_audio_to_transcribe_once_set_up(
         cx: &mut gpui::TestAppContext,

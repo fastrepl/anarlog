@@ -1068,7 +1068,7 @@ impl ApplicationView {
         let audio_stopped_at_ms = match outcome {
             Ok(audio_stopped_at_ms) => *audio_stopped_at_ms,
             Err((stage, error)) => {
-                if setup.is_some() {
+                if self.capture_notice.as_ref() == Some(&session) {
                     self.recording_without_transcript_failed(cx);
                     self.capture_notice = None;
                 }
