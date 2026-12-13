@@ -14,8 +14,11 @@ use crate::error::Error;
 const AZURE_MIN_SPEAKERS: u32 = 2;
 const AZURE_MAX_SPEAKERS: u32 = 35;
 const AZURE_DEFAULT_MAX_SPEAKERS: u32 = 8;
-// Azure documents 500 phrases as a phrase list's limit; MAI-Transcribe-2.5 takes up to 10,000 words.
+// Azure documents 500 phrases as a phrase list's limit. MAI-Transcribe-2 takes at most 200
+// keywords, and MAI-Transcribe-2.5 at most 10,000 words.
 const AZURE_MAX_PHRASES: usize = 500;
+const MAI_TRANSCRIBE_2_MAX_PHRASES: usize = 200;
+const MAI_TRANSCRIBE_MAX_PHRASE_WORDS: usize = 10_000;
 
 #[derive(Clone, Default)]
 pub struct AzureSpeechAdapter;
@@ -108,12 +111,21 @@ fn transcription_definition(params: &ListenParams) -> serde_json::Value {
 /// The meeting's terms (title, participants, dictionary) bias recognition through the phrase
 /// list, which fast transcription supports for Azure Transcribe and MAI-Transcribe alike.
 fn phrase_list(params: &ListenParams) -> Vec<&str> {
+    let max_phrases = match params.model.as_deref() {
+        Some("MAI-Transcribe-2") => MAI_TRANSCRIBE_2_MAX_PHRASES,
+        _ => AZURE_MAX_PHRASES,
+    };
+    let mut words = 0;
     params
         .keywords
         .iter()
         .map(|keyword| keyword.trim())
         .filter(|keyword| !keyword.is_empty())
-        .take(AZURE_MAX_PHRASES)
+        .take(max_phrases)
+        .take_while(|phrase| {
+            words += phrase.split_whitespace().count();
+            words <= MAI_TRANSCRIBE_MAX_PHRASE_WORDS
+        })
         .collect()
 }
 
@@ -435,6 +447,31 @@ mod tests {
         assert_eq!(
             definition["phraseList"]["phrases"].as_array().map(Vec::len),
             Some(AZURE_MAX_PHRASES)
+        );
+    }
+
+    #[test]
+    fn phrase_list_stays_within_each_models_budget() {
+        let phrase_count = |model: &str, keywords: Vec<String>| {
+            transcription_definition(&ListenParams {
+                model: Some(model.to_string()),
+                keywords,
+                ..ListenParams::default()
+            })["phraseList"]["phrases"]
+                .as_array()
+                .map(Vec::len)
+        };
+        let short: Vec<String> = (0..201).map(|index| format!("term {index}")).collect();
+        assert_eq!(
+            phrase_count("MAI-Transcribe-2", short.clone()),
+            Some(MAI_TRANSCRIBE_2_MAX_PHRASES)
+        );
+        assert_eq!(phrase_count("MAI-Transcribe-2.5", short), Some(201));
+
+        let long = "word ".repeat(MAI_TRANSCRIBE_MAX_PHRASE_WORDS / 2);
+        assert_eq!(
+            phrase_count("MAI-Transcribe-2.5", vec![long.clone(), long.clone(), long]),
+            Some(2)
         );
     }
 
