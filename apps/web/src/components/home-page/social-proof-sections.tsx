@@ -1,9 +1,10 @@
 import { Link } from "@tanstack/react-router";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, useId, useState } from "react";
 
 import { ArrowRight, XLogo } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
+import { useMountEffect } from "@/hooks/useMountEffect";
 import { assetUrl } from "@/lib/asset-url";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
 
@@ -197,15 +198,101 @@ function renderPullQuote(quote: string) {
   return quote.split(/(Anarlog)/g).map((part, index) => {
     if (part !== "Anarlog") return part;
 
-    return (
-      <mark
-        key={index}
-        className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613]"
-      >
-        {part}
-      </mark>
-    );
+    return <TestimonialName key={index} name={part} />;
   });
+}
+
+function TestimonialName({ name }: { name: string }) {
+  const tooltipId = useId();
+  const [tooltip, setTooltip] = useState({
+    hovered: false,
+    focused: false,
+    dismissed: false,
+    align: "left" as "left" | "right",
+  });
+  const open = (tooltip.hovered || tooltip.focused) && !tooltip.dismissed;
+
+  useMountEffect(() => {
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setTooltip((current) =>
+        (current.hovered || current.focused) && !current.dismissed
+          ? { ...current, dismissed: true }
+          : current,
+      );
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  });
+
+  const show = (
+    element: HTMLElement,
+    trigger: { hovered: true } | { focused: true },
+  ) => {
+    const card = element.closest("article")?.getBoundingClientRect();
+    const word = element.getBoundingClientRect();
+    const align =
+      card && word.left + word.width / 2 > card.left + card.width / 2
+        ? "right"
+        : "left";
+    setTooltip((current) => ({
+      ...current,
+      ...trigger,
+      dismissed: false,
+      align,
+    }));
+  };
+
+  return (
+    <span
+      className="relative inline-block"
+      onPointerEnter={(event) => {
+        if (event.pointerType === "mouse") {
+          show(event.currentTarget, { hovered: true });
+        }
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse") {
+          setTooltip((current) => ({ ...current, hovered: false }));
+        }
+      }}
+      onClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.stopPropagation();
+        }
+      }}
+    >
+      <button
+        type="button"
+        aria-describedby={tooltipId}
+        onFocus={(event) => show(event.currentTarget, { focused: true })}
+        onBlur={() => setTooltip((current) => ({ ...current, focused: false }))}
+        onClick={(event) => {
+          event.currentTarget.focus();
+          show(event.currentTarget, { focused: true });
+        }}
+        className="focus-visible:outline-fg cursor-help rounded-xs [font-family:inherit] focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
+        <mark className="rounded-xs bg-[#fff0b3] box-decoration-clone px-1 py-0.5 text-[#181613] underline decoration-dotted underline-offset-4">
+          {name}
+        </mark>
+      </button>
+      <span
+        role="tooltip"
+        id={tooltipId}
+        hidden={!open}
+        className={cn([
+          "absolute bottom-full z-10 w-max max-w-52 pb-2",
+          tooltip.align === "right" ? "right-0" : "left-0",
+        ])}
+      >
+        <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
+          {testimonialNameContext}
+        </span>
+      </span>
+    </span>
+  );
 }
 
 function TestimonialTweetCard({
@@ -213,12 +300,16 @@ function TestimonialTweetCard({
   ariaLabel,
   className,
   style,
+  covered,
+  top,
   onMoveToSide,
 }: {
   testimonial: (typeof testimonials)[number];
   ariaLabel: string;
   className?: string;
   style?: CSSProperties;
+  covered: boolean;
+  top: boolean;
   onMoveToSide: () => void;
 }) {
   return (
@@ -226,12 +317,20 @@ function TestimonialTweetCard({
       role="button"
       tabIndex={0}
       aria-label={ariaLabel}
+      inert={covered}
+      data-deck-top={top || undefined}
       onClick={onMoveToSide}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
 
         event.preventDefault();
+        const deck = event.currentTarget.parentElement;
         onMoveToSide();
+        if (!top) return;
+        requestAnimationFrame(() => {
+          const nextCard = deck?.querySelector<HTMLElement>("[data-deck-top]");
+          (nextCard ?? deck?.parentElement?.querySelector("a"))?.focus();
+        });
       }}
       className={cn([
         "border-color-subtle absolute rounded-xl border bg-white p-5 text-left transition-[transform,box-shadow,opacity] duration-75 select-none [corner-shape:squircle] motion-reduce:transition-none sm:p-5",
@@ -282,10 +381,6 @@ function TestimonialTweetCard({
             {renderPullQuote(testimonial.quote)}
           </p>
         </blockquote>
-
-        <p className="border-t border-[#ede7dc] pt-3 text-xs leading-5 text-[#756b5d]">
-          {testimonialNameContext}
-        </p>
       </figure>
     </article>
   );
@@ -440,6 +535,8 @@ export function TestimonialsSection() {
                 key={itemIndex}
                 testimonial={testimonial}
                 ariaLabel={`Move ${testimonial.author} testimonial to the side`}
+                covered={isMoved || remainingIndex > 0}
+                top={!isMoved && remainingIndex === 0}
                 onMoveToSide={() => handleMoveToSide(itemIndex)}
                 className={cn([
                   "top-0 left-1/2 h-[15.5rem] w-[calc(100%-2.5rem)] cursor-pointer shadow-[0_24px_60px_rgba(24,22,19,0.14)] hover:shadow-[0_30px_75px_rgba(24,22,19,0.16)]",
@@ -477,6 +574,8 @@ export function TestimonialsSection() {
                 key={itemIndex}
                 testimonial={testimonial}
                 ariaLabel={`Move ${testimonial.author} testimonial to the side`}
+                covered={!isMoved && remainingIndex > 0}
+                top={!isMoved && remainingIndex === 0}
                 onMoveToSide={() => handleMoveToSide(itemIndex)}
                 className={cn([
                   "top-0 left-1/2 h-[13.5rem] w-[380px] cursor-pointer",

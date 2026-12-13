@@ -101,9 +101,11 @@ function SpeechFlowVisual() {
         return;
       if (stageRef.current && svgRef.current) {
         const scale = svgRef.current.clientWidth / 1180;
-        const halfWidth = stageRef.current.clientWidth / scale / 2 + 32;
-        const left = Math.min(-80, 590 - halfWidth);
-        const right = Math.max(1180, 590 + halfWidth);
+        const stage = stageRef.current.getBoundingClientRect();
+        const center = stage.left + stage.width / 2;
+        const viewport = document.documentElement.clientWidth;
+        const left = Math.min(-80, 590 - center / scale - 32);
+        const right = Math.max(1180, 590 + (viewport - center) / scale + 32);
         setEdges((previous) =>
           previous.left === left && previous.right === right
             ? previous
@@ -125,6 +127,7 @@ function SpeechFlowVisual() {
     };
     void document.fonts.ready.then(measure);
     const observer = new ResizeObserver(measure);
+    observer.observe(document.documentElement);
     if (svgRef.current) observer.observe(svgRef.current);
     if (stageRef.current) observer.observe(stageRef.current);
     return () => {
@@ -154,66 +157,64 @@ function SpeechFlowVisual() {
       <p className="sr-only">
         Rough speech: {rawSpeech}. Polished text: {polishedSpeech}
       </p>
-      <div className="speech-flow-fade">
-        <svg
-          ref={svgRef}
-          className="speech-flow-svg"
-          viewBox="0 0 1180 360"
-          preserveAspectRatio="xMidYMid meet"
-          aria-hidden="true"
+      <svg
+        ref={svgRef}
+        className="speech-flow-svg"
+        viewBox="0 0 1180 360"
+        preserveAspectRatio="xMidYMid meet"
+        aria-hidden="true"
+      >
+        <path
+          ref={rawPathRef}
+          id={`${id}-raw`}
+          d={`M${edges.left} 226 H-80 C -10 226 20 184 90 184 C 160 184 170 266 240 250 C 310 234 330 156 400 166 C 442 172 466 176 500 176`}
+        />
+        <path
+          id={`${id}-polished`}
+          className="speech-flow-ribbon"
+          d={`M650 176 C 730 176 750 204 820 196 C 890 188 910 132 980 124 C 1050 116 1110 144 1180 96 C ${1180 + ribbonTail / 3} ${96 - (ribbonTail * 48) / 210} ${1180 + (2 * ribbonTail) / 3} ${96 - ribbonTail / 2} ${edges.right} ${96 - ribbonTail * 0.65}`}
+        />
+        <text
+          ref={rawRef}
+          className="speech-flow-text speech-flow-text--raw"
+          x={lengths.raw > 0 ? rawStart : -120}
         >
-          <path
-            ref={rawPathRef}
-            id={`${id}-raw`}
-            d={`M${edges.left} 226 H-80 C -10 226 20 184 90 184 C 160 184 170 266 240 250 C 310 234 330 156 400 166 C 442 172 466 176 500 176`}
-          />
-          <path
-            id={`${id}-polished`}
-            className="speech-flow-ribbon"
-            d={`M650 176 C 730 176 750 204 820 196 C 890 188 910 132 980 124 C 1050 116 1110 144 1180 96 C ${1180 + ribbonTail / 3} ${96 - (ribbonTail * 48) / 210} ${1180 + (2 * ribbonTail) / 3} ${96 - ribbonTail / 2} ${edges.right} ${96 - ribbonTail * 0.65}`}
-          />
-          <text
-            ref={rawRef}
-            className="speech-flow-text speech-flow-text--raw"
-            x={lengths.raw > 0 ? rawStart : -120}
-          >
-            <textPath href={`#${id}-raw`}>
-              {rawSpeechStreamParts.map((part) => (
-                <tspan
-                  key={part.id}
-                  className={part.filler ? "speech-flow-filler" : undefined}
-                >
-                  {part.text}
-                </tspan>
-              ))}
-            </textPath>
-            {animated && (
-              <animate
-                attributeName="x"
-                dur="75s"
-                values={`${rawStart};${rawStart + lengths.raw}`}
-                repeatCount="indefinite"
-              />
-            )}
-          </text>
-          <text
-            ref={polishedRef}
-            className="speech-flow-text speech-flow-text--polished"
-            x={polishedStart}
-          >
-            <textPath href={`#${id}-polished`}>{polishedSpeechStream}</textPath>
-            {animated && (
-              <animate
-                attributeName="x"
-                begin="0.8s"
-                dur="75s"
-                values={`${polishedStart};0`}
-                repeatCount="indefinite"
-              />
-            )}
-          </text>
-        </svg>
-      </div>
+          <textPath href={`#${id}-raw`}>
+            {rawSpeechStreamParts.map((part) => (
+              <tspan
+                key={part.id}
+                className={part.filler ? "speech-flow-filler" : undefined}
+              >
+                {part.text}
+              </tspan>
+            ))}
+          </textPath>
+          {animated && (
+            <animate
+              attributeName="x"
+              dur="75s"
+              values={`${rawStart};${rawStart + lengths.raw}`}
+              repeatCount="indefinite"
+            />
+          )}
+        </text>
+        <text
+          ref={polishedRef}
+          className="speech-flow-text speech-flow-text--polished"
+          x={polishedStart}
+        >
+          <textPath href={`#${id}-polished`}>{polishedSpeechStream}</textPath>
+          {animated && (
+            <animate
+              attributeName="x"
+              begin="0.8s"
+              dur="75s"
+              values={`${polishedStart};0`}
+              repeatCount="indefinite"
+            />
+          )}
+        </text>
+      </svg>
 
       <Link className="speech-flow-control" to="/download/">
         <span className="speech-flow-bars" aria-hidden="true">
