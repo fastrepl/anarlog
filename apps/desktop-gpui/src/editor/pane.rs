@@ -26,7 +26,8 @@ use super::{
         capture_comment_anchor, remap_anchors_through_mapping,
     },
     document::{
-        Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label, image_width,
+        Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label,
+        parse_image_metadata,
     },
     find::FindOptions,
     holds::{EditorRevisions, NoteHolds},
@@ -4215,9 +4216,10 @@ impl EditorPane {
             .is_some_and(|path| path.len() == 1)
     }
 
-    /// Shipping's `ResizableImageView`: `editorWidth` percent of the column (80 by default),
-    /// a ring on hover or selection, side handles clamped to the container's width, AccessKit
-    /// `Role::Image` semantics, and internal drag reordering.
+    /// Shipping's `ResizableImageView`: `editorWidth` percent of the column (unsized images fill
+    /// the column, or keep their own width when narrower), a ring on hover or selection, side
+    /// handles clamped to the container's width, AccessKit `Role::Image` semantics, and internal
+    /// drag reordering.
     #[allow(clippy::too_many_arguments)]
     fn render_image(
         &mut self,
@@ -4264,10 +4266,10 @@ impl EditorPane {
                 )
             })
         });
-        let percent = image_width(node);
+        let percent = parse_image_metadata(node).editor_width;
         // `img` with a relative width takes the bitmap's pixel height, which centres a large
         // screenshot in a box that tall, so the box takes the bitmap's aspect ratio instead.
-        let aspect_ratio = match &source {
+        let natural = match &source {
             gpui::ImageSource::Resource(resource) => {
                 window.use_asset::<gpui::ImgResourceLoader>(resource, cx)
             }
@@ -4275,8 +4277,8 @@ impl EditorPane {
         }
         .and_then(Result::ok)
         .map(|image| image.size(0))
-        .filter(|size| size.width.0 > 0 && size.height.0 > 0)
-        .map(|size| size.width.0 as f32 / size.height.0 as f32);
+        .filter(|size| size.width.0 > 0 && size.height.0 > 0);
+        let aspect_ratio = natural.map(|size| size.width.0 as f32 / size.height.0 as f32);
         let a11y_label = image_accessible_label(node);
         let drag_label: SharedString = a11y_label.clone().into();
         let inset = if place == RowPlace::Cell { 0. } else { 12. };
@@ -4381,9 +4383,11 @@ impl EditorPane {
                     .aria_selected(selected)
                     .relative()
                     .max_w_full()
-                    .map(|view| match draft {
-                        Some(width) => view.w(width),
-                        None => view.w(gpui::relative((percent / 100.) as f32)),
+                    .map(|view| match (draft, percent, natural) {
+                        (Some(width), _, _) => view.w(width),
+                        (None, Some(percent), _) => view.w(gpui::relative((percent / 100.) as f32)),
+                        (None, None, Some(size)) => view.w(px(size.width.0 as f32)),
+                        (None, None, None) => view.w_full(),
                     })
                     .when_some(aspect_ratio, |view, ratio| view.aspect_ratio(ratio))
                     .when(reorderable, |view| {

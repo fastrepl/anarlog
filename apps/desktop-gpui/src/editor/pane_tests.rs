@@ -329,33 +329,58 @@ fn image_resizing_keeps_shipping_limits_and_stores_a_percentage(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn pasted_screenshot_block_takes_the_image_aspect_ratio(cx: &mut TestAppContext) {
+fn pasted_images_fill_the_column_at_their_aspect_ratio(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(cx, vec![paragraph("Call")]);
     let editor = fixture.editor.clone();
     let vault = fixture.directory.path().join("vault");
     editor.update(cx, |editor, cx| editor.configure_attachments(vault, cx));
-    let mut png = Vec::new();
-    image::RgbaImage::new(3000, 500)
-        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-        .unwrap();
-    editor.update(cx, |editor, cx| {
-        editor.paste_image(gpui::Image::from_bytes(gpui::ImageFormat::Png, png), cx)
-    });
-    let block = |cx: &mut VisualTestContext| {
+    for (width, height) in [(3000, 500), (200, 100)] {
+        let mut png = Vec::new();
+        image::RgbaImage::new(width, height)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        editor.update(cx, |editor, cx| {
+            editor.paste_image(gpui::Image::from_bytes(gpui::ImageFormat::Png, png), cx)
+        });
+        settle(cx, |cx| {
+            editor.read_with(cx, |editor, _| !editor.is_attachment_importing())
+        });
+    }
+    // Each image's rendered width, its column's width, and its row's height.
+    let blocks = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| {
-            let (id, (_, bounds)) = editor.image_bounds.iter().next()?;
-            Some((editor.image_widths.get(id).copied()?, bounds.size.height))
+            let root = &editor.model.as_ref().unwrap().document.root;
+            (0..root.children.len())
+                .map(|index| root.children.get(index).unwrap())
+                .filter(|node| node.kind() == "image")
+                .map(|node| {
+                    Some((
+                        editor.image_widths.get(&node.id).copied()?,
+                        editor.image_container_widths.get(&node.id).copied()?,
+                        editor.image_bounds.get(&node.id)?.1.size.height,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
         })
     };
     settle(cx, |cx| {
-        block(cx).is_some_and(|(_, height)| height > px(8.))
+        blocks(cx).is_some_and(|blocks| {
+            blocks.len() == 2 && blocks.iter().all(|(_, _, height)| *height > px(4.))
+        })
     });
-    let (width, height) = block(cx).unwrap();
-    assert!(width < px(3000.));
-    // The row is the image plus its 4px vertical padding, with no box left above or below it.
+    let blocks = blocks(cx).unwrap();
+    let close = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() < px(1.);
+    // Rows are the image plus 4px of padding above and below.
+    let (wide, column, row) = blocks[0];
+    assert!(column < px(3000.));
     assert!(
-        (height - px(8.) - width / 6.).abs() < px(1.),
-        "a {width:?}-wide 6:1 image sits in a {height:?}-tall row"
+        close(wide, column) && close(row, wide / 6. + px(8.)),
+        "a 6:1 screenshot is {wide:?} wide in a {column:?} column and a {row:?} row"
+    );
+    let (narrow, column, row) = blocks[1];
+    assert!(
+        close(narrow, px(200.)) && close(row, px(108.)),
+        "a 200x100 image is {narrow:?} wide in a {column:?} column and a {row:?} row"
     );
 }
 
