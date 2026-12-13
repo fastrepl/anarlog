@@ -6,7 +6,13 @@ import ReanimatedSwipeable, {
   type SwipeableMethods,
 } from "react-native-gesture-handler/ReanimatedSwipeable";
 
-import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
+import {
+  ControlSize,
+  CornerCurve,
+  Radius,
+  Spacing,
+  Typography,
+} from "@/constants/theme";
 import { relativeLabel, type TimelineSession } from "@/data/timeline";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
@@ -27,14 +33,12 @@ export function SessionCard({
   showTags,
   onPress,
   onDelete,
-  variant = "card",
 }: {
   session: TimelineSession;
   showFolder: boolean;
   showTags: boolean;
   onPress: () => void;
   onDelete?: () => void;
-  variant?: "card" | "plain";
 }) {
   const styles = useStyles();
   const Colors = useColors();
@@ -63,8 +67,6 @@ export function SessionCard({
       testID="note-card"
       style={({ pressed }) => [
         styles.card,
-        styles.cardContent,
-        variant === "plain" && styles.cardPlain,
         { width },
         pressed && styles.cardPressed,
       ]}
@@ -156,22 +158,16 @@ export function SessionCard({
 const useStyles = createStyleHook((Colors) => ({
   row: {
     alignSelf: "stretch",
-    marginBottom: Spacing.sm,
   },
   card: {
-    minHeight: 64,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-    borderRadius: Radius.card,
-    borderCurve: CornerCurve.squircle,
-    backgroundColor: Colors.surface,
-    overflow: "hidden",
-  },
-  cardContent: {
-    minHeight: 64,
+    minHeight: ControlSize.row,
     justifyContent: "center",
+    gap: Spacing.xxs,
     paddingHorizontal: Spacing.compact,
     paddingVertical: Spacing.sm,
+    borderRadius: Radius.row,
+    borderCurve: CornerCurve.squircle,
+    overflow: "hidden",
   },
   cardPressed: {
     backgroundColor: Colors.accentSurface,
@@ -179,34 +175,28 @@ const useStyles = createStyleHook((Colors) => ({
   swipeAction: {
     width: SWIPE_ACTION_WIDTH,
     marginLeft: Spacing.sm,
-    marginBottom: Spacing.sm,
     alignItems: "center",
     justifyContent: "center",
     gap: Spacing.xs,
-    borderRadius: Radius.card,
+    borderRadius: Radius.row,
     borderCurve: CornerCurve.squircle,
     backgroundColor: Colors.destructive,
   },
   swipeActionPressed: {
-    opacity: 0.8,
+    opacity: 0.9,
   },
   swipeActionLabel: {
     ...Typography.caption,
     color: Colors.destructiveForeground,
   },
-  cardPlain: {
-    borderColor: "transparent",
-    backgroundColor: "transparent",
-  },
   title: {
-    ...Typography.bodyStrong,
+    ...Typography.body,
     color: Colors.ink,
   },
   folderRow: {
     flexDirection: "row",
     alignItems: "center",
     gap: Spacing.xs,
-    marginBottom: Spacing.xs,
   },
   folder: {
     flex: 1,
@@ -217,12 +207,10 @@ const useStyles = createStyleHook((Colors) => ({
     color: Colors.muted,
   },
   subtitle: {
-    marginTop: Spacing.xs,
     ...Typography.caption,
     color: Colors.muted,
   },
   tags: {
-    marginTop: Spacing.xs,
     ...Typography.caption,
     color: Colors.muted,
   },

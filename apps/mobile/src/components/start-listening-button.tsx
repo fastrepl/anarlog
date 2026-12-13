@@ -4,6 +4,7 @@ import {
   CornerCurve,
   LISTENING_CONTROL_HEIGHT,
   LISTENING_CONTROL_RADIUS,
+  Radius,
   Spacing,
   Typography,
 } from "@/constants/theme";
@@ -38,17 +39,16 @@ const useStyles = createStyleHook((Colors) => ({
     backgroundColor: Colors.primary,
   },
   buttonPressed: {
-    opacity: 0.6,
+    opacity: 0.9,
   },
   dot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderCurve: CornerCurve.squircle,
+    width: 10,
+    height: 10,
+    borderRadius: Radius.pill,
     backgroundColor: Colors.accent,
   },
   label: {
-    ...Typography.section,
+    ...Typography.bodyStrong,
     color: Colors.primaryForeground,
   },
 }));

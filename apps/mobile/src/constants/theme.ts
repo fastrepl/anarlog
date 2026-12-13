@@ -54,6 +54,7 @@ export const Gradients = {
 } as const;
 
 export const Spacing = {
+  xxs: 2,
   xs: DesignSpacing.xs,
   sm: DesignSpacing.sm,
   md: DesignSpacing.lg,

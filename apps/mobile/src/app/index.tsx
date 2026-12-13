@@ -274,9 +274,18 @@ export default function HomeScreen() {
               />
             ) : null
           }
-          renderItem={({ item }) => {
+          renderItem={({ item, index }) => {
             if (item.type === "header") {
-              return <Text style={styles.sectionLabel}>{item.label}</Text>;
+              return (
+                <Text
+                  style={[
+                    styles.sectionLabel,
+                    index === 0 && styles.firstSectionLabel,
+                  ]}
+                >
+                  {item.label}
+                </Text>
+              );
             }
             return (
               <SessionCard
@@ -371,10 +380,13 @@ const useStyles = createStyleHook((Colors) => ({
     textAlign: "center",
   },
   sectionLabel: {
-    ...Typography.section,
+    ...Typography.groupLabel,
     color: Colors.muted,
     paddingHorizontal: Spacing.compact,
-    marginTop: Spacing.md,
-    marginBottom: Spacing.sm,
+    marginTop: Spacing.lg,
+    marginBottom: Spacing.xs,
+  },
+  firstSectionLabel: {
+    marginTop: Spacing.xs,
   },
 }));

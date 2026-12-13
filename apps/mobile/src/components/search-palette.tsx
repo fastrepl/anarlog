@@ -201,7 +201,6 @@ export function SearchPalette({
                     session={item}
                     showFolder={sidebarPreferences.showFolder}
                     showTags={sidebarPreferences.showTags}
-                    variant="plain"
                     onPress={() => {
                       captureAnalytics("search_result_opened", {
                         entry_point: "mobile_home",
