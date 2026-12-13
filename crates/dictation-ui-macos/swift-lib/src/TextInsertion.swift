@@ -55,19 +55,26 @@ private final class DictationTarget {
   var pastes: [Int: PasteRecord] = [:]
   var nextPaste = 1
 
-  func focusedElement() -> AXUIElement? {
-    guard AXIsProcessTrusted() else { return nil }
-    let system = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(system, 1)
+  /// The focused element under `root`, or the Accessibility error when there is none.
+  private func focused(in root: AXUIElement, timeout: Float = 1) -> (AXUIElement?, AXError) {
+    AXUIElementSetMessagingTimeout(root, timeout)
     var value: CFTypeRef?
-    guard
-      AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value)
-        == .success,
-      let value, CFGetTypeID(value) == AXUIElementGetTypeID()
-    else { return nil }
+    let error = AXUIElementCopyAttributeValue(
+      root, kAXFocusedUIElementAttribute as CFString, &value)
+    guard error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+      return (nil, error == .success ? .noValue : error)
+    }
     let element = unsafeBitCast(value, to: AXUIElement.self)
     AXUIElementSetMessagingTimeout(element, 1)
-    return element
+    return (element, .success)
+  }
+
+  func focusedElement() -> AXUIElement? {
+    focused(in: AXUIElementCreateSystemWide()).0
+  }
+
+  func isSecure(_ element: AXUIElement) -> Bool {
+    string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
   }
 
   func acceptsText(_ element: AXUIElement) -> Bool {
@@ -84,15 +91,18 @@ private final class DictationTarget {
       && [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role as? String ?? "")
   }
 
+  /// "ok:" and the field's token, or why there is none: "access", "secure" or "none".
   func capture() -> String {
     element = nil
-    guard let focused = focusedElement(), acceptsText(focused) else {
-      return
-        "Focus an editable text field and enable Anarlog in System Settings > Privacy & Security > Accessibility. Password fields are excluded."
-    }
+    let (systemFocus, error) = focused(in: AXUIElementCreateSystemWide())
+    // The API's own refusal decides, not AXIsProcessTrusted(), which macOS 27 can answer wrongly.
+    if error == .apiDisabled { return "access" }
+    guard let field = systemFocus else { return "none" }
+    if isSecure(field) { return "secure" }
+    guard acceptsText(field) else { return "none" }
     token = UUID().uuidString
-    element = focused
-    recent.insert((token, focused), at: 0)
+    element = field
+    recent.insert((token, field), at: 0)
     if recent.count > 4 { recent.removeLast() }
     return "ok:" + token
   }
