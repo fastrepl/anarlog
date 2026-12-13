@@ -326,7 +326,8 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .children(self.top_row(true, window, cx))
+                // The sidebar starts after the workspace's 4px left padding.
+                .children(self.top_row(true, px(4.), window, cx))
                 .when(self.sidebar.expanded, |sidebar| {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
@@ -338,7 +339,7 @@ impl Render for WorkspaceView {
                 _ => false,
             };
         let top_row = self
-            .top_row(!self.sidebar.expanded, window, cx)
+            .top_row(!self.sidebar.expanded, px(0.), window, cx)
             .filter(|_| !header_in_title_bar);
         let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
         let surface = div()
@@ -461,7 +462,12 @@ impl Render for WorkspaceView {
             .children(crate::chat::overlay(
                 &self.chat,
                 &route,
-                Some(new_note),
+                // A note page leaves the bar to Ask anything; ⌘N and the menu still make a note.
+                if matches!(route, Route::Session(_)) {
+                    None
+                } else {
+                    Some(new_note)
+                },
                 window,
                 cx,
             ));

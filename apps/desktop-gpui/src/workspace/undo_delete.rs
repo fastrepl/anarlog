@@ -2,10 +2,7 @@
 //! `store/zustand/undo-delete.ts`, `sidebar/toast/undo-delete-toast.tsx`): a note is
 //! tombstoned at once, an Undo toast restores it for five seconds, then its folder is removed.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use anlg_db_app::IgnoredCalendarItemKind;
 use desktop_runtime::{Reply, Result, RuntimeHandle, SessionId};
@@ -22,6 +19,7 @@ use crate::{
     application::toasts,
     contracts::{MeetingIntent, WorkspaceEvent},
     editor::{holds::NoteHolds, persistence::Flush},
+    meeting::capture::Phase,
     note_window::NoteWindow,
     product::sharing::SharingCloud,
 };
@@ -175,13 +173,12 @@ pub(super) struct Pending {
     recovery_holds: Vec<(SessionId, crate::meeting::recovery::PendingDeletionHold)>,
     title: Arc<str>,
     batch: bool,
-    added: Instant,
     _timeout: Task<()>,
 }
 
 impl Pending {
-    fn toast_id(&self) -> String {
-        format!("undo-delete:{}", self.key)
+    fn toast_id(key: &str) -> String {
+        format!("undo-delete:{key}")
     }
 
     fn label(&self, cx: &App) -> String {
@@ -304,8 +301,16 @@ impl WorkspaceView {
         if ids.is_empty() {
             return;
         }
-        if ids.iter().any(|id| self.recording.contains(id)) {
-            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop));
+        // Not the polled marker: it can be stale, and a deleted note's start can still be queued.
+        let capturing = cx
+            .try_global::<crate::meeting::MeetingServices>()
+            .is_some_and(|services| {
+                let phase = services.capture.take_update(u64::MAX).phase;
+                !matches!(phase, Phase::Idle | Phase::Failed)
+            });
+        if capturing {
+            let sessions = ids.to_vec();
+            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
         }
         let open = ids
             .iter()
@@ -432,10 +437,21 @@ impl WorkspaceView {
         batch: bool,
         cx: &mut Context<Self>,
     ) {
+        let toast_id = Pending::toast_id(&key);
+        // The toast's timer holds while the pointer rests on it, and so does the deletion.
         let timeout = {
             let key = key.clone();
+            let toast_id = toast_id.clone();
             cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(UNDO_TIMEOUT).await;
+                let mut wait = UNDO_TIMEOUT;
+                while !wait.is_zero() {
+                    cx.background_executor().timer(wait).await;
+                    // A held toast's time left stays put, so the check backs off.
+                    wait = cx
+                        .update(|cx| toasts::time_left(&toast_id, cx))
+                        .filter(|left| !left.is_zero())
+                        .map_or(Duration::ZERO, |left| left.max(Duration::from_millis(100)));
+                }
                 let _ = this.update(cx, |this, cx| this.confirm_deletion(&key, cx));
             })
         };
@@ -445,16 +461,14 @@ impl WorkspaceView {
             recovery_holds,
             title,
             batch,
-            added: Instant::now(),
             _timeout: timeout,
         };
         let view = cx.entity().downgrade();
         toasts::show(
             toasts::Toast::info(pending.label(cx))
-                .id(pending.toast_id())
-                .sticky()
+                .id(toast_id)
+                .duration(UNDO_TIMEOUT)
                 .dismissible(false)
-                .gauge(pending.added, UNDO_TIMEOUT)
                 .action(crate::i18n::t("Undo", cx), move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.undo_deletion(&key, cx));
                 }),
@@ -469,7 +483,7 @@ impl WorkspaceView {
             .iter()
             .position(|pending| pending.key.as_ref() == key)?;
         let pending = self.deletions.remove(index);
-        toasts::dismiss(&pending.toast_id(), cx);
+        toasts::dismiss(&Pending::toast_id(&pending.key), cx);
         Some(pending)
     }
 
@@ -580,6 +594,7 @@ impl WorkspaceView {
                 && let Err(error) = async { revoked?.receive().await }.await
             {
                 tracing::warn!(%error, "deleted note's shared link was not removed");
+                // The link outlives its note, and nothing else in the app shows it, so it stays.
                 cx.update(|cx| {
                     toasts::show(
                         toasts::Toast::warning(
@@ -818,6 +833,27 @@ mod tests {
         .unwrap();
         assert!(restored.note.unwrap().body.contains("Typed just now"));
         drop(editor);
+        shut_down(&runtime, cx);
+    }
+
+    /// A deletion finished on its own clock while the Undo toast's timer was held, so the
+    /// note could be gone by the time a resting pointer clicked Undo.
+    #[gpui::test]
+    fn undo_still_restores_a_note_after_its_toast_was_held(cx: &mut gpui::TestAppContext) {
+        let (_directory, runtime, workspace, cx) = workspace(cx);
+        let toasts = cx.update(|_, cx| crate::application::toasts::install(cx));
+        let open = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        // Hiding the stack holds its timers the way a resting pointer does.
+        toasts.update(cx, |toasts, cx| toasts.set_hidden(true, cx));
+        workspace.update(cx, |workspace, cx| {
+            workspace.delete_notes(std::slice::from_ref(&session), false, cx)
+        });
+        settle(cx, |_| deleted(&runtime, &session));
+        cx.executor().advance_clock(UNDO_TIMEOUT * 3);
+        cx.run_until_parked();
+        workspace.update(cx, |workspace, cx| workspace.undo_deletion(&session.0, cx));
+        settle(cx, |_| !deleted(&runtime, &session));
         shut_down(&runtime, cx);
     }
 

@@ -4460,6 +4460,10 @@ msgstr "Organization"
 msgid "Organization name"
 msgstr "Organization name"
 
+#: src/workspace/search.rs
+msgid "Organizations"
+msgstr "Organizations"
+
 #: src/settings/referrals.tsx
 msgid "Original offer: {amount} off your subscription after your friend's first payment."
 msgstr "Original offer: {amount} off your subscription after your friend's first payment."

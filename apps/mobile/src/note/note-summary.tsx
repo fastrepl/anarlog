@@ -27,7 +27,7 @@ import type { useNoteAudio } from "./use-note-audio";
 
 /** For audio a desktop recorded without transcription, which only it transcribes. */
 export const DESKTOP_TRANSCRIPTION_NOTE =
-  "Your recording is saved. Transcribe it in the desktop app to get your summary.";
+  "Saved. Transcribe it on desktop to summarize.";
 
 export function NoteSummary({
   sessionId,
@@ -99,7 +99,7 @@ export function NoteSummary({
         });
         throw error instanceof Error && error.message.trim()
           ? error
-          : new Error("Couldn’t start summary. Please try again.");
+          : new Error("Couldn’t start summary");
       } finally {
         summarizeGuardRef.current = false;
       }
@@ -163,19 +163,19 @@ export function NoteSummary({
         <Text style={styles.summaryText}>
           {active
             ? localOnly
-              ? "Recording locally on this device. You can transcribe and summarize it later."
+              ? "Recording on this device only"
               : skipAutoSummary
-                ? "Recording without automatic summaries. You can generate a summary later."
-                : "Your summary will be generated after the meeting."
+                ? "Auto summary is off"
+                : "Summary after the meeting"
             : summaryPending
               ? "Generating summary…"
               : needsTranscription && leftToDesktop
                 ? DESKTOP_TRANSCRIPTION_NOTE
                 : transcription === "running"
-                  ? "Finishing transcription. Your summary will follow automatically."
+                  ? "Transcribing…"
                   : needsTranscription
-                    ? "Your recording is saved. Finish transcription to get your summary."
-                    : "Your meeting summary will appear here. Your memos are in the Memos tab."}
+                    ? "Transcribe to summarize"
+                    : "No summary yet"}
         </Text>
       )}
       {!active &&

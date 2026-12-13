@@ -45,7 +45,15 @@ impl ApplicationView {
                     product.update(cx, |product, cx| product.navigate_section(section, cx));
                 }
             }
-            Request::Stop => self.open_meeting(MeetingIntent::Stop, window, cx),
+            Request::Stop => {
+                let capture = self.services.as_ref().map(|services| &services.capture);
+                if let Some(session_id) =
+                    capture.and_then(|capture| capture.take_update(u64::MAX).session)
+                {
+                    let sessions = vec![session_id];
+                    self.open_meeting(MeetingIntent::Stop { sessions }, window, cx);
+                }
+            }
         }
     }
 

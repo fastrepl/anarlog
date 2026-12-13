@@ -41,6 +41,8 @@ pub struct NoteWindow {
     note: Entity<NoteView>,
     editor: Option<Entity<EditorPane>>,
     chat: Entity<ChatView>,
+    /// Toasts posted in this window, such as its chat's; the app's stack is the main window's.
+    toasts: Entity<crate::application::toasts::Toasts>,
     focus: FocusHandle,
     restore_focus: Option<FocusHandle>,
     close_state: CloseState,
@@ -89,9 +91,11 @@ impl NoteWindow {
             note.set_standalone();
             note
         });
+        let toasts = crate::application::toasts::stack(cx);
         let chat = cx.new(|cx| {
             let mut chat = ChatView::new(runtime.clone(), workspace, cx);
             chat.set_note(note.downgrade());
+            chat.set_toasts(toasts.clone());
             chat.set_route(Route::Session(id.clone()), cx);
             chat
         });
@@ -167,6 +171,7 @@ impl NoteWindow {
             note,
             editor: None,
             chat,
+            toasts,
             focus: cx.focus_handle(),
             restore_focus: None,
             close_state: CloseState::Open,
@@ -455,6 +460,8 @@ impl Render for NoteWindow {
         let input_blocked = self.input_blocked();
         self.sync_input_blocked(cx);
         let lock_gate = crate::application::lock::gate(window, cx);
+        self.toasts
+            .update(cx, |toasts, cx| toasts.set_hidden(lock_gate.is_some(), cx));
         if input_blocked {
             if self.restore_focus.is_none()
                 && let Some(focused) = window.focused(cx)
@@ -584,6 +591,8 @@ impl Render for NoteWindow {
                             )
                         }),
                 )
+                .child(self.toasts.clone())
+                .children(crate::platform::windows::window_controls_area(cx))
                 .into_any_element()
         };
         crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)
@@ -612,6 +621,61 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("note window did not settle");
+    }
+
+    /// A note window's toasts, such as its chat's voice warnings, ran on timers the app lock
+    /// didn't hold, so they could run out behind it unseen.
+    #[gpui::test]
+    fn a_note_windows_toasts_hold_while_the_app_lock_hides_them(cx: &mut TestAppContext) {
+        use crate::application::{
+            lock::AppLock,
+            toasts::{self, Toast},
+        };
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("note-window.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(runtime.create_note("Standalone".into()).unwrap().receive()).unwrap();
+        let runtime_view = runtime.clone();
+        let vault = directory.path().to_path_buf();
+        let (note_window, cx) = cx.add_window_view(|window, cx| {
+            NoteWindow::new(
+                runtime_view,
+                open,
+                vault,
+                WeakEntity::new_invalid(),
+                window,
+                cx,
+            )
+        });
+        let stack = note_window.read_with(cx, |win, _| win.toasts.clone());
+        cx.update(|_, cx| {
+            toasts::show_in(&stack, Toast::warning("No speech detected").id("voice"), cx)
+        });
+        let left = |cx: &mut gpui::VisualTestContext| {
+            stack.read_with(cx, |stack, _| stack.time_left("voice").unwrap())
+        };
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+        };
+
+        cx.update(|_, cx| cx.set_global(AppLock::default()));
+        draw(cx);
+        let held = left(cx);
+        std::thread::sleep(Duration::from_millis(20));
+        draw(cx);
+        assert_eq!(left(cx), held, "the lock holds the timer");
+
+        cx.update(|_, cx| cx.remove_global::<AppLock>());
+        draw(cx);
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(left(cx) < held, "the timer runs again once unlocked");
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[gpui::test]

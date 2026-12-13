@@ -35,7 +35,7 @@ tags:
 - extendedWaitUntil:
     visible: Free
     timeout: 15000
-- assertVisible: Notes and recording are free\. Cloud sync and Anarlog models require Anarlog Pro\. You can also use your own API keys\.
+- assertVisible: Notes and recording are free\. Cloud sync and Anarlog models need Pro\. Your own API keys work on any plan\.
 - assertVisible: Manage account
 - assertNotVisible:
     id: explore-pro
@@ -44,13 +44,13 @@ tags:
 - takeScreenshot: free-account
 - tapOn: Back
 - tapOn: Sync & storage
-- assertVisible: Cloud sync requires Anarlog Pro\. Notes on this device are still available\.
+- assertVisible: Cloud sync needs Pro\.
 - assertNotVisible:
     id: explore-pro
 - tapOn: Back
 - tapOn: Transcription & summaries
 - tapOn: Transcription provider
-- assertVisible: Requires Anarlog Pro\. Set up your own provider below\.
+- assertVisible: Needs Pro\. (Choose On device or set up|Set up) a provider below\.
 - takeScreenshot: free-transcription-provider
 # The Pro purchase page redirects to Account on iOS.
 - openLink: anarlog-dev://settings/pro

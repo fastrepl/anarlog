@@ -640,7 +640,6 @@ async fn maybe_pause_before_brief_commit(event_id: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn event_session_insert_statement(
     id: &str,
     event_json: &Value,
@@ -813,7 +812,6 @@ async fn load_scheduled_brief_event(
     Ok(rows.into_iter().next())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn classify_brief_commit_conflict(
     executor: &anlg_db_execute::DbExecutor,
     event_id: &str,
@@ -2913,6 +2911,7 @@ impl CalendarView {
                         },
                     ),
             )
+            .children(crate::platform::windows::title_bar_space())
             .child(
                 div()
                     .h(px(28.))

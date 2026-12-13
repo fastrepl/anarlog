@@ -58,6 +58,23 @@ fn note_editor_and_title_expose_their_text_and_caret() {
     assert!(runs.iter().any(|run| run.id == selection.focus.node));
 }
 
+/// On macOS the open sidebar's top row sat inside the workspace's 4px padding, so the toggle
+/// moved right when the sidebar opened.
+#[test]
+fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
+    let app = Harness::start();
+    let bounds = |name| {
+        app.tree()
+            .find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let open = bounds("Hide sidebar");
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(bounds("Show sidebar"), open);
+}
+
 #[test]
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
@@ -152,10 +169,31 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
         "{:?}",
         current_route(&app)
     );
+
+    // A note page doesn't offer New note: Ask anything takes the whole bar, and ⌘N still makes
+    // a note there.
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "New note").is_none());
+    let ask_on_note = tree
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out button");
+    assert!(
+        ((ask_on_note.x1 - ask_on_note.x0) - (ask.x1 - new_note.x0)).abs() < 2.,
+        "{ask_on_note:?} {new_note:?} {ask:?}"
+    );
+    let notes = note_count(&app);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
+    assert_eq!(note_count(&app), notes + 1);
 }
 
-/// New note on a note whose title is still being saved waits for the save; leaving for Home
-/// before it lands cancels it, so no note is created and Home stays open.
+/// ⌘N on a note whose title is still being saved waits for the save; leaving for Home before it
+/// lands cancels it, so no note is created and Home stays open.
 #[test]
 fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
     let app = Harness::start();
@@ -174,7 +212,11 @@ fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
             Ok(())
         })
         .unwrap();
-    app.press(app.tree().find(Role::Button, "New note").id);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
     app.open(Route::Home);
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
@@ -355,20 +397,23 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
 #[test]
 fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     let app = Harness::start();
-    // The startup notice has to be up first to be the older toast; a busy machine can show it late.
+    // The startup notice has to be up first, or it could land on top of the stack later; a busy
+    // machine can show it late.
     app.until("the startup notice", |tree| {
         tree.try_find(Role::Status, "Transcription provider needed")
             .map(|_| ())
     });
-    // Sticky, so a slow runner can't see it time out before the click.
+    // The notice times out on its own, so two sticky toasts stack above it, and a slow runner
+    // can't see either time out before the click.
     app.app.update(|cx| {
         use desktop_gpui::application::toasts;
-        toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx)
+        toasts::show(toasts::Toast::info("Moved to Archive").sticky(), cx);
+        toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx);
     });
     app.settle();
     let tree = app.tree();
     let behind = tree
-        .find(Role::Status, "Transcription provider needed")
+        .find(Role::Status, "Moved to Archive")
         .raw()
         .bounds()
         .expect("a laid-out toast");
@@ -394,7 +439,7 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     app.hover(center(front));
     let tree = app.tree();
     let behind = tree
-        .find(Role::Status, "Transcription provider needed")
+        .find(Role::Status, "Moved to Archive")
         .raw()
         .bounds()
         .unwrap();
@@ -434,6 +479,99 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
         .unwrap();
     app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
     assert_eq!(app.title_bar_double_clicks(), 2);
+}
+
+/// The app moves the macOS window itself, and only from empty title-bar space: a drag from there
+/// moves it however fast the pointer leaves, while one that starts on a control in the band, or
+/// after an earlier press ended as another button, leaves it where it is.
+#[cfg(target_os = "macos")]
+#[test]
+fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
+    use gpui::{MouseButton, PlatformInput};
+
+    let app = Harness::start();
+    let window = app.platform.window(app.window.into());
+    let modifiers = gpui::Modifiers::default();
+    let down = |button, position| {
+        PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        })
+    };
+    let up = |button, position| {
+        PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        })
+    };
+    let drag = |from, to| {
+        app.hover(from);
+        app.pointer([
+            down(MouseButton::Left, from),
+            PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            up(MouseButton::Left, to),
+        ]);
+    };
+    let toggle = app
+        .tree()
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let empty = gpui::point(gpui::px((toggle.x1 + 40.) as f32), center(toggle).y);
+    let below = center(
+        app.tree()
+            .find(Role::List, "Timeline")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+
+    drag(empty, below);
+    assert_eq!(window.borrow().moves, 1);
+    drag(center(toggle), empty);
+    assert_eq!(window.borrow().moves, 1);
+    // Control held as the button comes up turns its release into a right-button one.
+    app.pointer([
+        down(MouseButton::Left, empty),
+        up(MouseButton::Right, empty),
+    ]);
+    drag(center(toggle), empty);
+    assert_eq!(window.borrow().moves, 1);
+
+    app.open(Route::Settings("ai".into()));
+    let manage = app
+        .tree()
+        .find(Role::Button, "Manage local models")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(manage), below);
+    assert_eq!(window.borrow().moves, 1);
+
+    // Zoomed out, the traffic lights' corner is taller than Settings' header, above its search.
+    let dir = tempfile::tempdir().unwrap();
+    let zoom = dir.path().join("zoom.json");
+    std::fs::write(&zoom, "0.5").unwrap();
+    app.app
+        .update(|cx| cx.set_global(desktop_gpui::zoom::Zoom::load(zoom)));
+    let search = app
+        .tree()
+        .find(Role::TextInput, "Search settings")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(search), below);
+    assert_eq!(window.borrow().moves, 1);
 }
 
 fn current_route(app: &Harness) -> Route {
@@ -2216,7 +2354,7 @@ fn decorate(
     state.controls = controls;
 }
 
-/// The title row's window buttons around its first and last menus, left to right.
+/// The title row's window buttons around the sidebar toggle, left to right.
 #[cfg(target_os = "linux")]
 fn title_row(app: &Harness) -> Vec<String> {
     app.tree()
@@ -2225,7 +2363,7 @@ fn title_row(app: &Harness) -> Vec<String> {
         .into_iter()
         .filter(|button| button.raw().bounds().is_some_and(|bounds| bounds.y1 <= 40.))
         .map(|button| button.label().to_owned())
-        .filter(|label| ["Minimize", "Maximize", "Close", "File", "Help"].contains(&label.as_str()))
+        .filter(|label| ["Minimize", "Maximize", "Close", "Hide sidebar"].contains(&label.as_str()))
         .collect()
 }
 
@@ -2244,17 +2382,17 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
         (
             WindowButtonLayout::parse("appmenu:close").unwrap(),
             all,
-            vec!["File", "Help", "Close"],
+            vec!["Hide sidebar", "Close"],
         ),
         (
             WindowButtonLayout::parse("close,minimize,maximize:").unwrap(),
             all,
-            vec!["Close", "Minimize", "Maximize", "File", "Help"],
+            vec!["Close", "Minimize", "Maximize", "Hide sidebar"],
         ),
         (
             WindowButtonLayout::linux_default(),
             all,
-            vec!["File", "Help", "Minimize", "Maximize", "Close"],
+            vec!["Hide sidebar", "Minimize", "Maximize", "Close"],
         ),
         (
             WindowButtonLayout::linux_default(),
@@ -2263,7 +2401,7 @@ fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls(
                 maximize: false,
                 ..all
             },
-            vec!["File", "Help", "Close"],
+            vec!["Hide sidebar", "Close"],
         ),
     ];
     for (layout, controls, expected) in cases {
@@ -2299,16 +2437,16 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
     let window = app.platform.window(app.window.into());
 
     decorate(&app, Decorations::Server, gnome, WindowControls::default());
-    assert_eq!(title_row(&app), ["File", "Help"]);
-    let help = app
+    assert_eq!(title_row(&app), ["Hide sidebar"]);
+    let toggle = app
         .tree()
-        .find(Role::Button, "Help")
+        .find(Role::Button, "Hide sidebar")
         .raw()
         .bounds()
         .unwrap();
-    let beside_menus = gpui::point(gpui::px(help.x1 as f32 + 24.), gpui::px(20.));
-    press(beside_menus, MouseButton::Left);
-    press(beside_menus, MouseButton::Right);
+    let beside_toggle = gpui::point(gpui::px(toggle.x1 as f32 + 24.), gpui::px(20.));
+    press(beside_toggle, MouseButton::Left);
+    press(beside_toggle, MouseButton::Right);
     assert_eq!(window.borrow().moves, 0);
     assert_eq!(window.borrow().window_menu, None);
 
@@ -2320,9 +2458,96 @@ fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop()
         gnome,
         WindowControls::default(),
     );
-    assert_eq!(title_row(&app), ["File", "Help", "Close"]);
-    press(beside_menus, MouseButton::Left);
+    assert_eq!(title_row(&app), ["Hide sidebar", "Close"]);
+    press(beside_toggle, MouseButton::Left);
     assert_eq!(window.borrow().moves, 1);
-    press(beside_menus, MouseButton::Right);
-    assert_eq!(window.borrow().window_menu, Some(beside_menus));
+    press(beside_toggle, MouseButton::Right);
+    assert_eq!(window.borrow().window_menu, Some(beside_toggle));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_drops_the_app_menus_but_keeps_their_shortcuts_and_help_links() {
+    use gpui::{Decorations, WindowButtonLayout, WindowControls};
+
+    let app = Harness::start();
+    pin_language(&app, "en");
+    decorate(
+        &app,
+        Decorations::Server,
+        WindowButtonLayout::parse("appmenu:close").unwrap(),
+        WindowControls::default(),
+    );
+    let tree = app.tree();
+    for menu in ["File", "Edit", "View", "Help"] {
+        assert!(
+            tree.try_find(Role::Button, menu).is_none(),
+            "{menu}: {}",
+            tree.outline()
+        );
+    }
+    app.keys(&["alt-f"]);
+    assert!(app.tree().try_find(Role::Menu, "File").is_none());
+
+    // The shortcuts the menus listed still act from the keyboard.
+    app.keys(&["ctrl-\\"]);
+    app.tree().find(Role::Button, "Show sidebar");
+    app.keys(&["ctrl-\\"]);
+    app.tree().find(Role::Button, "Hide sidebar");
+    app.keys(&["ctrl-n"]);
+    assert!(matches!(current_route(&app), Route::Session(_)));
+    app.keys(&["ctrl-,"]);
+    assert_eq!(current_route(&app), Route::settings("app"));
+
+    // Settings leaves no empty row under a desktop-drawn title bar.
+    let back = app
+        .tree()
+        .find(Role::Button, "Go home")
+        .raw()
+        .bounds()
+        .unwrap();
+    assert!(back.y0 < 40., "{back:?}");
+
+    // Help's links and Quit open from About, at the end of General; a window tall enough for the
+    // whole page keeps them clear of the notice in the corner.
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(910.), gpui::px(1600.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+    for (row, url) in [
+        ("Documentation", "https://docs.anarlog.so"),
+        ("Report a Bug", "https://anarlog.so/discord"),
+        ("Suggest a Feature", "https://anarlog.so/discord"),
+    ] {
+        app.press(
+            app.tree()
+                .find(Role::Group, row)
+                .find(Role::Button, "Open")
+                .id,
+        );
+        assert_eq!(
+            app.platform.opened_urls.borrow().last().map(String::as_str),
+            Some(url),
+            "{row}"
+        );
+    }
+
+    // Quit, for desktops that show no tray icon, dispatches Ctrl+Q's action.
+    let quits = std::rc::Rc::new(std::cell::Cell::new(0));
+    app.app.update(|cx| {
+        let quits = quits.clone();
+        cx.on_action(move |_: &desktop_gpui::native_events::Quit, _| quits.set(quits.get() + 1));
+    });
+    app.press(
+        app.tree()
+            .find(Role::Group, "Quit Anarlog")
+            .find(Role::Button, "Quit")
+            .id,
+    );
+    assert_eq!(quits.get(), 1);
 }

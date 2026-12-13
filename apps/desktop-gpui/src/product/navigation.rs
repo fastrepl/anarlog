@@ -38,7 +38,6 @@ pub const PAGES: &[Page] = &[
             "Start Anarlog at login",
             "Install updates automatically",
             "Automatically install updates",
-            "Update model lists",
             "Show in Dock",
             "Show app in Dock",
             "Show in menu bar",
@@ -66,6 +65,14 @@ pub const PAGES: &[Page] = &[
             "Export location",
             "About",
             "What's new",
+            #[cfg(target_os = "linux")]
+            "Documentation",
+            #[cfg(target_os = "linux")]
+            "Report a Bug",
+            #[cfg(target_os = "linux")]
+            "Suggest a Feature",
+            #[cfg(target_os = "linux")]
+            "Quit Anarlog",
         ],
         false,
     ),

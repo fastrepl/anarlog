@@ -580,7 +580,6 @@ impl CommentsPopover {
         cx.notify();
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_comment(
         &self,
         comment: &ShareComment,

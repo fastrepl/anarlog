@@ -1345,6 +1345,7 @@ mod tests {
 
     use super::*;
     use crate::platform::shortcuts::BoundShortcut;
+    use crate::test_support::wait_until;
 
     type RecordedBindings = Vec<(String, String)>;
 
@@ -1620,17 +1621,6 @@ mod tests {
         assert!(!monitor.take_retry_due(false));
     }
 
-    fn settle(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("recording shortcut state did not settle");
-    }
-
     #[gpui::test]
     fn recording_shortcut_persists_round_trip_and_syncs_rebind_and_clear_live(
         cx: &mut TestAppContext,
@@ -1674,7 +1664,7 @@ mod tests {
                 cx,
             )
         });
-        settle(cx, |cx| {
+        wait_until(cx.executor(), "the shortcut preferences load", || {
             controller.read_with(cx, |ctrl, _| ctrl.preferences.is_some())
         });
 
@@ -1684,7 +1674,7 @@ mod tests {
 
         // Saving a custom shortcut syncs live without restart.
         save_recording_shortcut(&runtime, "Control+Alt+KeyR");
-        settle(cx, |_| {
+        wait_until(cx.executor(), "Control+Alt+KeyR registered", || {
             backend.last().as_deref()
                 == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
         });
@@ -1692,12 +1682,14 @@ mod tests {
 
         // Clearing the shortcut immediately unregisters "record".
         save_recording_shortcut(&runtime, "");
-        settle(cx, |_| backend.last().as_deref() == Some(&[]));
+        wait_until(cx.executor(), "the record shortcut unregistered", || {
+            backend.last().as_deref() == Some(&[])
+        });
         assert!(!status.read_with(cx, |status, _| status.ready));
 
         // Rebind to another shortcut and reopen the DB to verify persistence round-trip on startup.
         save_recording_shortcut(&runtime, "Shift+Super+KeyM");
-        settle(cx, |_| {
+        wait_until(cx.executor(), "Shift+Super+KeyM registered", || {
             backend.last().as_deref()
                 == Some(&[("record".to_owned(), "Shift+Super+KeyM".to_owned())])
         });
@@ -1723,7 +1715,7 @@ mod tests {
                 cx,
             )
         });
-        settle(cx, |_| {
+        wait_until(cx.executor(), "Shift+Super+KeyM reopened", || {
             reopened_backend.last().as_deref()
                 == Some(&[("record".to_owned(), "Shift+Super+KeyM".to_owned())])
         });
@@ -1786,12 +1778,9 @@ mod tests {
         )
         .unwrap();
         let mut startup = runtime.startup();
-        for _ in 0..400 {
-            if *startup.borrow_and_update() == desktop_runtime::StartupStatus::WaitingForLock {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_until(cx.executor(), "the runtime wait for its lock", || {
+            *startup.borrow_and_update() == desktop_runtime::StartupStatus::WaitingForLock
+        });
         assert_eq!(
             *startup.borrow(),
             desktop_runtime::StartupStatus::WaitingForLock
@@ -1820,14 +1809,18 @@ mod tests {
         // Releasing the lock transitions the runtime to Ready; both the saved shortcut and a
         // subsequent Settings change must register live.
         drop(held);
-        settle(cx, |_| {
-            backend.last().as_deref()
-                == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
-        });
+        wait_until(
+            cx.executor(),
+            "Control+Alt+KeyR registered once the runtime is ready",
+            || {
+                backend.last().as_deref()
+                    == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
+            },
+        );
         assert!(status.read_with(cx, |status, _| status.ready && status.error.is_none()));
 
         save_recording_shortcut(&runtime, "Shift+Super+KeyM");
-        settle(cx, |_| {
+        wait_until(cx.executor(), "Shift+Super+KeyM registered", || {
             backend.last().as_deref()
                 == Some(&[("record".to_owned(), "Shift+Super+KeyM".to_owned())])
         });
@@ -1886,7 +1879,9 @@ mod tests {
                 cx,
             )
         });
-        settle(cx, |_| !backend.calls.lock().unwrap().is_empty());
+        wait_until(cx.executor(), "a portal binding request", || {
+            !backend.calls.lock().unwrap().is_empty()
+        });
 
         let record_id = portal_record_id("Control+Alt+KeyR").unwrap();
         outcome_tx
@@ -2019,7 +2014,9 @@ mod tests {
                 cx,
             )
         });
-        settle(cx, |_| !backend.calls.lock().unwrap().is_empty());
+        wait_until(cx.executor(), "a portal binding request", || {
+            !backend.calls.lock().unwrap().is_empty()
+        });
 
         let record_id = portal_record_id("Control+Alt+KeyR").unwrap();
         let dictation_id =

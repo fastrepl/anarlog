@@ -109,7 +109,7 @@ impl PreferencesView {
             _ => "system",
         };
         page(i18n::t_resolved("General", cx), 32.)
-            .children(self.lock_banner(&["automatic_updates", "model_catalog_updates"], &colors, cx))
+            .children(self.lock_banner(&["automatic_updates"], &colors, cx))
             .child(
                 div()
                     .flex()
@@ -132,17 +132,6 @@ impl PreferencesView {
                         cx,
                     ))
                     .children(self.ready_update(&colors, cx))
-                    .child(self.switch_row(
-                        "model_catalog_updates",
-                        i18n::t_resolved("Update model lists", cx),
-                        Some(i18n::t(
-                            "Download the latest provider model lists from GitHub at most once a day, when model settings open. Turn off to use the lists built into this version.",
-                            cx,
-                        )),
-                        true,
-                        &colors,
-                        cx,
-                    ))
                     .when(macos, |view| {
                         view.child(self.switch_row(
                             "show_app_in_dock",
@@ -179,7 +168,10 @@ impl PreferencesView {
                             .gap_4()
                             .child(setting_row(
                                 i18n::t_resolved("Language", cx),
-                                Some(i18n::t("Used for the app, transcripts, and summaries", cx).into()),
+                                Some(
+                                    i18n::t("Used for the app, transcripts, and summaries", cx)
+                                        .into(),
+                                ),
                                 true,
                                 self.dropdown_select(
                                     "ai_language",
@@ -368,8 +360,62 @@ impl PreferencesView {
                         .debug_selector(|| "settings-whats-new".into()),
                         &colors,
                     ))
+                    .when(cfg!(target_os = "linux"), |about| {
+                        about.child(self.menu_items(&colors, cx))
+                    })
             })
             .into_any_element()
+    }
+
+    /// Linux draws no app menu bar, so the menu items with no other home live under About:
+    /// Help's links, and Quit for desktops that show no tray icon.
+    fn menu_items(&self, colors: &Theme, cx: &Context<Self>) -> Div {
+        let open = i18n::t_resolved("Open", cx);
+        let quit = i18n::t_resolved("Quit", cx);
+        div()
+            .mt_4()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .children(
+                [
+                    ("Documentation", "https://docs.anarlog.so"),
+                    ("Report a Bug", "https://anarlog.so/discord"),
+                    ("Suggest a Feature", "https://anarlog.so/discord"),
+                ]
+                .map(|(label, url)| {
+                    setting_row(
+                        i18n::t_resolved(label, cx),
+                        None,
+                        false,
+                        controls::outline_button(
+                            SharedString::from(format!("settings-help:{label}")),
+                            open.text,
+                            true,
+                            colors,
+                            Some(Box::new(move |_, _, cx| cx.open_url(url))),
+                        )
+                        .a11y_language(open.locale),
+                        colors,
+                    )
+                }),
+            )
+            .child(setting_row(
+                i18n::t_resolved("Quit Anarlog", cx),
+                None,
+                false,
+                controls::outline_button(
+                    "settings-quit",
+                    quit.text,
+                    true,
+                    colors,
+                    Some(Box::new(|_, window, cx| {
+                        window.dispatch_action(Box::new(crate::native_events::Quit), cx)
+                    })),
+                )
+                .a11y_language(quit.locale),
+                colors,
+            ))
     }
 
     /// `settings/general/spoken-languages.tsx`: chips plus a search field that suggests

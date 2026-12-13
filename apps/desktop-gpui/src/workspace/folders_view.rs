@@ -953,7 +953,7 @@ impl FoldersView {
                                     .child(editor.name.clone()),
                             )
                             .when(title_bar.is_some(), |group| {
-                                group.child(crate::platform::windows::title_area())
+                                group.h_full().child(crate::platform::windows::title_area())
                             }),
                     )
                     .child(
@@ -1313,6 +1313,7 @@ impl Render for FoldersView {
                     "No folders yet. Create one to group notes and materials.",
                     cx,
                 ))
+                .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };
         div()
@@ -1357,6 +1358,7 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
+    use crate::test_support::wait_until;
 
     /// The first read of a folder's instructions once replaced text typed while it was pending.
     #[gpui::test]
@@ -1420,6 +1422,7 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    #[track_caller]
     fn settle(
         cx: &mut gpui::TestAppContext,
         runtime: &RuntimeHandle,
@@ -1427,15 +1430,11 @@ mod tests {
         condition: &str,
         done: impl Fn(&FoldersView) -> bool,
     ) {
-        for _ in 0..2000 {
+        wait_until(cx.executor(), condition, || {
             block_on(runtime.flush().unwrap().receive()).unwrap();
             cx.run_until_parked();
-            if view.read_with(cx, |view, _| done(view)) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("timed out waiting until {condition}");
+            view.read_with(cx, |view, _| done(view))
+        });
     }
 
     /// Another client renaming the open folder moved its route onto the folder sorted first, and
@@ -2036,16 +2035,12 @@ mod tests {
             })
         };
         let showing = |cx: &mut gpui::TestAppContext, path: &str, context: &str| {
-            for _ in 0..2000 {
+            let expected = Some((path.to_string(), context.to_string()));
+            wait_until(cx.executor(), &format!("{path} show {context:?}"), || {
                 block_on(runtime.flush().unwrap().receive()).unwrap();
                 cx.run_until_parked();
-                let expected = Some((path.to_string(), context.to_string()));
-                if view.read_with(cx, |view, cx| shown(view, cx)) == expected {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            panic!("timed out waiting until {path} shows {context:?}");
+                view.read_with(cx, |view, cx| shown(view, cx)) == expected
+            });
         };
         view.update(cx, |view, cx| view.set_route(Some(archive), cx));
         showing(cx, "Archive", "Archive context");

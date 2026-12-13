@@ -194,7 +194,23 @@ fn accessibility(request: bool) -> Status {
     if granted {
         Status::Granted
     } else {
-        Status::Denied("Enable Anarlog in Privacy & Security → Accessibility".into())
+        Status::Denied(format!(
+            "Enable Anarlog in Privacy & Security → {}",
+            accessibility_pane(&anlg_host::os_version())
+        ))
+    }
+}
+
+/// The Privacy & Security list that lets Anarlog read and type into other apps. macOS 27 renamed
+/// Accessibility, and macOS 27.3 moves apps like Anarlog to a list of their own.
+pub fn accessibility_pane(os_version: &str) -> &'static str {
+    let mut parts = os_version
+        .split('.')
+        .map(|part| part.parse::<u32>().unwrap_or(0));
+    match (parts.next().unwrap_or(0), parts.next().unwrap_or(0)) {
+        (major, _) if major < 27 => "Accessibility",
+        (27, minor) if minor < 3 => "Device Control and Data Access",
+        _ => "System & App Protection Override",
     }
 }
 

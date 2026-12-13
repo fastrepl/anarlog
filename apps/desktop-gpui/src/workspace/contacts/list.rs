@@ -200,7 +200,6 @@ impl ContactsList {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
         id: SharedString,

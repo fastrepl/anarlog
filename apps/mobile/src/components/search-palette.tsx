@@ -188,11 +188,11 @@ export function SearchPalette({
                 ListEmptyComponent={
                   <Text style={styles.empty} accessibilityLiveRegion="polite">
                     {!hasQuery
-                      ? "Search by title or note content"
+                      ? "Titles and notes"
                       : !isSettled || search.isLoading
                         ? "Searching…"
                         : search.error
-                          ? "Couldn't search meetings. Try again."
+                          ? "Couldn't search"
                           : "No matches"}
                   </Text>
                 }
@@ -201,7 +201,6 @@ export function SearchPalette({
                     session={item}
                     showFolder={sidebarPreferences.showFolder}
                     showTags={sidebarPreferences.showTags}
-                    variant="plain"
                     onPress={() => {
                       captureAnalytics("search_result_opened", {
                         entry_point: "mobile_home",
@@ -210,6 +209,7 @@ export function SearchPalette({
                       onOpenSession(item);
                     }}
                     onDelete={() => onDeleteSession(item)}
+                    plain
                   />
                 )}
               />

@@ -16,7 +16,7 @@ use super::{
     folders,
     navigation::Route,
     notes::{self, NoteCommand},
-    picker::{self, NOTES_QUERY, PEOPLE_QUERY, load_recent, save_recent},
+    picker::{self, ENTITIES_QUERY, NOTES_QUERY, load_recent, save_recent},
     pins, search,
     shell::StartupNoteList,
     templates, undo_delete,
@@ -225,25 +225,94 @@ fn picker_people_are_the_contacts_except_the_owner_sorted_by_name() {
             vec![],
         )
         .await;
-        let people = |rows: Vec<Value>| rows.iter().map(picker::person).collect::<Vec<_>>();
-        let ids = |people: &[search::Person]| {
+        let people = |rows: Vec<Value>| rows.iter().map(picker::entity).collect::<Vec<_>>();
+        let ids = |people: &[search::Entity]| {
             people
                 .iter()
                 .map(|person| person.id.to_string())
                 .collect::<Vec<_>>()
         };
-        let local = people(execute(&runtime, PEOPLE_QUERY, vec![Value::Null]).await);
+        let local = people(execute(&runtime, ENTITIES_QUERY, vec![Value::Null]).await);
         assert_eq!(ids(&local), ["mail", "omar"]);
-        let signed_in = people(execute(&runtime, PEOPLE_QUERY, vec![json!("omar")]).await);
+        let signed_in = people(execute(&runtime, ENTITIES_QUERY, vec![json!("omar")]).await);
         assert_eq!(ids(&signed_in), ["me", "mail"]);
         let found = search::rows_for_locale(&[], &local, &[], "whitfield", "en")
             .into_iter()
             .filter_map(|row| match row {
-                search::Row::Person(person) => Some(person.id.to_string()),
+                search::Row::Entity(person) => Some(person.id.to_string()),
                 _ => None,
             })
             .collect::<Vec<_>>();
         assert_eq!(found, ["mail"]);
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+/// Cmd-K lists the folders that have a page (catalog rows) and every organization, each found by
+/// its own words and opened on its page.
+#[test]
+fn picker_entities_include_catalog_folders_and_organizations() {
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        execute(
+            &runtime,
+            "INSERT INTO folders(id,path,deleted_at) VALUES
+            ('f-clients','Clients',NULL),('f-acme','Clients/Acme',NULL),
+            ('f-gone','Clients/Gone','2024-01-01'),('f-blank','',NULL),
+            ('f-home','Team@Home/Projects/Notes',NULL)",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,folder_path) VALUES ('loose','Retro','Loose')",
+            vec![],
+        )
+        .await;
+        execute(&runtime, "INSERT INTO organizations(id,name,deleted_at) VALUES
+            ('o-north','Northwind Traders',NULL),('o-kr','한빛상사',NULL),('o-at','Coffee@Harbor',NULL),('o-gone','Gone Inc','2024-01-01')", vec![]).await;
+        let entities = execute(&runtime, ENTITIES_QUERY, vec![Value::Null])
+            .await
+            .iter()
+            .map(picker::entity)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            entities
+                .iter()
+                .map(|entity| (entity.kind, &*entity.id, &*entity.label, &*entity.hint))
+                .collect::<Vec<_>>(),
+            [
+                (search::Kind::Folder, "f-clients", "Clients", ""),
+                (search::Kind::Folder, "f-acme", "Acme", "Clients"),
+                (search::Kind::Organization, "o-at", "Coffee@Harbor", ""),
+                (
+                    search::Kind::Organization,
+                    "o-north",
+                    "Northwind Traders",
+                    ""
+                ),
+                (
+                    search::Kind::Folder,
+                    "f-home",
+                    "Notes",
+                    "Team@Home/Projects"
+                ),
+                (search::Kind::Organization, "o-kr", "한빛상사", ""),
+            ]
+        );
+        let opens = |query: &str| {
+            search::rows_for_locale(&[], &entities, &[], query, "en")
+                .iter()
+                .filter_map(search::Row::destination)
+                .map(|(route, _)| route)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(opens("acme"), [Route::Folder("f-acme".into())]);
+        assert_eq!(opens("north"), [Route::Organization("o-north".into())]);
+        assert_eq!(opens("한빛"), [Route::Organization("o-kr".into())]);
+        assert!(opens("loose").is_empty());
+        assert_eq!(opens("projects"), [Route::Folder("f-home".into())]);
+        assert_eq!(opens("harbor"), [Route::Organization("o-at".into())]);
         runtime.shutdown().await.unwrap();
     });
 }

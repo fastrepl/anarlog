@@ -4,10 +4,22 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[lints]
+workspace = true
+
 # Upstream GPUI needs a newer toolchain than the repository workspace, so the native app
 # keeps its own workspace and lockfile. Shared crates are path dependencies.
 [workspace]
 members = [".", "antigravity", "runtime"]
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+declare_interior_mutable_const = "deny"
+disallowed_methods = "deny"
+# Splitting argument lists or enum variants to satisfy these rarely pays for the churn.
+too_many_arguments = "allow"
+large_enum_variant = "allow"
 
 [workspace.dependencies]
 anlg-agent-access = { path = "../../crates/agent-access", package = "agent-access" }

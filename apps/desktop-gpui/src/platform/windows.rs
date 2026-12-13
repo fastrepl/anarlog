@@ -260,6 +260,10 @@ impl WindowIdentity {
                 })
             },
             app_id: crate::platform::package::window_app_id(),
+            // Their headers sit in the macOS title bar, so the app moves the window from empty
+            // title-bar space (`title_area`) and AppKit leaves drags on text and controls alone.
+            app_owns_titlebar_drag: cfg!(target_os = "macos")
+                && matches!(self, Self::Main | Self::Note(_)),
             ..Default::default()
         })
     }
@@ -512,10 +516,9 @@ pub fn attach_parent_console() {
     }
 }
 
-/// On macOS the app draws in place of the title bar, and AppKit moves the window from there but
-/// leaves double-clicks to the app. A double-click on empty space does what "Double-click a
-/// window's title bar to" says; returns whether it was one. Windows and Linux title rows handle
-/// their own.
+/// On macOS the app draws in place of the title bar and owns its clicks. A double-click on empty
+/// space does what "Double-click a window's title bar to" says; returns whether it was one.
+/// Windows and Linux title rows handle their own.
 pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> bool {
     #[cfg(target_os = "macos")]
     if event.click_count == 2 {
@@ -526,15 +529,111 @@ pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> 
     false
 }
 
-/// Empty space in a row that stands in for the macOS title bar.
+/// The window whose macOS title-bar space the left button went down in. Its next move with that
+/// button held moves the window; any other press or release cancels it.
+#[derive(Default)]
+struct TitleBarPress(Option<gpui::WindowId>);
+
+impl gpui::Global for TitleBarPress {}
+
+fn title_bar_press(cx: &App) -> Option<gpui::WindowId> {
+    cx.try_global::<TitleBarPress>().and_then(|press| press.0)
+}
+
+fn set_title_bar_press(press: Option<gpui::WindowId>, cx: &mut App) {
+    if title_bar_press(cx) != press {
+        cx.set_global(TitleBarPress(press));
+    }
+}
+
+/// Empty space in a row that stands in for the macOS title bar. The app owns title-bar dragging
+/// there (`app_owns_titlebar_drag`): a drag that starts here moves the window, a double-click
+/// does what "Double-click a window's title bar to" says, and a click still reaches what's below.
 pub fn title_area() -> gpui::Div {
     use gpui::prelude::*;
-    gpui::div().flex_1().min_w_0().h_full().on_mouse_down(
-        gpui::MouseButton::Left,
-        |event, window, _| {
-            title_bar_double_click(event, window);
-        },
-    )
+    gpui::div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .on_mouse_down(gpui::MouseButton::Left, |event, window, cx| {
+            if title_bar_double_click(event, window) {
+                // Once, however many title areas overlap here.
+                cx.stop_propagation();
+            } else if cfg!(target_os = "macos") {
+                set_title_bar_press(Some(window.window_handle().window_id()), cx);
+            }
+        })
+        .when(cfg!(target_os = "macos"), |area| {
+            area.child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    |_, _, window, _| follow_title_bar_press(window),
+                )
+                .absolute()
+                .size_full(),
+            )
+        })
+}
+
+/// Moves the window on the first held move after a press in its title-bar space, wherever the
+/// pointer has gone by then, and drops the press on the window's next press or release.
+fn follow_title_bar_press(window: &mut Window) {
+    let id = window.window_handle().window_id();
+    window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
+        if phase.capture() {
+            set_title_bar_press(None, cx);
+        }
+    });
+    window.on_mouse_event(|_: &gpui::MouseUpEvent, _, _, cx| set_title_bar_press(None, cx));
+    window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
+        if phase.bubble()
+            && event.pressed_button == Some(gpui::MouseButton::Left)
+            && title_bar_press(cx) == Some(id)
+        {
+            set_title_bar_press(None, cx);
+            #[cfg(not(test))]
+            start_window_move(window);
+            #[cfg(test)]
+            let _ = window;
+        }
+    });
+}
+
+/// `title_area` for a row that only needs it on macOS. None elsewhere, so the row keeps its
+/// layout there.
+pub fn title_bar_space() -> Option<gpui::Div> {
+    cfg!(target_os = "macos").then(title_area)
+}
+
+/// Title-bar space along the top of a macOS pane whose content starts in the title bar with no
+/// header row of its own, at the title bar's height. Only for static content: a press here still
+/// reaches what's beneath, but a drag moves the window. None on other platforms.
+pub fn title_bar_strip(cx: &App) -> Option<gpui::Div> {
+    use gpui::prelude::*;
+    cfg!(target_os = "macos").then(|| {
+        title_area()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(crate::zoom::title_bar_height(cx))
+    })
+}
+
+/// The macOS traffic lights' corner, which no row draws in, as title-bar space over everything
+/// else in the window. None on other platforms.
+pub fn window_controls_area(cx: &App) -> Option<gpui::Div> {
+    use gpui::prelude::*;
+    cfg!(target_os = "macos").then(|| {
+        title_area()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(crate::zoom::window_controls_gutter(cx))
+            // The corner grows as the content zooms out, but the 48px headers that leave it
+            // empty (Settings, the custom sidebars) don't, and their content starts below them.
+            .h(crate::zoom::title_bar_height(cx).min(px(48.)))
+    })
 }
 
 /// GPUI's pinned Windows backend only maximizes; the titlebar must also restore.

@@ -116,7 +116,7 @@ impl MeetingPane {
             | MeetingIntent::Start {
                 session_id: session,
             } => Some(session.clone()),
-            MeetingIntent::Stop => None,
+            MeetingIntent::Stop { .. } => None,
         };
         let services = cx.try_global::<MeetingServices>().cloned();
         let player = services.as_ref().map(|services| {
@@ -172,7 +172,7 @@ impl MeetingPane {
         pane.reload(cx);
         match intent {
             MeetingIntent::Start { .. } => pane.start(cx),
-            MeetingIntent::Stop => pane.stop(cx),
+            MeetingIntent::Stop { .. } => pane.stop(cx),
             MeetingIntent::Open(_) => {}
         }
         pane

@@ -271,29 +271,37 @@ pub fn locked(page: &str, requires_pro: bool, account: &Account) -> bool {
 
 /// `useNotifyPlanRequired("pro")`: a warning toast whose Upgrade opens checkout.
 pub fn notify_plan_required(cx: &mut App) {
+    plan_required_toast(|_, cx| open_checkout(cx), cx);
+}
+
+/// Opens Pro checkout for a feature gate.
+pub fn open_checkout(cx: &mut App) {
+    let Some(cloud) = super::cloud::calls::installed(cx) else {
+        return;
+    };
+    let open = cloud.open_web(
+        "/app/checkout",
+        vec![("source", "feature_gate".into())],
+        None,
+    );
+    cx.spawn(async move |cx| {
+        if let Err(error) = open.await {
+            cx.update(|cx| crate::application::toasts::error(error.to_string(), cx));
+        }
+    })
+    .detach();
+}
+
+/// The plan-required warning toast, with the caller's Upgrade.
+pub fn plan_required_toast(upgrade: impl Fn(&mut gpui::Window, &mut App) + 'static, cx: &mut App) {
     use crate::application::toasts;
     let message = crate::i18n::t_resolved("This requires Anarlog Pro", cx);
-    let upgrade = crate::i18n::t_resolved("Upgrade", cx);
+    let label = crate::i18n::t_resolved("Upgrade", cx);
     toasts::show(
         toasts::Toast::warning(message.text)
             .id("plan-required")
             .locale(message.locale)
-            .localized_action(upgrade, |_, cx| {
-                let Some(cloud) = super::cloud::calls::installed(cx) else {
-                    return;
-                };
-                let open = cloud.open_web(
-                    "/app/checkout",
-                    vec![("source", "feature_gate".into())],
-                    None,
-                );
-                cx.spawn(async move |cx| {
-                    if let Err(error) = open.await {
-                        cx.update(|cx| toasts::error(error.to_string(), cx));
-                    }
-                })
-                .detach();
-            }),
+            .localized_action(label, upgrade),
         cx,
     );
 }

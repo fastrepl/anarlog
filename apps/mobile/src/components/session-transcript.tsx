@@ -58,14 +58,14 @@ export function SessionTranscript({
             {isLoading
               ? "Loading transcript…"
               : error
-                ? "Couldn't load the transcript. Reopen the transcript to retry."
+                ? "Couldn’t load transcript"
                 : live
                   ? live.status === "local_only"
-                    ? "Recording locally on this device. You can transcribe it later."
+                    ? "Recording on this device only"
                     : live.status === "fallback"
-                      ? "Your recording will be transcribed after you stop listening."
-                      : "Your transcript will appear here as you speak."
-                  : "No transcript yet."}
+                      ? "Transcript after you stop"
+                      : "Listening…"
+                  : "No transcript yet"}
           </Text>
         ) : null
       }

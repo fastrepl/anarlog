@@ -20,6 +20,7 @@ import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 export function Button({
   label,
+  accessibilityLabel,
   leading,
   loading = false,
   disabled = false,
@@ -30,6 +31,7 @@ export function Button({
   variant = "primary",
 }: {
   label: string;
+  accessibilityLabel?: string;
   leading?: ReactNode;
   loading?: boolean;
   disabled?: boolean;
@@ -67,6 +69,7 @@ export function Button({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       disabled={disabled || loading}
       onPress={onPress}
       testID={testID}
@@ -74,7 +77,10 @@ export function Button({
         styles.base,
         variantStyle,
         sizeStyle,
-        pressed && styles.pressed,
+        pressed &&
+          (variant === "primary" || variant === "destructive"
+            ? styles.pressedFilled
+            : styles.pressed),
         (disabled || loading) && styles.disabled,
         style,
       ]}
@@ -112,8 +118,8 @@ const useStyles = createStyleHook((Colors) => ({
   },
   outline: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: Colors.input,
+    backgroundColor: Colors.background,
   },
   ghost: {
     backgroundColor: "transparent",
@@ -133,7 +139,10 @@ const useStyles = createStyleHook((Colors) => ({
     paddingHorizontal: Spacing.lg,
   },
   pressed: {
-    opacity: 0.78,
+    backgroundColor: Colors.accentSurface,
+  },
+  pressedFilled: {
+    opacity: 0.9,
   },
   disabled: {
     opacity: 0.5,

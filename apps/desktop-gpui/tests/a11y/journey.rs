@@ -196,7 +196,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
     }
 }
 
-/// A title set through accessibility, then Record, Stop and at once New note: the title was
+/// A title set through accessibility, then Record, Stop and at once New note (⌘N): the title was
 /// never committed, and New note refused it as unsaved edits while tabs and Home saved it and
 /// moved on. New note now saves the title, opens the new note while the stopped note's summary
 /// is still being written, and that summary lands in the stopped note.
@@ -219,7 +219,11 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
     );
     record_until_transcribed(&app);
     app.press(app.tree().find(Role::Button, "Stop").id);
-    app.press(app.tree().find(Role::Button, "New note").id);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
 
     let opened = route(&app);
     assert!(

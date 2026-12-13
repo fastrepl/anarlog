@@ -774,7 +774,6 @@ pub fn screen(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn screen_for_locale(
     id: &'static str,
     title: impl Into<SharedString>,

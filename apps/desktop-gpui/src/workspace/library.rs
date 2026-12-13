@@ -130,8 +130,8 @@ pub enum OpenNote {
     /// Hide a calendar event or its recurring series.
     Ignore(anlg_db_app::IgnoredCalendarItemKind, Arc<str>),
     Calendar,
-    /// The live item's stop control.
-    StopListening,
+    /// The live item's stop control, for that item's note.
+    StopListening(SessionId),
 }
 impl EventEmitter<OpenNote> for LibraryView {}
 
@@ -610,11 +610,14 @@ impl LibraryView {
                 )
                 .into_any_element();
         }
+        let today =
+            local_time(self.timeline.now.unwrap_or_else(Utc::now), self.timezone).date_naive();
         card.children(days.into_iter().enumerate().map(|(index, day)| {
             let date = day.date;
+            let (name, caption) = upcoming_date(date, today);
             div()
                 .id(("upcoming-day", index))
-                .a11y_group(gpui::Role::Group, date.format("%A, %B %-d").to_string())
+                .a11y_group(gpui::Role::Group, name)
                 .flex()
                 .gap_2()
                 .p_2()
@@ -629,15 +632,31 @@ impl LibraryView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .pl_2()
+                        // With the card's border and the row's padding, the day starts where
+                        // the section labels do.
+                        .pl(px(3.))
                         .child(
-                            // Wide enough for two digits, so month and weekday line up.
+                            // Today's circle fits two digits; every day takes its width, so the
+                            // weekdays line up.
                             div()
-                                .min_w(px(28.))
+                                .size(px(36.))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
                                 .text_2xl()
                                 .line_height(px(28.))
                                 .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.foreground)
+                                .map(|number| {
+                                    if date == today {
+                                        number
+                                            .justify_center()
+                                            .rounded(radius::FULL)
+                                            .bg(colors.today)
+                                            .text_color(colors.today_foreground)
+                                    } else {
+                                        number.text_color(colors.foreground)
+                                    }
+                                })
                                 .child(date.day().to_string()),
                         )
                         .child(
@@ -647,8 +666,7 @@ impl LibraryView {
                                 .text_xs()
                                 .line_height(px(14.))
                                 .text_color(colors.muted_foreground)
-                                .child(date.format("%b").to_string())
-                                .child(date.format("%a").to_string()),
+                                .children(caption),
                         ),
                 )
                 .child(
@@ -803,7 +821,7 @@ impl LibraryView {
                     colors.muted_foreground,
                 ))
             })
-            .when(live, |view| {
+            .when_some(session.clone().filter(|_| live), |view, session| {
                 let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
                     div()
@@ -819,9 +837,9 @@ impl LibraryView {
                         .justify_center()
                         .hover(|style| style.bg(colors.destructive.opacity(0.15)))
                         .cursor_pointer()
-                        .on_click(cx.listener(|_, _, _, cx| {
+                        .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
-                            cx.emit(OpenNote::StopListening);
+                            cx.emit(OpenNote::StopListening(session.clone()));
                         }))
                         .child(
                             div()
@@ -1190,7 +1208,7 @@ impl LibraryView {
                         )),
                 )
             })
-            .when(live, |view| {
+            .when_some(session.clone().filter(|_| live), |view, session| {
                 let white = gpui::white();
                 let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
@@ -1214,9 +1232,9 @@ impl LibraryView {
                                 .text_color(white.opacity(0.8))
                                 .hover(|style| style.bg(white.opacity(0.15)).text_color(white))
                                 .cursor_pointer()
-                                .on_click(cx.listener(|_, _, _, cx| {
+                                .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
-                                    cx.emit(OpenNote::StopListening);
+                                    cx.emit(OpenNote::StopListening(session.clone()));
                                 }))
                                 .child(
                                     div()
@@ -1457,6 +1475,24 @@ fn section_label(label: Arc<str>, top: f32, colors: Theme) -> gpui::Div {
         .font_weight(crate::ui::theme::MEDIUM)
         .text_color(colors.muted_foreground)
         .child(gpui::SharedString::from(label))
+}
+
+/// An Upcoming day's name for screen readers, and the words beside its number: the weekday,
+/// under the month only when that isn't today's, as for Jan 2 seen in December.
+fn upcoming_date(date: chrono::NaiveDate, today: chrono::NaiveDate) -> (String, Vec<String>) {
+    let name = date.format("%A, %B %-d").to_string();
+    let name = if date == today {
+        format!("Today, {name}")
+    } else {
+        name
+    };
+    let other_month = (date.year(), date.month()) != (today.year(), today.month());
+    let caption = other_month
+        .then(|| date.format("%b").to_string())
+        .into_iter()
+        .chain([date.format("%a").to_string()])
+        .collect();
+    (name, caption)
 }
 
 /// The space above a section label: a gap from the rows before it, unless it starts Home.
@@ -1817,6 +1853,31 @@ mod tests {
         // Older notes arriving in bulk below the viewport leave the visible rows in place.
         set_page(700, cx);
         assert_eq!(top(cx), scrolled);
+    }
+
+    /// Every Upcoming day repeated today's month beside its number, and nothing set today apart.
+    #[test]
+    fn upcoming_marks_today_and_names_only_another_month() {
+        let date = |year, month, day| chrono::NaiveDate::from_ymd_opt(year, month, day).unwrap();
+        let today = date(2026, 12, 30);
+        let words = |parts: &[&str]| {
+            parts
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            upcoming_date(today, today),
+            ("Today, Wednesday, December 30".into(), words(&["Wed"]))
+        );
+        assert_eq!(
+            upcoming_date(date(2026, 12, 31), today),
+            ("Thursday, December 31".into(), words(&["Thu"]))
+        );
+        assert_eq!(
+            upcoming_date(date(2027, 1, 2), today),
+            ("Saturday, January 2".into(), words(&["Jan", "Sat"]))
+        );
     }
 
     #[test]

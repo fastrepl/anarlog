@@ -1277,7 +1277,6 @@ impl DevelopersView {
             .into_any_element()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn created(
         &self,
         id: &'static str,

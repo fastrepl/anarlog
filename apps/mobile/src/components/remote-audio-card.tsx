@@ -33,9 +33,7 @@ export function RemoteAudioCard({
       <View style={styles.copy}>
         <Text style={styles.title}>Recording not on this phone</Text>
         <Text style={styles.description}>
-          {cloudAvailable
-            ? "Download the encrypted recording from your Anarlog sync."
-            : "Anarlog has the meeting details, but the recording has not synced yet."}
+          {cloudAvailable ? "Download it from sync." : "It hasn’t synced yet."}
         </Text>
         {errorMessage && <Text style={styles.error}>{errorMessage}</Text>}
         <Button
