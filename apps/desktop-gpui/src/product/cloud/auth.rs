@@ -277,7 +277,6 @@ struct SignedIn {
     saved: bool,
     /// Every refresh token Supabase spent since sign-in. A stored session holding one is stale.
     spent: Vec<Zeroizing<String>>,
-    rejected: Option<(Zeroizing<String>, Instant)>,
 }
 
 enum Event {
@@ -290,8 +289,8 @@ enum Event {
     /// The store took another sign-in. Nothing of this one is saved over it, and the tokens it
     /// spent no longer mark a stored copy as stale.
     Replaced,
-    /// Supabase renewed the session's refresh token, or refused it with `None`.
-    Renewed(Option<Session>),
+    /// Supabase renewed the session's refresh token.
+    Renewed(Session),
 }
 
 impl Account {
@@ -307,7 +306,6 @@ impl Account {
                     cancel: CancellationToken::new(),
                     saved: true,
                     spent: Vec::new(),
-                    rejected: None,
                 });
             }
             (_, Event::SignedOut) => *self = Account::SignedOut,
@@ -328,12 +326,7 @@ impl Account {
             (Account::SignedIn(account), Event::Replaced) => {
                 (account.saved, account.spent) = (true, Vec::new());
             }
-            (Account::SignedIn(account), Event::Renewed(None)) => {
-                let token = account.session.refresh_token().unwrap_or_default();
-                account.rejected = Some((Zeroizing::new(token.into()), Instant::now()));
-                return Err(failure(SESSION_EXPIRED));
-            }
-            (Account::SignedIn(account), Event::Renewed(Some(renewed))) => {
+            (Account::SignedIn(account), Event::Renewed(renewed)) => {
                 if user_id(&renewed) != user_id(&account.session) {
                     return Err(ServiceError::Conflict);
                 }
@@ -378,6 +371,8 @@ pub(crate) struct Auth {
     pub transport: Transport,
     session: Arc<dyn SessionStore>,
     state: Mutex<Account>,
+    /// The refresh token Supabase last refused and when, whichever sign-in held it.
+    rejected: Mutex<Option<(Zeroizing<String>, Instant)>>,
     writing: Arc<Mutex<()>>,
     identity: watch::Sender<Identity>,
 }
@@ -405,6 +400,7 @@ impl Auth {
             session,
             identity,
             state: Mutex::new(Account::SignedOut),
+            rejected: Mutex::default(),
             writing: Arc::default(),
         });
         if let Some(session) = this.session.load().await? {
@@ -480,15 +476,20 @@ impl Auth {
         if refresh(&signed_in.session) {
             let token = signed_in.session.refresh_token();
             let token = Zeroizing::new(token.ok_or_else(|| failure(SIGN_IN_TO_RENEW))?.to_owned());
-            if signed_in.rejected.as_ref().is_some_and(|(rejected, at)| {
-                *rejected == token && at.elapsed() < REJECTED_REFRESH_RETRY
+            let mut rejected = self.rejected.lock().await;
+            if rejected.as_ref().is_some_and(|(refused, at)| {
+                *refused == token && at.elapsed() < REJECTED_REFRESH_RETRY
             }) {
                 return Err(failure(SESSION_EXPIRED));
             }
             // Once the server answers, it has spent the old refresh token, so a quit lets this
             // refresh and its save finish instead of abandoning the job mid-way.
             desktop_runtime::shielded(async {
-                match state.apply(Event::Renewed(self.renew(&token).await?))? {
+                let Some(renewed) = self.renew(&token).await? else {
+                    *rejected = Some((token, Instant::now()));
+                    return Err(failure(SESSION_EXPIRED));
+                };
+                match state.apply(Event::Renewed(renewed))? {
                     Some(renewed) => self.save(&mut state, renewed).await,
                     None => self.settle(&mut state, account, false).await,
                 }
@@ -733,8 +734,7 @@ impl Auth {
 
     #[cfg(test)]
     pub(crate) async fn expire_refresh_rejection(&self) {
-        if let Account::SignedIn(account) = &mut *self.state.lock().await
-            && let Some((_, at)) = account.rejected.as_mut()
+        if let Some((_, at)) = self.rejected.lock().await.as_mut()
             && let Some(earlier) = at.checked_sub(REJECTED_REFRESH_RETRY)
         {
             *at = earlier;
@@ -794,7 +794,6 @@ mod tests {
             cancel: CancellationToken::new(),
             saved: saved == "saved",
             spent: vec![Zeroizing::new("spent".into())],
-            rejected: None,
         })
     }
 
@@ -825,9 +824,8 @@ mod tests {
     fn account_transitions_save_a_renewal_only_over_a_spent_token_and_never_take_up_a_stale_one() {
         let sign_in = |user, refresh| Event::SignedIn(session(user, refresh));
         let stored = |refresh, adopt| Event::Stored(session(A, refresh), adopt);
-        let renewed = |user, refresh| Event::Renewed(Some(session(user, refresh)));
+        let renewed = |user, refresh| Event::Renewed(session(user, refresh));
         let conflict = format!("{}; r1 saved", ServiceError::Conflict);
-        let refused = format!("{SESSION_EXPIRED}; r1 saved");
         let rows = [
             ("out", sign_in(A, "r1"), "-; r1 saved"),
             ("r1 unsaved", sign_in(B, "b1"), "-; b1 saved; cancelled"),
@@ -835,7 +833,6 @@ mod tests {
             ("out", Event::SignedOut, "-; out"),
             ("out", stored("r1", true), "Sign in to continue; out"),
             ("out", renewed(A, "r2"), "Sign in to continue; out"),
-            ("out", Event::Renewed(None), "Sign in to continue; out"),
             ("out", Event::Saved, "Sign in to continue; out"),
             ("out", Event::Replaced, "-; out"),
             // A stored session holding a spent token is stale: it is never taken up, and an
@@ -853,7 +850,6 @@ mod tests {
             ("r1 saved", renewed(A, "r2"), "save r2; r2 unsaved"),
             ("r1 unsaved", renewed(A, "r2"), "-; r2 unsaved"),
             ("r1 saved", renewed(B, "b1"), &conflict),
-            ("r1 saved", Event::Renewed(None), &refused),
             // Another sign-in saved over the account retires its unsaved renewal.
             ("r1 unsaved", Event::Replaced, "-; r1 saved"),
         ];
@@ -875,10 +871,5 @@ mod tests {
         assert!(kept.apply(renewed(A, "r1")).unwrap().is_some());
         kept.apply(Event::Saved).unwrap();
         assert_eq!(outcome(kept, stored("r1", true)), "-; r1 saved");
-        // A refused token is remembered, so it is not sent again within the retry window.
-        let mut refusing = account("r1 saved");
-        assert!(refusing.apply(Event::Renewed(None)).is_err());
-        let rejected = refusing.signed_in().unwrap().rejected.as_ref();
-        assert_eq!(rejected.map(|(token, _)| token.as_str()), Some("r1"));
     }
 }

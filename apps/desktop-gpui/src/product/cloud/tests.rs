@@ -1593,6 +1593,72 @@ async fn a_sign_in_whose_cleanup_fails_is_never_overwritten_by_the_previous_rene
 }
 
 #[tokio::test]
+async fn a_refused_refresh_token_is_not_sent_again_after_a_new_sign_in() {
+    let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
+    let refused = session(1, "expired-token").to_string();
+    store
+        .write("test:session".into(), Zeroizing::new(refused.clone()))
+        .await
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(auth.lease(ACCOUNT, false).await.is_err());
+
+    // Signing in to the same account again gives it a new refresh token.
+    let login = auth.begin_sign_in().await.unwrap();
+    let state = login
+        .query_pairs()
+        .find(|(key, _)| key == "desktop_state")
+        .unwrap()
+        .1
+        .to_string();
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "signed-in-refresh"}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "signed-in-refresh"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session_for_account(
+                ACCOUNT,
+                now() + 3600,
+                "signed-in-token",
+            )),
+        )
+        .mount(&server)
+        .await;
+    let mut callback: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+    callback
+        .query_pairs_mut()
+        .append_pair("code", "fixture-code")
+        .append_pair("state", &state);
+    auth.deep_link(callback).await.unwrap();
+
+    // Another app saves the refused session back before a forced lease reads the store.
+    store
+        .write("test:session".into(), Zeroizing::new(refused))
+        .await
+        .unwrap();
+    assert!(auth.lease(ACCOUNT, true).await.is_err());
+}
+
+#[tokio::test]
 async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
