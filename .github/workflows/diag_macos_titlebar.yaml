@@ -1,21 +1,19 @@
-# Diagnostic only (diag/titlebar-spacing-verify, from diag/titlebar-reland-verify): builds the macOS desktop app from a control and a
+# Diagnostic only (diag/note-header-tabs-verify, from diag/titlebar-spacing-verify): builds the macOS desktop app from a control and a
 # candidate ref on the runner, with no secrets and no signing identity, installs each build and
 # drives its title-bar row (fastrepl/anarlog#8785 and its reland). Uploads only the diag artifacts.
 name: diag_macos_titlebar
 on:
   push:
-    branches: [diag/titlebar-spacing-verify]
+    branches: [diag/note-header-tabs-verify]
     paths: [.github/workflows/diag_macos_titlebar.yaml, .github/diag/macos/**]
 permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # ANAR-96: befb0e86d is fix/title-bar-spacing (62a87ac9b) merged onto the control, pinned so
-  # build_sha.py checks it.
-  CANDIDATE_REF: befb0e86d2a7c6b04a664df78ebcea4e7195b600
-  # The control build: main 3661e2b2e with fastrepl/anarlog#8813 (its head ab3f0e707), which
-  # carries the title-bar reland and the header's folder link.
-  CONTROL_REF: ab3f0e70707c6fc12ef4b77032326079f713a6c8
+  # ANAR-96: fix/note-header-tabs-right (fastrepl/anarlog#8841), the note tabs beside the header actions.
+  CANDIDATE_REF: 04155bbfcc4dfeb7605dfb4c354e7b6628c57acd
+  # The control build: main a4eb71bad, with the title-bar reland and the header's folder link.
+  CONTROL_REF: a4eb71bad209152115f7d1e76c706d64bcb7fecd
 jobs:
   check:
     strategy:

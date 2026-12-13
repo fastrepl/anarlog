@@ -316,6 +316,13 @@ element() {
   note "$1: $line"
   read -r _ ex_x ex_y ex_w ex_h _ <<<"$line"
 }
+# Sets ex_x, ex_y, ex_w, ex_h and tab_line to the title-bar row's element named $2 in a fresh dump $1.
+tab_element() {
+  ax_dump "$1" full
+  tab_line=$(python3 -I "$here/gap.py" tab "$out/ax-$1.tsv" "$2" 2>&1) || { note "$1: $tab_line"; return 1; }
+  note "$1: $tab_line"
+  read -r _ ex_x ex_y ex_w ex_h _ <<<"$tab_line"
+}
 skip_all() {
   local reason=$1
   shift
@@ -527,6 +534,37 @@ shows_check() {
     check "$name" FAIL "window did not move but '$target' is $state, expected $want; $detail"
   else
     check "$name" PASS "window did not move and '$target' is $want; $detail"
+  fi
+}
+# tab_check <name> <label> <element> <shown|gone>: clicks the view tab named <label> in the
+# title-bar row with the pointer; passes when the window stayed put and the tab then reads as
+# selected (AX value 1), or the tab body's element named <element> is shown (or gone) as expected.
+tab_check() {
+  local name=$1 label=$2 target=$3 want=$4 x0 y0 w0 h0 x1 y1 w1 h1 cx cy detail state
+  frontmost
+  if ! tab_element "$name-before" "$label"; then
+    shot "$name-no-tab"
+    check "$name" SKIP "no '$label' tab in the title-bar row"
+    return
+  fi
+  cx=$((ex_x + ex_w / 2))
+  cy=$((ex_y + ex_h / 2))
+  read -r x0 y0 w0 h0 < <(frame)
+  shot "$name-before"
+  pointer click "$cx" "$cy"
+  sleep 2
+  read -r x1 y1 w1 h1 < <(frame)
+  shot "$name-after"
+  tab_element "$name-after" "$label" || tab_line="no '$label' tab after the click"
+  element "$name-body" "$target" && state=shown || state=gone
+  detail="clicked '$label' at ($cx,$cy): window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1; tab [$tab_line]; '$target' $state"
+  if [[ "$x1 $y1 $w1 $h1" != "$x0 $y0 $w0 $h0" ]]; then
+    check "$name" FAIL "window moved; $detail"
+    place "$x0" "$y0" "$w0" "$h0"
+  elif [[ "$tab_line" == *" value=1 "* || "$tab_line" == *" value=true "* || "$state" == "$want" ]]; then
+    check "$name" PASS "window did not move and the tab opened; $detail"
+  else
+    check "$name" FAIL "window did not move but the tab did not open; $detail"
   fi
 }
 # button_check <name> <label>: presses the button named <label> and drags 120 points right; passes
@@ -924,6 +962,106 @@ for page in "Contacts:Add contact" "Automations:Save meetings to Google Drive"; 
     skip_all "Cmd-K '$page' did not open the page (no '$marker' in the window)" "$name"
   fi
 done
+
+# 6b. ANAR-96: a note with view tabs (Vendor review: Summary, Memos, Transcript), whose tabs now
+# lead the header's actions on the right. With the sidebar hidden, then in the note's own window:
+# the tabs click in the title-bar row without moving the window, a press on a tab doesn't drag it,
+# the row's empty space left of them drags, and the title keeps its place on each tab.
+tabs_title="Vendor review"
+tabs_checks=(tabs-transcript-click tabs-title-place tabs-drag tabs-title-drag-select tabs-tab-no-drag
+  tabs-summary-click)
+tabs_standalone_checks=(tabs-standalone-transcript-click tabs-standalone-title-place tabs-standalone-drag
+  tabs-standalone-title-drag-select tabs-standalone-summary-click)
+use_window ""
+open_page "$tabs_title"
+if has 'Hide sidebar'; then
+  note "AX press 'Hide sidebar': $(ax_press 'Hide sidebar')"
+  sleep 1
+fi
+frontmost
+place $((vx + 20)) $((vy + 20)) "$sw" "$sh"
+sleep 1
+if title_field tabs-open && [[ "$title_line" == *"value=$tabs_title"* ]] && tab_element tabs-open-tab Transcript; then
+  ax_dump tabs-full full
+  shot_themes tabs-summary
+  summary_x=$tx
+  tab_check tabs-transcript-click Transcript 'Generate summary' gone
+  shot_themes tabs-transcript
+  title_field tabs-transcript-title
+  if ((tx == summary_x)); then
+    check tabs-title-place PASS "the title starts at x=$tx on the Summary and Transcript tabs"
+  else
+    check tabs-title-place FAIL "the title starts at x=$summary_x on Summary but x=$tx on Transcript"
+  fi
+  drag_check tabs-drag row_point
+  blur
+  select_check tabs-title-drag-select title_field
+  blur
+  button_check tabs-tab-no-drag Transcript
+  tab_check tabs-summary-click Summary 'Generate summary' shown
+
+  frontmost
+  main_name=$(se 'get name of window 1')
+  note "AX press 'More': $(ax_press More)"
+  sleep 1.5
+  note "AX press 'Open in New Window': $(ax_press 'Open in New Window')"
+  windows=1
+  for _ in $(seq 1 10); do
+    sleep 1
+    windows=$(se 'count windows')
+    ((windows >= 2)) && break
+  done
+  note_window=
+  if ((windows >= 2)); then
+    for i in $(seq 1 "$windows"); do
+      name=$(se "get name of window $i")
+      [[ -n "$name" && "$name" != "missing value" && "$name" != "$main_name" ]] && { note_window=$name; break; }
+    done
+  fi
+  if [[ -n "$note_window" ]]; then
+    use_window "$note_window"
+    sleep 2
+    place $((vx + 80)) $((vy + 60)) $((sw - 160)) $((sh - 100))
+    for _ in $(seq 1 10); do
+      title_field tabs-standalone-ax >/dev/null && break
+      sleep 2
+    done
+    ax_dump tabs-standalone-full full
+    shot_themes tabs-standalone-summary
+    title_field tabs-standalone-title
+    summary_x=$tx
+    tab_check tabs-standalone-transcript-click Transcript 'Generate summary' gone
+    shot_themes tabs-standalone-transcript
+    title_field tabs-standalone-transcript-title
+    if ((tx == summary_x)); then
+      check tabs-standalone-title-place PASS "the title starts at x=$tx on the Summary and Transcript tabs"
+    else
+      check tabs-standalone-title-place FAIL "the title starts at x=$summary_x on Summary but x=$tx on Transcript"
+    fi
+    drag_check tabs-standalone-drag row_point
+    blur
+    select_check tabs-standalone-title-drag-select title_field
+    blur
+    tab_check tabs-standalone-summary-click Summary 'Generate summary' shown
+    frontmost
+    key 'keystroke "w" using command down'
+    for _ in $(seq 1 10); do
+      sleep 1
+      (($(se 'count windows') < windows)) && break
+    done
+    if (($(se 'count windows') >= windows)); then
+      se "click (first button whose subrole is \"AXCloseButton\") of $win" >/dev/null
+      sleep 2
+    fi
+    use_window ""
+  else
+    shot tabs-standalone-failed
+    skip_all "the note's own window did not open" "${tabs_standalone_checks[@]}"
+  fi
+else
+  shot tabs-open-failed
+  skip_all "Cmd-K '$tabs_title' did not open the note with its tabs in the title-bar row" "${tabs_checks[@]}" "${tabs_standalone_checks[@]}"
+fi
 
 # 7. Contacts with no contact selected. The page shows the owner or the first contact whenever one
 # exists, so this relaunches with the fixtures' contacts removed.

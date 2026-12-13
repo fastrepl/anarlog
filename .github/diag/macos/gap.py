@@ -12,6 +12,8 @@ gap.py field <dump.tsv> <value>         FIELD x y w h ... for the first text fie
 gap.py placeholder <dump.tsv> <text>    FIELD x y w h ... for the first text field whose placeholder starts with <text>
 gap.py element <dump.tsv> <label>       ELEMENT x y w h for the first element named or described <label>
 gap.py row <dump.tsv> <text>            ROW x y w h for the first button whose description contains text
+gap.py tab <dump.tsv> <label>           TAB x y w h value=<...> for the first element named or described <label>
+                                        in the title-bar row
 """
 
 import sys
@@ -277,6 +279,20 @@ def main():
                 )
                 return
         sys.exit(f"no element named {sys.argv[3]!r}")
+    elif command == "tab":
+        height, _ = row_height(window, rows)
+        for e in rows:
+            centre = e["y"] + e["h"] / 2 - window[1]
+            if (
+                sys.argv[3] in (e["name"], e["desc"])
+                and e["w"] > 0
+                and 0 < centre < height
+            ):
+                print(
+                    f"TAB {e['x']:.0f} {e['y']:.0f} {e['w']:.0f} {e['h']:.0f} value={e['value']} {describe(e)}"
+                )
+                return
+        sys.exit(f"no element named {sys.argv[3]!r} in the title-bar row")
     elif command == "row":
         prefix = sys.argv[3]
         for e in rows:

@@ -5,9 +5,9 @@
                                                                and build.txt; exit 1 unless both are as expected
 
 ANAR-96 run: both builds carry the title-bar reland and the note header's folder link. The control
-is main 3661e2b2e with fastrepl/anarlog#8813, and the candidate adds the title-bar spacing change
-(fix/title-bar-spacing). Both are expected to pass everything except the Settings stack's checks
-(ANAR-106), which need that stack and are reported without judging.
+is main a4eb71bad, and the candidate moves a note's view tabs from the left of its header to the
+right-side actions (fix/note-header-tabs-right). Both are expected to pass everything except the
+Settings stack's checks (ANAR-106), which need that stack and are reported without judging.
 """
 
 import pathlib
@@ -63,6 +63,18 @@ CHECKS = [
     "contacts-empty-top-drag",
     # A press on a control in the band must not move the window.
     "settings-button-no-drag",
+    # A note with view tabs, which lead the header's actions (ANAR-96).
+    "tabs-transcript-click",
+    "tabs-title-place",
+    "tabs-drag",
+    "tabs-title-drag-select",
+    "tabs-tab-no-drag",
+    "tabs-summary-click",
+    "tabs-standalone-transcript-click",
+    "tabs-standalone-title-place",
+    "tabs-standalone-drag",
+    "tabs-standalone-title-drag-select",
+    "tabs-standalone-summary-click",
 ]
 INFO = {
     "settings-header-drag",
