@@ -411,6 +411,25 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn whisper_models_get_no_prompt_through_openrouter() {
+        let params = ListenParams {
+            model: Some("openai/whisper-large-v3-turbo".to_string()),
+            keywords: vec!["Anarlog".to_string()],
+            ..Default::default()
+        };
+
+        let (request, _) = transcribe_with(
+            &params,
+            serde_json::json!({"text": "Hello from OpenRouter."}),
+        )
+        .await;
+
+        let body = String::from_utf8_lossy(&request.body);
+        assert!(body.contains("openai/whisper-large-v3-turbo"));
+        assert!(!body.contains("name=\"prompt\""));
+    }
+
+    #[tokio::test]
     async fn diarization_routes_through_json_provider_options() {
         for (model, params_extra, option_path) in [
             // Azure's real diarization is phrase/segment-scoped, not

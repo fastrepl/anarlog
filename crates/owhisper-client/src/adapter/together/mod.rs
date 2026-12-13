@@ -98,5 +98,23 @@ mod tests {
         let requests = server.received_requests().await.unwrap();
         let body = String::from_utf8_lossy(&requests[0].body);
         assert!(body.contains("name=\"prompt\"\r\n\r\nAnarlog, CloudSync\r\n"));
+
+        let params = ListenParams {
+            model: Some("nvidia/parakeet-tdt-0.6b-v3".to_string()),
+            ..params
+        };
+        TogetherAdapter
+            .transcribe_file(
+                &crate::http_client::create_client(),
+                &server.uri(),
+                "test-key",
+                &params,
+                anlg_data::english_1::AUDIO_PATH,
+            )
+            .await
+            .unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let body = String::from_utf8_lossy(&requests[1].body);
+        assert!(!body.contains("name=\"prompt\""));
     }
 }

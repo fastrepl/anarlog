@@ -80,7 +80,8 @@ mod tests {
             .mount(&server)
             .await;
         let mut keywords = vec![" Anarlog ".to_string(), " ".to_string()];
-        keywords.extend((1..=40).map(|n| format!("term{n}")));
+        keywords.extend((1..=40).map(|n| format!("t{n}")));
+        keywords.push("x".repeat(300));
         let params = ListenParams {
             keywords,
             ..Default::default()
@@ -99,8 +100,30 @@ mod tests {
 
         let requests = server.received_requests().await.unwrap();
         let body = String::from_utf8_lossy(&requests[0].body);
-        assert!(body.contains("name=\"prompt\"\r\n\r\nAnarlog, term1, term2,"));
-        assert!(body.contains("term29\r\n"));
-        assert!(!body.contains("term30"));
+        assert!(body.contains("name=\"prompt\"\r\n\r\nAnarlog, t1, t2,"));
+        assert!(body.contains("t29\r\n"));
+        assert!(!body.contains("t30"));
+
+        let params = ListenParams {
+            keywords: vec![
+                "Anarlog".to_string(),
+                "x".repeat(300),
+                "CloudSync".to_string(),
+            ],
+            ..Default::default()
+        };
+        GroqAdapter
+            .transcribe_file(
+                &crate::http_client::create_client(),
+                &server.uri(),
+                "test-key",
+                &params,
+                anlg_data::english_1::AUDIO_PATH,
+            )
+            .await
+            .unwrap();
+        let requests = server.received_requests().await.unwrap();
+        let body = String::from_utf8_lossy(&requests[1].body);
+        assert!(body.contains("name=\"prompt\"\r\n\r\nAnarlog, CloudSync\r\n"));
     }
 }
