@@ -853,6 +853,334 @@ async fn concurrent_expired_leases_refresh_once_and_persist_rotation() {
     );
 }
 
+/// A secure store whose session writes fail while locked, and its reads too while unreadable, as
+/// a locked keychain's do.
+#[derive(Clone, Default)]
+struct LockedSession(
+    MemoryStore,
+    Arc<std::sync::atomic::AtomicBool>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
+
+impl LockedSession {
+    fn lock(&self, locked: bool) {
+        self.1.store(locked, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn unreadable(&self, unreadable: bool) {
+        self.2
+            .store(unreadable, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl SecureStore for LockedSession {
+    fn read(
+        &self,
+        key: String,
+    ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+        if key.ends_with(":session") && self.2.load(std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(async { Err(ServiceError::Failed("Keychain is locked".into())) });
+        }
+        self.0.read(key)
+    }
+    fn write(
+        &self,
+        key: String,
+        value: Zeroizing<String>,
+    ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        if key.ends_with(":session") && self.1.load(std::sync::atomic::Ordering::SeqCst) {
+            return Box::pin(async { Err(ServiceError::Failed("Keychain is locked".into())) });
+        }
+        self.0.write(key, value)
+    }
+    fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        self.0.remove(key)
+    }
+}
+
+#[tokio::test]
+async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_lease() {
+    let server = MockServer::start().await;
+    let store = Arc::new(LockedSession::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let rotation = |from: &str, to: &str, token: &str| {
+        let mut renewed = session(now() + 3600, token);
+        renewed["refresh_token"] = json!(to);
+        Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .and(query_param("grant_type", "refresh_token"))
+            .and(body_json(json!({"refresh_token": from})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+            .expect(1)
+    };
+    rotation("fixture-refresh", "rotated-refresh", "renewed-token")
+        .mount(&server)
+        .await;
+    rotation("rotated-refresh", "second-refresh", "second-token")
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+
+    // Supabase has rotated the token by the time the save fails, so the old one is spent.
+    store.lock(true);
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+    store.unreadable(true);
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+    store.unreadable(false);
+    // A refresh while the store still holds the spent token sends the rotated one.
+    assert_eq!(
+        auth.lease(ACCOUNT, true)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "second-token"
+    );
+
+    store.lock(false);
+    auth.lease(ACCOUNT, false).await.unwrap();
+    let restored = Auth::new(Transport::new(config(&server, "test")).unwrap(), store)
+        .await
+        .unwrap();
+    assert_eq!(
+        restored
+            .lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "second-token"
+    );
+}
+
+#[tokio::test]
+async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
+    let server = MockServer::start().await;
+    let store = Arc::new(LockedSession::default());
+    let spent = session(1, "expired-token").to_string();
+    store
+        .write("test:session".into(), Zeroizing::new(spent.clone()))
+        .await
+        .unwrap();
+    let rotations = [
+        ("fixture-refresh", "r1"),
+        ("r1", "r2"),
+        ("r2", "r3"),
+        ("r3", "r4"),
+        ("cli-refresh", "cli-next"),
+    ];
+    for (index, (from, to)) in rotations.into_iter().enumerate() {
+        let mut renewed = session(now() + 3600, &format!("token-{}", index + 1));
+        renewed["refresh_token"] = json!(to);
+        Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .and(query_param("grant_type", "refresh_token"))
+            .and(body_json(json!({"refresh_token": from})))
+            .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+            .expect(1)
+            .mount(&server)
+            .await;
+    }
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    let stored_refresh = || async {
+        store
+            .read("test:session".into())
+            .await
+            .unwrap()
+            .map(|value| serde_json::from_str::<Value>(&value).unwrap()["refresh_token"].clone())
+    };
+    store.lock(true);
+    auth.lease(ACCOUNT, false).await.unwrap();
+
+    // The store reads empty, as after a sign-out from the CLI or while a keyring can't be read.
+    store.remove("test:session".into()).await.unwrap();
+    store.lock(false);
+    auth.lease(ACCOUNT, false).await.unwrap();
+    auth.lease(ACCOUNT, true).await.unwrap();
+    assert_eq!(stored_refresh().await, None);
+
+    // Once the keyring reads again it still holds the spent token, so the renewal is saved.
+    store
+        .write("test:session".into(), Zeroizing::new(spent))
+        .await
+        .unwrap();
+    auth.lease(ACCOUNT, false).await.unwrap();
+    assert_eq!(stored_refresh().await, Some(json!("r2")));
+    auth.lease(ACCOUNT, true).await.unwrap();
+    assert_eq!(stored_refresh().await, Some(json!("r3")));
+
+    // A newer session of this account that another app saves, as when the CLI rotates the
+    // unsaved renewal, is taken up instead of refreshing the renewal again.
+    store.lock(true);
+    auth.lease(ACCOUNT, true).await.unwrap();
+    let mut cli = session(now() + 3600, "cli-token");
+    cli["refresh_token"] = json!("cli-refresh");
+    store
+        .0
+        .write("test:session".into(), Zeroizing::new(cli.to_string()))
+        .await
+        .unwrap();
+    store.lock(false);
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "cli-token"
+    );
+    auth.lease(ACCOUNT, true).await.unwrap();
+    assert_eq!(stored_refresh().await, Some(json!("cli-next")));
+}
+
+#[tokio::test]
+async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::sync::Notify;
+
+    /// Like the shipping store's blocking save, a stalled save carries on after its caller is
+    /// dropped and lands once released.
+    #[derive(Clone, Default)]
+    struct StalledSession(
+        MemoryStore,
+        Arc<AtomicBool>,
+        Arc<Notify>,
+        Arc<Notify>,
+        Arc<AtomicBool>,
+    );
+    impl SecureStore for StalledSession {
+        fn read(
+            &self,
+            key: String,
+        ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+            self.0.read(key)
+        }
+        fn write(
+            &self,
+            key: String,
+            value: Zeroizing<String>,
+        ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            if !key.ends_with(":session") || !self.1.load(Ordering::SeqCst) {
+                return self.0.write(key, value);
+            }
+            self.2.notify_one();
+            let (store, release, landed) = (self.0.clone(), self.3.clone(), self.4.clone());
+            let save = tokio::spawn(async move {
+                release.notified().await;
+                let saved = store.write(key, value).await;
+                landed.store(true, Ordering::SeqCst);
+                saved
+            });
+            Box::pin(async move { save.await.unwrap() })
+        }
+        fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.0.remove(key)
+        }
+    }
+
+    // The dropped save lands before the next lease, or only after a later renewal.
+    for late in [false, true] {
+        let server = MockServer::start().await;
+        let store = Arc::new(StalledSession::default());
+        store
+            .write(
+                "test:session".into(),
+                Zeroizing::new(session(1, "expired-token").to_string()),
+            )
+            .await
+            .unwrap();
+        for (from, to, token) in [
+            ("fixture-refresh", "rotated-refresh", "renewed-token"),
+            ("rotated-refresh", "second-refresh", "second-token"),
+        ] {
+            let mut renewed = session(now() + 3600, token);
+            renewed["refresh_token"] = json!(to);
+            Mock::given(method("POST"))
+                .and(path("/auth/v1/token"))
+                .and(query_param("grant_type", "refresh_token"))
+                .and(body_json(json!({"refresh_token": from})))
+                .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+                .expect(1)
+                .mount(&server)
+                .await;
+        }
+        let auth = Auth::new(
+            Transport::new(config(&server, "test")).unwrap(),
+            store.clone(),
+        )
+        .await
+        .unwrap();
+        store.1.store(true, Ordering::SeqCst);
+        tokio::select! {
+            _ = auth.lease(ACCOUNT, false) => panic!("the stalled save never finishes"),
+            _ = store.2.notified() => {}
+        }
+        store.1.store(false, Ordering::SeqCst);
+        let land = || async {
+            store.3.notify_one();
+            while !store.4.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        };
+        if !late {
+            land().await;
+        }
+        // Leases serve the renewal without waiting for a save still in flight.
+        let lease = |force| {
+            let auth = auth.clone();
+            async move {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(5),
+                    auth.lease(ACCOUNT, force),
+                )
+                .await
+                .expect("the lease waits for the stalled save")
+                .unwrap()
+                .access_token()
+                .unwrap()
+                .to_owned()
+            }
+        };
+        assert_eq!(lease(false).await, "renewed-token", "late: {late}");
+        assert_eq!(lease(true).await, "second-token", "late: {late}");
+        if late {
+            land().await;
+            assert_eq!(lease(false).await, "second-token");
+        }
+        let stored = store.read("test:session".into()).await.unwrap().unwrap();
+        assert!(stored.contains("second-refresh"), "late: {late}");
+    }
+}
+
 #[tokio::test]
 async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
