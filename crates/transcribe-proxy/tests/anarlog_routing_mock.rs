@@ -1155,6 +1155,10 @@ async fn streaming_failover_does_not_replay_after_deliverable_transcript() {
                                             reason: "server error".into(),
                                         })))
                                         .await;
+                                    // Dropping the socket with the proxy's finalize still unread
+                                    // resets the connection, which discards the frames above
+                                    // before the proxy reads them. Wait for its close reply.
+                                    while let Some(Ok(_)) = ws.next().await {}
                                     break;
                                 }
                                 _ => {}
