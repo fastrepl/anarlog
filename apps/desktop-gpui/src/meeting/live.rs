@@ -30,20 +30,44 @@ const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
 pub struct NoteSpeakers {
     /// The note's only other participant, whom unassigned remote voices show as.
     pub remote: Option<SharedString>,
-    /// Hand-assigned words and the speaker the note shows for them, by word id.
-    pub assigned: HashMap<String, SharedString>,
+    /// Hand-assigned words and the speaker the note shows for them, by word id, with whether
+    /// that speaker is the user.
+    pub assigned: HashMap<String, (SharedString, bool)>,
+    /// Stored unassigned microphone words, by word id, with whether the note took the user to
+    /// speak them.
+    pub microphone_owner: HashMap<String, bool>,
+    /// The "This is me" contact's name.
+    pub self_name: Option<SharedString>,
+    /// The captures' microphone evidence, deciding whether microphone voices are the user's.
+    pub speaker_intervals: Vec<anlg_transcript::SpeakerContextInterval>,
+    /// When the newest transcript, the one live words belong to, started (epoch ms).
+    pub live_started_at: i64,
 }
 
 impl NoteSpeakers {
-    fn from_transcript(transcript: SessionTranscript) -> Self {
+    /// `folded` is the transcript without live words still in the journal, when it has any: the
+    /// note infers the microphone's owner from folded words alone.
+    fn from_transcript(transcript: SessionTranscript, folded: Option<SessionTranscript>) -> Self {
         let mut assigned = HashMap::new();
         for segment in &transcript.segments {
-            if segment.key.speaker_human_id.is_none() {
+            let Some(human_id) = segment.key.speaker_human_id.as_deref() else {
                 continue;
-            }
+            };
             let label = SharedString::from(segment.speaker_label.clone());
+            let is_self = transcript.self_identity.human_id.as_deref() == Some(human_id);
             for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
-                assigned.insert(id.clone(), label.clone());
+                assigned.insert(id.clone(), (label.clone(), is_self));
+            }
+        }
+        let mut microphone_owner = HashMap::new();
+        let folded = folded.as_ref().unwrap_or(&transcript);
+        for segment in folded.segments.iter().filter(|segment| {
+            segment.key.channel == anlg_transcript::ChannelProfile::DirectMic
+                && segment.key.speaker_human_id.is_none()
+        }) {
+            let owner = super::speaker::owns_microphone(segment);
+            for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
+                microphone_owner.insert(id.clone(), owner);
             }
         }
         Self {
@@ -51,6 +75,16 @@ impl NoteSpeakers {
                 .sole_remote
                 .map(|remote| SharedString::from(remote.name)),
             assigned,
+            microphone_owner,
+            self_name: transcript.self_identity.name.map(SharedString::from),
+            speaker_intervals: transcript
+                .speaker_context
+                .map(|context| context.intervals)
+                .unwrap_or_default(),
+            live_started_at: transcript
+                .transcripts
+                .last()
+                .map_or(0, |live| live.started_at),
         }
     }
 }
@@ -190,14 +224,28 @@ impl LiveState {
             };
             loop {
                 watch.snapshots.borrow_and_update();
-                let speakers = match store.load(followed.clone(), reads.clone()) {
+                let transcript = match store.load(followed.clone(), reads.clone()) {
                     Ok(reply) => reply.receive().await.ok(),
                     Err(_) => None,
+                };
+                let speakers = match transcript {
+                    Some(transcript) if transcript.transcripts.iter().all(|t| t.sequence == 0) => {
+                        Some((transcript, None))
+                    }
+                    Some(transcript) => match store.load_folded(followed.clone(), reads.clone()) {
+                        Ok(reply) => reply
+                            .receive()
+                            .await
+                            .ok()
+                            .map(|folded| (transcript, Some(folded))),
+                        Err(_) => None,
+                    },
+                    None => None,
                 }
-                .map(|transcript| {
+                .map(|(transcript, folded)| {
                     (
                         followed.clone(),
-                        Arc::new(NoteSpeakers::from_transcript(transcript)),
+                        Arc::new(NoteSpeakers::from_transcript(transcript, folded)),
                     )
                 });
                 if this

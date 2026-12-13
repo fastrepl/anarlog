@@ -19,6 +19,8 @@ pub struct SessionTranscript {
     pub segments: Vec<Arc<RenderedTranscriptSegment>>,
     pub transcripts: Vec<Transcript>,
     pub self_identity: super::speaker::SelfIdentity,
+    /// The captures' microphone evidence, deciding whether live microphone voices are the user.
+    pub speaker_context: Option<anlg_transcript::SpeakerContext>,
     /// The note's only participant besides the user, naming live remote voices.
     pub sole_remote: Option<RenderTranscriptHuman>,
 }
@@ -108,6 +110,25 @@ impl TranscriptStore {
         session: SessionId,
         cancel: CancellationToken,
     ) -> Result<Reply<SessionTranscript>> {
+        self.load_session(session, cancel, true)
+    }
+
+    /// The transcript as the note renders it: folded words only, without live words still
+    /// waiting in the journal.
+    pub fn load_folded(
+        &self,
+        session: SessionId,
+        cancel: CancellationToken,
+    ) -> Result<Reply<SessionTranscript>> {
+        self.load_session(session, cancel, false)
+    }
+
+    fn load_session(
+        &self,
+        session: SessionId,
+        cancel: CancellationToken,
+        replay: bool,
+    ) -> Result<Reply<SessionTranscript>> {
         self.0.read(cancel, move |services| async move {
             let rows = services.executor.execute(
                 "SELECT id, source, metadata_json FROM transcripts WHERE session_id = ? AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM sessions WHERE id = transcripts.session_id AND deleted_at IS NULL AND (locked = 0 OR id IN (SELECT value FROM json_each(?)))) ORDER BY started_at_ms, created_at, id".into(),
@@ -121,7 +142,7 @@ impl TranscriptStore {
                     super::speaker::parse_metadata_self_override(row["metadata_json"].as_str()),
                     !super::speaker::is_imported_source(row["source"].as_str()),
                 ));
-                transcripts.push(load(&services, id.into()).await?);
+                transcripts.push(load_snapshot(&services, id.into(), replay).await?);
             }
             let self_identity = super::speaker::load_self_identity(&services).await?;
             let speaker_context =
@@ -163,7 +184,7 @@ impl TranscriptStore {
                 .collect::<Result<Vec<_>>>()?;
             let (segments, sole_remote) = super::speaker::render_session_transcript(
                 entries,
-                speaker_context,
+                speaker_context.clone(),
                 &participants,
                 self_identity.human_id.clone(),
                 humans,
@@ -172,6 +193,7 @@ impl TranscriptStore {
                 segments: segments.into_iter().map(Arc::new).collect(),
                 transcripts,
                 self_identity,
+                speaker_context,
                 sole_remote,
             })
         })
@@ -2041,6 +2063,10 @@ pub(super) async fn journal(
 }
 
 pub(super) async fn load(services: &Services, id: Arc<str>) -> Result<Transcript> {
+    load_snapshot(services, id, true).await
+}
+
+async fn load_snapshot(services: &Services, id: Arc<str>, replay: bool) -> Result<Transcript> {
     let rows = services.executor.execute(
         "SELECT t.started_at_ms, t.content_revision, t.words_json, t.speaker_hints_json, COALESCE(l.next_sequence, 0) AS next_sequence FROM transcripts t LEFT JOIN transcript_live_state l ON l.transcript_id = t.id JOIN sessions s ON s.id = t.session_id WHERE t.id = ? AND t.deleted_at IS NULL AND s.deleted_at IS NULL AND (s.locked = 0 OR s.id IN (SELECT value FROM json_each(?)))".into(),
         vec![json!(id), super::access::param()],
@@ -2063,6 +2089,9 @@ pub(super) async fn load(services: &Services, id: Arc<str>) -> Result<Transcript
     };
     for word in &transcript.words {
         word.validate()?;
+    }
+    if !replay {
+        return Ok(transcript);
     }
     let mut sequence = -1;
     loop {
