@@ -408,15 +408,23 @@ select_check() {
     check "$name" PASS "window did not move and '$selected' is selected; $detail"
   fi
 }
-# Escape, then a click in the window's body below the header, so no header field is focused.
+# A click in the window's body below the header, so no header field is focused. (Escape would
+# leave a note page for Home, or close a note's own window.)
 blur() {
   local x y w h
   frontmost
-  key 'key code 53'
-  sleep 0.5
   read -r x y w h < <(frame)
+  [[ -n "${w:-}" ]] || return 1
   pointer click $((x + w * 6 / 10)) $((y + h * 6 / 10))
   sleep 1
+}
+# Shows the sidebar on a note page (Cmd-\), which a window narrowing below the note's minimum hides.
+show_sidebar() {
+  has 'Hide sidebar' && return 0
+  blur
+  key 'keystroke "\\" using command down'
+  sleep 1.5
+  has 'Hide sidebar'
 }
 click_title() {
   frontmost
@@ -580,27 +588,26 @@ blur
 select_check title-drag-select-unfocused title_field
 
 # 2. The same note page with the sidebar shown for the visit (Cmd-\).
-sidebar_checks=(sidebar-note-drag sidebar-note-zoom sidebar-note-zoom-restore sidebar-note-title-drag-select-unfocused
-  sidebar-note-title-drag-select sidebar-top-row-drag sidebar-gutter-drag)
-blur
-key 'keystroke "\\" using command down'
-sleep 1.5
-if ! wait_for 'Hide sidebar' 3 note-sidebar; then
-  frontmost
-  key 'keystroke "\\" using command down'
-  sleep 1.5
-fi
+# Zoom goes last: restoring narrows the window, and the note page then hides its sidebar again.
+sidebar_checks=(sidebar-note-drag sidebar-top-row-drag sidebar-gutter-drag sidebar-note-title-drag-select-unfocused
+  sidebar-note-title-drag-select sidebar-note-zoom sidebar-note-zoom-restore)
+show_sidebar || show_sidebar
 if wait_for 'Hide sidebar' 3 note-sidebar; then
   ax_dump note-sidebar-full full
   shot note-sidebar
   drag_check sidebar-note-drag main_point
-  zoom_check sidebar-note-zoom main_point
+  show_sidebar
+  drag_check sidebar-top-row-drag sidebar_point
+  show_sidebar
+  drag_check sidebar-gutter-drag gutter_point
+  show_sidebar
   blur
   select_check sidebar-note-title-drag-select-unfocused title_field
+  show_sidebar
   click_title sidebar-title-click
   select_check sidebar-note-title-drag-select title_field
-  drag_check sidebar-top-row-drag sidebar_point
-  drag_check sidebar-gutter-drag gutter_point
+  show_sidebar
+  zoom_check sidebar-note-zoom main_point
 else
   shot note-sidebar-failed
   skip_all "Cmd-\\ did not show the sidebar on the note page" "${sidebar_checks[@]}"
@@ -634,6 +641,11 @@ if [[ -n "$note_window" ]]; then
   use_window "$note_window"
   sleep 2
   place $((vx + 80)) $((vy + 60)) $((sw - 160)) $((sh - 100))
+  # Its AX tree first lists only the traffic lights; the content follows a moment later.
+  for _ in $(seq 1 10); do
+    title_field standalone-ax >/dev/null && break
+    sleep 2
+  done
   ax_dump standalone-full full
   shot standalone
   blur
@@ -694,8 +706,6 @@ fi
 
 # 5. What's new (Cmd-K > Release notes) with the sidebar hidden.
 frontmost
-key 'key code 53'
-sleep 0.5
 key 'keystroke "k" using command down'
 sleep 1.5
 key 'keystroke "Release notes"'
@@ -722,8 +732,6 @@ fi
 # toggle, so one still showing means the page did not open.
 open_page() {
   frontmost
-  key 'key code 53'
-  sleep 0.5
   key 'keystroke "k" using command down'
   sleep 1.5
   key "keystroke \"$1\""
@@ -733,8 +741,6 @@ open_page() {
 }
 toggle_shown() { has 'Hide sidebar' || has 'Show sidebar'; }
 frontmost
-key 'key code 53'
-sleep 0.5
 key 'keystroke "," using command down'
 sleep 3
 ax_dump settings-full full
