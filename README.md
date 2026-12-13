@@ -4,7 +4,7 @@
 
 <h1>anarlog</h1>
 
-<p><b>Open-source, local-first AI meeting notes.</b></p>
+<p><b>The local-first, open-source AI notepad for meetings.</b></p>
 
 <p>
     <a href="https://anarlog.so">Website</a>
@@ -25,19 +25,27 @@
   </p>
 
 <p>
-    <a href="https://github.com/fastrepl/anarlog/stargazers"><img src="https://img.shields.io/github/stars/fastrepl/anarlog?style=flat&color=ffe09d" alt="GitHub stars" /></a>
+    <a href="https://github.com/fastrepl/anarlog"><img src="https://img.shields.io/github/stars/fastrepl/anarlog?style=flat&color=ffe09d" alt="GitHub stars" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-black" alt="MIT license" /></a>
     <a href="https://anarlog.so/discord"><img src="https://img.shields.io/badge/Discord-join-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
     <a href="https://deepwiki.com/fastrepl/anarlog"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
   </p>
 
-<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog 2.0 demo: a meeting note with its summary and transcript, then on-device transcription and local model settings." />
+<img width="100%" src="assets/readme/anarlog-2.0-demo.gif" alt="Anarlog 2.0 demo with made-up data: Home with upcoming meetings, a live meeting transcript, a note's summary and transcript, then the AI settings with Whisper transcription and an Ollama model, both on this device." />
 
 </div>
 
 <br />
 
 anarlog is an open-source alternative to Granola. It takes notes in your meetings without sending a bot to join the call: it listens to your device audio, can transcribe on your machine, and keeps your notes in a local SQLite database.
+
+On macOS 15 or later:
+
+```bash
+brew install --cask anarlog
+```
+
+Windows and Linux builds (beta) and the macOS DMG are on [anarlog.so/download](https://anarlog.so/download). Every option is under [Install](#install).
 
 <a id="get-started"></a>
 
@@ -75,6 +83,32 @@ sudo apt update && sudo apt install anarlog
 
 New releases then arrive through `apt upgrade`. Next, [record your first meeting](https://docs.anarlog.so/quickstart).
 
+## Why anarlog
+
+- **No bot joins your call.** anarlog captures audio directly on your device. Nothing appears in the participant list.
+- **Local when you choose it.** Built-in transcription models run on-device: live on supported Apple Silicon Macs, and Whisper in batches on Apple Silicon, Windows, and Linux. Local model servers such as Ollama or LM Studio keep summaries and chat on your computer too.
+- **Your data, in a format you can read.** Notes and transcripts live in local SQLite, recordings are local files, and you can export Markdown whenever you want.
+- **Bring your own AI.** Use your own API key with a supported provider, or any OpenAI-compatible local server.
+- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features, and Anarlog Cloud runs in the US. CloudSync is on by default for Pro and starts once encryption setup finishes; you can turn it off in **Settings → Notes and sync**.
+- **MIT-licensed.** Fork it, audit it, or build it yourself.
+
+## anarlog, Granola, and Otter
+
+All three write AI meeting notes. They differ in where your meetings are stored and processed, and in whether you can read the code.
+
+|                      | anarlog                                                                                         | Granola                                                                        | Otter                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| Bot in the call      | None. It records your device audio                                                              | None. It records your device audio                                             | Optional. Otter Notetaker joins Zoom, Google Meet, or Teams as a visible guest; the desktop app records without it |
+| Where meetings live  | Local SQLite on your computer                                                                   | Your Granola account, on AWS in the US, with a local cache for offline viewing | Your Otter workspace, hosted on AWS                                                                                |
+| Transcription and AI | Your choice: on-device models, a local server, your own API key, or optional Anarlog Cloud (US) | Granola's cloud. Bring-your-own models aren't available                        | Otter's cloud. Desktop and offline recordings upload for transcription                                             |
+| Source code          | MIT-licensed, on GitHub                                                                         | No open-source license                                                         | No open-source license                                                                                             |
+
+They're ahead of anarlog in places: Otter Notetaker can attend a call you skip, Granola runs a managed workspace for shared, AI-enhanced notes, and both have SOC 2 Type II reports. anarlog claims no SOC 2, ISO 27001, or HIPAA, and its optional cloud runs in the US.
+
+Vendor details were checked against their public pages in December 2026: Granola [security](https://www.granola.ai/security), [transcription](https://docs.granola.ai/help-center/taking-notes/transcription), and [data FAQ](https://docs.granola.ai/help-center/consent-security-privacy/security-privacy-data-faqs); Otter [Notetaker](https://help.otter.ai/hc/en-us/articles/4425393298327-Otter-Notetaker-Overview), [desktop app](https://help.otter.ai/hc/en-us/articles/35973988280215-Otter-Desktop-App-Mac-Windows), [offline recording](https://help.otter.ai/hc/en-us/articles/44008744581271-Record-with-Otter-offline-or-without-an-internet-connection), and [privacy and security](https://otter.ai/privacy-security). The full comparisons are [anarlog vs Granola](https://anarlog.so/blog/anarlog-vs-granola/) and [anarlog vs Otter](https://anarlog.so/blog/anarlog-vs-otter/).
+
+If anarlog fits how you work, [star the repository](https://github.com/fastrepl/anarlog). It helps other people find it.
+
 ## Anarlog 2.0: rebuilt in GPUI
 
 Anarlog 2.0 replaces the Tauri and system WebView shell with a native Rust UI built on [GPUI](https://www.gpui.rs/). Your notes stay in the same local SQLite database. On macOS, compared with 1.4.35:
@@ -85,15 +119,6 @@ Anarlog 2.0 replaces the Tauri and system WebView shell with a native Rust UI bu
 | Idle memory (window visible)  | 985.1 MiB  | 52.2 MiB |
 
 Linux and Windows results, the test fixture, and caveats are in [Rebuilding Anarlog in GPUI](https://anarlog.so/blog/rebuilding-anarlog-in-gpui/). Release notes live in the [changelog](https://anarlog.so/changelog).
-
-## Why anarlog
-
-- **No bot joins your call.** anarlog captures audio directly on your device. Nothing appears in the participant list.
-- **Local when you choose it.** Built-in transcription models run on-device: live on supported Apple Silicon Macs, and Whisper in batches on Apple Silicon, Windows, and Linux. Local model servers such as Ollama or LM Studio keep summaries and chat on your computer too.
-- **Your data, in a format you can read.** Notes and transcripts live in local SQLite, recordings are local files, and you can export Markdown whenever you want.
-- **Bring your own AI.** Use your own API key with a supported provider, or any OpenAI-compatible local server.
-- **Cloud is optional.** Local recording and notes don't require an account. Hosted AI, encrypted CloudSync, and sharing are Anarlog Pro features, and Anarlog Cloud runs in the US. CloudSync is on by default for Pro and starts once encryption setup finishes; you can turn it off in **Settings → Notes and sync**.
-- **MIT-licensed.** Fork it, audit it, or build it yourself.
 
 ## What runs where
 
