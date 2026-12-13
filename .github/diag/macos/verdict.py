@@ -4,9 +4,11 @@
   verdict.py ab <control-dir> <candidate-dir>                  a Markdown A/B table of both runs' checks.txt
                                                                and build.txt; exit 1 unless both are as expected
 
-ANAR-96 run: both builds carry the title-bar reland and the note header's folder link. The control
-is main 3661e2b2e with fastrepl/anarlog#8813, and the candidate adds the title-bar spacing change
-(fix/title-bar-spacing). Both are expected to pass everything except the Settings stack's checks
+ANAR-96 appearance run: the control is main d39ccb638 and the candidate adds the appearance
+repaint fix (fix/appearance-repaint). Each <page>-repaint check switches the system to dark and,
+with no other input, checks the window repainted dark. The candidate must pass them; the control
+misses the switch on pages with nothing else redrawing them, so its repaint checks are reported
+without judging. Both are expected to pass the title-bar checks except the Settings stack's
 (ANAR-106), which need that stack and are reported without judging.
 """
 
@@ -63,6 +65,12 @@ CHECKS = [
     "contacts-empty-top-drag",
     # A press on a control in the band must not move the window.
     "settings-button-no-drag",
+    # Light to dark with no other input.
+    "note-open-repaint",
+    "note-sidebar-repaint",
+    "standalone-repaint",
+    "folder-sidebar-hidden-repaint",
+    "whatsnew-open-repaint",
 ]
 INFO = {
     "settings-header-drag",
@@ -73,7 +81,9 @@ INFO = {
 
 
 def expected(target, name):
-    return "INFO" if name in INFO else "PASS"
+    if name in INFO or (target == "control" and name.endswith("-repaint")):
+        return "INFO"
+    return "PASS"
 
 
 def matches(target, name, status):
@@ -135,7 +145,7 @@ def main():
     control_headline, control_deviations = judge("control", control)
     candidate_headline, candidate_deviations = judge("candidate", candidate)
     ok = not control_deviations and not candidate_deviations
-    print(f"## Title-bar A/B: {'as expected' if ok else 'NOT as expected'}")
+    print(f"## Title-bar and appearance A/B: {'as expected' if ok else 'NOT as expected'}")
     print()
     print(f"- **{candidate_headline}**")
     print(f"- **{control_headline}**")

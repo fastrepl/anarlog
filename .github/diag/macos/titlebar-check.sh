@@ -3,7 +3,8 @@
 # reland): drags, double-clicks, clicks and drag-selects in the note page's header with the sidebar
 # hidden and shown, in the note's own window, the header's folder link, on a folder page and on
 # What's new (shot in light and dark appearance), plus drags from
-# the top of Settings, Contacts (with a contact shown, then with none) and Automations. Logs the
+# the top of Settings, Contacts (with a contact shown, then with none) and Automations. Each dark
+# shot follows the system switch with no other input and checks the window repainted. Logs the
 # window frame and the row's AX elements around each step, screenshots each one, writes
 # checks.txt, and exits with verdict.py's judgement for the target (both are expected to pass).
 #
@@ -18,6 +19,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 note_title="Weekly product sync"
 folder_name="Research"
 mkdir -p "$out"
+last_rect=""
 log="$out/log.txt"
 checks="$out/checks.txt"
 : >"$checks"
@@ -150,17 +152,40 @@ shot() {
   rect=$(se "get {position, size} of $win" | tr -d ' ')
   echo "$name window position,size: $rect" | tee -a "$out/windows.txt"
   [[ -n "$rect" ]] && screencapture -x -o -R"$rect" "$out/$name.png" || true
+  last_rect=$rect
 }
 # Switches the system to dark (true) or light (false) appearance; the app follows it live.
 appearance() {
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1" 2>>"$out/osascript.err"
   sleep 2
 }
-# Shots the window as <name> in light appearance, then as <name>-dark.
+# Captures the screen region of the last shot as <name>, sending the app nothing: no activation,
+# raise, pointer, key or accessibility query.
+still() {
+  sleep 2
+  screencapture -x "$out/$1-screen.png" || true
+  [[ -n "$last_rect" ]] && screencapture -x -o -R"$last_rect" "$out/$1.png" || true
+}
+# Checks that <name>-dark shows the dark theme: its mean luma, against <name>'s light shot.
+luma_check() {
+  local light dark
+  light=$(swift "$here/luma.swift" "$out/$1.png" 2>>"$out/luma.err")
+  dark=$(swift "$here/luma.swift" "$out/$1-dark.png" 2>>"$out/luma.err")
+  if [[ -z "$light" || -z "$dark" ]]; then
+    check "$1-repaint" SKIP "no luma (light '$light', dark '$dark')"
+  elif ((light > 150 && dark < 100)); then
+    check "$1-repaint" PASS "repainted dark with no input: mean luma light $light, dark $dark"
+  else
+    check "$1-repaint" FAIL "not repainted dark with no input: mean luma light $light, dark $dark"
+  fi
+}
+# Shots the window as <name> in light appearance, switches the system to dark and, with no other
+# input to the app, captures <name>-dark and checks it repainted; then switches back to light.
 shot_themes() {
   shot "$1"
   appearance true
-  shot "$1-dark"
+  still "$1-dark"
+  luma_check "$1"
   appearance false
 }
 # Presses (AXPress) the first element of the window whose name or description is $1, or contains

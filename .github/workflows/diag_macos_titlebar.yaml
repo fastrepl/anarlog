@@ -1,21 +1,21 @@
-# Diagnostic only (diag/titlebar-spacing-verify, from diag/titlebar-reland-verify): builds the macOS desktop app from a control and a
+# Diagnostic only (diag/appearance-repaint-verify, from diag/titlebar-spacing-verify): builds the macOS desktop app from a control and a
 # candidate ref on the runner, with no secrets and no signing identity, installs each build and
 # drives its title-bar row (fastrepl/anarlog#8785 and its reland). Uploads only the diag artifacts.
 name: diag_macos_titlebar
 on:
   push:
-    branches: [diag/titlebar-spacing-verify]
+    branches: [diag/appearance-repaint-verify]
     paths: [.github/workflows/diag_macos_titlebar.yaml, .github/diag/macos/**]
 permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # ANAR-96: befb0e86d is fix/title-bar-spacing (62a87ac9b) merged onto the control, pinned so
-  # build_sha.py checks it.
-  CANDIDATE_REF: befb0e86d2a7c6b04a664df78ebcea4e7195b600
-  # The control build: main 3661e2b2e with fastrepl/anarlog#8813 (its head ab3f0e707), which
-  # carries the title-bar reland and the header's folder link.
-  CONTROL_REF: ab3f0e70707c6fc12ef4b77032326079f713a6c8
+  # ANAR-96: fix/appearance-repaint, pinned so build_sha.py checks it.
+  CANDIDATE_REF: 4eb580a80ac047ad7620a49cacd2c148631c0012
+  # The control build: main d39ccb638, which carries the title-bar reland and the header's folder
+  # link.
+  CONTROL_REF: d39ccb63811576cc993865234d01164e8297e6d9
+
 jobs:
   check:
     strategy:
