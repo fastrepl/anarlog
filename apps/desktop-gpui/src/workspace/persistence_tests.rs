@@ -4900,11 +4900,16 @@ fn folders_and_note_commands_move_nested_paths_and_soft_delete_related_rows() {
             vec![],
         )
         .await;
-        folders::rename(&runtime, "Clients/日本".into(), "Projects/日本".into())
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        folders::rename(
+            &runtime,
+            "Clients/日本".into(),
+            "Projects/日本".into(),
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
         let rows = execute(
             &runtime,
             "SELECT folder_path FROM sessions ORDER BY id",
@@ -4958,7 +4963,7 @@ fn folders_and_note_commands_move_nested_paths_and_soft_delete_related_rows() {
             .await[0]["deleted_at"]
                 .is_null()
         );
-        folders::delete(&runtime, "Projects/日本".into())
+        folders::delete(&runtime, "Projects/日本".into(), None)
             .unwrap()
             .receive()
             .await
@@ -5081,11 +5086,16 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
             rules
         };
         // A path only notes reference gains catalog rows when renamed.
-        let renamed = folders::rename(&runtime, "Clients/Sub".into(), "Clients/Renamed".into())
-            .unwrap()
-            .receive()
-            .await
-            .unwrap();
+        let renamed = folders::rename(
+            &runtime,
+            "Clients/Sub".into(),
+            "Clients/Renamed".into(),
+            None,
+        )
+        .unwrap()
+        .receive()
+        .await
+        .unwrap();
         assert_eq!(renamed.as_ref(), "Clients/Renamed");
         assert_eq!(
             execute(
@@ -5112,7 +5122,7 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
             .await
             .unwrap();
         assert!(
-            folders::rename(&runtime, "Other".into(), "Clients".into())
+            folders::rename(&runtime, "Other".into(), "Clients".into(), None)
                 .unwrap()
                 .receive()
                 .await
@@ -5140,7 +5150,7 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
             super::resource_list::Glyph::folder(row["icon_json"].as_str().unwrap()),
             icon
         );
-        folders::delete(&runtime, "Clients".into())
+        folders::delete(&runtime, "Clients".into(), None)
             .unwrap()
             .receive()
             .await
@@ -5215,7 +5225,7 @@ fn folder_rename_and_delete_match_paths_literally() {
         )
         .await;
         assert!(
-            folders::rename(&runtime, "Q1_2026".into(), "Busy_Target".into())
+            folders::rename(&runtime, "Q1_2026".into(), "Busy_Target".into(), None)
                 .unwrap()
                 .receive()
                 .await
@@ -5224,7 +5234,7 @@ fn folder_rename_and_delete_match_paths_literally() {
         // Clean up the temporary collision fixture before renaming.
         execute(&runtime, "DELETE FROM sessions WHERE id = 'taken'", vec![]).await;
 
-        folders::rename(&runtime, "Q1_2026".into(), "Archive".into())
+        folders::rename(&runtime, "Q1_2026".into(), "Archive".into(), None)
             .unwrap()
             .receive()
             .await
@@ -5292,7 +5302,7 @@ fn folder_rename_and_delete_match_paths_literally() {
             vec![],
         )
         .await;
-        folders::delete(&runtime, "Archive".into())
+        folders::delete(&runtime, "Archive".into(), None)
             .unwrap()
             .receive()
             .await
@@ -5373,7 +5383,7 @@ fn a_folder_rename_that_fails_before_its_transaction_leaves_the_files_in_place()
         )
         .await;
         assert!(
-            folders::rename(&runtime, "Clients".into(), "Renamed".into())
+            folders::rename(&runtime, "Clients".into(), "Renamed".into(), None)
                 .unwrap()
                 .receive()
                 .await

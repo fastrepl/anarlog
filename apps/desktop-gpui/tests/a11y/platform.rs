@@ -4,7 +4,7 @@
 //! reaches the OS: no window, dialog, URL, clipboard, keychain or notification.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -14,19 +14,29 @@ use std::{
 use futures::channel::oneshot;
 use gpui::{
     A11yCallbacks, ActivityGuard, AnyWindowHandle, BackgroundExecutor, Bounds, Capslock,
-    ClipboardItem, CursorStyle, DispatchEventResult, DisplayId, DummyKeyboardMapper,
+    ClipboardItem, CursorStyle, Decorations, DispatchEventResult, DisplayId, DummyKeyboardMapper,
     ForegroundExecutor, GpuSpecs, Keymap, Menu, MenuItem, Modifiers, NoopTextSystem,
     PathPromptOptions, Pixels, Platform, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
     PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, Scene, Size, Task,
     TestDispatcher, ThermalState, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowParams, WindowVisibility, accesskit, point, px,
+    WindowButtonLayout, WindowControlArea, WindowControls, WindowParams, WindowVisibility,
+    accesskit, point, px,
 };
 
 #[derive(Default)]
 pub struct WindowState {
+    /// Double-clicks the app passed on to the macOS title bar's action.
+    #[cfg(target_os = "macos")]
+    pub title_bar_double_clicks: usize,
     pub tree: Option<accesskit::TreeUpdate>,
     pub callbacks: Option<A11yCallbacks>,
+    /// What the desktop decorates the window with and which controls it supports.
+    pub decorations: Decorations,
+    pub controls: WindowControls,
+    /// Moves the app handed to the desktop, and where it asked for the window menu.
+    pub moves: usize,
+    pub window_menu: Option<Point<Pixels>>,
 }
 
 pub struct A11yPlatform {
@@ -39,6 +49,8 @@ pub struct A11yPlatform {
     pub opened_urls: RefCell<Vec<String>>,
     /// The app asked to quit.
     pub quit: std::cell::Cell<bool>,
+    /// The desktop's window button layout; None as on platforms without one.
+    pub button_layout: Cell<Option<WindowButtonLayout>>,
     scale_factor: f32,
 }
 
@@ -59,6 +71,7 @@ impl A11yPlatform {
             clipboard: RefCell::default(),
             opened_urls: RefCell::default(),
             quit: Default::default(),
+            button_layout: Cell::new(None),
             scale_factor,
         })
     }
@@ -182,6 +195,10 @@ impl Platform for A11yPlatform {
 
     fn window_appearance(&self) -> WindowAppearance {
         WindowAppearance::Light
+    }
+
+    fn button_layout(&self) -> Option<WindowButtonLayout> {
+        self.button_layout.get()
     }
 
     fn open_url(&self, url: &str) {
@@ -429,6 +446,11 @@ impl PlatformWindow for Window {
 
     fn zoom(&self) {}
 
+    #[cfg(target_os = "macos")]
+    fn titlebar_double_click(&self, _: bool, _: bool) {
+        self.state.borrow_mut().title_bar_double_clicks += 1;
+    }
+
     fn toggle_fullscreen(&self) {}
 
     fn is_fullscreen(&self) -> bool {
@@ -479,6 +501,22 @@ impl PlatformWindow for Window {
     }
 
     fn update_ime_position(&self, _: Bounds<Pixels>) {}
+
+    fn window_decorations(&self) -> Decorations {
+        self.state.borrow().decorations
+    }
+
+    fn window_controls(&self) -> WindowControls {
+        self.state.borrow().controls
+    }
+
+    fn start_window_move(&self) {
+        self.state.borrow_mut().moves += 1;
+    }
+
+    fn show_window_menu(&self, position: Point<Pixels>) {
+        self.state.borrow_mut().window_menu = Some(position);
+    }
 
     /// Connects a screen reader at once: GPUI builds the tree from the next frame on.
     fn a11y_init(&self, callbacks: A11yCallbacks) {

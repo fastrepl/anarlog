@@ -294,7 +294,6 @@ impl Harness {
 
     /// Settles until `found` sees what it waits for in the tree, failing with the last tree
     /// after a bounded number of tries.
-    #[cfg(debug_assertions)]
     pub fn until<T>(&self, what: &str, found: impl Fn(&Tree) -> Option<T>) -> T {
         for _ in 0..50 {
             if let Some(value) = found(&self.tree()) {
@@ -307,16 +306,73 @@ impl Harness {
 
     /// What VoiceOver does on VO-Space: the node's own Click action, not a pointer event.
     pub fn press(&self, node: accesskit::NodeId) {
+        self.act(node, accesskit::Action::Click, None);
+    }
+
+    /// A field's value set through accessibility, as VoiceOver or automation sets it, without
+    /// focusing the field.
+    pub fn set_value(&self, node: accesskit::NodeId, value: &str) {
+        self.act(
+            node,
+            accesskit::Action::SetValue,
+            Some(accesskit::ActionData::Value(value.into())),
+        );
+    }
+
+    fn act(
+        &self,
+        node: accesskit::NodeId,
+        action: accesskit::Action,
+        data: Option<accesskit::ActionData>,
+    ) {
         let state = self.platform.window(self.window.into());
         let state = state.borrow();
         let callbacks = state.callbacks.as_ref().unwrap();
         (callbacks.action)(accesskit::ActionRequest {
-            action: accesskit::Action::Click,
+            action,
+            target_tree: accesskit::TreeId::ROOT,
+            target_node: node,
+            data,
+        });
+        drop(state);
+        self.settle();
+    }
+
+    /// What VoiceOver does when it moves to a control: the node's own Focus action.
+    pub fn focus(&self, node: accesskit::NodeId) {
+        let state = self.platform.window(self.window.into());
+        let state = state.borrow();
+        let callbacks = state.callbacks.as_ref().unwrap();
+        (callbacks.action)(accesskit::ActionRequest {
+            action: accesskit::Action::Focus,
             target_tree: accesskit::TreeId::ROOT,
             target_node: node,
             data: None,
         });
         drop(state);
+        self.settle();
+    }
+
+    /// A pointer wheel over Home's notes; negative moves the content up.
+    pub fn scroll(&self, y: f32) {
+        let window: AnyWindowHandle = self.window.into();
+        self.app.update(|cx| {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx).clear(cx);
+                window.dispatch_event(
+                    gpui::PlatformInput::Scroll(gpui::ScrollEvent {
+                        position: point(px(600.), px(300.)),
+                        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(y))),
+                        modifiers: gpui::Modifiers::default(),
+                        touch_phase: gpui::TouchPhase::Moved,
+                        source: gpui::ScrollSource::Pointer,
+                    }),
+                    cx,
+                );
+            })
+            .unwrap()
+        });
+        self.platform.dispatcher.run_until_parked();
         self.settle();
     }
 
@@ -358,6 +414,45 @@ impl Harness {
         });
         self.platform.dispatcher.run_until_parked();
         self.settle();
+    }
+
+    /// Two clicks at `position` close enough together to count as a double-click.
+    #[cfg(target_os = "macos")]
+    pub fn double_click(&self, position: gpui::Point<gpui::Pixels>) {
+        let modifiers = gpui::Modifiers::default();
+        self.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        })]);
+        for click_count in [1, 2] {
+            self.pointer([
+                gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                    button: gpui::MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count,
+                    first_mouse: false,
+                }),
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    button: gpui::MouseButton::Left,
+                    position,
+                    modifiers,
+                    click_count,
+                }),
+            ]);
+        }
+    }
+
+    /// Double-clicks any window passed on to the macOS title bar's action.
+    #[cfg(target_os = "macos")]
+    pub fn title_bar_double_clicks(&self) -> usize {
+        self.platform
+            .windows
+            .borrow()
+            .iter()
+            .map(|(_, state)| state.borrow().title_bar_double_clicks)
+            .sum()
     }
 
     /// The pointer moving to `position` and clicking there, hit-tested like a real click.

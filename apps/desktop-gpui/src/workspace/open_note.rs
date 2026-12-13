@@ -1278,6 +1278,20 @@ impl NoteView {
         self.versions.is_busy()
     }
 
+    /// Starts saving a title that differs from the saved one, resolving once it is saved, or
+    /// `None` when no save started.
+    pub fn save_title(&mut self, cx: &mut Context<Self>) -> Option<Flush> {
+        if !self.has_unsaved_title(cx) {
+            return None;
+        }
+        self.rename(cx);
+        self.rename_state.is_saving().then(|| {
+            let (tx, rx) = futures::channel::oneshot::channel();
+            self.rename_waiters.push(tx);
+            rx
+        })
+    }
+
     /// True while a title rename, title reload, or version/conflict mutation is in flight.
     pub fn is_busy(&self) -> bool {
         self.rename_state.is_saving() || self.title_sync.is_reloading() || self.versions.is_busy()
@@ -3765,7 +3779,12 @@ impl NoteView {
                         ),
                 )
             })
-            .child(div().flex_1().min_w_0())
+            // A standalone window's header is its macOS title bar.
+            .child(if self.standalone {
+                crate::platform::windows::title_area()
+            } else {
+                div().flex_1().min_w_0()
+            })
             .child(
                 div()
                     .flex()
@@ -4671,6 +4690,147 @@ mod tests {
         assert!(
             summary.size.height > px(200.),
             "summary editor collapsed to {summary:?}"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The streaming preview of a generating summary sat in a box that didn't scroll, so once the
+    /// streamed text ran past the window the wheel did nothing until the summary finished. The
+    /// reader's position must also hold while more text streams in.
+    #[gpui::test]
+    fn a_streaming_summary_scrolls_with_the_wheel(cx: &mut gpui::TestAppContext) {
+        use futures::StreamExt;
+
+        type Events = futures::channel::mpsc::UnboundedReceiver<
+            Result<crate::meeting::ai::ProviderEvent, desktop_runtime::ServiceError>,
+        >;
+        struct StreamedSummary(std::sync::Mutex<Option<Events>>);
+        impl crate::meeting::ai::ProviderAdapter for StreamedSummary {
+            fn stream(
+                &self,
+                _request: crate::meeting::ai::Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<
+                    futures::stream::BoxStream<
+                        'static,
+                        Result<crate::meeting::ai::ProviderEvent, desktop_runtime::ServiceError>,
+                    >,
+                    desktop_runtime::ServiceError,
+                >,
+            > {
+                let events = self.0.lock().unwrap().take().expect("one summary request");
+                Box::pin(async move { Ok(events.boxed()) })
+            }
+        }
+        let (events, receiver) = futures::channel::mpsc::unbounded();
+        let lines = |range: std::ops::RangeInclusive<u32>| {
+            crate::meeting::ai::ProviderEvent::Text(
+                range
+                    .map(|line| format!("- Point {line} from the roadmap discussion\n"))
+                    .collect(),
+            )
+        };
+        events.unbounded_send(Ok(lines(1..=80))).unwrap();
+        let provider = Arc::new(StreamedSummary(std::sync::Mutex::new(Some(receiver))));
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Roadmap sync".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        let words = "We agreed to ship the pricing page next week after legal review and to move support to a shared channel. "
+            .repeat(3)
+            .split_whitespace()
+            .enumerate()
+            .map(|(index, word)| {
+                json!({
+                    "id": format!("w-{index}"),
+                    "text": word,
+                    "start_ms": index as i64 * 300,
+                    "end_ms": index as i64 * 300 + 250,
+                    "channel": 0,
+                })
+            })
+            .collect::<Vec<_>>();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-roadmap', ?, ?)",
+            vec![json!(session.0), json!(json!(words).to_string())],
+        );
+        execute(
+            &runtime,
+            "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('current_llm_provider', '\"openai\"'), ('current_llm_model', '\"gpt-5\"')",
+            vec![],
+        );
+        let ai = Arc::new(
+            crate::meeting::ai::AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let provider = provider.clone();
+                    Box::pin(
+                        async move { Ok(provider as Arc<dyn crate::meeting::ai::ProviderAdapter>) },
+                    )
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(Value::Null) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        cx.update(|cx| {
+            cx.set_global(crate::meeting::ai_view::AiViewServices {
+                ai,
+                context: crate::meeting::context::resolver(runtime.clone()),
+                approvals: crate::meeting::tools::Approvals::default(),
+            });
+            crate::ui::theme::UiFonts::init(cx);
+        });
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some() && !note.load_phase.is_opening()
+            })
+        });
+        note.update(cx, |note, cx| note.generate_summary(None, None, cx));
+        let streamed = |cx: &mut gpui::VisualTestContext| {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.debug_bounds("summary-streaming")
+                .filter(|bounds| bounds.size.height > px(1000.))
+        };
+        settle(cx, |cx| streamed(cx).is_some());
+        let before = streamed(cx).unwrap();
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(before.left() + px(40.), px(300.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-400.))),
+            ..Default::default()
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let after = cx.debug_bounds("summary-streaming").unwrap();
+        assert!(
+            after.top() < before.top(),
+            "the streamed summary stayed at {:?} after the wheel",
+            before.top()
+        );
+        events.unbounded_send(Ok(lines(81..=120))).unwrap();
+        settle(cx, |cx| {
+            streamed(cx).is_some_and(|bounds| bounds.size.height > after.size.height)
+        });
+        assert_eq!(
+            cx.debug_bounds("summary-streaming").unwrap().top(),
+            after.top(),
+            "more streamed text moved the reader"
         );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

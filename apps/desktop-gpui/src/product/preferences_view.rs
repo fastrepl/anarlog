@@ -1473,6 +1473,48 @@ mod tests {
     }
 
     #[gpui::test]
+    fn typed_language_sits_on_the_chips_line_not_below_it(cx: &mut TestAppContext) {
+        use gpui::EntityInputHandler;
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| {
+            view.select("app", cx);
+            view.set("spoken_languages", Value::String(r#"["ko"]"#.into()), cx);
+            view.spoken_input
+                .update(cx, |input, cx| input.set_text("x".into(), cx));
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+
+        let chip = cx.debug_bounds("spoken-language-ko").unwrap();
+        let input = view.read_with(cx, |view, _| view.spoken_input.clone());
+        let line = input
+            .update_in(cx, |input, window, cx| {
+                input.bounds_for_range(0..1, chip, window, cx)
+            })
+            .unwrap();
+        assert!(
+            (line.center().y - chip.center().y).abs() < px(0.5),
+            "typed text {line:?} is off the chip's centre {chip:?}"
+        );
+        assert_eq!(line.size.height, chip.size.height);
+
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn managed_setting_is_locked_and_labelled(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();

@@ -201,6 +201,7 @@ impl MeetingPane {
                         this.transcripts = snapshot.transcripts;
                         this.transcript.update(cx, |view, cx| {
                             view.set_self_identity(snapshot.self_identity);
+                            view.set_sole_remote(snapshot.sole_remote);
                             view.replace(snapshot.segments, cx);
                         });
                         this.status = "Transcript".into();

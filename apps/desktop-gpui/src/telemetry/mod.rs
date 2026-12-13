@@ -16,7 +16,7 @@ use crate::product::settings::{self, Snapshot};
 
 pub use reason::{
     coverage_properties, failure_code_properties, failure_properties, failure_properties_text,
-    setup_reason,
+    is_retryable, setup_reason,
 };
 
 static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);

@@ -1935,7 +1935,7 @@ impl NoteView {
         cx: &gpui::App,
     ) -> AnyElement {
         let local = self.model.is_some_and(|model| model.local);
-        let frame = div().px_3().pt_2().pb_2();
+        let frame = div().px_3().pt_2();
         if job.text.trim().is_empty() {
             let (status, tip) = if job.reasoning {
                 (
@@ -1960,6 +1960,7 @@ impl NoteView {
                 )
             };
             return frame
+                .pb_2()
                 .flex()
                 .flex_col()
                 .gap(px(2.))
@@ -1990,7 +1991,9 @@ impl NoteView {
                 )
                 .into_any_element();
         }
-        frame
+        let body = frame
+            .pb(px(96.))
+            .debug_selector(|| "summary-streaming".into())
             .child(
                 div()
                     .mb_4()
@@ -2043,7 +2046,14 @@ impl NoteView {
                             })
                             .child(inline_bold(&text))
                     }),
-            )
+            );
+        // Shipping streamed into the note's scroll box (`overflow-y-auto pb-24`). Saved summaries
+        // scroll inside their editor, so the preview needs its own box to read past the window.
+        div()
+            .id("summary-streaming")
+            .size_full()
+            .overflow_y_scroll()
+            .child(body)
             .into_any_element()
     }
 

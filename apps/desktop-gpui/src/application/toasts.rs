@@ -957,6 +957,7 @@ mod tests {
             transcript: "transcript-1".into(),
             title: "".into(),
             retained: true,
+            retries_next_launch: true,
             result: Err(desktop_runtime::ServiceError::Failed(
                 "Transcription timed out".into(),
             )),

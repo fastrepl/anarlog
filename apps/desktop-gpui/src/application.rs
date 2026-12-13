@@ -89,6 +89,14 @@ pub struct HeldStartup(
 #[cfg(any(test, debug_assertions))]
 impl gpui::Global for HeldStartup {}
 
+/// The screens harness draws the title row as a Linux desktop with these decorations and button
+/// layout would; GPUI's headless platform reports neither.
+#[cfg(debug_assertions)]
+pub struct DesktopDecorations(pub gpui::Decorations, pub gpui::WindowButtonLayout);
+
+#[cfg(debug_assertions)]
+impl gpui::Global for DesktopDecorations {}
+
 struct PendingProduct {
     route: ProductRoute,
     workspace_route: Route,
@@ -342,6 +350,13 @@ impl ApplicationView {
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
         subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
+        // The title row follows the desktop's button layout, and GPUI reports a change between
+        // client and server decorations as an appearance change.
+        #[cfg(target_os = "linux")]
+        subscriptions.extend([
+            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
+        ]);
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
@@ -2003,7 +2018,18 @@ impl ApplicationView {
 
     /// Live recording markers and the floating bar follow the live meeting.
     fn live_changed(&mut self, cx: &mut Context<Self>) {
-        for (session, active) in self.meeting_host.recording_changes(cx) {
+        let changes = self.meeting_host.recording_changes(cx);
+        if !changes.is_empty() {
+            let recording = changes
+                .iter()
+                .find(|(_, active)| *active)
+                .map(|(session, _)| session.clone());
+            let runtime = self.runtime.clone();
+            self.meeting_host.live().clone().update(cx, |live, cx| {
+                live.follow_note_speakers(&runtime, recording, cx)
+            });
+        }
+        for (session, active) in changes {
             if !active
                 && let Some((_, stop)) = self.welcome_demo.take_if(|(demo, _)| *demo == session)
             {
@@ -2961,8 +2987,11 @@ fn interrupted_recovery_toast(
     } else {
         &capture.title
     };
-    let retry_guidance =
-        "Anarlog retries at the next launch, or you can discard its unrecovered audio.";
+    let retry_guidance = if capture.retries_next_launch {
+        "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+    } else {
+        "Anarlog retries after an update, or you can discard its unrecovered audio."
+    };
     let description = if error.is_empty() {
         retry_guidance.to_owned()
     } else if error.ends_with(['.', '!', '?']) {

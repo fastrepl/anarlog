@@ -66,17 +66,10 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
-    for name in [
-        "Home",
-        "Calendar",
-        "Templates",
-        "Contacts",
-        "Folders",
-        "Settings",
-    ] {
-        let row = navigation.find(Role::Button, name);
-        assert_eq!(row.selected(), Some(name == "Home"), "{name}");
-    }
+    assert_eq!(
+        navigation.find(Role::Button, "Settings").selected(),
+        Some(false)
+    );
     let timeline = tree.find(Role::List, "Timeline");
     let rows = timeline.items(Role::Button);
     assert!(
@@ -86,9 +79,11 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
         timeline.outline()
     );
     assert!(timeline.items(Role::Heading).len() > 1);
-    // Upcoming lists the meeting in progress first, then the next days', above Past notes.
+    // Upcoming lists the meeting in progress first, then the next days', above the past notes'
+    // buckets, which have no section heading of their own.
     timeline.find(Role::Heading, "Upcoming");
-    timeline.find(Role::Heading, "Past notes");
+    timeline.find(Role::Heading, "Today");
+    assert!(timeline.try_find(Role::Heading, "Past notes").is_none());
     let upcoming = timeline.find(Role::List, "Upcoming");
     let meetings = upcoming.items(Role::Button);
     assert!(
@@ -159,6 +154,98 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
     );
 }
 
+/// New note on a note whose title is still being saved waits for the save; leaving for Home
+/// before it lands cancels it, so no note is created and Home stays open.
+#[test]
+fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "New note").id);
+    let notes = note_count(&app);
+    app.set_value(
+        app.tree().find(Role::TextInput, "Session title").id,
+        "Vendor sync",
+    );
+    // The database runs one job at a time, so this holds the title save behind it.
+    let (release, held) = futures::channel::oneshot::channel::<()>();
+    let hold = app
+        .runtime
+        .submit(move |_| async move {
+            let _ = held.await;
+            Ok(())
+        })
+        .unwrap();
+    app.press(app.tree().find(Role::Button, "New note").id);
+    app.open(Route::Home);
+    release.send(()).unwrap();
+    futures::executor::block_on(hold.receive()).unwrap();
+    app.settle();
+
+    assert_eq!(current_route(&app), Route::Home);
+    assert_eq!(note_count(&app), notes);
+}
+
+fn note_count(app: &Harness) -> i64 {
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "SELECT COUNT(*) AS notes FROM sessions WHERE deleted_at IS NULL".into(),
+                    vec![],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap()[0]["notes"]
+        .as_i64()
+        .unwrap()
+}
+
+#[test]
+fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the_top() {
+    let app = Harness::start();
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+
+    // The first wheel lays out the rows the second one scrolls through.
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
+    let timeline = tree.find(Role::List, "Timeline").id;
+    let button = tree.find(Role::Button, "Scroll to top").id;
+    // Tab reaches it from the timeline, and Enter takes Home back to the top.
+    app.focus(timeline);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.key_press("enter");
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    assert!(
+        tree.try_find(Role::Button, "Scroll to top").is_none(),
+        "{}",
+        tree.outline()
+    );
+    assert_eq!(tree.focus, timeline);
+
+    // Scrolling back up by hand hides it without leaving the keyboard on nothing.
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.keys(&["tab"]);
+    assert_eq!(app.tree().focus, button);
+    app.scroll(2000.);
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
+    assert_eq!(tree.focus, timeline, "{}", tree.outline());
+}
+
 #[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();
@@ -197,25 +284,31 @@ fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     );
 }
 
-/// The floating Ask bar sits over Home's timeline: a click on it opens the chat and never the
-/// note beneath, while the wheel over it still scrolls the timeline.
+/// Home's notes end above the floating Ask bar, whose margin still overlaps them: a click there
+/// never opens the note beneath and the wheel still scrolls the notes. A click on the bar opens
+/// the chat.
 #[test]
 fn a_click_on_the_ask_bar_opens_chat_and_not_the_note_beneath() {
     let app = Harness::start();
-    let bounds = app
+    let bar = app
         .tree()
         .find(Role::Button, "Ask anything")
         .raw()
         .bounds()
         .expect("a laid-out Ask bar");
-    // Near the bar's start, clear of the toast at the window's bottom right.
-    let bar = gpui::point(gpui::px(bounds.x0 as f32 + 40.), center(bounds).y);
-    let first = note_at(&app.tree(), bar).expect("a note row under the Ask bar");
-    scroll_until(&app, bar, |tree| {
-        note_at(tree, bar).is_some_and(|note| note != first)
+    // Home's notes end above the bar, but the margin over its top edge still covers them. Near the
+    // bar's start, clear of the toast at the window's bottom right.
+    let x = gpui::px(bar.x0 as f32 + 40.);
+    let margin = gpui::point(x, gpui::px(bar.y0 as f32 - 4.));
+    scroll_until(&app, margin, |tree| note_at(tree, margin).is_some());
+    let first = note_at(&app.tree(), margin).unwrap();
+    scroll_until(&app, margin, |tree| {
+        note_at(tree, margin).is_some_and(|note| note != first)
     });
 
-    app.click(bar);
+    app.click(margin);
+    assert_eq!(current_route(&app), Route::Home);
+    app.click(gpui::point(x, center(bar).y));
     app.tree().find(Role::Complementary, "Chat");
     assert_eq!(current_route(&app), Route::Home);
 }
@@ -249,6 +342,12 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
     });
     app.click(heading);
     assert_eq!(current_route(&app), Route::Home);
+
+    // The fade under the label still lets a click reach the note showing through it.
+    let faded = gpui::point(heading.x, heading.y + gpui::px(32.));
+    assert!(note_at(&app.tree(), faded).is_some());
+    app.click(faded);
+    assert_ne!(current_route(&app), Route::Home);
 }
 
 /// Toasts stacked behind the newest peek out above it; a click there must not reach the note
@@ -256,6 +355,11 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
 #[test]
 fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     let app = Harness::start();
+    // The startup notice has to be up first to be the older toast; a busy machine can show it late.
+    app.until("the startup notice", |tree| {
+        tree.try_find(Role::Status, "Transcription provider needed")
+            .map(|_| ())
+    });
     // Sticky, so a slow runner can't see it time out before the click.
     app.app.update(|cx| {
         use desktop_gpui::application::toasts;
@@ -300,6 +404,36 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
         .bounds()
         .unwrap();
     assert!(behind.y1 <= front.y0, "the hovered stack fans out");
+}
+
+/// macOS draws no title bar, so the sidebar's top row and the row beside it stand in for one:
+/// a double-click on their empty space does what the system's title-bar setting says, and one
+/// on the sidebar toggle only presses it.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
+    let app = Harness::start();
+    let toggle = app
+        .tree()
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(center(toggle));
+    app.tree().find(Role::Button, "Hide sidebar");
+    assert_eq!(app.title_bar_double_clicks(), 0);
+
+    let beside = |x: f64| gpui::point(gpui::px(x as f32), center(toggle).y);
+    app.double_click(beside(toggle.x1 + 40.));
+    assert_eq!(app.title_bar_double_clicks(), 1);
+    let timeline = app
+        .tree()
+        .find(Role::List, "Timeline")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
+    assert_eq!(app.title_bar_double_clicks(), 2);
 }
 
 fn current_route(app: &Harness) -> Route {
@@ -351,7 +485,14 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
     let app = Harness::start();
     let tree = app.tree();
     let navigation = tree.find(Role::Navigation, "Workspace");
-    let clients = navigation.find(Role::Button, "Clients");
+    // The tree shows no Folders heading but keeps the name for screen readers.
+    assert!(
+        navigation.try_find(Role::Button, "Folders").is_none(),
+        "{}",
+        navigation.outline()
+    );
+    let folders = navigation.find(Role::List, "Folders");
+    let clients = folders.find(Role::Button, "Clients");
     assert_eq!(
         (clients.raw().level(), clients.expanded()),
         (Some(1), Some(true))
@@ -380,10 +521,6 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
         navigation.find(Role::Button, "Northwind").selected(),
         Some(true)
     );
-    assert_eq!(
-        navigation.find(Role::Button, "Home").selected(),
-        Some(false)
-    );
     assert!(
         tree.root()
             .items(Role::TextInput)
@@ -392,12 +529,95 @@ fn navigation_lists_folders_as_a_tree_and_keeps_an_open_folder_selected() {
         "{}",
         tree.outline()
     );
+}
 
-    // The Folders label opens the Folders page, with its own sidebar.
-    app.press(navigation.find(Role::Button, "Folders").id);
+#[test]
+fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere() {
+    let app = Harness::start();
+    pin_language(&app, "en");
     let tree = app.tree();
-    assert!(tree.try_find(Role::Navigation, "Workspace").is_none());
-    tree.find(Role::List, "Folders");
+    let navigation = tree.find(Role::Navigation, "Workspace");
+    for name in ["Home", "Calendar", "Templates", "Contacts"] {
+        assert!(
+            navigation.try_find(Role::Button, name).is_none(),
+            "{name}\n{}",
+            navigation.outline()
+        );
+    }
+
+    // Open calendar hides until Home scrolls on past its top, then opens the calendar, whose
+    // sidebar leads back to Home. Scrolling down hides it again.
+    let notes = center(tree.find(Role::List, "Timeline").raw().bounds().unwrap());
+    let open_calendar = |app: &Harness| {
+        app.tree()
+            .try_find(Role::Button, "Open calendar")
+            .map(|node| node.id)
+    };
+    assert!(open_calendar(&app).is_none());
+    app.wheel(notes, 20.);
+    assert!(
+        open_calendar(&app).is_none(),
+        "a nudge past the top isn't enough"
+    );
+    app.wheel(notes, 20.);
+    app.press(open_calendar(&app).expect("Open calendar after a pull past the top"));
+    assert_eq!(current_route(&app), Route::Calendar);
+    app.press(app.tree().find(Role::Button, "Go home").id);
+    assert_eq!(current_route(&app), Route::Home);
+    assert!(open_calendar(&app).is_none());
+    app.wheel(notes, 60.);
+    assert!(open_calendar(&app).is_some());
+    app.wheel(notes, -20.);
+    assert!(open_calendar(&app).is_none(), "scrolling down hides it");
+
+    // Clicking the open folder again goes back to Home.
+    let northwind = |app: &Harness| {
+        app.tree()
+            .find(Role::Navigation, "Workspace")
+            .find(Role::Button, "Northwind")
+            .id
+    };
+    app.press(northwind(&app));
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+    app.press(northwind(&app));
+    assert_eq!(current_route(&app), Route::Home);
+
+    // A note offers the way back to Home beside the sidebar toggle while the sidebar shows.
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |workspace, cx| {
+                    if !workspace.sidebar_expanded() {
+                        workspace.toggle_sidebar(cx);
+                    }
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let tree = app.tree();
+    tree.find(Role::Navigation, "Workspace");
+    tree.find(Role::Button, "Hide sidebar");
+    app.press(tree.find(Role::Button, "Home").id);
+    assert_eq!(current_route(&app), Route::Home);
+
+    // Folders, Calendar, Contacts and Templates list under App in Settings and open their pages.
+    for (name, page) in [
+        ("Folders", Route::Folders),
+        ("Calendar", Route::Calendar),
+        ("Contacts", Route::Contacts),
+        ("Templates", Route::Templates),
+    ] {
+        app.open(Route::settings("app"));
+        let tree = app.tree();
+        let row = tree
+            .find(Role::Navigation, "Settings")
+            .find(Role::List, "App")
+            .find(Role::Button, name);
+        app.press(row.id);
+        assert_eq!(current_route(&app), page, "{name}");
+    }
 }
 
 #[cfg(debug_assertions)]
@@ -420,10 +640,6 @@ fn a_failed_native_startup_shows_retry_on_settings_selected_in_the_navigation() 
     assert_eq!(
         navigation.find(Role::Button, "Settings").selected(),
         Some(true)
-    );
-    assert_eq!(
-        navigation.find(Role::Button, "Home").selected(),
-        Some(false)
     );
     // Settings keeps its sidebar, so the top row offers no toggle that would do nothing.
     for toggle in ["Hide sidebar", "Show sidebar"] {
@@ -616,6 +832,10 @@ fn settings_navigation_and_controls_are_named() {
             "Privacy and data",
             "Notes and sync, Requires Anarlog Pro",
             "Integrations",
+            "Folders",
+            "Calendar",
+            "Contacts",
+            "Templates",
             "Account and billing",
             "Team, Requires Anarlog Pro",
         ],
@@ -1979,4 +2199,130 @@ fn allow_notifications_shows_the_disabled_flag_inverted() {
             .toggled(),
         Some(gpui::Toggled::False)
     );
+}
+
+/// Decorates the main window as a Linux desktop would, with its button layout and controls.
+#[cfg(target_os = "linux")]
+fn decorate(
+    app: &Harness,
+    decorations: gpui::Decorations,
+    layout: gpui::WindowButtonLayout,
+    controls: gpui::WindowControls,
+) {
+    app.platform.button_layout.set(Some(layout));
+    let state = app.platform.window(app.window.into());
+    let mut state = state.borrow_mut();
+    state.decorations = decorations;
+    state.controls = controls;
+}
+
+/// The title row's window buttons around its first and last menus, left to right.
+#[cfg(target_os = "linux")]
+fn title_row(app: &Harness) -> Vec<String> {
+    app.tree()
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|button| button.raw().bounds().is_some_and(|bounds| bounds.y1 <= 40.))
+        .map(|button| button.label().to_owned())
+        .filter(|label| ["Minimize", "Maximize", "Close", "File", "Help"].contains(&label.as_str()))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn client_drawn_window_buttons_follow_the_desktop_layout_and_supported_controls() {
+    use gpui::{Decorations, WindowButtonLayout, WindowControls};
+
+    let app = Harness::start();
+    let client = Decorations::Client {
+        tiling: Default::default(),
+    };
+    let all = WindowControls::default();
+    let cases = [
+        // GNOME's default.
+        (
+            WindowButtonLayout::parse("appmenu:close").unwrap(),
+            all,
+            vec!["File", "Help", "Close"],
+        ),
+        (
+            WindowButtonLayout::parse("close,minimize,maximize:").unwrap(),
+            all,
+            vec!["Close", "Minimize", "Maximize", "File", "Help"],
+        ),
+        (
+            WindowButtonLayout::linux_default(),
+            all,
+            vec!["File", "Help", "Minimize", "Maximize", "Close"],
+        ),
+        (
+            WindowButtonLayout::linux_default(),
+            WindowControls {
+                minimize: false,
+                maximize: false,
+                ..all
+            },
+            vec!["File", "Help", "Close"],
+        ),
+    ];
+    for (layout, controls, expected) in cases {
+        decorate(&app, client, layout, controls);
+        assert_eq!(title_row(&app), expected, "{layout:?} with {controls:?}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_desktop_drawn_title_bar_leaves_window_buttons_and_dragging_to_the_desktop() {
+    use gpui::{Decorations, MouseButton, WindowButtonLayout, WindowControls};
+
+    let app = Harness::start();
+    let gnome = WindowButtonLayout::parse("appmenu:close").unwrap();
+    let press = |position, button| {
+        app.pointer([
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                button,
+                position,
+                modifiers: gpui::Modifiers::default(),
+                click_count: 1,
+            }),
+        ])
+    };
+    let window = app.platform.window(app.window.into());
+
+    decorate(&app, Decorations::Server, gnome, WindowControls::default());
+    assert_eq!(title_row(&app), ["File", "Help"]);
+    let help = app
+        .tree()
+        .find(Role::Button, "Help")
+        .raw()
+        .bounds()
+        .unwrap();
+    let beside_menus = gpui::point(gpui::px(help.x1 as f32 + 24.), gpui::px(20.));
+    press(beside_menus, MouseButton::Left);
+    press(beside_menus, MouseButton::Right);
+    assert_eq!(window.borrow().moves, 0);
+    assert_eq!(window.borrow().window_menu, None);
+
+    decorate(
+        &app,
+        Decorations::Client {
+            tiling: Default::default(),
+        },
+        gnome,
+        WindowControls::default(),
+    );
+    assert_eq!(title_row(&app), ["File", "Help", "Close"]);
+    press(beside_menus, MouseButton::Left);
+    assert_eq!(window.borrow().moves, 1);
+    press(beside_menus, MouseButton::Right);
+    assert_eq!(window.borrow().window_menu, Some(beside_menus));
 }
