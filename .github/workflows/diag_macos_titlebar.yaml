@@ -11,7 +11,7 @@ permissions:
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
   # ANAR-96: fix/note-header-tabs-right (fastrepl/anarlog#8841), the note tabs beside the header actions.
-  CANDIDATE_REF: 04155bbfcc4dfeb7605dfb4c354e7b6628c57acd
+  CANDIDATE_REF: c4860f4eefc4f34b6d5b366739b6a261b36642b6
   # The control build: main a4eb71bad, with the title-bar reland and the header's folder link.
   CONTROL_REF: a4eb71bad209152115f7d1e76c706d64bcb7fecd
 jobs:

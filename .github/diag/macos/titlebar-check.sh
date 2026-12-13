@@ -1058,6 +1058,17 @@ if title_field tabs-open && [[ "$title_line" == *"value=$tabs_title"* ]] && tab_
     shot tabs-standalone-failed
     skip_all "the note's own window did not open" "${tabs_standalone_checks[@]}"
   fi
+  # A long title fills the row up to the tabs before it ends in an ellipsis (shots only).
+  frontmost
+  if click_title tabs-long-click; then
+    key 'keystroke "a" using command down'
+    sleep 0.5
+    key 'keystroke "Vendor review with Northwind procurement, security, legal and finance on the analytics renewal and the data retention terms for next year"'
+    sleep 1
+    blur
+    title_field tabs-long-title
+    shot_themes tabs-long
+  fi
 else
   shot tabs-open-failed
   skip_all "Cmd-K '$tabs_title' did not open the note with its tabs in the title-bar row" "${tabs_checks[@]}" "${tabs_standalone_checks[@]}"
