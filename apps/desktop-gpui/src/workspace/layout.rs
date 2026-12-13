@@ -330,14 +330,10 @@ impl Render for WorkspaceView {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
         };
-        let header_in_title_bar = match &route {
-            Route::Session(_) | Route::Folder(_) | Route::Changelog => self.route_content.is_none(),
-            Route::SharedSession(_) | Route::SharedPreview(_) => self
-                .route_content
-                .as_ref()
-                .is_some_and(|(target, _)| target == &route),
-            _ => false,
-        };
+        let header_in_title_bar = matches!(
+            route,
+            Route::Session(_) | Route::Folder(_) | Route::Changelog
+        ) && self.route_content.is_none();
         let top_row = self
             .top_row(!self.sidebar.expanded, window, cx)
             .filter(|_| !header_in_title_bar);

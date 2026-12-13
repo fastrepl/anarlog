@@ -45,4 +45,3 @@ pub(crate) use open_note::{
     NoteEvent, NoteView, SummaryEvent, SummaryJobs, summary_has_content, summary_unwritten,
 };
 pub use shell::{StartupNoteList, WorkspaceAction, WorkspaceView};
-pub(crate) use sidebar::title_bar;

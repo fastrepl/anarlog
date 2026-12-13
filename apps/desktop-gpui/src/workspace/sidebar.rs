@@ -425,7 +425,7 @@ impl Render for TitleBarLeading {
 
 /// A main-pane header as the macOS title bar: the workspace's `TitleBarLeading`, then `header`,
 /// at the top row's height. The header's empty space should be `title_area`.
-pub(crate) fn title_bar(leading: &AnyView, header: impl IntoElement, cx: &App) -> gpui::Div {
+pub(super) fn title_bar(leading: &AnyView, header: impl IntoElement, cx: &App) -> gpui::Div {
     div()
         .h(title_bar_height(cx))
         .flex_shrink_0()
