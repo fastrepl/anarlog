@@ -258,7 +258,8 @@ fn picker_entities_include_catalog_folders_and_organizations() {
             &runtime,
             "INSERT INTO folders(id,path,deleted_at) VALUES
             ('f-clients','Clients',NULL),('f-acme','Clients/Acme',NULL),
-            ('f-gone','Clients/Gone','2024-01-01'),('f-blank','',NULL)",
+            ('f-gone','Clients/Gone','2024-01-01'),('f-blank','',NULL),
+            ('f-home','Team@Home/Projects/Notes',NULL)",
             vec![],
         )
         .await;
@@ -269,7 +270,7 @@ fn picker_entities_include_catalog_folders_and_organizations() {
         )
         .await;
         execute(&runtime, "INSERT INTO organizations(id,name,deleted_at) VALUES
-            ('o-north','Northwind Traders',NULL),('o-kr','한빛상사',NULL),('o-gone','Gone Inc','2024-01-01')", vec![]).await;
+            ('o-north','Northwind Traders',NULL),('o-kr','한빛상사',NULL),('o-at','Coffee@Harbor',NULL),('o-gone','Gone Inc','2024-01-01')", vec![]).await;
         let entities = execute(&runtime, ENTITIES_QUERY, vec![Value::Null])
             .await
             .iter()
@@ -283,11 +284,18 @@ fn picker_entities_include_catalog_folders_and_organizations() {
             [
                 (search::Kind::Folder, "f-clients", "Clients", ""),
                 (search::Kind::Folder, "f-acme", "Acme", "Clients"),
+                (search::Kind::Organization, "o-at", "Coffee@Harbor", ""),
                 (
                     search::Kind::Organization,
                     "o-north",
                     "Northwind Traders",
                     ""
+                ),
+                (
+                    search::Kind::Folder,
+                    "f-home",
+                    "Notes",
+                    "Team@Home/Projects"
                 ),
                 (search::Kind::Organization, "o-kr", "한빛상사", ""),
             ]
@@ -303,6 +311,8 @@ fn picker_entities_include_catalog_folders_and_organizations() {
         assert_eq!(opens("north"), [Route::Organization("o-north".into())]);
         assert_eq!(opens("한빛"), [Route::Organization("o-kr".into())]);
         assert!(opens("loose").is_empty());
+        assert_eq!(opens("projects"), [Route::Folder("f-home".into())]);
+        assert_eq!(opens("harbor"), [Route::Organization("o-at".into())]);
         runtime.shutdown().await.unwrap();
     });
 }

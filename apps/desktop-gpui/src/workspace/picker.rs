@@ -681,7 +681,11 @@ pub(super) fn entity(row: &serde_json::Value) -> search::Entity {
         id: row["id"].as_str().unwrap_or_default().into(),
         label: label.into(),
         hint: hint.into(),
-        words: search::participant_words(&format!("{label} {hint}")),
+        words: search::participant_words(&match kind {
+            Kind::Person => format!("{label} {hint}"),
+            // Only an email's domain goes unsearched; in other names `@` just separates words.
+            _ => format!("{label} {hint}").replace('@', " "),
+        }),
     }
 }
 
