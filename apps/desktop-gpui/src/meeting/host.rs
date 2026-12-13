@@ -11,6 +11,7 @@ use gpui::{
 use tokio::sync::oneshot;
 
 use super::MeetingServices;
+use super::capture::Phase;
 use super::floating::{
     FloatingBar, FloatingEvent, container_size, shows_expand, transcript_allowed,
 };
@@ -32,16 +33,17 @@ pub fn start(services: &MeetingServices, session: SessionId) -> Result<Reply> {
     services.capture.start(session)
 }
 
-pub fn stop(services: &MeetingServices) -> Result<Reply> {
-    services.capture.stop()
-}
-
 /// Stops this note's recording, never another's, even one that starts before the worker acts.
 pub fn stop_session(services: &MeetingServices, id: &SessionId) -> BoxFuture<'static, Result<()>> {
     let capture = &services.capture;
+    let update = capture.take_update(u64::MAX);
     match capture.active_capture() {
         Some(active) if active.session_id == *id.0 => {
             acknowledged(capture.stop_capture(active)).boxed()
+        }
+        // Until the note's capture begins, its stop waits behind the start, as before.
+        _ if update.phase == Phase::Loading && update.session.as_ref() == Some(id) => {
+            acknowledged(capture.stop()).boxed()
         }
         _ => async { Ok(()) }.boxed(),
     }
@@ -249,7 +251,7 @@ impl MeetingHost {
                         }
                         subscription = Some(cx.subscribe(&bar, move |_, event, cx| {
                             let FloatingEvent::Stop = event;
-                            let reply = stop(&services);
+                            let reply = services.capture.stop();
                             cx.background_executor()
                                 .spawn(async move {
                                     if let Err(error) = acknowledged(reply).await {

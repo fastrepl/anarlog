@@ -304,8 +304,8 @@ impl WorkspaceView {
         if ids.is_empty() {
             return;
         }
-        if ids.iter().any(|id| self.recording.contains(id)) {
-            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop));
+        if let Some(session_id) = ids.iter().find(|id| self.recording.contains(*id)).cloned() {
+            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { session_id }));
         }
         let open = ids
             .iter()

@@ -2748,13 +2748,12 @@ impl NoteView {
 
     fn toggle_recording(&mut self, cx: &mut Context<Self>) {
         if let Some(session) = &self.current {
+            let session_id = session.summary.id.clone();
             cx.emit(WorkspaceEvent::Meeting(
                 if self.mode != SessionMode::Inactive {
-                    MeetingIntent::Stop
+                    MeetingIntent::Stop { session_id }
                 } else {
-                    MeetingIntent::Start {
-                        session_id: session.summary.id.clone(),
-                    }
+                    MeetingIntent::Start { session_id }
                 },
             ));
         }
