@@ -8,7 +8,7 @@ import os, re, subprocess, sys, tempfile, threading, time, glob
 
 APP, LABEL, AEQUIT = sys.argv[1], sys.argv[2], sys.argv[3]
 EXE = os.path.join(APP, "Contents/MacOS/desktop-gpui")
-RUNS = int(os.environ.get("RUNS", "3"))
+RUNS = int(os.environ.get("RUNS", "20"))
 ENTRIES = os.environ.get("ENTRIES", "menu cmdq keystroke tray dock").split()
 SCENARIOS = os.environ.get("SCENARIOS", "idle edit job").split()
 EXIT_TIMEOUT = 40
@@ -40,7 +40,7 @@ def run_one(entry, scenario, i):
     work = tempfile.mkdtemp(prefix="qb-")
     profile = os.path.join(work, "profile")
     os.makedirs(profile)
-    env = dict(os.environ, ANARLOG_QUIT_BENCH_DIR=work, RUST_LOG="warn")
+    env = dict(os.environ, ANARLOG_QUIT_BENCH_DIR=work, ANARLOG_QUIT_TIMING="1", RUST_LOG="warn")
     proc = subprocess.Popen([EXE, "--profile", profile], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True, bufsize=1)
     marks, lines = [], []
@@ -48,7 +48,7 @@ def run_one(entry, scenario, i):
     def reader():
         for line in proc.stderr:
             lines.append(line.rstrip())
-            m = re.match(r".*QUIT_BENCH (\d+\.\d+) (.*)", line.strip())
+            m = re.match(r".*QUIT_(?:BENCH|TIMING) (\d+\.\d+) (.*)", line.strip())
             if m:
                 marks.append((float(m.group(1)), m.group(2)))
 
@@ -102,7 +102,12 @@ def run_one(entry, scenario, i):
     try:
         proc.wait(timeout=EXIT_TIMEOUT)
         t1 = now_ms()
-        result["ms"] = round(t1 - t0)
+        t_req = next((t for t, name in marks if name == "quit requested" and t >= t0 - 1), None)
+        if t_req is None:
+            result["error"] = "quit never reached quit_now"
+        else:
+            result["ms"] = round(t1 - t_req)
+            result["deliver"] = round(t_req - t0)
     except subprocess.TimeoutExpired:
         result["error"] = f"no exit within {EXIT_TIMEOUT}s"
         proc.kill()
@@ -123,16 +128,31 @@ for scenario in SCENARIOS:
             print(f"{LABEL} {r}", flush=True)
             rows.append(r)
 
+def pct(values, q):
+    values = sorted(values)
+    if not values:
+        return "-"
+    return values[max(0, -(-len(values) * q // 100) - 1)]
+
+
 print(f"\n## {LABEL}")
-print("| scenario | entry | runs (ms, trigger to exit) | median | notes |")
-print("|---|---|---|---|---|")
+print("Quit = quit_now's first line to process exit. Delivery = injected event to quit_now.")
+print("")
+print("| scenario | entry | runs | quit median | quit p90 | delivery median | delivery p90 | notes |")
+print("|---|---|---|---|---|---|---|---|")
 for scenario in SCENARIOS:
     for entry in ENTRIES:
         rs = [r for r in rows if r["entry"] == entry and r["scenario"] == scenario]
-        ms = sorted(r["ms"] for r in rs if "ms" in r)
-        med = ms[len(ms) // 2] if ms else "-"
+        ms = [r["ms"] for r in rs if "ms" in r]
+        dv = [r["deliver"] for r in rs if "deliver" in r]
         notes = set(r.get("error", "") for r in rs if r.get("error"))
         if scenario == "edit":
-            notes.add("saved " + "/".join("y" if r.get("edit_saved") else "n" for r in rs))
-            notes.add("dirty " + "/".join("y" if r.get("dirty_at_quit") else "n" for r in rs))
-        print(f"| {scenario} | {entry} | {', '.join(map(str, [r.get('ms', 'x') for r in rs]))} | {med} | {'; '.join(sorted(notes))} |")
+            notes.add(f"saved {sum(1 for r in rs if r.get('edit_saved'))}/{len(rs)}")
+            notes.add(f"dirty {sum(1 for r in rs if r.get('dirty_at_quit'))}/{len(rs)}")
+        print(f"| {scenario} | {entry} | {len(ms)}/{len(rs)} | {pct(ms, 50)} | {pct(ms, 90)} | {pct(dv, 50)} | {pct(dv, 90)} | {'; '.join(sorted(notes))} |")
+print("")
+print("Raw quit ms per run:")
+for scenario in SCENARIOS:
+    for entry in ENTRIES:
+        rs = [r for r in rows if r["entry"] == entry and r["scenario"] == scenario]
+        print(f"- {scenario} {entry}: {', '.join(str(r.get('ms', 'x')) for r in rs)}")

@@ -31,10 +31,10 @@ jobs:
         run: swiftc -O -o /tmp/aequit .github/scripts/aequit.swift && cp .github/scripts/quit_bench.py /tmp/quit_bench.py
       - name: bench
         env:
-          RUNS: "3"
-          SCENARIOS: "edit netjob"
+          RUNS: "20"
+          SCENARIOS: "idle edit job"
         run: |
-          for label in before after; do
+          for label in after; do
             if ! git fetch -q origin "refs/heads/test/quit-bench-$label"; then echo "skip $label"; continue; fi
             git checkout -q --detach FETCH_HEAD
             git log -1 --oneline
@@ -59,4 +59,4 @@ jobs:
           PLIST
             python3 /tmp/quit_bench.py "$app" "$label" /tmp/aequit | tee "/tmp/bench-$label.txt"
           done
-          for label in before after; do [ -f "/tmp/bench-$label.txt" ] && sed -n '/^## /,$p' "/tmp/bench-$label.txt" >> "$GITHUB_STEP_SUMMARY"; done
+          for label in after; do [ -f "/tmp/bench-$label.txt" ] && sed -n '/^## /,$p' "/tmp/bench-$label.txt" >> "$GITHUB_STEP_SUMMARY"; done
