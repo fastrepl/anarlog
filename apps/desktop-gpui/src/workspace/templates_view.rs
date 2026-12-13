@@ -1847,7 +1847,7 @@ impl TemplatesView {
                                     .child("Auto"),
                             ),
                     )
-                    .child(crate::platform::windows::title_area())
+                    .children(crate::platform::windows::title_bar_space())
                     .child(
                         div()
                             .flex_shrink_0()

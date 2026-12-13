@@ -529,8 +529,9 @@ pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> 
     false
 }
 
-/// A press on macOS title-bar space that moves the window once the pointer moves.
-static TITLE_BAR_PRESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The window whose macOS title-bar space the left button went down in (0 for none). Its next
+/// move with that button held moves the window; any other press or release cancels it.
+static TITLE_BAR_PRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Empty space in a row that stands in for the macOS title bar. The app owns title-bar dragging
 /// there (`app_owns_titlebar_drag`): a drag that starts here moves the window, a double-click
@@ -543,31 +544,62 @@ pub fn title_area() -> gpui::Div {
         .flex_1()
         .min_w_0()
         .h_full()
-        .on_mouse_down(gpui::MouseButton::Left, |event, window, _| {
-            if cfg!(target_os = "macos") {
-                TITLE_BAR_PRESS.store(!title_bar_double_click(event, window), Relaxed);
+        .on_mouse_down(gpui::MouseButton::Left, |event, window, cx| {
+            if title_bar_double_click(event, window) {
+                // Once, however many title areas overlap here.
+                cx.stop_propagation();
+            } else if cfg!(target_os = "macos") {
+                TITLE_BAR_PRESS.store(window.window_handle().window_id().as_u64(), Relaxed);
             }
         })
-        .on_mouse_move(|event, window, _| {
-            if event.pressed_button == Some(gpui::MouseButton::Left)
-                && TITLE_BAR_PRESS.swap(false, Relaxed)
-            {
-                #[cfg(not(test))]
-                start_window_move(window);
-                #[cfg(test)]
-                let _ = window;
-            }
-        })
-        .on_mouse_up(gpui::MouseButton::Left, |_, _, _| {
-            TITLE_BAR_PRESS.store(false, Relaxed)
-        })
-        .on_mouse_up_out(gpui::MouseButton::Left, |_, _, _| {
-            TITLE_BAR_PRESS.store(false, Relaxed)
+        .when(cfg!(target_os = "macos"), |area| {
+            area.child(
+                gpui::canvas(
+                    |_, _, _| {},
+                    |_, _, window, _| follow_title_bar_press(window),
+                )
+                .absolute()
+                .size_full(),
+            )
         })
 }
 
+/// Moves the window on the first held move after a press in its title-bar space, wherever the
+/// pointer has gone by then, and drops the press on the window's next press or release.
+fn follow_title_bar_press(window: &mut Window) {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let id = window.window_handle().window_id().as_u64();
+    window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, _| {
+        if phase.capture() {
+            TITLE_BAR_PRESS.store(0, Relaxed);
+        }
+    });
+    window.on_mouse_event(|_: &gpui::MouseUpEvent, _, _, _| TITLE_BAR_PRESS.store(0, Relaxed));
+    window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
+        if phase.bubble()
+            && event.pressed_button == Some(gpui::MouseButton::Left)
+            && TITLE_BAR_PRESS
+                .compare_exchange(id, 0, Relaxed, Relaxed)
+                .is_ok()
+        {
+            #[cfg(not(test))]
+            start_window_move(window);
+            #[cfg(test)]
+            let _ = window;
+        }
+    });
+}
+
+/// `title_area` for a row that only needs it on macOS. None elsewhere, so the row keeps its
+/// layout there.
+pub fn title_bar_space() -> Option<gpui::Div> {
+    cfg!(target_os = "macos").then(title_area)
+}
+
 /// Title-bar space along the top of a macOS pane whose content starts in the title bar with no
-/// header row of its own, at the title bar's height. None on other platforms.
+/// header row of its own, at the title bar's height. Only for static content: a press here still
+/// reaches what's beneath, but a drag moves the window. None on other platforms.
 pub fn title_bar_strip(cx: &App) -> Option<gpui::Div> {
     use gpui::prelude::*;
     cfg!(target_os = "macos").then(|| {

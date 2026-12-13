@@ -944,6 +944,7 @@ impl ProductPane {
                             .justify_between()
                             .gap_4()
                             .child(controls::page_title(title.text).a11y_language(title.locale))
+                            .children(crate::platform::windows::title_bar_space())
                             .child(crate::i18n::locale_scope(
                                 SharedString::from(format!("locale:{id}")),
                                 action_label.locale,
@@ -959,7 +960,12 @@ impl ProductPane {
                             )),
                     )
                 } else {
-                    view.child(controls::page_title(title.text).a11y_language(title.locale))
+                    view.child(
+                        div()
+                            .flex()
+                            .child(controls::page_title(title.text).a11y_language(title.locale))
+                            .children(crate::platform::windows::title_bar_space()),
+                    )
                 }
             })
             .children(self.notice(colors))
@@ -1042,13 +1048,20 @@ impl Render for ProductPane {
                             .id("product-content")
                             .size_full()
                             .overflow_y_scroll()
-                            .px_6()
-                            .pt_6()
                             .pb_10()
-                            .child(page),
-                    )
-                    // The page starts in the macOS title bar under its own title.
-                    .children(crate::platform::windows::title_bar_strip(cx)),
+                            // The page starts in the macOS title bar: its top padding and the
+                            // space beside its title are title-bar space.
+                            .children(
+                                crate::platform::windows::title_bar_space()
+                                    .map(|space| space.h_6()),
+                            )
+                            .child(
+                                div()
+                                    .px_6()
+                                    .when(!cfg!(target_os = "macos"), |page| page.pt_6())
+                                    .child(page),
+                            ),
+                    ),
             )
             .children(dialog)
             .children(toast)

@@ -2913,7 +2913,7 @@ impl CalendarView {
                         },
                     ),
             )
-            .child(crate::platform::windows::title_area())
+            .children(crate::platform::windows::title_bar_space())
             .child(
                 div()
                     .h(px(28.))

@@ -216,11 +216,10 @@ impl WorkspaceView {
             div()
                 .h(title_bar_height(cx))
                 .flex_shrink_0()
-                .pl(gutter)
                 .flex()
                 .items_center()
                 .when(with_control, |row| {
-                    row.child(self.toolbar_leading(window, cx))
+                    row.pl(gutter).child(self.toolbar_leading(window, cx))
                 })
                 .child(crate::platform::windows::title_area()),
         )

@@ -668,6 +668,7 @@ impl Contacts {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -680,7 +681,7 @@ impl Contacts {
                             .child(title),
                     )
                     .children(badge)
-                    .child(crate::platform::windows::title_area()),
+                    .children(crate::platform::windows::title_bar_space()),
             )
             .when(actions.is_some() || !read_only, |view| {
                 view.child(
