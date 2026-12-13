@@ -67,6 +67,7 @@ export function SessionCard({
       testID="note-card"
       style={({ pressed }) => [
         styles.card,
+        onDelete && styles.swipeable,
         { width },
         pressed && styles.cardPressed,
       ]}
@@ -168,6 +169,9 @@ const useStyles = createStyleHook((Colors) => ({
     borderRadius: Radius.row,
     borderCurve: CornerCurve.squircle,
     overflow: "hidden",
+  },
+  swipeable: {
+    backgroundColor: Colors.background,
   },
   cardPressed: {
     backgroundColor: Colors.accentSurface,
