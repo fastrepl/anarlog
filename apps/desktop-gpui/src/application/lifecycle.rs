@@ -6058,6 +6058,61 @@ mod tests {
         let _ = futures::executor::block_on(fixture.runtime.shutdown());
     }
 
+    /// The Dock's Quit, logout or shutdown waits for its quit: one that stops answers it "User
+    /// canceled", which cancels a logout, and one that goes ahead answers it with success.
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_quit_apple_event_gets_the_quit_outcome(cx: &mut gpui::TestAppContext) {
+        use crate::native_events::{
+            NativeEvent, NativeEvents, answer_quit_events, quit_event_tests,
+        };
+
+        let fixture = open_app_with_detached_note(cx);
+        let _handler = quit_event_tests::QUIT_EVENT_HANDLER
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        let events = NativeEvents::default();
+        quit_event_tests::install(&events);
+        let (window, app) = (fixture.main_window, fixture.app_entity.clone());
+        cx.update(|cx| {
+            events.route_quits(cx, move |cx| {
+                let _ = cx.update_window(window, |_, window, cx| {
+                    app.update(cx, |app, cx| {
+                        app.native_event(NativeEvent::Quit, window, cx)
+                    })
+                });
+            })
+        });
+        let dispatch = || objc2::rc::autoreleasepool(|_| quit_event_tests::dispatch_quit());
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, _| app.pins_saving = true)
+        });
+        let stopped = dispatch();
+        cx.run_until_parked();
+        assert_eq!(quit_event_tests::error_number(&stopped), Some(-128));
+        cx.read(|cx| {
+            let app = fixture.app_entity.read(cx);
+            assert!(!app.closing && !app.drained, "a pin save stops the quit");
+        });
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, _| app.pins_saving = false)
+        });
+        let quitting = dispatch();
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
+        // A stop after the quit went ahead finds nothing left to cancel.
+        answer_quit_events(false);
+        assert_eq!(quit_event_tests::error_number(&quitting), None);
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+    }
+
     #[gpui::test]
     fn quit_waits_for_a_download_still_being_kept_for_the_next_launch(
         cx: &mut gpui::TestAppContext,
