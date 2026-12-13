@@ -3,6 +3,7 @@
 //! meeting is actively listening.
 
 use desktop_runtime::{Result, ServiceError, SessionId};
+use futures::{FutureExt as _, future::BoxFuture};
 use gpui::{
     App, AppContext, Bounds, DisplayId, Entity, Pixels, Point, Subscription,
     WindowBackgroundAppearance, WindowBounds, WindowHandle, WindowKind, WindowOptions, point, px,
@@ -16,7 +17,7 @@ use super::floating::{
 use super::live::{LiveState, SessionMode};
 use super::playback;
 
-type Reply = oneshot::Receiver<Result<()>>;
+type Reply<T = ()> = oneshot::Receiver<Result<T>>;
 
 struct SavedFloating {
     session: SessionId,
@@ -35,9 +36,20 @@ pub fn stop(services: &MeetingServices) -> Result<Reply> {
     services.capture.stop()
 }
 
+/// Stops this note's recording, never another's, even one that starts before the worker acts.
+pub fn stop_session(services: &MeetingServices, id: &SessionId) -> BoxFuture<'static, Result<()>> {
+    let capture = &services.capture;
+    match capture.active_capture() {
+        Some(active) if active.session_id == *id.0 => {
+            acknowledged(capture.stop_capture(active)).boxed()
+        }
+        _ => async { Ok(()) }.boxed(),
+    }
+}
+
 /// Awaits a capture request's acknowledgement.
-pub async fn acknowledged(reply: Result<Reply>) -> Result<()> {
-    reply?.await.unwrap_or(Err(ServiceError::Closed))
+pub async fn acknowledged<T>(reply: Result<Reply<T>>) -> Result<()> {
+    reply?.await.unwrap_or(Err(ServiceError::Closed)).map(drop)
 }
 
 pub struct MeetingHost {
