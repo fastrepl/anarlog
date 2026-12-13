@@ -2511,6 +2511,8 @@ impl ApplicationView {
                     this.show_windows_after_quit_stopped(cx);
                     this.closing = false;
                     this.drain_timed_out = false;
+                    // A download that finished while quit ran wasn't kept for the next launch.
+                    this.save_pending_update(cx);
                     this.sync_input_blocked(cx);
                     // An update-triggered quit owns the pause taken by `install_update`; a storage
                     // move or still-running install keeps its pause until relaunch or abort.
