@@ -98,6 +98,8 @@ pub struct WorkspaceView {
     viewer: Option<Arc<str>>,
     auto_start: Option<SessionId>,
     pub(super) route_content: Option<(Route, AnyView)>,
+    /// On macOS, the `TitleBarLeading` that headers drawn as the title bar start with.
+    pub(super) title_bar: Option<AnyView>,
     /// Native services' startup: `None` while starting, then its outcome.
     pub(super) native_startup: Option<Result<(), SharedString>>,
     pub(crate) startup_retry: FocusHandle,
@@ -107,6 +109,7 @@ pub struct WorkspaceView {
     pub(super) confirm_delete: Option<Arc<[SessionId]>>,
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
+    pub(super) star_prompt: super::star_prompt::StarPrompt,
     subscriptions: Vec<Subscription>,
 }
 
@@ -389,6 +392,14 @@ impl WorkspaceView {
             }
         });
         let workspace = cx.weak_entity();
+        let title_bar: Option<AnyView> = cfg!(target_os = "macos").then(|| {
+            cx.new(|_| super::sidebar::TitleBarLeading(workspace.clone()))
+                .into()
+        });
+        if let Some(leading) = &title_bar {
+            note.update(cx, |note, _| note.set_title_bar(leading.clone()));
+            folders.update(cx, |folders, _| folders.set_title_bar(leading.clone()));
+        }
         let chat = cx.new(|cx| ChatView::new(context.runtime.clone(), workspace, cx));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
@@ -555,6 +566,7 @@ impl WorkspaceView {
                     this.watch(cx);
                     this.watch_events(cx);
                     this.folders.update(cx, |folders, cx| folders.watch(cx));
+                    this.watch_star_prompt(cx);
                     this.tick(cx);
                 }
                 Err(error) => {
@@ -605,12 +617,14 @@ impl WorkspaceView {
             viewer: None,
             auto_start: None,
             route_content: None,
+            title_bar,
             native_startup: None,
             startup_retry: cx.focus_handle().tab_stop(true),
             pin_persistence: false,
             deletions: Vec::new(),
             confirm_delete: None,
             edit_review: None,
+            star_prompt: super::star_prompt::StarPrompt::new(cx),
             automation_client: None,
             subscriptions: vec![
                 open_subscription,
@@ -849,6 +863,11 @@ impl WorkspaceView {
     ) {
         self.note
             .update(cx, |note, cx| note.set_content(session_id, content, cx));
+    }
+
+    /// What route content's header starts with where it is the macOS title bar.
+    pub(crate) fn title_bar(&self) -> Option<AnyView> {
+        self.title_bar.clone()
     }
 
     pub fn set_route_content(&mut self, route: Route, content: AnyView, cx: &mut Context<Self>) {
@@ -1745,6 +1764,7 @@ impl Drop for WorkspaceView {
         self.cancellation.cancel();
         self.watch_cancel.cancel();
         self.events_cancel.cancel();
+        self.star_prompt.watch.cancel();
         self.subscriptions.clear();
     }
 }

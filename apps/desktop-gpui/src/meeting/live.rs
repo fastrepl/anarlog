@@ -264,9 +264,16 @@ impl LiveState {
 
     pub(super) fn refresh(&mut self, capture: &CaptureService) -> bool {
         let update = capture.take_update(self.revision);
-        self.revision = update.revision;
+        self.fold(update, capture.saving_in_background())
+    }
+
+    fn fold(&mut self, update: CaptureUpdate, saving: Vec<SessionId>) -> bool {
+        // A capture takes words while it still starts and forgets older ones when it does, so a
+        // loading capture's changes are asked for again until it listens and they show.
+        if update.phase != Phase::Loading {
+            self.revision = update.revision;
+        }
         let next = self.apply(update);
-        let saving = capture.saving_in_background();
         if next == self.current && saving == self.saving {
             return false;
         }
@@ -515,6 +522,72 @@ mod tests {
         assert_eq!(finalizing.segments, live.segments);
         assert_eq!(state.apply(update(Phase::Idle)), None);
         assert!(state.segments.is_empty());
+    }
+
+    /// Capture's side of `refresh`: it keeps the changes it takes, forgets them when a capture
+    /// starts, and answers a poll with every change past the revision asked for.
+    #[derive(Default)]
+    struct Capture {
+        revision: u64,
+        history: Vec<(u64, String)>,
+    }
+
+    impl Capture {
+        fn start(&mut self) {
+            self.revision += 1;
+            self.history.clear();
+        }
+
+        fn hear(&mut self, id: &str) {
+            self.revision += 1;
+            self.history.push((self.revision, id.into()));
+        }
+
+        /// What `session`'s live transcript shows after the UI polls the capture in `phase`.
+        fn poll(&self, state: &mut LiveState, session: &str, phase: Phase) -> Vec<String> {
+            let changes = self
+                .history
+                .iter()
+                .filter(|(revision, _)| *revision > state.revision)
+                .map(|(revision, id)| (id.clone(), segment(id, *revision as i64)))
+                .collect();
+            let update = CaptureUpdate {
+                session: Some(SessionId(session.into())),
+                changes,
+                revision: self.revision,
+                ..update(phase)
+            };
+            state.fold(update, Vec::new());
+            let segments = state.current.iter().flat_map(|live| live.segments.iter());
+            segments.map(|segment| segment.id.clone()).collect()
+        }
+    }
+
+    #[test]
+    fn words_heard_while_a_capture_starts_show_once_it_listens_and_only_in_its_note() {
+        let mut state = LiveState::default();
+        let mut capture = Capture::default();
+        capture.start();
+        capture.hear("a");
+        assert!(capture.poll(&mut state, "s", Phase::Loading).is_empty());
+        assert_eq!(capture.poll(&mut state, "s", Phase::Listening), ["a"]);
+
+        // The note's last words land after the last poll, and the next note's capture prepares,
+        // then starts without them.
+        assert_eq!(capture.poll(&mut state, "s", Phase::Finalizing), ["a"]);
+        capture.hear("a-late");
+        assert!(capture.poll(&mut state, "t", Phase::Loading).is_empty());
+        capture.start();
+        capture.hear("b");
+        assert!(capture.poll(&mut state, "t", Phase::Loading).is_empty());
+        assert_eq!(capture.poll(&mut state, "t", Phase::Listening), ["b"]);
+
+        // The same note records again before a poll sees its last capture end.
+        assert_eq!(capture.poll(&mut state, "t", Phase::Finalizing), ["b"]);
+        capture.start();
+        capture.hear("c");
+        assert!(capture.poll(&mut state, "t", Phase::Loading).is_empty());
+        assert_eq!(capture.poll(&mut state, "t", Phase::Listening), ["c"]);
     }
 
     #[test]

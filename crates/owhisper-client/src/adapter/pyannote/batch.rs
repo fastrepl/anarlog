@@ -229,31 +229,35 @@ impl PyannoteAdapter {
         let response = client
             .post(url.to_string())
             .bearer_auth(api_key)
-            .json(&DiarizeRequest {
-                url: media_url.to_string(),
-                model: PyannoteDiarizationModel::Precision2,
-                transcription: true,
-                transcription_config: TranscriptionConfig {
-                    model: Self::resolve_transcription_model(params.model.as_deref()),
-                },
-                max_speakers: Self::pyannote_speaker_range_option(
-                    params,
-                    params.max_speakers,
-                    "pyannote_max_speakers",
-                ),
-                min_speakers: Self::pyannote_speaker_range_option(
-                    params,
-                    params.min_speakers,
-                    "pyannote_min_speakers",
-                ),
-                num_speakers: params.num_speakers,
-                turn_level_confidence: None,
-            })
+            .json(&Self::diarize_request(params, media_url))
             .send()
             .await?;
 
         let response = ensure_success(response).await?;
         response.json().await.map_err(Error::from)
+    }
+
+    fn diarize_request(params: &ListenParams, media_url: &str) -> DiarizeRequest {
+        DiarizeRequest {
+            url: media_url.to_string(),
+            model: PyannoteDiarizationModel::default(),
+            transcription: true,
+            transcription_config: TranscriptionConfig {
+                model: Self::resolve_transcription_model(params.model.as_deref()),
+            },
+            max_speakers: Self::pyannote_speaker_range_option(
+                params,
+                params.max_speakers,
+                "pyannote_max_speakers",
+            ),
+            min_speakers: Self::pyannote_speaker_range_option(
+                params,
+                params.min_speakers,
+                "pyannote_min_speakers",
+            ),
+            num_speakers: params.num_speakers,
+            turn_level_confidence: None,
+        }
     }
 
     async fn wait_for_job(
@@ -513,6 +517,22 @@ mod tests {
         assert_eq!(
             response.metadata["exclusive_diarization"][0]["speaker"],
             "SPEAKER_00"
+        );
+    }
+
+    #[test]
+    fn transcription_jobs_diarize_with_precision_3() {
+        let value = serde_json::to_value(PyannoteAdapter::diarize_request(
+            &ListenParams::default(),
+            "media://audio",
+        ))
+        .unwrap();
+
+        assert_eq!(value["model"], "precision-3");
+        assert_eq!(value["transcription"], true);
+        assert_eq!(
+            value["transcriptionConfig"]["model"],
+            "parakeet-tdt-0.6b-v3"
         );
     }
 

@@ -3773,7 +3773,6 @@ dependencies = [
 name = "dictation-ui-macos"
 version = "0.1.0"
 dependencies = [
- "serde",
  "swift-rs",
 ]
 
@@ -4884,16 +4883,6 @@ dependencies = [
  "wasip2",
  "wasip3",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "gguf"
-version = "0.1.0"
-dependencies = [
- "byteorder",
- "memmap2",
- "strum 0.28.0",
- "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -15455,14 +15444,6 @@ dependencies = [
 name = "ws-utils"
 version = "0.1.0"
 dependencies = [
- "audio-interface",
- "audio-utils",
- "axum",
- "futures-util",
- "owhisper-interface",
- "pin-project",
- "serde_json",
- "tokio",
  "tokio-util",
 ]
 

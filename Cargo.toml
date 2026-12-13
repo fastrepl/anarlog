@@ -73,7 +73,6 @@ anlg-exa = { path = "crates/exa", package = "exa" }
 anlg-file = { path = "crates/file", package = "file" }
 anlg-frontmatter = { path = "crates/frontmatter", package = "frontmatter" }
 anlg-fs-format = { path = "crates/fs-format", package = "fs-format" }
-anlg-gguf = { path = "crates/gguf", package = "gguf" }
 anlg-github-issues = { path = "crates/github-issues", package = "github-issues" }
 anlg-google-calendar = { path = "crates/google-calendar", package = "google-calendar" }
 anlg-google-mail = { path = "crates/google-mail", package = "google-mail" }
@@ -138,11 +137,9 @@ soniox = { path = "crates/soniox", package = "soniox" }
 
 anlg-supervisor = { path = "crates/supervisor", package = "supervisor" }
 async-stream = "0.3.6"
-futures-core = "0.3.31"
 futures-util = "0.3.31"
 pin-project = "1"
 ractor = "0.15.10"
-rayon = "1.11"
 reqwest = "0.13"
 reqwest-middleware = "0.5"
 reqwest-tracing = "0.6"

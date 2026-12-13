@@ -93,7 +93,7 @@ impl WorkspaceView {
 impl WorkspaceView {
     /// Home: the timeline in a centred column, or the keyboard shortcuts while the library has
     /// no notes or events.
-    fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
         if !self.home_shows_timeline(cx) {
@@ -143,6 +143,7 @@ impl WorkspaceView {
                 // The notes end above the floating chat bar, fading out there instead of
                 // running under it.
                 .pb(px(crate::chat::home_inset(&self.chat, cx)))
+                .children(self.star_prompt_card(window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -330,7 +331,15 @@ impl Render for WorkspaceView {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
         };
-        let top_row = self.top_row(!self.sidebar.expanded, window, cx);
+        let header_in_title_bar = self.route_content.is_none()
+            && match &route {
+                Route::Session(_) | Route::Changelog => true,
+                Route::Folder(_) => self.folders.read(cx).in_title_bar(),
+                _ => false,
+            };
+        let top_row = self
+            .top_row(!self.sidebar.expanded, window, cx)
+            .filter(|_| !header_in_title_bar);
         let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
         let surface = div()
             .flex_1()
@@ -470,6 +479,7 @@ impl Render for WorkspaceView {
             .track_focus(&self.focus)
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
+            .on_key_down(cx.listener(Self::tab_through_star_prompt))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     this.resizing = false;
