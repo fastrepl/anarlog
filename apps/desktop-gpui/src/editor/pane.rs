@@ -1478,7 +1478,6 @@ impl EditorPane {
                     cx.notify();
                     return;
                 }
-                this.back_up_new_attachments(&previews, cx);
                 if !this.can_mutate_document() {
                     this.retain_pending_attachments(drop_ctx.epoch, previews);
                     if let Some(error) = error {
@@ -1553,7 +1552,9 @@ impl EditorPane {
         for preview in &previews {
             self.cache_attachment_preview(preview.id.clone(), generation, Ok(preview.clone()));
         }
-        if result.is_err() && !self.is_remotely_deleted() {
+        if result.is_ok() {
+            self.back_up_new_attachments(&previews, cx);
+        } else if !self.is_remotely_deleted() {
             self.retain_pending_attachments(self.attachment_epoch, previews);
         }
         self.edited(before, result, cx);
@@ -3654,8 +3655,9 @@ impl EditorPane {
             || (self.can_disable_cloud_backup(cx) && (backup.enabled || backup.backed_up))
     }
 
-    /// With Cloud Sync on, an attachment added to the note starts backing up right away; the
-    /// toggle's own checks keep it local when sync is off, signed out, or on the free plan.
+    /// With Cloud Sync on, an attachment inserted into the note starts backing up right away.
+    /// The toggle's checks keep it local when sync is off, signed out, or on the free plan, and
+    /// the database keeps Device home notes and meeting screen captures local.
     fn back_up_new_attachments(
         &mut self,
         previews: &[super::AttachmentPreview],
@@ -3663,9 +3665,10 @@ impl EditorPane {
     ) {
         for preview in previews {
             if let Some(backup) = preview.backup.as_ref().filter(|backup| !backup.enabled) {
-                self.toggle_attachment_cloud_backup(
+                self.set_attachment_cloud_backup(
                     preview.id.clone(),
                     backup.catalog_id.clone(),
+                    true,
                     true,
                     cx,
                 );
@@ -3678,6 +3681,17 @@ impl EditorPane {
         doc_id: String,
         catalog_id: String,
         enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_attachment_cloud_backup(doc_id, catalog_id, enabled, false, cx);
+    }
+
+    fn set_attachment_cloud_backup(
+        &mut self,
+        doc_id: String,
+        catalog_id: String,
+        enabled: bool,
+        automatic: bool,
         cx: &mut Context<Self>,
     ) {
         let allowed = if enabled {
@@ -3700,6 +3714,10 @@ impl EditorPane {
         let job = cx.background_executor().spawn(async move {
             if enabled && matches!(read_cloud_sync_enabled(&runtime).await, Ok(false)) {
                 return Ok(None);
+            }
+            if automatic {
+                service.back_up_new_attachment(session, catalog_id).await?;
+                return Ok(Some(()));
             }
             let updated = service
                 .set_cloud_sync_enabled(session, catalog_id, enabled)
@@ -3828,7 +3846,6 @@ impl EditorPane {
         }
         match result {
             Ok(Some(preview)) => {
-                self.back_up_new_attachments(std::slice::from_ref(&preview), cx);
                 if self.can_mutate_document() {
                     self.insert_attachments(vec![preview], None, cx);
                 } else {
@@ -3886,7 +3903,6 @@ impl EditorPane {
                 }
                 match result {
                     Ok(preview) => {
-                        this.back_up_new_attachments(std::slice::from_ref(&preview), cx);
                         if this.can_mutate_document() {
                             this.insert_attachments(vec![preview], None, cx);
                         } else {
@@ -3943,6 +3959,7 @@ impl EditorPane {
         });
         if result.is_ok() {
             self.attachment_import.pending_insert = None;
+            self.back_up_new_attachments(&previews, cx);
         }
         self.edited(before, result, cx);
     }

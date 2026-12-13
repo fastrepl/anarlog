@@ -7752,8 +7752,8 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
 
     // Four local-only attachments: one in the note, one in the note that was backed up and then
-    // removed from backup on this device, one meeting screen capture, and one no longer in any
-    // document.
+    // removed from backup on this device, a meeting screen capture shown in the note, and one
+    // taken out of the note whose file name another attachment still carries.
     let mut seeded = Vec::new();
     for name in ["in-note.png", "opted-out.png", "screen.jpg", "removed.pdf"] {
         let body = format!("{name} bytes");
@@ -7809,6 +7809,10 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
                 let note = json!({"type": "doc", "content": [
                     {"type": "image", "attrs": {"attachmentId": seeded[0].1}},
                     {"type": "image", "attrs": {"attachmentId": seeded[1].1}},
+                    {"type": "image", "attrs": {"attachmentId": seeded[2].1}},
+                    {"type": "fileAttachment", "attrs": {
+                        "attachmentId": "replacement.pdf", "name": seeded[3].1
+                    }},
                 ]});
                 let updated = sqlx::query(
                     "UPDATE session_documents SET body = ? WHERE session_id = ? AND kind = 'note'",
@@ -7851,6 +7855,22 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
             .await
             .unwrap();
     }
+    let set_device_home = |here: bool| {
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, json_quote(?))",
+                )
+                .bind(anlg_db_app::DEVICE_HOME_SETTING_ID)
+                .bind(if here { ACCOUNT } else { "another-home" })
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+    };
     let set_sync = |enabled: bool| {
         runtime
             .submit(move |services| async move {
@@ -7906,10 +7926,17 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     let off = runner.run_pass(&CancellationToken::new()).await.unwrap();
     assert_eq!(off.queued, 0);
     assert_eq!(flags().await.unwrap(), [0, 0, 0, 0]);
+
+    // Cloud Sync on, but the note lives in the Device home: nothing leaves this computer.
+    set_sync(true).await.unwrap();
+    set_device_home(true).await.unwrap();
+    let device_home = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(device_home.queued, 0);
+    assert_eq!(flags().await.unwrap(), [0, 0, 0, 0]);
+    set_device_home(false).await.unwrap();
     drop(forbid_reserve);
 
     // Cloud Sync on: only the attachment in the note is backed up, without anyone clicking.
-    set_sync(true).await.unwrap();
     let full_quota = quota_exceeded().mount_as_scoped(&server).await;
     let first = runner.run_pass(&CancellationToken::new()).await.unwrap();
     assert_eq!(first.queued, 1);
@@ -7929,6 +7956,46 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     assert_eq!(retried.failed, 1);
     assert_eq!(flags().await.unwrap(), [1, 0, 0, 0]);
     drop(retry_quota);
+
+    // Turning Cloud Sync off while a batch of two uploads runs stops it after the one in flight.
+    for (id, ..) in [&seeded[0], &seeded[3]] {
+        assert!(
+            set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), id.clone(), true)
+                .await
+                .unwrap()
+        );
+    }
+    let (reserve_hit_tx, reserve_hit_rx) = tokio::sync::oneshot::channel::<()>();
+    let reserve_hit_tx = Arc::new(std::sync::Mutex::new(Some(reserve_hit_tx)));
+    let slow_quota = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(move |_: &WireRequest| {
+            if let Some(tx) = reserve_hit_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            ResponseTemplate::new(507)
+                .set_delay(Duration::from_millis(300))
+                .set_body_json(json!({ "error": { "code": "storage_quota_exceeded" } }))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let batch = tokio::spawn({
+        let runner = runner.clone();
+        async move { runner.run_pass(&CancellationToken::new()).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), reserve_hit_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    set_sync(false).await.unwrap();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), batch)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stopped.processed, 1);
+    drop(slow_quota);
 
     runtime.shutdown().await.unwrap();
 }

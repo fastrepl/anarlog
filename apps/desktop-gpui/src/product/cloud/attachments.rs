@@ -344,67 +344,125 @@ pub async fn set_attachment_cloud_sync_enabled(
         .await
 }
 
-/// Backs up attachments placed in a note while Cloud Sync is on. Only files this device never
-/// queued for backup qualify, so an attachment someone removed from backup stays local, and
-/// meeting screen captures (kept outside note bodies) never leave the device on their own. The
-/// search reads without the write lock; only matches are updated.
-async fn enable_note_attachment_backups(pool: &SqlitePool) -> Result<usize> {
-    let select = format!(
-        "SELECT attachment.id
-         FROM session_attachments AS attachment
-         JOIN attachment_local_state AS local ON local.attachment_id = attachment.id
-         JOIN sessions AS session
-           ON session.id = attachment.session_id AND session.deleted_at IS NULL
-         WHERE attachment.source_type = 'note_upload'
-           AND attachment.cloud_sync_enabled = 0
-           AND attachment.cloud_object_key = ''
-           AND attachment.deleted_at IS NULL
-           AND {local_present}
-           AND NOT EXISTS (
-             SELECT 1 FROM attachment_transfer_jobs AS job
-             WHERE job.attachment_id = attachment.id
-           )
-           AND NOT EXISTS (
-             SELECT 1 FROM session_documents AS capture
-             WHERE capture.id = attachment.session_id || ':meeting-screen:'
-               || substr(attachment.relative_path, 13)
-           )
-           AND EXISTS (
-             SELECT 1 FROM session_documents AS document
-             WHERE document.session_id = attachment.session_id
-               AND document.kind IN ('note', 'summary', 'template_output')
-               AND document.deleted_at IS NULL
-               AND (
-                 instr(document.body, '\"' || attachment.id || '\"') > 0
-                 OR instr(document.body, '\"' || substr(attachment.relative_path, 13) || '\"') > 0
-               )
-           )",
-        local_present = anlg_db_app::ATTACHMENT_LOCAL_PRESENT_SQL,
-    );
-    let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(select))
-        .fetch_all(pool)
+/// Starts the backup of an attachment just added to a note, when it qualifies for automatic
+/// backup. Returns whether a backup was queued.
+pub async fn start_note_attachment_backup(
+    runtime: &RuntimeHandle,
+    attachment_id: String,
+) -> Result<bool> {
+    runtime
+        .submit(move |services| async move {
+            enable_automatic_backups(services.db.pool(), &[attachment_id], false)
+                .await
+                .map(|queued| queued > 0)
+                .map_err(|error| failure(&error.to_string()))
+        })?
+        .receive()
         .await
-        .map_err(|error| failure(&error.to_string()))?;
+}
+
+/// Note attachments that back up without a click while Cloud Sync is on. Only files this device
+/// never queued for backup qualify, so one someone removed from backup stays local; meeting
+/// screen captures and notes in the Device home never leave the computer on their own.
+/// `referenced` also requires a live note, summary, or template output to show the attachment.
+fn automatic_backup_sql(referenced: bool) -> String {
+    let referenced = if referenced {
+        "AND EXISTS (
+           SELECT 1
+           FROM session_documents AS document,
+             json_tree(CASE WHEN json_valid(document.body) THEN document.body ELSE '{}' END)
+               AS node
+           WHERE document.session_id = attachment.session_id
+             AND document.kind IN ('note', 'summary', 'template_output')
+             AND document.deleted_at IS NULL
+             AND node.key = 'attachmentId'
+             AND node.type = 'text'
+             AND node.atom IN (attachment.id, substr(attachment.relative_path, 13))
+         )"
+    } else {
+        ""
+    };
+    format!(
+        "attachment.source_type = 'note_upload'
+         AND attachment.cloud_sync_enabled = 0
+         AND attachment.cloud_object_key = ''
+         AND attachment.deleted_at IS NULL
+         AND EXISTS (
+           SELECT 1 FROM attachment_local_state AS local
+           WHERE local.attachment_id = attachment.id AND {local_present}
+         )
+         AND EXISTS (
+           SELECT 1 FROM sessions AS session
+           WHERE session.id = attachment.session_id AND session.deleted_at IS NULL
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM app_settings
+           WHERE id = '{device_home}'
+             AND json_extract(value_json, '$') = attachment.workspace_id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM attachment_transfer_jobs AS job
+           WHERE job.attachment_id = attachment.id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM session_documents AS capture
+           WHERE capture.id = attachment.session_id || ':meeting-screen:'
+             || substr(attachment.relative_path, 13)
+         )
+         {referenced}",
+        local_present = anlg_db_app::ATTACHMENT_LOCAL_PRESENT_SQL,
+        device_home = anlg_db_app::DEVICE_HOME_SETTING_ID,
+    )
+}
+
+/// Enables and queues the given attachments that still qualify, in one write so a note deleted
+/// or an attachment opted out since they were found keeps them local.
+async fn enable_automatic_backups(
+    pool: &SqlitePool,
+    ids: &[String],
+    referenced: bool,
+) -> sqlx::Result<usize> {
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let enabled: Vec<(String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "UPDATE session_attachments AS attachment
+         SET cloud_sync_enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE attachment.id IN (SELECT value FROM json_each(?))
+           AND {}
+         RETURNING id, session_id",
+        automatic_backup_sql(referenced),
+    )))
+    .bind(json!(ids).to_string())
+    .fetch_all(&mut *transaction)
+    .await?;
+    for (attachment_id, session_id) in &enabled {
+        anlg_db_app::enqueue_attachment_upload_by_id(
+            &mut transaction,
+            &Uuid::new_v4().to_string(),
+            session_id,
+            attachment_id,
+        )
+        .await?;
+    }
+    transaction.commit().await?;
+    Ok(enabled.len())
+}
+
+/// Backs up attachments already in notes. The search reads without the write lock; the write
+/// checks every condition again.
+async fn enable_note_attachment_backups(pool: &SqlitePool) -> Result<usize> {
+    let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT attachment.id FROM session_attachments AS attachment WHERE {}",
+        automatic_backup_sql(true),
+    )))
+    .fetch_all(pool)
+    .await
+    .map_err(|error| failure(&error.to_string()))?;
     if ids.is_empty() {
         return Ok(0);
     }
-    let result = sqlx::query(
-        "UPDATE session_attachments
-         SET cloud_sync_enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-         WHERE id IN (SELECT value FROM json_each(?))
-           AND cloud_sync_enabled = 0
-           AND cloud_object_key = ''
-           AND deleted_at IS NULL
-           AND NOT EXISTS (
-             SELECT 1 FROM attachment_transfer_jobs AS job
-             WHERE job.attachment_id = session_attachments.id
-           )",
-    )
-    .bind(json!(ids).to_string())
-    .execute(pool)
-    .await
-    .map_err(|error| failure(&error.to_string()))?;
-    Ok(result.rows_affected() as usize)
+    enable_automatic_backups(pool, &ids, true)
+        .await
+        .map_err(|error| failure(&error.to_string()))
 }
 
 /// Runs private E2EE attachment upload, download, and delete-guarded removal passes against
@@ -560,6 +618,10 @@ impl AttachmentSyncRunner {
                     ..Default::default()
                 };
                 while report.processed < MAX_JOBS_PER_PASS && !cancel.is_cancelled() {
+                    // Turning Cloud Sync off ends the batch; only the transfer in flight finishes.
+                    if !delete_only && !runner.cloud.core.sync.enabled(&services).await? {
+                        break;
+                    }
                     let next_job = if delete_only {
                         claim_next_delete_transfer_job(pool).await
                     } else {

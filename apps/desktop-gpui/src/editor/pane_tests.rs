@@ -1734,9 +1734,10 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
 
     let signed_out_account = || crate::product::account::Account::default();
 
+    // Cloud Sync is off while the file is added, so it starts local-only.
     cx.update(|_, cx| {
         crate::product::account::set(pro_account(), cx);
-        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
     });
 
     editor.update(cx, |editor, cx| {
@@ -1761,6 +1762,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         editor.insert_attachments(vec![imported], None, cx);
     });
     frame(cx);
+    cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
 
     // Wire the real attachment sync watcher so `AttachmentSyncTrigger` wakes it and its pass
     // completion drives `bump_attachments_synced(cx)` without manual counter bumps, including
@@ -1991,7 +1993,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     });
     cx.run_until_parked();
 
-    // Newly imported desktop attachments default to local-only (`cloud_sync_enabled = 0`).
+    // An attachment added while Cloud Sync was off stays local-only (`cloud_sync_enabled = 0`).
     let initial = editor
         .read_with(cx, |editor, _| {
             editor.attachment_backup_state(&doc_id).cloned()
@@ -2680,7 +2682,8 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
             },
             cx,
         );
-        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+        // Cloud Sync is off while the files are added, so they start local-only.
+        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
     });
 
     editor.update(cx, |editor, cx| {
@@ -2704,6 +2707,7 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
         editor.insert_attachments(vec![imported_pdf, imported_png], None, cx);
     });
     frame(cx);
+    cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
 
     // Without any pointer hover or image selection, both the PDF and the newly imported LocalOnly
     // image expose keyboard-focusable cloud backup switches.
@@ -4671,6 +4675,31 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
             .map(|(_, enabled, queued)| (enabled, queued))
             .collect()
     };
+    // Points the Device home at this note's workspace, or away from it.
+    let set_device_home = |here: bool| {
+        let session = session.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    let moved = sqlx::query(
+                        "UPDATE app_settings SET value_json = json_quote(CASE WHEN ?1
+                           THEN (SELECT workspace_id FROM sessions WHERE id = ?2)
+                           ELSE 'another-home' END)
+                         WHERE id = 'device_home_workspace_id'",
+                    )
+                    .bind(here)
+                    .bind(session.0.as_ref())
+                    .execute(services.db.pool())
+                    .await
+                    .unwrap();
+                    assert_eq!(moved.rows_affected(), 1);
+                    Ok(())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
 
     // Free plan: the pasted image stays local, as before.
     cx.update(|_, cx| {
@@ -4687,9 +4716,38 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
     cx.run_until_parked();
     assert_eq!(flags(backups()), [(0, 0), (0, 0)]);
 
+    // Pro with Cloud Sync on, but the note lives in the Device home: still local.
+    cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
+    set_device_home(true);
+    paste(cx);
+    cx.run_until_parked();
+    set_device_home(false);
+    assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0)]);
+
+    // An image imported while the note can't take it waits to be inserted and isn't backed up
+    // until it is.
+    editor.update(cx, |e, cx| {
+        e.paste_image(
+            gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
+            cx,
+        );
+        e.model.as_mut().unwrap().read_only = true;
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.pending_attachment_preview().is_some())
+    });
+    cx.run_until_parked();
+    assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0), (0, 0)]);
+    editor.update(cx, |e, cx| {
+        e.model.as_mut().unwrap().read_only = false;
+        e.insert_pending_attachment(cx);
+    });
+    settle(cx, |_| {
+        backups().last().is_some_and(|row| row.1 == 1 && row.2 == 1)
+    });
+
     // Pro with Cloud Sync on: the next image is queued for backup without a click and shows as
     // syncing rather than local-only.
-    cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
     paste(cx);
     settle(cx, |_| {
         backups().last().is_some_and(|row| row.1 == 1 && row.2 == 1)
@@ -4701,5 +4759,5 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
                 .is_some_and(|backup| backup.status() == super::AttachmentBackupStatus::Syncing)
         })
     });
-    assert_eq!(flags(backups()), [(0, 0), (0, 0), (1, 1)]);
+    assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0), (1, 1), (1, 1)]);
 }
