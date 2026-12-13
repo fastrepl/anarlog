@@ -109,7 +109,11 @@ export function ActionButtonCard({
           <Text style={styles.description}>
             Long-press to start or stop recording.
           </Text>
-          <Button label="Set up" onPress={onConfigure} />
+          <Button
+            label="Set up"
+            accessibilityLabel="Set up Action Button"
+            onPress={onConfigure}
+          />
         </Card>
       </Animated.View>
     </GestureDetector>
