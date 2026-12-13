@@ -21,9 +21,13 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 }
 
-export function LightTheme({ children }: { children: ReactNode }) {
+// Startup runs before preferences load, so it follows the system like their default.
+export function SystemTheme({ children }: { children: ReactNode }) {
+  const system = useColorScheme();
   return (
-    <ThemeContext.Provider value="light">{children}</ThemeContext.Provider>
+    <ThemeContext.Provider value={system === "dark" ? "dark" : "light"}>
+      {children}
+    </ThemeContext.Provider>
   );
 }
 

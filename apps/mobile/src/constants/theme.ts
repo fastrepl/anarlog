@@ -15,9 +15,8 @@ function palette(mode: keyof typeof DesignColors) {
   const dark = mode === "dark";
   return {
     background: tokens.card,
-    brandBackgroundTop: "#F7E7B0",
-    brandBackgroundBottom: "#FFE08C",
-    brandInk: "#272321",
+    // Sign-in art fades in from the canvas at the top, like desktop onboarding's backdrop.
+    artFade: `linear-gradient(to bottom, ${tokens.card} 0%, ${tokens.card}00 60%)`,
     paper: tokens.card,
     surface: dark ? tokens.muted : tokens.card,
     popover: tokens.popover,
@@ -51,9 +50,11 @@ export const Colors = palette("light");
 export const DarkColors = palette("dark");
 export type ColorPalette = { [K in keyof typeof Colors]: string };
 
-export const Gradients = {
-  brandBackground: "linear-gradient(to bottom, #F7E7B0 0%, #FFE08C 100%)",
-} as const;
+// Desktop onboarding draws its landscape at 28%; on the dark canvas that reads as glare.
+export const ArtOpacity = { light: 0.28, dark: 0.16 } as const;
+
+// Sign-in's wordmark sits above the title like a header, not a hero.
+export const WordmarkSize = { width: 80, height: 22 } as const;
 
 export const Spacing = {
   xxs: 2,
@@ -99,6 +100,13 @@ function withSans<T extends Record<string, object>>(styles: T) {
 export const Typography = {
   ...withSans(DesignTypography),
   meta: { ...DesignTypography.caption, fontFamily: MonoFont },
+  // Verification codes: mono so each digit reads on its own; Geist Mono ships up to 500.
+  code: {
+    ...DesignTypography.largeTitle,
+    fontFamily: MonoFont,
+    fontWeight: "500" as const,
+    letterSpacing: 0,
+  },
 };
 export const ControlSize = DesignControl;
 
