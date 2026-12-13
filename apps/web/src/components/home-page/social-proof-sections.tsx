@@ -326,6 +326,7 @@ function TestimonialTweetCard({
         event.preventDefault();
         const deck = event.currentTarget.parentElement;
         onMoveToSide();
+        if (!top) return;
         requestAnimationFrame(() => {
           const nextCard = deck?.querySelector<HTMLElement>("[data-deck-top]");
           (nextCard ?? deck?.parentElement?.querySelector("a"))?.focus();
