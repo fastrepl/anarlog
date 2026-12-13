@@ -107,6 +107,7 @@ pub struct WorkspaceView {
     pub(super) confirm_delete: Option<Arc<[SessionId]>>,
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
+    pub(super) star_prompt: super::star_prompt::StarPrompt,
     subscriptions: Vec<Subscription>,
 }
 
@@ -555,6 +556,7 @@ impl WorkspaceView {
                     this.watch(cx);
                     this.watch_events(cx);
                     this.folders.update(cx, |folders, cx| folders.watch(cx));
+                    this.watch_star_prompt(cx);
                     this.tick(cx);
                 }
                 Err(error) => {
@@ -611,6 +613,7 @@ impl WorkspaceView {
             deletions: Vec::new(),
             confirm_delete: None,
             edit_review: None,
+            star_prompt: Default::default(),
             automation_client: None,
             subscriptions: vec![
                 open_subscription,

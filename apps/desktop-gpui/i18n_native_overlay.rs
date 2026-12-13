@@ -160,6 +160,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "회의의 나머지 부분은 녹음되지 않았습니다. 노트에는 녹음된 내용이 남아 있습니다.",
             ),
+            ("Enjoying Anarlog?", "Anarlog가 마음에 드시나요?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "GitHub에서 스타를 눌러 알려 주세요.",
+            ),
+            ("Star on GitHub", "GitHub에서 스타 누르기"),
         ],
     ),
     (
@@ -323,6 +329,15 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "会議の残りの部分は録音されていません。ノートには録音できた内容が残っています。",
             ),
+            (
+                "Enjoying Anarlog?",
+                "Anarlog を気に入っていただけましたか？",
+            ),
+            (
+                "Give us a star on GitHub to let us know.",
+                "GitHub でスターを付けて教えてください。",
+            ),
+            ("Star on GitHub", "GitHub でスターを付ける"),
         ],
     ),
     (
@@ -492,6 +507,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "El resto de la reunión no se grabó. La nota conserva lo que se capturó.",
             ),
+            ("Enjoying Anarlog?", "¿Te gusta Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Danos una estrella en GitHub para hacérnoslo saber.",
+            ),
+            ("Star on GitHub", "Dar una estrella en GitHub"),
         ],
     ),
     (
@@ -661,6 +682,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "La suite de la réunion n'a pas été enregistrée. La note conserve ce qui a été capturé.",
             ),
+            ("Enjoying Anarlog?", "Vous aimez Anarlog ?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Donnez-nous une étoile sur GitHub pour nous le faire savoir.",
+            ),
+            ("Star on GitHub", "Mettre une étoile sur GitHub"),
         ],
     ),
     (
@@ -824,6 +851,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Der Rest des Meetings wurde nicht aufgenommen. Die Notiz behält, was aufgenommen wurde.",
             ),
+            ("Enjoying Anarlog?", "Gefällt Ihnen Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Geben Sie uns einen Stern auf GitHub, um es uns wissen zu lassen.",
+            ),
+            ("Star on GitHub", "Auf GitHub einen Stern geben"),
         ],
     ),
     (
@@ -978,6 +1011,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "会议的其余部分未被录制。笔记保留了已录制的内容。",
             ),
+            ("Enjoying Anarlog?", "喜欢 Anarlog 吗？"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "在 GitHub 上给我们点个星标，让我们知道吧。",
+            ),
+            ("Star on GitHub", "在 GitHub 上点星标"),
         ],
     ),
     (
@@ -1144,6 +1183,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "O restante da reunião não foi gravado. A nota mantém o que foi capturado.",
             ),
+            ("Enjoying Anarlog?", "Está gostando do Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Dê uma estrela no GitHub para nos contar.",
+            ),
+            ("Star on GitHub", "Dar uma estrela no GitHub"),
         ],
     ),
     (
@@ -1313,6 +1358,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Il resto della riunione non è stato registrato. La nota conserva ciò che è stato acquisito.",
             ),
+            ("Enjoying Anarlog?", "Ti piace Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Lasciaci una stella su GitHub per farcelo sapere.",
+            ),
+            ("Star on GitHub", "Metti una stella su GitHub"),
         ],
     ),
     (
@@ -1476,6 +1527,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Остальная часть встречи не записана. В заметке сохранено то, что удалось записать.",
             ),
+            ("Enjoying Anarlog?", "Нравится Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Поставьте звезду на GitHub, чтобы мы об этом узнали.",
+            ),
+            ("Star on GitHub", "Поставить звезду на GitHub"),
         ],
     ),
     (
@@ -1633,6 +1690,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "لم يُسجَّل باقي الاجتماع. تحتفظ الملاحظة بما تم تسجيله.",
             ),
+            ("Enjoying Anarlog?", "هل يعجبك Anarlog؟"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "امنحنا نجمة على GitHub لتخبرنا بذلك.",
+            ),
+            ("Star on GitHub", "منح نجمة على GitHub"),
         ],
     ),
     (
@@ -1796,6 +1859,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "De rest van de vergadering is niet opgenomen. De notitie bewaart wat is vastgelegd.",
             ),
+            ("Enjoying Anarlog?", "Bevalt Anarlog je?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Geef ons een ster op GitHub om het ons te laten weten.",
+            ),
+            ("Star on GitHub", "Ster geven op GitHub"),
         ],
     ),
     (
@@ -1962,6 +2031,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Reszta spotkania nie została nagrana. Notatka zachowuje to, co udało się nagrać.",
             ),
+            ("Enjoying Anarlog?", "Podoba Ci się Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Daj nam gwiazdkę na GitHubie, żebyśmy o tym wiedzieli.",
+            ),
+            ("Star on GitHub", "Daj gwiazdkę na GitHubie"),
         ],
     ),
     (
@@ -2128,6 +2203,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Toplantının geri kalanı kaydedilmedi. Not, kaydedilenleri korur.",
             ),
+            ("Enjoying Anarlog?", "Anarlog'u beğendiniz mi?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Bize bildirmek için GitHub'da yıldız verin.",
+            ),
+            ("Star on GitHub", "GitHub'da yıldız ver"),
         ],
     ),
     (
@@ -2297,6 +2378,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Phần còn lại của cuộc họp không được ghi. Ghi chú vẫn giữ những gì đã ghi được.",
             ),
+            ("Enjoying Anarlog?", "Bạn thích Anarlog chứ?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Hãy tặng chúng tôi một sao trên GitHub để cho chúng tôi biết.",
+            ),
+            ("Star on GitHub", "Gắn sao trên GitHub"),
         ],
     ),
     (
@@ -2463,6 +2550,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Resten av mötet spelades inte in. Anteckningen behåller det som spelades in.",
             ),
+            ("Enjoying Anarlog?", "Gillar du Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Ge oss en stjärna på GitHub och låt oss veta.",
+            ),
+            ("Star on GitHub", "Stjärnmärk på GitHub"),
         ],
     ),
     (
@@ -2620,6 +2713,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Решту зустрічі не записано. У нотатці збережено те, що вдалося записати.",
             ),
+            ("Enjoying Anarlog?", "Подобається Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Поставте зірку на GitHub, щоб ми про це дізналися.",
+            ),
+            ("Star on GitHub", "Поставити зірку на GitHub"),
         ],
     ),
     (
@@ -2780,6 +2879,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "Sisa rapat tidak terekam. Catatan menyimpan apa yang sudah terekam.",
             ),
+            ("Enjoying Anarlog?", "Suka dengan Anarlog?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "Beri kami bintang di GitHub untuk memberi tahu kami.",
+            ),
+            ("Star on GitHub", "Beri bintang di GitHub"),
         ],
     ),
     (
@@ -2937,6 +3042,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "ส่วนที่เหลือของการประชุมไม่ได้ถูกบันทึก โน้ตยังเก็บสิ่งที่บันทึกไว้ได้",
             ),
+            ("Enjoying Anarlog?", "ชอบ Anarlog ไหม?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "กดดาวให้เราบน GitHub เพื่อบอกให้เรารู้",
+            ),
+            ("Star on GitHub", "กดดาวบน GitHub"),
         ],
     ),
     (
@@ -3094,6 +3205,12 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                 "मीटिंग का बाकी हिस्सा रिकॉर्ड नहीं हुआ। नोट में जो रिकॉर्ड हुआ वह सुरक्षित है।",
             ),
+            ("Enjoying Anarlog?", "क्या आपको Anarlog पसंद आ रहा है?"),
+            (
+                "Give us a star on GitHub to let us know.",
+                "हमें बताने के लिए GitHub पर एक स्टार दें।",
+            ),
+            ("Star on GitHub", "GitHub पर स्टार दें"),
         ],
     ),
 ];
