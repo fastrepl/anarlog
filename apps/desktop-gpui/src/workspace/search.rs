@@ -1,6 +1,7 @@
 //! What shipping's open-note dialog lists (`apps/desktop/src/shared/open-note-dialog.tsx`):
 //! "Go to" pages, recently opened notes and all notes, filtered by title, with the same group
 //! order, separators and spacing, and cmdk's keyboard movement between the items.
+//! Unlike shipping, it also lists the people a query finds, between the recent and all notes.
 
 use std::sync::Arc;
 
@@ -12,6 +13,8 @@ use crate::product::navigation::{PAGES, Page, former_labels, opens_workspace};
 /// Recently opened notes kept (and persisted), newest first; the dialog shows the first five.
 pub const MAX_RECENT: usize = 10;
 const MAX_RECENT_DISPLAY: usize = 5;
+/// Like the recent notes, at most five people, so the notes below stay in view.
+const MAX_PEOPLE: usize = 5;
 
 /// Shipping appends this entry to the settings navigation in its page results.
 const SETTINGS: Page = Page {
@@ -30,6 +33,27 @@ pub struct Note {
     pub title: Arc<str>,
     /// What its participants are found by, from `participant_words`.
     pub participants: Arc<str>,
+}
+
+/// A contact, opened on its page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Person {
+    pub id: Arc<str>,
+    pub name: Arc<str>,
+    pub email: Arc<str>,
+    /// What the person is found by, from `participant_words`.
+    pub words: Arc<str>,
+}
+
+impl Person {
+    /// Its name, else its email.
+    pub fn label(&self) -> &Arc<str> {
+        if self.name.is_empty() {
+            &self.email
+        } else {
+            &self.name
+        }
+    }
 }
 
 /// The lowercase words, space-separated, that a query's words must prefix to find a note by its
@@ -66,13 +90,14 @@ pub enum Row {
         note: Note,
         recent: bool,
     },
+    Person(Person),
     /// The `pb-1.5` closing a group that another group follows.
     Gap,
 }
 
 impl Row {
     pub fn selectable(&self) -> bool {
-        matches!(self, Self::Page(_) | Self::Note { .. })
+        matches!(self, Self::Page(_) | Self::Note { .. } | Self::Person(_))
     }
 
     /// cmdk's item value, so a selection survives a reload of the same results.
@@ -85,16 +110,18 @@ impl Row {
                 Route::SharedSession(id) => format!("shared_session-{id}"),
                 _ => return None,
             },
+            Self::Person(person) => format!("human-{}", person.id),
             Self::Heading { .. } | Self::Gap => return None,
         })
     }
 
     /// Where choosing the row goes, and whether it opens in a new tab: pages open a new tab,
-    /// notes replace the current one.
+    /// notes and people replace the current one.
     pub fn destination(&self) -> Option<(Route, bool)> {
         match self {
             Self::Page(page) => Some((page_route(*page), true)),
             Self::Note { note, .. } => Some((note.route.clone(), false)),
+            Self::Person(person) => Some((Route::Human(person.id.clone()), false)),
             Self::Heading { .. } | Self::Gap => None,
         }
     }
@@ -118,14 +145,17 @@ fn page_route(page: Page) -> Route {
     }
 }
 
-/// The dialog's rows for `query`. `notes` are newest first; `recent` is newest first.
+/// The dialog's rows for `query` in a library without contacts. `notes` are newest first;
+/// `recent` is newest first.
 #[cfg(test)]
 pub fn rows(notes: &[Note], recent: &[SessionId], query: &str) -> Vec<Row> {
-    rows_for_locale(notes, recent, query, crate::i18n::SOURCE_LOCALE)
+    rows_for_locale(notes, &[], recent, query, crate::i18n::SOURCE_LOCALE)
 }
 
+/// `people` are in the order the dialog lists them.
 pub fn rows_for_locale(
     notes: &[Note],
+    people: &[Person],
     recent: &[SessionId],
     query: &str,
     locale: &str,
@@ -157,6 +187,11 @@ pub fn rows_for_locale(
     // Shipping matches note titles against the untrimmed query.
     let lower = query.to_lowercase();
     let query_words = lower.split_whitespace().collect::<Vec<_>>();
+    let words_match = |words: &str| {
+        query_words
+            .iter()
+            .all(|query| words.split(' ').any(|word| word.starts_with(query)))
+    };
     let untitled = crate::i18n::t_static(locale, "Untitled").to_lowercase();
     let matches = |note: &&Note| {
         empty
@@ -165,11 +200,7 @@ pub fn rows_for_locale(
             } else {
                 note.title.to_lowercase().contains(&lower)
             }
-            || query_words.iter().all(|query| {
-                note.participants
-                    .split(' ')
-                    .any(|word| word.starts_with(query))
-            })
+            || words_match(&note.participants)
     };
     let recent = recent
         .iter()
@@ -185,6 +216,11 @@ pub fn rows_for_locale(
         .filter(matches)
         .collect::<Vec<_>>();
     let recent = recent.into_iter().filter(matches).collect::<Vec<_>>();
+    let people = people
+        .iter()
+        .filter(|person| !empty && words_match(&person.words))
+        .take(MAX_PEOPLE)
+        .collect::<Vec<_>>();
 
     let mut rows = Vec::new();
     let go_to = |rows: &mut Vec<Row>, separator: bool, gap: bool| {
@@ -201,7 +237,11 @@ pub fn rows_for_locale(
         }
     };
     if !empty {
-        go_to(&mut rows, false, !recent.is_empty() || !others.is_empty());
+        go_to(
+            &mut rows,
+            false,
+            !recent.is_empty() || !people.is_empty() || !others.is_empty(),
+        );
     }
     if !recent.is_empty() {
         rows.push(Row::Heading {
@@ -212,7 +252,17 @@ pub fn rows_for_locale(
             note: (*note).clone(),
             recent: true,
         }));
-        if !others.is_empty() || (empty && !pages.is_empty()) {
+        if !people.is_empty() || !others.is_empty() || (empty && !pages.is_empty()) {
+            rows.push(Row::Gap);
+        }
+    }
+    if !people.is_empty() {
+        rows.push(Row::Heading {
+            label: "People",
+            separator: !pages.is_empty() || !recent.is_empty(),
+        });
+        rows.extend(people.iter().map(|person| Row::Person((*person).clone())));
+        if !others.is_empty() {
             rows.push(Row::Gap);
         }
     }
@@ -222,7 +272,7 @@ pub fn rows_for_locale(
     if !others.is_empty() {
         rows.push(Row::Heading {
             label: "All Notes",
-            separator: !pages.is_empty() || !recent.is_empty(),
+            separator: !pages.is_empty() || !recent.is_empty() || !people.is_empty(),
         });
         rows.extend(others.into_iter().map(|note| Row::Note {
             note: note.clone(),
@@ -315,6 +365,7 @@ mod tests {
                 }
                 Row::Page(page) => format!("page:{}", page.id),
                 Row::Note { note, .. } => format!("{}", note.title),
+                Row::Person(person) => format!("person:{}", person.id),
                 Row::Gap => "gap".into(),
             })
             .collect()
@@ -449,6 +500,88 @@ mod tests {
         }
     }
 
+    fn person(id: &str, name: &str, email: &str) -> Person {
+        Person {
+            id: id.into(),
+            name: name.into(),
+            email: email.into(),
+            words: participant_words(&format!("{name} {email}")),
+        }
+    }
+
+    /// Cmd-K listed no contacts, so a person's page could only be opened from Contacts.
+    #[test]
+    fn people_found_by_a_word_prefix_are_listed_between_recent_and_all_notes() {
+        let people = [
+            person("dana", "Dana Whitfield", "dana.w@example.com"),
+            person("priya", "Priya Raman-Lowe", ""),
+            person("mail", "", "danak@example.org"),
+        ];
+        let notes = [
+            Note {
+                participants: participant_words("Dana Whitfield"),
+                ..note("a", "Weekly product sync")
+            },
+            note("b", "Customer call"),
+            Note {
+                participants: participant_words("Dana Whitfield"),
+                ..note("c", "Hiring debrief")
+            },
+        ];
+        let recent = [SessionId("c".into())];
+        let rows = |query: &str| {
+            rows_for_locale(&notes, &people, &recent, query, crate::i18n::SOURCE_LOCALE)
+        };
+        assert_eq!(
+            outline(&rows("dana")),
+            [
+                "Recent",
+                "Hiring debrief",
+                "gap",
+                "--People",
+                "person:dana",
+                "person:mail",
+                "gap",
+                "--All Notes",
+                "Weekly product sync",
+            ]
+        );
+        let lowe = rows("lowe");
+        assert_eq!(outline(&lowe), ["People", "person:priya"]);
+        assert_eq!(lowe[1].key().unwrap(), "human-priya");
+        assert_eq!(
+            lowe[1].destination(),
+            Some((Route::Human("priya".into()), false)),
+            "people replace the current tab, like notes"
+        );
+        for query in ["", "ana", "example", "dana priya"] {
+            assert!(
+                !rows(query).iter().any(|row| matches!(row, Row::Person(_))),
+                "{query:?}"
+            );
+        }
+        let many = (0..7)
+            .map(|index| person(&format!("sam{index}"), &format!("Sam Ortiz {index}"), ""))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            outline(&rows_for_locale(
+                &[],
+                &many,
+                &[],
+                "sam",
+                crate::i18n::SOURCE_LOCALE
+            )),
+            [
+                "People",
+                "person:sam0",
+                "person:sam1",
+                "person:sam2",
+                "person:sam3",
+                "person:sam4"
+            ]
+        );
+    }
+
     #[test]
     fn keyboard_moves_like_cmdk_without_wrapping() {
         let rows = rows(&library(), &[SessionId("c".into())], "");
@@ -468,20 +601,20 @@ mod tests {
     #[test]
     fn rows_for_locale_matches_translated_page_labels() {
         assert_eq!(
-            outline(&rows_for_locale(&[], &[], "회의", "ko")),
+            outline(&rows_for_locale(&[], &[], &[], "회의", "ko")),
             ["Go to", "page:meetings"]
         );
         assert_eq!(
-            outline(&rows_for_locale(&[], &[], "알림", "ko")),
+            outline(&rows_for_locale(&[], &[], &[], "알림", "ko")),
             ["Go to", "page:notifications"]
         );
         assert!(
-            outline(&rows_for_locale(&[], &[], "설정", "ko"))
+            outline(&rows_for_locale(&[], &[], &[], "설정", "ko"))
                 .iter()
                 .any(|entry| entry == "page:settings")
         );
         assert!(
-            outline(&rows_for_locale(&[], &[], "Ajustes", "es"))
+            outline(&rows_for_locale(&[], &[], &[], "Ajustes", "es"))
                 .iter()
                 .any(|entry| entry == "page:settings")
         );

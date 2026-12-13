@@ -1,6 +1,7 @@
 //! Shipping's open-note dialog (`apps/desktop/src/shared/open-note-dialog.tsx`), opened by the
 //! sidebar search button and Mod+K. `search` decides what it lists; this view draws it and owns
-//! the notes snapshot, the persisted recently opened notes and the cmdk-style selection.
+//! the notes and people snapshot, the persisted recently opened notes and the cmdk-style
+//! selection.
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -18,7 +19,7 @@ use serde_json::json;
 use super::{
     mutations::failure,
     navigation::Route,
-    search::{self, MAX_RECENT, Move, Note, Row},
+    search::{self, MAX_RECENT, Move, Note, Person, Row},
 };
 use crate::shipping_store::{DESKTOP, RECENTLY_OPENED_SESSIONS};
 use crate::ui::a11y::Accessible;
@@ -99,6 +100,19 @@ SELECT kind, id, title, created_at, event_start, event_end, has_event, has_relat
             SELECT 1 FROM sessions s WHERE s.id = c.session_id AND s.deleted_at IS NULL))
 ) ORDER BY julianday(date) DESC, source, date DESC, id";
 
+/// The contacts the Contacts list shows, all but the library's owner (the viewer, else shipping's
+/// `useOwnerUserId`), by name, else email.
+pub(super) const PEOPLE_QUERY: &str = "SELECT id, name, email FROM humans
+WHERE deleted_at IS NULL AND id <> COALESCE(?1, (SELECT user_id FROM (
+    SELECT owner_user_id AS user_id, updated_at, 0 AS source_priority FROM sessions
+      WHERE owner_user_id <> '' AND deleted_at IS NULL
+    UNION ALL SELECT id, updated_at, 1 FROM humans
+      WHERE id = owner_user_id AND id <> '' AND deleted_at IS NULL
+    UNION ALL SELECT owner_user_id, updated_at, 2 FROM chat_groups
+      WHERE owner_user_id <> '' AND deleted_at IS NULL
+  ) ORDER BY source_priority, updated_at DESC, user_id LIMIT 1), '00000000-0000-0000-0000-000000000000')
+ORDER BY CASE WHEN name <> '' THEN name ELSE email END COLLATE NOCASE, id";
+
 /// A sandbox's list; a channel run uses shipping's `RecentlyOpenedSessions`.
 const RECENT_KEY: &str = "gpui_recent_sessions";
 
@@ -113,6 +127,7 @@ pub struct NotePicker {
     runtime: RuntimeHandle,
     input: Entity<TextInput>,
     notes: Arc<[Note]>,
+    people: Arc<[Person]>,
     recent: VecDeque<SessionId>,
     shipping: Option<Arc<StoreJson>>,
     /// Until the stored list is read, opened notes are kept in memory and not written back.
@@ -164,6 +179,7 @@ impl NotePicker {
             runtime,
             input,
             notes: Arc::from([]),
+            people: Arc::from([]),
             recent: VecDeque::new(),
             shipping: crate::shipping_store::ShippingStore::get(cx),
             restored: false,
@@ -188,6 +204,7 @@ impl NotePicker {
         self.generation.advance();
         self.viewer = viewer;
         self.notes = Arc::from([]);
+        self.people = Arc::from([]);
         self.refilter(true, cx);
     }
 
@@ -220,7 +237,7 @@ impl NotePicker {
         self.load(cx);
     }
 
-    /// Reads the notes and, the first time, the stored recently opened notes.
+    /// Reads the notes and people and, the first time, the stored recently opened notes.
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
@@ -237,7 +254,12 @@ impl NotePicker {
                     .execute(NOTES_QUERY.into(), vec![json!(viewer)])
                     .await
                     .map_err(failure)?;
-                Ok(rows
+                let people = services
+                    .executor
+                    .execute(PEOPLE_QUERY.into(), vec![json!(viewer)])
+                    .await
+                    .map_err(failure)?;
+                let notes = rows
                     .iter()
                     .filter(|row| {
                         if row["kind"] == "shared" {
@@ -266,7 +288,8 @@ impl NotePicker {
                         )
                     })
                     .map(note)
-                    .collect::<Arc<[Note]>>())
+                    .collect::<Arc<[Note]>>();
+                Ok((notes, people.iter().map(person).collect::<Arc<[Person]>>()))
             });
         let stored = (!self.restored)
             .then(|| load_recent(&self.runtime, self.shipping.clone(), self.cancel.clone()));
@@ -302,7 +325,10 @@ impl NotePicker {
                     }
                 }
                 match notes {
-                    Ok(notes) => this.notes = notes,
+                    Ok((notes, people)) => {
+                        this.notes = notes;
+                        this.people = people;
+                    }
                     Err(ServiceError::Cancelled) => return,
                     Err(error) => tracing::warn!(%error, "open-note dialog could not read notes"),
                 }
@@ -336,6 +362,7 @@ impl NotePicker {
         let recent = self.recent.iter().cloned().collect::<Vec<_>>();
         let rows = search::rows_for_locale(
             &self.notes,
+            &self.people,
             &recent,
             &self.input.read(cx).buffer.text,
             crate::i18n::current_locale(cx),
@@ -377,6 +404,10 @@ impl NotePicker {
                                         Route::SharedSession(_) => "shared_session",
                                         _ => "session",
                                     });
+                                }
+                                Row::Person(_) => {
+                                    result_count += 1;
+                                    entity_types.insert("human");
                                 }
                                 Row::Heading { .. } | Row::Gap => {}
                             }
@@ -421,6 +452,7 @@ impl NotePicker {
                     Route::SharedSession(_) => "shared_session",
                     _ => "session",
                 },
+                Row::Person(_) => "human",
                 Row::Heading { .. } | Row::Gap => "unknown",
             };
             let had_query = !self.input.read(cx).buffer.text.trim().is_empty();
@@ -506,7 +538,7 @@ impl NotePicker {
                         page.icon,
                         SharedString::new_static(page_label.text),
                         page_label.locale,
-                        search::hint(*page).map(|hint| crate::i18n::t(hint, cx)),
+                        search::hint(*page).map(|hint| crate::i18n::t_shared(hint, cx)),
                         account::locked(page.id, page.requires_pro, &account::current(cx)),
                     )
                 }
@@ -529,6 +561,14 @@ impl NotePicker {
                         false,
                     )
                 }
+                Row::Person(person) => (
+                    "product/UserIcon.svg",
+                    person.label().clone().into(),
+                    crate::i18n::SOURCE_LOCALE,
+                    (!person.name.is_empty() && !person.email.is_empty())
+                        .then(|| person.email.clone().into()),
+                    false,
+                ),
             };
         let requires_pro = crate::i18n::t("Requires Anarlog Pro", cx);
         div()
@@ -579,6 +619,8 @@ impl NotePicker {
                     div()
                         .ml_auto()
                         .flex_shrink_0()
+                        .max_w(gpui::relative(0.5))
+                        .truncate()
                         .text_size(px(12.))
                         .line_height(px(16.))
                         .child(hint),
@@ -608,6 +650,18 @@ pub(super) fn note(row: &serde_json::Value) -> Note {
         },
         title: row["title"].as_str().unwrap_or_default().into(),
         participants: search::participant_words(row["participants"].as_str().unwrap_or_default()),
+    }
+}
+
+/// A `PEOPLE_QUERY` row as the dialog searches it.
+pub(super) fn person(row: &serde_json::Value) -> Person {
+    let name = row["name"].as_str().unwrap_or_default();
+    let email = row["email"].as_str().unwrap_or_default();
+    Person {
+        id: row["id"].as_str().unwrap_or_default().into(),
+        name: name.into(),
+        email: email.into(),
+        words: search::participant_words(&format!("{name} {email}")),
     }
 }
 
@@ -643,7 +697,7 @@ fn tracked(text: &str, size: f32, window: &Window, cx: &App) -> Vec<gpui::Div> {
 fn row_height(row: &Row) -> f32 {
     match row {
         Row::Heading { separator, .. } => 28. + if *separator { 13. } else { 0. },
-        Row::Page(_) | Row::Note { .. } => 40.,
+        Row::Page(_) | Row::Note { .. } | Row::Person(_) => 40.,
         Row::Gap => 6.,
     }
 }
@@ -814,6 +868,7 @@ impl Render for NotePicker {
             } else {
                 SharedString::from(note.title.clone())
             }),
+            Row::Person(person) => Some(SharedString::from(person.label().clone())),
             _ => None,
         });
         let dialog_title = crate::i18n::t_resolved("Search notes and pages...", cx);
