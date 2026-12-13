@@ -1690,21 +1690,6 @@ impl ChatView {
             .when(!busy && show_send, |view| view.child(send))
     }
 
-    /// Voice input's toasts, at the window's bottom right like the app's.
-    fn toasts(&self, window: &Window) -> AnyElement {
-        let viewport = window.viewport_size();
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(
-                div()
-                    .w(viewport.width)
-                    .h(viewport.height)
-                    .child(self.toasts.clone()),
-            ),
-        )
-        .with_priority(3)
-        .into_any_element()
-    }
-
     /// Streamdown's fullscreen table: the whole window, its controls and a close button.
     fn fullscreen_table(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, header, rows) = self.markdown.fullscreen.as_ref()?;
@@ -1986,6 +1971,5 @@ impl Render for ChatView {
                     .child(self.composer_surface(window, cx))
             })
             .children(self.fullscreen_table(window, cx))
-            .child(self.toasts(window))
     }
 }

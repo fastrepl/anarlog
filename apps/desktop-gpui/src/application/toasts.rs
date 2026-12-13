@@ -452,6 +452,13 @@ impl Toasts {
         }
     }
 
+    pub(crate) fn time_left(&self, id: &str) -> Option<Duration> {
+        self.items
+            .iter()
+            .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
+            .and_then(|item| item.remaining(Instant::now()))
+    }
+
     pub(crate) fn showing(&self, id: &str) -> bool {
         self.items
             .iter()
@@ -468,14 +475,7 @@ impl Toasts {
 
 /// What's left of a showing toast's timer, held while the pointer rests on the stack.
 pub(crate) fn time_left(id: &str, cx: &App) -> Option<Duration> {
-    let store = cx.try_global::<ToastStore>()?;
-    store
-        .0
-        .read(cx)
-        .items
-        .iter()
-        .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
-        .and_then(|item| item.remaining(Instant::now()))
+    cx.try_global::<ToastStore>()?.0.read(cx).time_left(id)
 }
 
 /// Whether the toast with this id is on screen and not leaving.
