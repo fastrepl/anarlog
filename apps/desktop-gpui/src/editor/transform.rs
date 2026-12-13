@@ -212,7 +212,6 @@ pub(super) fn replace_preserving_table(
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn visit(
         node: &NodeRef,
         start: usize,

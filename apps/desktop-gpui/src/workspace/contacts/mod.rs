@@ -641,7 +641,6 @@ impl Contacts {
     }
 
     /// `ContactPageHeader`.
-    #[allow(clippy::too_many_arguments)]
     fn header(
         &self,
         title: SharedString,
