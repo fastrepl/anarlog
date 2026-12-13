@@ -413,6 +413,7 @@ fi
 sx=$((tx + 6))
 ex=$((tx + (tw > 152 ? 146 : tw - 6)))
 sy=$((ty + th / 2))
+field="$tx,$ty ${tw}x$th"
 shot select-before
 read -r x8 y8 w8 h8 < <(frame)
 pointer drag "$sx" "$sy" "$ex" "$sy" 16
@@ -420,7 +421,7 @@ sleep 1.5
 read -r x9 y9 w9 h9 < <(frame)
 title_field title-selected
 shot select-after
-detail="dragged ($sx,$sy) -> ($ex,$sy) inside the title field $tx,$ty ${tw}x$th: window $x8,$y8 ${w8}x$h8 -> $x9,$y9 ${w9}x$h9; after [$title_line]"
+detail="dragged ($sx,$sy) -> ($ex,$sy) inside the title field at $field: window $x8,$y8 ${w8}x$h8 -> $x9,$y9 ${w9}x$h9; after [$title_line]"
 if ((x9 == x8 && y9 == y8 && w9 == w8 && h9 == h8)); then
   check title-drag-select PASS "window did not move; $detail"
 else
@@ -438,6 +439,7 @@ title_field title-blurred || { shot title-missing; finish 1; }
 sx=$((tx + 6))
 ex=$((tx + (tw > 152 ? 146 : tw - 6)))
 sy=$((ty + th / 2))
+field="$tx,$ty ${tw}x$th"
 shot select-unfocused-before
 read -r x10 y10 w10 h10 < <(frame)
 pointer drag "$sx" "$sy" "$ex" "$sy" 16
@@ -446,7 +448,7 @@ read -r x11 y11 w11 h11 < <(frame)
 blurred_line=$title_line
 title_field title-selected-unfocused
 shot select-unfocused-after
-detail="dragged ($sx,$sy) -> ($ex,$sy) inside the unfocused title field $tx,$ty ${tw}x$th: window $x10,$y10 ${w10}x$h10 -> $x11,$y11 ${w11}x$h11; before [$blurred_line] after [$title_line]"
+detail="dragged ($sx,$sy) -> ($ex,$sy) inside the unfocused title field at $field: window $x10,$y10 ${w10}x$h10 -> $x11,$y11 ${w11}x$h11; before [$blurred_line] after [$title_line]"
 if ((x11 == x10 && y11 == y10 && w11 == w10 && h11 == h10)); then
   check title-drag-select-unfocused PASS "window did not move; $detail"
 else
