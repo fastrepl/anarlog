@@ -2407,14 +2407,13 @@ impl ApplicationView {
                         },
                     );
                     let drain = std::pin::pin!(drain);
-                    let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
+                    // A generation still streaming is network work, so quit abandons it.
+                    let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_millis(500)));
                     if matches!(
                         futures::future::select(drain, timeout).await,
                         futures::future::Either::Right(_)
                     ) {
-                        saved.push(Err(ServiceError::Failed(
-                            "Summary generation did not stop in time; retry quitting.".into(),
-                        )));
+                        tracing::info!("quit abandoned an in-flight summary or chat reply");
                     }
                 }
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
@@ -3044,7 +3043,8 @@ fn quit_drained(cx: &mut gpui::App) {
         );
         tracing::error!(%error, "the app could not relaunch");
     }
-    crate::telemetry::close_sentry(Duration::from_secs(2));
+    // Telemetry never holds quit: this send only lands if it finishes before the process exits.
+    std::thread::spawn(|| crate::telemetry::close_sentry(Duration::from_secs(2)));
     cx.quit();
 }
 

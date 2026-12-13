@@ -230,6 +230,15 @@ fn main() -> anyhow::Result<()> {
         match result {
             Ok(main) => {
                 desktop_gpui::startup_timing::mark("window_opened");
+                events.route_quits(cx, move |cx| {
+                    let _ = main.update(cx, |view, window, cx| {
+                        view.native_event(
+                            desktop_gpui::native_events::NativeEvent::Quit,
+                            window,
+                            cx,
+                        )
+                    });
+                });
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
                 // The tray also follows the app lock at once instead of on the next tick.
                 let (lock_changed, mut lock_changes) = futures::channel::mpsc::unbounded();

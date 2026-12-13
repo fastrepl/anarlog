@@ -12,8 +12,10 @@ use crate::{
     shutdown::Participant, types::failure,
 };
 
-const SERVICE_SHUTDOWN_GRACE: Duration = Duration::from_secs(4);
-const SERVICE_FINALIZE_GRACE: Duration = Duration::from_secs(1);
+// Service jobs are network or otherwise abandonable work, so quitting never waits long on them;
+// database writes go through the database queue, which always drains.
+const SERVICE_SHUTDOWN_GRACE: Duration = Duration::from_millis(250);
+const SERVICE_FINALIZE_GRACE: Duration = Duration::from_millis(250);
 const ABORT_DRAIN_TIMEOUT: Duration = Duration::from_millis(250);
 const POOL_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -340,10 +342,12 @@ async fn service_queue(
                                 dropped,
                                 grace_ms = grace.as_millis() as u64,
                                 finalize_grace_ms = finalize_grace.as_millis() as u64,
-                                "aborted stalled service jobs during shutdown drain"
+                                "abandoned stalled service jobs during shutdown drain"
                             );
+                        }
+                        if unaborted > 0 {
                             errors.push(format!(
-                                "Timed out draining {aborted} service job(s) during shutdown"
+                                "{unaborted} service job(s) did not stop during shutdown"
                             ));
                         }
                         break;
@@ -361,15 +365,12 @@ async fn service_queue(
             }
         }
     }
-    if dropped > 0 && errors.is_empty() {
+    if dropped > 0 {
         tracing::warn!(
             dropped,
             grace_ms = grace.as_millis() as u64,
             "dropped queued service jobs after shutdown grace cutoff"
         );
-        errors.push(format!(
-            "Dropped {dropped} queued service job(s) during shutdown"
-        ));
     }
     if errors.is_empty() {
         Ok(())

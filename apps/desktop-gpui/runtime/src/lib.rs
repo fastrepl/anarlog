@@ -744,8 +744,8 @@ mod shutdown_tests {
             .await
             .expect("shutdown must not hang on an unresponsive service job");
         assert!(
-            shutdown_result.is_err(),
-            "aborted hung service job must surface a drain timeout error"
+            shutdown_result.is_ok(),
+            "an abandoned service job must not fail the drain: {shutdown_result:?}"
         );
         note_reply
             .receive()
