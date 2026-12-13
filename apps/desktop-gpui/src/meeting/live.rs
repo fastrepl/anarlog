@@ -45,9 +45,9 @@ pub struct NoteSpeakers {
 }
 
 impl NoteSpeakers {
-    /// `folded` is the transcript without live words still in the journal: the note infers the
-    /// microphone's owner from those words alone.
-    fn from_transcript(transcript: SessionTranscript, folded: SessionTranscript) -> Self {
+    /// `folded` is the transcript without live words still in the journal, when it has any: the
+    /// note infers the microphone's owner from folded words alone.
+    fn from_transcript(transcript: SessionTranscript, folded: Option<SessionTranscript>) -> Self {
         let mut assigned = HashMap::new();
         for segment in &transcript.segments {
             let Some(human_id) = segment.key.speaker_human_id.as_deref() else {
@@ -60,6 +60,7 @@ impl NoteSpeakers {
             }
         }
         let mut microphone_owner = HashMap::new();
+        let folded = folded.as_ref().unwrap_or(&transcript);
         for segment in folded.segments.iter().filter(|segment| {
             segment.key.channel == anlg_transcript::ChannelProfile::DirectMic
                 && segment.key.speaker_human_id.is_none()
@@ -223,17 +224,23 @@ impl LiveState {
             };
             loop {
                 watch.snapshots.borrow_and_update();
-                let speakers = match (
-                    store.load(followed.clone(), reads.clone()),
-                    store.load_folded(followed.clone(), reads.clone()),
-                ) {
-                    (Ok(transcript), Ok(folded)) => {
-                        match (transcript.receive().await, folded.receive().await) {
-                            (Ok(transcript), Ok(folded)) => Some((transcript, folded)),
-                            _ => None,
-                        }
+                let transcript = match store.load(followed.clone(), reads.clone()) {
+                    Ok(reply) => reply.receive().await.ok(),
+                    Err(_) => None,
+                };
+                let speakers = match transcript {
+                    Some(transcript) if transcript.transcripts.iter().all(|t| t.sequence == 0) => {
+                        Some((transcript, None))
                     }
-                    _ => None,
+                    Some(transcript) => match store.load_folded(followed.clone(), reads.clone()) {
+                        Ok(reply) => reply
+                            .receive()
+                            .await
+                            .ok()
+                            .map(|folded| (transcript, Some(folded))),
+                        Err(_) => None,
+                    },
+                    None => None,
                 }
                 .map(|(transcript, folded)| {
                     (
