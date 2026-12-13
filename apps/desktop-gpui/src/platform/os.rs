@@ -142,10 +142,12 @@ mod dialog_parents {
         atomic::{AtomicU64, Ordering},
     };
 
+    #[cfg(target_os = "linux")]
+    use raw_window_handle::RawDisplayHandle;
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     use raw_window_handle::{
-        DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
-        RawWindowHandle, WindowHandle,
+        DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
+        WindowHandle,
     };
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
