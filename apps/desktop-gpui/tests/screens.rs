@@ -2249,6 +2249,10 @@ fn note_menu(
         click(cx, window, width - 110., 113.);
         capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
         type_text(cx, window, &["escape"]);
+        click(cx, window, width - 22., 70.);
+        click(cx, window, width - 110., 145.);
+        capture(cx, window, out, &format!("note-menu-move-to-{width}"));
+        type_text(cx, window, &["escape"]);
     }
 }
 

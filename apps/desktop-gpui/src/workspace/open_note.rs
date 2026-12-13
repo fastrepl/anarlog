@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 use super::{
     folder_picker::{FolderPicker, FolderPickerEvent},
-    library::OpenNote,
+    library::{OpenNote, folder_label},
     navigation::Route,
     resource_list,
     templates::{self, Library, Template},
@@ -324,6 +324,8 @@ impl EventEmitter<NoteEvent> for NoteView {}
 #[derive(Default)]
 struct Details {
     folder_path: Arc<str>,
+    /// The folder's catalog row, which `Route::Folder` names; `None` for a folder without one.
+    folder_id: Option<Arc<str>>,
     /// The memo document's stored body and format, for its tab's Copy.
     memo: (String, String),
     event_ended: bool,
@@ -1775,6 +1777,8 @@ impl NoteView {
         self.details_task = None;
         let reply = self.runtime.watch_query(
             "SELECT s.folder_path, s.event_json,
+               (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
+                 LIMIT 1) AS folder_id,
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
                  AND CASE WHEN json_valid(t.words_json) THEN json_array_length(t.words_json) ELSE 0 END > 0
                ) AS has_transcript,
@@ -1883,6 +1887,7 @@ impl NoteView {
             .filter_map(|row| serde_json::from_value(row).ok())
             .collect();
         self.details = Details {
+            folder_id: row["folder_id"].as_str().map(Into::into),
             folder_path,
             memo: (
                 memo["body"].as_str().unwrap_or_default().to_owned(),
@@ -2388,6 +2393,14 @@ impl NoteView {
         cx.notify();
     }
 
+    /// The note's folder page, or the folder list when the note has no catalogued folder.
+    fn folder_route(&self) -> Route {
+        match &self.details.folder_id {
+            Some(id) => Route::Folder(id.clone()),
+            None => Route::Folders,
+        }
+    }
+
     fn open_move_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.folder_open || self.current.is_none() {
             return;
@@ -2586,14 +2599,7 @@ impl NoteView {
                     }));
                 }
             }
-            FolderPickerEvent::SeeAll => {
-                let path = self.details.folder_path.clone();
-                cx.emit(NoteEvent::Open(if path.is_empty() {
-                    Route::Folders
-                } else {
-                    Route::Folder(path)
-                }));
-            }
+            FolderPickerEvent::SeeAll => cx.emit(NoteEvent::Open(self.folder_route())),
             FolderPickerEvent::Dismiss => {}
         }
         if let Some(focus) = self.return_focus.take() {
@@ -3789,12 +3795,45 @@ impl NoteView {
                 )
             })
             .when(breadcrumb, |view| {
+                let folder = folder_label(&self.details.folder_path);
                 view.child(
                     div()
                         .flex()
                         .min_w_0()
-                        .w(title_width)
-                        .child(self.title.clone()),
+                        .items_center()
+                        .gap_1()
+                        .when(!folder.is_empty(), |view| {
+                            view.child(
+                                div()
+                                    .id("note-breadcrumb-folder")
+                                    .debug_selector(|| "note-breadcrumb-folder".into())
+                                    .a11y_link(folder.clone())
+                                    .min_w_0()
+                                    .max_w(px(144.))
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(colors.muted_foreground)
+                                    .hover(|view| view.text_color(colors.foreground))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        cx.emit(NoteEvent::Open(this.folder_route()))
+                                    }))
+                                    .child(folder),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(colors.muted_foreground)
+                                    .child("/"),
+                            )
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .w(title_width)
+                                .child(self.title.clone()),
+                        ),
                 )
             })
             // A standalone window's header is its macOS title bar, as is the main window's there.
@@ -5119,6 +5158,90 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(note.read_with(cx, |note, _| !note.menu && note.current.is_some()));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// "See all folders" opened `Route::Folder` with the note's folder path, but the route names a
+    /// folder by its catalog id, so the folder list showed instead. It and the breadcrumb's folder
+    /// open that folder's page.
+    #[gpui::test]
+    fn see_all_folders_and_the_breadcrumb_open_the_notes_folder(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let id = futures::executor::block_on(
+            runtime
+                .create_note("Weekly product sync".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        futures::executor::block_on(super::super::folder_picker::move_notes(
+            &runtime,
+            vec![id.clone()].into(),
+            "Research".into(),
+            true,
+        ))
+        .unwrap();
+        let folder: Arc<str> = execute(
+            &runtime,
+            "SELECT id FROM folders WHERE path = 'Research'",
+            vec![],
+        )[0]["id"]
+            .as_str()
+            .unwrap()
+            .into();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let routes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let routes = routes.clone();
+            cx.subscribe(&note, move |_, event: &NoteEvent, _| {
+                if let NoteEvent::Open(route) = event {
+                    routes.borrow_mut().push(route.clone());
+                }
+            })
+            .detach();
+        });
+        note.update(cx, |note, cx| note.open(id, cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.folder_id.is_some())
+                && cx.debug_bounds("note-breadcrumb-folder").is_some()
+        });
+        let breadcrumb = cx.debug_bounds("note-breadcrumb-folder").unwrap();
+        cx.simulate_click(breadcrumb.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            routes.borrow_mut().pop(),
+            Some(Route::Folder(folder.clone()))
+        );
+
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        // Move to is the menu's second row, under Meeting info.
+        cx.simulate_click(
+            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
+            gpui::Modifiers::none(),
+        );
+        settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
+        // "See all folders" is the picker's last row.
+        let picker = cx.debug_bounds("note-folder-picker").unwrap();
+        cx.simulate_click(
+            gpui::point(picker.center().x, picker.bottom() - px(12.)),
+            gpui::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(routes.borrow_mut().pop(), Some(Route::Folder(folder)));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
