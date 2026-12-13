@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Drives the note page's title-bar row (fastrepl/anarlog#8785) on an installed macOS build:
-# a drag in its empty part, a double-click there and a second one, then a click, typing and a
-# drag-select in the note title. Logs the window frame and the row's AX elements before and after
-# each step, and screenshots the screen and the window.
+# Drives the macOS title-bar row of an installed desktop build (fastrepl/anarlog#8785 and its
+# reland): drags, double-clicks, clicks and drag-selects in the note page's header with the sidebar
+# hidden and shown, in the note's own window, on a folder page and on What's new, plus drags from
+# the top of Settings, Contacts and Automations. Logs the window frame and the row's AX elements
+# around each step, screenshots each one, writes checks.txt, and exits with verdict.py's judgement
+# for the target (control is expected to fail only the drag-select checks).
 #
-#   titlebar-check.sh <dmg> <out-dir> <fixtures-dir> <target>
+#   titlebar-check.sh <dmg> <out-dir> <fixtures-dir> <control|candidate>
 set -uo pipefail
 
 dmg=$1
@@ -13,6 +15,7 @@ fixtures=$3
 target=$4
 here=$(cd "$(dirname "$0")" && pwd)
 note_title="Weekly product sync"
+folder_name="Research"
 mkdir -p "$out"
 log="$out/log.txt"
 checks="$out/checks.txt"
@@ -25,6 +28,7 @@ check() {
 abs() { echo $(($1 < 0 ? -$1 : $1)); }
 near() { (($(abs $(($1 - $2))) <= $3)); }
 pointer() { swift "$here/pointer.swift" "$@" 2>>"$out/pointer.err"; }
+key() { osascript -e "tell application \"System Events\" to $1" 2>>"$out/osascript.err"; }
 
 note "target=$target dmg=$(basename "$dmg")"
 sw_vers | tee -a "$log"
@@ -81,11 +85,23 @@ hdiutil detach "$mount" >/dev/null
 exe="$app/Contents/MacOS/$(defaults read "$app/Contents/Info" CFBundleExecutable)"
 identifier=$(defaults read "$app/Contents/Info" CFBundleIdentifier)
 note "app=$app identifier=$identifier version=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)"
+codesign -dv "$app" >>"$log" 2>&1 || note "codesign -dv: the app bundle is not signed"
 "$exe" --print-package >"$out/print-package.json" 2>/dev/null || true
 tee -a "$log" <"$out/print-package.json"
-python3 -I "$here/build_sha.py" "$exe" ${EXPECT_SHAS:-} | tee "$out/build-sha.txt" | tee -a "$log"
+if python3 -I "$here/build_sha.py" "$exe" ${EXPECT_SHAS:-} >"$out/build-sha.txt"; then
+  check build-sha PASS "the binary carries the expected commit: $(tr '\n' ' ' <"$out/build-sha.txt")"
+else
+  check build-sha FAIL "the binary does not carry '${EXPECT_SHAS:-}': $(tr '\n' ' ' <"$out/build-sha.txt")"
+fi
 
 pid=
+# The window the AX helpers act on: "" for window 1, else a window's title.
+win_name=
+win="window 1"
+use_window() {
+  win_name=$1
+  if [[ -z "$win_name" ]]; then win="window 1"; else win="(first window whose name is \"$win_name\")"; fi
+}
 se() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1" 2>>"$out/osascript.err"; }
 launch() {
   ANARLOG_DISABLE_SENTRY=1 "$exe" >>"$out/app-$1.log" 2>&1 &
@@ -94,7 +110,7 @@ launch() {
 wait_for() {
   local text=$1 tries=$2 name=$3
   for _ in $(seq 1 "$tries"); do
-    if se "get entire contents of window 1" >"$out/ax-$name.txt" && grep -q "$text" "$out/ax-$name.txt"; then
+    if se "get entire contents of $win" >"$out/ax-$name.txt" && grep -q "$text" "$out/ax-$name.txt"; then
       return 0
     fi
     kill -0 "$pid" 2>/dev/null || return 1
@@ -102,6 +118,7 @@ wait_for() {
   done
   return 1
 }
+has() { se "get entire contents of $win" | grep -q "$1"; }
 quit() {
   kill "$pid" 2>/dev/null || true
   for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
@@ -110,25 +127,41 @@ quit() {
 }
 frontmost() {
   osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$pid"') to true' 2>>"$out/osascript.err" || true
+  [[ -n "$win_name" ]] && se "perform action \"AXRaise\" of $win" >/dev/null
+  return 0
 }
-frame() { se 'get {position, size} of window 1' | tr -d ' ' | tr ',' ' ' | awk '{printf "%d %d %d %d\n", $1, $2, $3, $4}'; }
+frame() { se "get {position, size} of $win" | tr -d ' ' | tr ',' ' ' | awk 'NF == 4 {printf "%d %d %d %d\n", $1, $2, $3, $4}'; }
+place() {
+  for _ in $(seq 1 5); do
+    se "set position of $win to {$1, $2}" >/dev/null
+    se "set size of $win to {$3, $4}" >/dev/null
+    sleep 1
+    [[ "$(frame)" == "$1 $2 $3 $4" ]] && return 0
+  done
+  note "could not place the window at $1,$2 $3x$4: it is at $(frame)"
+  return 1
+}
 shot() {
   local name=$1 rect
   frontmost
   sleep 2
   screencapture -x "$out/$name-screen.png" || true
-  rect=$(se 'get {position, size} of window 1' | tr -d ' ')
+  rect=$(se "get {position, size} of $win" | tr -d ' ')
   echo "$name window position,size: $rect" | tee -a "$out/windows.txt"
   [[ -n "$rect" ]] && screencapture -x -o -R"$rect" "$out/$name.png" || true
 }
+# Presses (AXPress) the first element of the window whose name or description is $1, or contains
+# it with "contains" as $2.
 ax_press() {
+  local test="is"
+  [[ "${2:-}" == contains ]] && test="contains"
   osascript <<EOF 2>>"$out/osascript.err"
 tell application "System Events" to tell (first process whose unix id is $pid)
-  set els to entire contents of window 1
+  set els to entire contents of $win
   repeat with k from 1 to count of els
     set e to item k of els
     try
-      if (description of e) contains "$1" or (name of e) contains "$1" then
+      if (description of e) $test "$1" or (name of e) $test "$1" then
         set label to (role of e) & " '" & (description of e) & "'"
         perform action "AXPress" of e
         return "pressed #" & k & " " & label
@@ -139,11 +172,11 @@ end tell
 return "not found"
 EOF
 }
-# Every element of window 1 as TSV: index, role, subrole, description, name, value, x, y, w, h,
+# Every element of the window as TSV: index, role, subrole, description, name, value, x, y, w, h,
 # focused, selected text. "band" keeps only elements starting in the window's top 160 points.
 ax_dump() {
   local name=$1 mode=${2:-band} started=$SECONDS
-  osascript - "$pid" "$mode" >"$out/ax-$name.tsv" 2>>"$out/osascript.err" <<'EOF'
+  osascript - "$pid" "$mode" "$win_name" >"$out/ax-$name.tsv" 2>>"$out/osascript.err" <<'EOF'
 on clean(v)
   try
     if v is missing value then return ""
@@ -164,9 +197,14 @@ end clean
 on run argv
   set thePid to (item 1 of argv) as integer
   set dumpMode to item 2 of argv
+  set winName to item 3 of argv
   set dumpLines to {}
   tell application "System Events" to tell (first process whose unix id is thePid)
-    set w to window 1
+    if winName is "" then
+      set w to window 1
+    else
+      set w to first window whose name is winName
+    end if
     set {wx, wy} to position of w
     set {ww, wh} to size of w
     set end of dumpLines to "window" & tab & wx & tab & wy & tab & ww & tab & wh
@@ -214,36 +252,224 @@ on run argv
   return dumpLines as text
 end run
 EOF
-  note "ax dump $name ($mode): $(grep -c -v -E '^(window|error)' "$out/ax-$name.tsv") elements in $((SECONDS - started)) s $(grep -m1 '^error' "$out/ax-$name.tsv" | tr '\t' ' ')"
+  note "ax dump $name ($mode, window '${win_name:-1}'): $(grep -c -v -E '^(window|error)' "$out/ax-$name.tsv") elements in $((SECONDS - started)) s $(grep -m1 '^error' "$out/ax-$name.tsv" | tr '\t' ' ')"
 }
-# Dumps the AX tree as $1 and sets gx, gy to the middle of the row's largest empty gap.
-row_point() {
-  ax_dump "$1"
-  if ! python3 -I "$here/gap.py" point "$out/ax-$1.tsv" >"$out/gap-$1.txt" 2>&1; then
-    tee -a "$log" <"$out/gap-$1.txt"
+# Point finders: each dumps the AX tree as $1 and sets gx, gy, or returns 1.
+gap_point() {
+  local name=$1 kind=$2
+  shift 2
+  ax_dump "$name"
+  if ! python3 -I "$here/gap.py" "$kind" "$out/ax-$name.tsv" "$@" >"$out/gap-$name.txt" 2>&1; then
+    tee -a "$log" <"$out/gap-$name.txt"
     return 1
   fi
-  tee -a "$log" <"$out/gap-$1.txt"
-  read -r _ gx gy _ < <(grep '^POINT' "$out/gap-$1.txt")
+  tee -a "$log" <"$out/gap-$name.txt"
+  read -r _ gx gy _ < <(grep '^POINT' "$out/gap-$name.txt")
 }
-# Dumps the AX tree as $1 and sets tx, ty, tw, th and title_line from the note title's field.
-title_field() {
-  ax_dump "$1"
-  title_line=$(python3 -I "$here/gap.py" title "$out/ax-$1.tsv" 2>&1) || { note "$1: $title_line"; return 1; }
-  note "$1: $title_line"
+row_point() { gap_point "$1" point; }
+main_point() { gap_point "$1" point main; }
+sidebar_point() { gap_point "$1" point sidebar; }
+gutter_point() { gap_point "$1" gutter; }
+top_point() { gap_point "$1" top; }
+# Field finders: each dumps the AX tree as $1 and sets tx, ty, tw, th and title_line, or returns 1.
+field_line() {
+  local name=$1
+  shift
+  ax_dump "$name"
+  title_line=$(python3 -I "$here/gap.py" "$1" "$out/ax-$name.tsv" "${@:2}" 2>&1) || { note "$name: $title_line"; return 1; }
+  note "$name: $title_line"
   read -r _ tx ty tw th _ <<<"$title_line"
 }
+title_field() { field_line "$1" title; }
+folder_field() { field_line "$1" field "$folder_name"; }
+# Sets ex_x, ex_y, ex_w, ex_h to the element named $2 in a fresh dump $1.
+element() {
+  local line
+  ax_dump "$1" full
+  line=$(python3 -I "$here/gap.py" element "$out/ax-$1.tsv" "$2" 2>&1) || { note "$1: $line"; return 1; }
+  note "$1: $line"
+  read -r _ ex_x ex_y ex_w ex_h _ <<<"$line"
+}
+skip_all() {
+  local reason=$1
+  shift
+  for name in "$@"; do check "$name" SKIP "$reason"; done
+}
+
+dx=150
+dy=90
+# drag_check <name> <point-finder>: presses where the finder points and drags by (dx, dy); passes
+# when the window moved with the pointer. Puts the window back afterwards.
+drag_check() {
+  local name=$1 finder=$2 x0 y0 w0 h0 x1 y1 w1 h1 detail
+  frontmost
+  if ! "$finder" "$name-before"; then
+    shot "$name-no-point"
+    check "$name" SKIP "no point to press: see gap-$name-before.txt"
+    return
+  fi
+  read -r x0 y0 w0 h0 < <(frame)
+  shot "$name-before"
+  pointer drag "$gx" "$gy" $((gx + dx)) $((gy + dy)) 24
+  sleep 1.5
+  read -r x1 y1 w1 h1 < <(frame)
+  shot "$name-after"
+  detail="pressed ($gx,$gy), dragged by ($dx,$dy): window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1, moved ($((x1 - x0)),$((y1 - y0)))"
+  if near $((x1 - x0)) $dx 4 && near $((y1 - y0)) $dy 4 && ((w1 == w0 && h1 == h0)); then
+    check "$name" PASS "$detail"
+  else
+    check "$name" FAIL "$detail"
+  fi
+  [[ "$x1 $y1 $w1 $h1" != "$x0 $y0 $w0 $h0" ]] && place "$x0" "$y0" "$w0" "$h0"
+}
+# zoom_check <name> <point-finder>: double-clicks where the finder points (zoom, as
+# AppleActionOnDoubleClick says), then again at a fresh point to restore (<name>-restore).
+zoom_check() {
+  local name=$1 finder=$2 x2 y2 w2 h2 x3 y3 w3 h3 x4 y4 w4 h4 minimized detail expected verdict tolerance
+  frontmost
+  if ! "$finder" "$name-before"; then
+    shot "$name-no-point"
+    skip_all "no point to double-click: see gap-$name-before.txt" "$name" "$name-restore"
+    return
+  fi
+  read -r x2 y2 w2 h2 < <(frame)
+  shot "$name-before"
+  pointer double "$gx" "$gy"
+  sleep 2.5
+  read -r x3 y3 w3 h3 < <(frame)
+  minimized=$(se "get value of attribute \"AXMinimized\" of $win")
+  shot "$name-after"
+  detail="double-clicked ($gx,$gy): window $x2,$y2 ${w2}x$h2 -> $x3,$y3 ${w3}x$h3 (minimized=$minimized); visible frame $vx,$vy ${vw}x$vh; AppleActionOnDoubleClick '${action:-unset}'"
+  case "$action" in
+    None) expected=unchanged ;;
+    Minimize) expected=minimized ;;
+    Fill) expected=fill ;;
+    *) expected=zoom ;;
+  esac
+  tolerance=4
+  [[ "$expected" == fill ]] && tolerance=40
+  case "$expected" in
+    unchanged) ((x3 == x2 && y3 == y2 && w3 == w2 && h3 == h2)) && verdict=PASS || verdict=FAIL ;;
+    minimized) [[ "$minimized" == true ]] && verdict=PASS || verdict=FAIL ;;
+    *) near "$x3" "$vx" $tolerance && near "$y3" "$vy" $tolerance && near "$w3" "$vw" $tolerance && near "$h3" "$vh" $tolerance && verdict=PASS || verdict=FAIL ;;
+  esac
+  check "$name" "$verdict" "expected $expected; $detail"
+  frontmost
+  if ((x3 == x2 && y3 == y2 && w3 == w2 && h3 == h2)); then
+    check "$name-restore" SKIP "the first double-click left the window at $x2,$y2 ${w2}x$h2, so there is nothing to restore"
+  elif "$finder" "$name-restore-before"; then
+    shot "$name-restore-before"
+    pointer double "$gx" "$gy"
+    sleep 2.5
+    read -r x4 y4 w4 h4 < <(frame)
+    shot "$name-restore-after"
+    detail="double-clicked ($gx,$gy): window $x3,$y3 ${w3}x$h3 -> $x4,$y4 ${w4}x$h4; before the first double-click $x2,$y2 ${w2}x$h2"
+    if near "$x4" "$x2" 4 && near "$y4" "$y2" 4 && near "$w4" "$w2" 4 && near "$h4" "$h2" 4; then
+      check "$name-restore" PASS "$detail"
+    else
+      check "$name-restore" FAIL "$detail"
+    fi
+  else
+    check "$name-restore" SKIP "no point to double-click after zooming: see gap-$name-restore-before.txt"
+  fi
+  read -r x4 y4 w4 h4 < <(frame)
+  [[ "$x4 $y4 $w4 $h4" != "$x2 $y2 $w2 $h2" ]] && place "$x2" "$y2" "$w2" "$h2"
+}
+# select_check <name> <field-finder>: drags from just inside the field's start towards its end;
+# passes when the window stayed put and the field reports selected text.
+select_check() {
+  local name=$1 finder=$2 sx ex sy field x0 y0 w0 h0 x1 y1 w1 h1 before selected detail
+  frontmost
+  if ! "$finder" "$name-before"; then
+    shot "$name-no-field"
+    check "$name" SKIP "the field is not in the window: see ax-$name-before.tsv"
+    return
+  fi
+  before=$title_line
+  sx=$((tx + 6))
+  ex=$((tx + (tw > 152 ? 146 : tw - 6)))
+  sy=$((ty + th / 2))
+  field="$tx,$ty ${tw}x$th"
+  read -r x0 y0 w0 h0 < <(frame)
+  shot "$name-before"
+  pointer drag "$sx" "$sy" "$ex" "$sy" 16
+  sleep 1.5
+  read -r x1 y1 w1 h1 < <(frame)
+  "$finder" "$name-after" || true
+  shot "$name-after"
+  selected=$(sed -n 's/.* selected=//p' <<<"$title_line")
+  detail="dragged ($sx,$sy) -> ($ex,$sy) inside the field at $field: window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1; before [$before] after [$title_line]"
+  if [[ "$x1 $y1 $w1 $h1" != "$x0 $y0 $w0 $h0" ]]; then
+    check "$name" FAIL "window moved by ($((x1 - x0)),$((y1 - y0))); $detail"
+    place "$x0" "$y0" "$w0" "$h0"
+  elif ((${#selected} < 2)); then
+    check "$name" FAIL "window did not move but no text was selected; $detail"
+  else
+    check "$name" PASS "window did not move and '$selected' is selected; $detail"
+  fi
+}
+# Escape, then a click in the window's body below the header, so no header field is focused.
+blur() {
+  local x y w h
+  frontmost
+  key 'key code 53'
+  sleep 0.5
+  read -r x y w h < <(frame)
+  pointer click $((x + w * 6 / 10)) $((y + h * 6 / 10))
+  sleep 1
+}
+click_title() {
+  frontmost
+  title_field "$1" || return 1
+  pointer click $((tx + tw / 2)) $((ty + th / 2))
+  sleep 1
+}
+# toggle_check <name> <label> <expect>: clicks the button named <label> with the pointer; passes
+# when the window stayed put and the window then shows a button named <expect>.
+toggle_check() {
+  local name=$1 label=$2 expect=$3 x0 y0 w0 h0 x1 y1 w1 h1 cx cy detail
+  frontmost
+  if ! element "$name-before" "$label"; then
+    shot "$name-no-button"
+    check "$name" SKIP "no '$label' button in the window"
+    return
+  fi
+  cx=$((ex_x + ex_w / 2))
+  cy=$((ex_y + ex_h / 2))
+  read -r x0 y0 w0 h0 < <(frame)
+  shot "$name-before"
+  pointer click "$cx" "$cy"
+  sleep 1.5
+  read -r x1 y1 w1 h1 < <(frame)
+  shot "$name-after"
+  detail="clicked '$label' at ($cx,$cy): window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1"
+  if [[ "$x1 $y1 $w1 $h1" != "$x0 $y0 $w0 $h0" ]]; then
+    check "$name" FAIL "window moved; $detail"
+    place "$x0" "$y0" "$w0" "$h0"
+  elif ! has "$expect"; then
+    check "$name" FAIL "window did not move but no '$expect' button appeared; $detail"
+  else
+    check "$name" PASS "window did not move and '$expect' appeared; $detail"
+  fi
+}
 finish() {
+  local verdict status
+  use_window ""
   note "windows: $(se 'count windows')"
   quit
+  verdict=$(python3 -I "$here/verdict.py" target "$target" "$checks")
+  status=$?
+  echo "$verdict" | tee "$out/verdict.txt" | tee -a "$log"
   {
     echo "### $target ($(defaults read "$app/Contents/Info" CFBundleShortVersionString), $identifier)"
     echo
-    echo "AppleActionOnDoubleClick: '${action:-unset}'. Visible frame: $vx,$vy ${vw}x$vh."
+    echo "**$(head -1 <<<"$verdict")**"
+    echo
+    echo "Build: $(cat "$out/build.txt" 2>/dev/null || echo unknown). AppleActionOnDoubleClick: '${action:-unset}'. Visible frame: $vx,$vy ${vw}x$vh."
     echo
     sed 's/^/- /' "$checks"
   } >>"${GITHUB_STEP_SUMMARY:-/dev/null}"
-  exit "${1:-0}"
+  exit "$status"
 }
 
 launch first
@@ -261,31 +487,24 @@ launch second
 if ! wait_for 'Hide sidebar' 45 home; then
   screencapture -x "$out/home-failed-screen.png" || true
   echo "::error::Home with the sidebar did not render"
-  exit 1
+  finish
 fi
 sleep 3
 frontmost
-dx=150
-dy=90
 sw=$((vw - 190 < 1200 ? vw - 190 : 1200))
 sh=$((vh - 130 < 800 ? vh - 130 : 800))
 note "window before resizing: $(frame)"
-for _ in $(seq 1 5); do
-  se "set position of window 1 to {$((vx + 20)), $((vy + 20))}" >/dev/null
-  se "set size of window 1 to {$sw, $sh}" >/dev/null
-  sleep 1
-  [[ "$(frame)" == "$((vx + 20)) $((vy + 20)) $sw $sh" ]] && break
-done
+place $((vx + 20)) $((vy + 20)) "$sw" "$sh"
 note "windows: $(se 'count windows'); window 1 set to $(frame)"
 shot home
 
-pressed=$(ax_press "$note_title")
+pressed=$(ax_press "$note_title" contains)
 note "AX press '$note_title': $pressed"
 if [[ "$pressed" == "not found" ]]; then
   read -r wx wy ww wh < <(frame)
   swift "$here/wheel.swift" $((wx + ww * 6 / 10)) $((wy + wh / 2)) -30 6 2>>"$out/wheel.err" || true
   sleep 1
-  pressed=$(ax_press "$note_title")
+  pressed=$(ax_press "$note_title" contains)
   note "AX press '$note_title' after scrolling Home down: $pressed"
 fi
 opened=
@@ -307,157 +526,236 @@ fi
 if [[ -z "$opened" ]]; then
   shot note-open-failed
   echo "::error::the note did not open"
-  finish 1
+  finish
 fi
 sleep 2
 ax_dump note-full full
 note "windows after opening the note: $(se 'count windows')"
 shot note-open
 
-# 1. Drag from the empty part of the title-bar row.
-frontmost
-row_point drag-before || { shot drag-no-gap; finish 1; }
-read -r x0 y0 w0 h0 < <(frame)
-shot drag-before
-pointer drag "$gx" "$gy" $((gx + dx)) $((gy + dy)) 24
-sleep 1.5
-read -r x1 y1 w1 h1 < <(frame)
-shot drag-after
-detail="pressed ($gx,$gy), dragged by ($dx,$dy): window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1, moved ($((x1 - x0)),$((y1 - y0)))"
-if near $((x1 - x0)) $dx 4 && near $((y1 - y0)) $dy 4 && ((w1 == w0 && h1 == h0)); then
-  check drag PASS "$detail"
-else
-  check drag FAIL "$detail"
-fi
-
-# 2. Double-click the same empty part: zoom, then a second double-click to restore.
-frontmost
-row_point zoom-before || { shot zoom-no-gap; finish 1; }
-read -r x2 y2 w2 h2 < <(frame)
-shot zoom-before
-pointer double "$gx" "$gy"
-sleep 2.5
-read -r x3 y3 w3 h3 < <(frame)
-minimized=$(se 'get value of attribute "AXMinimized" of window 1')
-shot zoom-after
-detail="double-clicked ($gx,$gy): window $x2,$y2 ${w2}x$h2 -> $x3,$y3 ${w3}x$h3 (minimized=$minimized); visible frame $vx,$vy ${vw}x$vh; AppleActionOnDoubleClick '${action:-unset}'"
-case "$action" in
-  None) expected=unchanged ;;
-  Minimize) expected=minimized ;;
-  Fill) expected=fill ;;
-  *) expected=zoom ;;
-esac
-tolerance=4
-[[ "$expected" == fill ]] && tolerance=40
-case "$expected" in
-  unchanged) ((x3 == x2 && y3 == y2 && w3 == w2 && h3 == h2)) && verdict=PASS || verdict=FAIL ;;
-  minimized) [[ "$minimized" == true ]] && verdict=PASS || verdict=FAIL ;;
-  *) near "$x3" "$vx" $tolerance && near "$y3" "$vy" $tolerance && near "$w3" "$vw" $tolerance && near "$h3" "$vh" $tolerance && verdict=PASS || verdict=FAIL ;;
-esac
-check zoom "$verdict" "expected $expected; $detail"
+# 1. The note page with the sidebar hidden (opening a note hides it).
+drag_check drag row_point
+zoom_check zoom row_point
+drag_check gutter-drag gutter_point
 
 frontmost
-if ((x3 == x2 && y3 == y2 && w3 == w2 && h3 == h2)); then
-  check zoom-restore SKIP "the first double-click left the window at $x2,$y2 ${w2}x$h2, so there is nothing to restore"
-elif row_point unzoom-before; then
-  shot unzoom-before
-  pointer double "$gx" "$gy"
-  sleep 2.5
-  read -r x4 y4 w4 h4 < <(frame)
-  shot unzoom-after
-  detail="double-clicked ($gx,$gy): window $x3,$y3 ${w3}x$h3 -> $x4,$y4 ${w4}x$h4; before the first double-click $x2,$y2 ${w2}x$h2"
-  if near "$x4" "$x2" 4 && near "$y4" "$y2" 4 && near "$w4" "$w2" 4 && near "$h4" "$h2" 4; then
-    check zoom-restore PASS "$detail"
-  else
-    check zoom-restore FAIL "$detail"
-  fi
-fi
-read -r x4 y4 w4 h4 < <(frame)
-if ((x4 != x2 || y4 != y2 || w4 != w2 || h4 != h2)); then
-  se "set position of window 1 to {$x2, $y2}" >/dev/null
-  se "set size of window 1 to {$w2, $h2}" >/dev/null
+if title_field title-before; then
+  before_line=$title_line
+  read -r x5 y5 w5 h5 < <(frame)
+  shot title-before
+  cx=$((tx + tw / 2))
+  cy=$((ty + th / 2))
+  pointer click "$cx" "$cy"
   sleep 1
-  note "set the window back to $x2,$y2 ${w2}x$h2 for the title steps: now $(frame)"
-fi
+  read -r x6 y6 w6 h6 < <(frame)
+  title_field title-clicked
+  shot title-clicked
+  detail="clicked ($cx,$cy) in the title field $tx,$ty ${tw}x$th: window $x5,$y5 ${w5}x$h5 -> $x6,$y6 ${w6}x$h6; before [$before_line] after [$title_line]"
+  if [[ "$title_line" == *"focused=true"* ]] && ((x6 == x5 && y6 == y5 && w6 == w5 && h6 == h5)); then
+    check title-click PASS "$detail"
+  else
+    check title-click FAIL "$detail"
+  fi
 
-# 3. The note title: click, type, then drag-select inside its text.
-frontmost
-title_field title-before || { shot title-missing; finish 1; }
-before_line=$title_line
-read -r x5 y5 w5 h5 < <(frame)
-shot title-before
-cx=$((tx + tw / 2))
-cy=$((ty + th / 2))
-pointer click "$cx" "$cy"
-sleep 1
-read -r x6 y6 w6 h6 < <(frame)
-title_field title-clicked
-shot title-clicked
-detail="clicked ($cx,$cy) in the title field $tx,$ty ${tw}x$th: window $x5,$y5 ${w5}x$h5 -> $x6,$y6 ${w6}x$h6; before [$before_line] after [$title_line]"
-if [[ "$title_line" == *"focused=true"* ]] && ((x6 == x5 && y6 == y5 && w6 == w5 && h6 == h5)); then
-  check title-click PASS "$detail"
+  clicked_line=$title_line
+  frontmost
+  sleep 0.5
+  key 'keystroke " diag"'
+  sleep 1.5
+  read -r x7 y7 w7 h7 < <(frame)
+  title_field title-typed
+  shot title-typed
+  detail="typed ' diag': window $x6,$y6 ${w6}x$h6 -> $x7,$y7 ${w7}x$h7; before [$clicked_line] after [$title_line]"
+  if [[ "$title_line" == *diag* && "$clicked_line" != *diag* ]] && ((x7 == x6 && y7 == y6 && w7 == w6 && h7 == h6)); then
+    check title-type PASS "$detail"
+  else
+    check title-type FAIL "$detail"
+  fi
 else
-  check title-click FAIL "$detail"
+  shot title-missing
+  skip_all "no title field in the header" title-click title-type
+fi
+select_check title-drag-select title_field
+blur
+select_check title-drag-select-unfocused title_field
+
+# 2. The same note page with the sidebar shown for the visit (Cmd-\).
+sidebar_checks=(sidebar-note-drag sidebar-note-zoom sidebar-note-zoom-restore sidebar-note-title-drag-select-unfocused
+  sidebar-note-title-drag-select sidebar-top-row-drag sidebar-gutter-drag)
+blur
+key 'keystroke "\\" using command down'
+sleep 1.5
+if ! wait_for 'Hide sidebar' 3 note-sidebar; then
+  frontmost
+  key 'keystroke "\\" using command down'
+  sleep 1.5
+fi
+if wait_for 'Hide sidebar' 3 note-sidebar; then
+  ax_dump note-sidebar-full full
+  shot note-sidebar
+  drag_check sidebar-note-drag main_point
+  zoom_check sidebar-note-zoom main_point
+  blur
+  select_check sidebar-note-title-drag-select-unfocused title_field
+  click_title sidebar-title-click
+  select_check sidebar-note-title-drag-select title_field
+  drag_check sidebar-top-row-drag sidebar_point
+  drag_check sidebar-gutter-drag gutter_point
+else
+  shot note-sidebar-failed
+  skip_all "Cmd-\\ did not show the sidebar on the note page" "${sidebar_checks[@]}"
 fi
 
-clicked_line=$title_line
+# 3. The note in its own window (More > Open in New Window).
+standalone_checks=(standalone-title-drag-select-unfocused standalone-title-drag-select standalone-drag standalone-zoom
+  standalone-zoom-restore)
 frontmost
+main_name=$(se 'get name of window 1')
+note "AX press 'More': $(ax_press More)"
+sleep 1.5
+ax_dump more-menu full
+shot more-menu
+note "AX press 'Open in New Window': $(ax_press 'Open in New Window')"
+windows=1
+for _ in $(seq 1 10); do
+  sleep 1
+  windows=$(se 'count windows')
+  ((windows >= 2)) && break
+done
+note "windows after Open in New Window: $windows; names: $(se 'get name of every window')"
+note_window=
+if ((windows >= 2)); then
+  for i in $(seq 1 "$windows"); do
+    name=$(se "get name of window $i")
+    [[ -n "$name" && "$name" != "missing value" && "$name" != "$main_name" ]] && { note_window=$name; break; }
+  done
+fi
+if [[ -n "$note_window" ]]; then
+  use_window "$note_window"
+  sleep 2
+  place $((vx + 80)) $((vy + 60)) $((sw - 160)) $((sh - 100))
+  ax_dump standalone-full full
+  shot standalone
+  blur
+  select_check standalone-title-drag-select-unfocused title_field
+  click_title standalone-title-click
+  select_check standalone-title-drag-select title_field
+  drag_check standalone-drag row_point
+  zoom_check standalone-zoom row_point
+  frontmost
+  key 'keystroke "w" using command down'
+  for _ in $(seq 1 10); do
+    sleep 1
+    (($(se 'count windows') < windows)) && break
+  done
+  if (($(se 'count windows') >= windows)); then
+    note "Cmd-W left the note window open; pressing its close button"
+    se "click (first button whose subrole is \"AXCloseButton\") of $win" >/dev/null
+    sleep 2
+  fi
+  use_window ""
+  note "windows after closing the note window: $(se 'count windows')"
+else
+  shot standalone-failed
+  skip_all "the note's own window did not open" "${standalone_checks[@]}"
+fi
+
+# 4. A folder page with the sidebar shown, then the sidebar toggle in the title-bar row.
+folder_checks=(folder-drag folder-zoom folder-zoom-restore folder-name-drag-select sidebar-toggle-hide sidebar-toggle-show)
+use_window ""
+frontmost
+place $((vx + 20)) $((vy + 20)) "$sw" "$sh"
+if has 'Show sidebar'; then
+  note "AX press 'Show sidebar': $(ax_press 'Show sidebar')"
+  sleep 1
+fi
+if ! has 'Hide sidebar'; then
+  key 'keystroke "\\" using command down'
+  sleep 1.5
+fi
+note "AX press '$folder_name': $(ax_press "$folder_name")"
+opened=
+for _ in $(seq 1 6); do
+  sleep 2
+  folder_field folder-open >/dev/null && { opened=1; break; }
+done
+ax_dump folder-full full
+shot folder-open
+if [[ -n "$opened" ]]; then
+  drag_check folder-drag main_point
+  zoom_check folder-zoom main_point
+  select_check folder-name-drag-select folder_field
+  toggle_check sidebar-toggle-hide 'Hide sidebar' 'Show sidebar'
+  ax_dump folder-sidebar-hidden full
+  toggle_check sidebar-toggle-show 'Show sidebar' 'Hide sidebar'
+else
+  skip_all "the $folder_name folder page did not open (no '$folder_name' text field)" "${folder_checks[@]}"
+fi
+
+# 5. What's new (Cmd-K > Release notes) with the sidebar hidden.
+frontmost
+key 'key code 53'
 sleep 0.5
-osascript -e 'tell application "System Events" to keystroke " diag"' 2>>"$out/osascript.err"
+key 'keystroke "k" using command down'
 sleep 1.5
-read -r x7 y7 w7 h7 < <(frame)
-title_field title-typed
-shot title-typed
-detail="typed ' diag': window $x6,$y6 ${w6}x$h6 -> $x7,$y7 ${w7}x$h7; before [$clicked_line] after [$title_line]"
-if [[ "$title_line" == *diag* && "$clicked_line" != *diag* ]] && ((x7 == x6 && y7 == y6 && w7 == w6 && h7 == h6)); then
-  check title-type PASS "$detail"
+key 'keystroke "Release notes"'
+sleep 1.5
+shot whatsnew-picker
+key 'key code 36'
+sleep 3
+if has 'Hide sidebar'; then
+  note "AX press 'Hide sidebar': $(ax_press 'Hide sidebar')"
+  sleep 1
+fi
+ax_dump whatsnew-full full
+shot whatsnew-open
+if folder_field whatsnew-not-folder >/dev/null || title_field whatsnew-not-note >/dev/null; then
+  skip_all "What's new did not replace the previous page" whatsnew-drag whatsnew-zoom whatsnew-zoom-restore
 else
-  check title-type FAIL "$detail"
+  grep -qi "what.s new\|release" "$out/ax-whatsnew-full.tsv" || note "no 'What's new' text in the AX tree; see whatsnew-open.png"
+  drag_check whatsnew-drag row_point
+  zoom_check whatsnew-zoom row_point
 fi
 
-sx=$((tx + 6))
-ex=$((tx + (tw > 152 ? 146 : tw - 6)))
-sy=$((ty + th / 2))
-field="$tx,$ty ${tw}x$th"
-shot select-before
-read -r x8 y8 w8 h8 < <(frame)
-pointer drag "$sx" "$sy" "$ex" "$sy" 16
-sleep 1.5
-read -r x9 y9 w9 h9 < <(frame)
-title_field title-selected
-shot select-after
-detail="dragged ($sx,$sy) -> ($ex,$sy) inside the title field at $field: window $x8,$y8 ${w8}x$h8 -> $x9,$y9 ${w9}x$h9; after [$title_line]"
-if ((x9 == x8 && y9 == y8 && w9 == w8 && h9 == h8)); then
-  check title-drag-select PASS "window did not move; $detail"
-else
-  check title-drag-select FAIL "window moved by ($((x9 - x8)),$((y9 - y8))); $detail"
-fi
-
-# The same drag-select on the title while it isn't focused: Escape, then a click in the note body.
+# 6. Drags from the top padding of pages whose own sidebar replaces the workspace's: Settings,
+# Contacts with no contact selected, and the Automations overview. These pages have no sidebar
+# toggle, so one still showing means the page did not open.
+open_page() {
+  frontmost
+  key 'key code 53'
+  sleep 0.5
+  key 'keystroke "k" using command down'
+  sleep 1.5
+  key "keystroke \"$1\""
+  sleep 1.5
+  key 'key code 36'
+  sleep 3
+}
+toggle_shown() { has 'Hide sidebar' || has 'Show sidebar'; }
 frontmost
-osascript -e 'tell application "System Events" to key code 53' 2>>"$out/osascript.err"
-sleep 1
-read -r x10 y10 w10 h10 < <(frame)
-pointer click $((x10 + w10 / 2)) $((y10 + h10 * 6 / 10))
-sleep 1
-title_field title-blurred || { shot title-missing; finish 1; }
-sx=$((tx + 6))
-ex=$((tx + (tw > 152 ? 146 : tw - 6)))
-sy=$((ty + th / 2))
-field="$tx,$ty ${tw}x$th"
-shot select-unfocused-before
-read -r x10 y10 w10 h10 < <(frame)
-pointer drag "$sx" "$sy" "$ex" "$sy" 16
-sleep 1.5
-read -r x11 y11 w11 h11 < <(frame)
-blurred_line=$title_line
-title_field title-selected-unfocused
-shot select-unfocused-after
-detail="dragged ($sx,$sy) -> ($ex,$sy) inside the unfocused title field at $field: window $x10,$y10 ${w10}x$h10 -> $x11,$y11 ${w11}x$h11; before [$blurred_line] after [$title_line]"
-if ((x11 == x10 && y11 == y10 && w11 == w10 && h11 == h10)); then
-  check title-drag-select-unfocused PASS "window did not move; $detail"
+key 'key code 53'
+sleep 0.5
+key 'keystroke "," using command down'
+sleep 3
+ax_dump settings-full full
+shot settings-open
+if has 'Go home' && ! toggle_shown; then
+  drag_check settings-top-drag top_point
+  note "AX press 'Go home': $(ax_press 'Go home')"
+  sleep 2
 else
-  check title-drag-select-unfocused FAIL "window moved by ($((x11 - x10)),$((y11 - y10))); $detail"
+  skip_all "Cmd-, did not open Settings" settings-top-drag
 fi
+for page in Contacts Automations; do
+  name="$(tr '[:upper:]' '[:lower:]' <<<"$page")-top-drag"
+  open_page "$page"
+  ax_dump "$page-full" full
+  shot "$page-open"
+  if toggle_shown; then
+    skip_all "Cmd-K '$page' did not open the page (a sidebar toggle is still showing)" "$name"
+  else
+    drag_check "$name" top_point
+  fi
+done
 
-finish 0
+finish
