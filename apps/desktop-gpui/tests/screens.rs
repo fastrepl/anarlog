@@ -177,6 +177,10 @@ fn main() {
         language_chips(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("self-label") {
+        self_label(&mut cx, window, &runtime, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -483,6 +487,24 @@ fn language_chips(
     );
     settle(cx);
     capture(cx, window, out, "language-chips-wrapped");
+}
+
+/// The transcript and its speaker picker once the self contact is marked "This is me".
+fn self_label(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('self_human_id', '"00000000-0000-0000-0000-000000000000"')"#,
+    );
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    capture(cx, window, out, "self-label-transcript");
+    click(cx, window, 44., 115.);
+    capture(cx, window, out, "self-label-speaker");
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,

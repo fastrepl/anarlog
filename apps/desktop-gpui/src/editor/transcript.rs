@@ -1394,9 +1394,26 @@ struct Row {
     transcript: Option<Arc<str>>,
     key: SegmentKey,
     label: SharedString,
+    /// The local user spoke it, so the screen shows [`speaker::self_display_label`] for `label`.
+    is_self: bool,
     start_ms: i64,
     words: Vec<SegmentWord>,
     text: String,
+}
+
+fn is_self_segment(
+    segment: &RenderedTranscriptSegment,
+    self_identity: Option<&SelfIdentity>,
+) -> bool {
+    let Some(self_id) = self_identity.and_then(|identity| identity.human_id.as_deref()) else {
+        return false;
+    };
+    segment.key.speaker_human_id.as_deref() == Some(self_id)
+        || segment
+            .provisional_speaker
+            .as_ref()
+            .and_then(|speaker| speaker.human_id.as_deref())
+            == Some(self_id)
 }
 
 fn row_transcript(
@@ -1429,12 +1446,14 @@ fn merge(
         .iter()
         .flat_map(|segment| segment.words.iter().filter_map(|word| word.id.as_deref()))
         .collect();
-    let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str)> = HashMap::new();
+    let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str, bool)> = HashMap::new();
     for segment in stored {
         if segment.key.speaker_human_id.is_some() {
+            let is_self = is_self_segment(segment, self_identity);
             for word in &segment.words {
                 if let Some(id) = word.id.as_deref() {
-                    stored_word_speakers.insert(id, (&segment.key, segment.speaker_label.as_str()));
+                    stored_word_speakers
+                        .insert(id, (&segment.key, segment.speaker_label.as_str(), is_self));
                 }
             }
         }
@@ -1463,98 +1482,115 @@ fn merge(
             transcript,
             key: segment.key.clone(),
             label: segment.speaker_label.clone().into(),
+            is_self: is_self_segment(segment, self_identity),
             start_ms: segment.start_ms,
             words,
             text: segment.text.clone(),
         });
     }
     for segment in live {
-        let fallback_label = |rows: &[Row], labeler: &mut SpeakerLabeler| -> SharedString {
+        let fallback_label = |rows: &[Row], labeler: &mut SpeakerLabeler| -> (SharedString, bool) {
             if segment.key.channel == ChannelProfile::DirectMic
                 && segment.key.speaker_human_id.is_none()
                 && let Some(identity) = self_identity
             {
-                return SharedString::from(identity.label().to_owned());
+                return (
+                    SharedString::from(identity.label().to_owned()),
+                    identity.human_id.is_some(),
+                );
             }
             if let Some(human_id) = segment.key.speaker_human_id.as_deref()
                 && let Some(identity) = self_identity
                 && identity.human_id.as_deref() == Some(human_id)
             {
-                return SharedString::from(identity.label().to_owned());
+                return (SharedString::from(identity.label().to_owned()), true);
             }
             if segment.key.channel == ChannelProfile::RemoteParty
                 && segment.key.speaker_human_id.is_none()
                 && let Some(remote) = sole_remote
             {
-                return SharedString::from(remote.name.clone());
+                return (SharedString::from(remote.name.clone()), false);
             }
             rows.iter()
                 .find(|row| row.key == segment.key)
-                .map(|row| row.label.clone())
+                .map(|row| (row.label.clone(), row.is_self))
                 .unwrap_or_else(|| {
-                    format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into()
+                    (
+                        format!("Speaker {}", labeler.unknown_speaker_number(&segment.key)).into(),
+                        false,
+                    )
                 })
         };
         let transcript = row_transcript(&segment.words, word_transcripts, live_transcript);
         if segment.words.is_empty() {
-            let label = fallback_label(&rows, &mut labeler);
+            let (label, is_self) = fallback_label(&rows, &mut labeler);
             rows.push(Row {
                 id: segment.id.clone(),
                 transcript,
                 key: segment.key.clone(),
                 label,
+                is_self,
                 start_ms: segment.start_ms,
                 words: Vec::new(),
                 text: segment.text.clone(),
             });
             continue;
         }
-        let mut runs: Vec<(SegmentKey, SharedString, Vec<SegmentWord>)> = Vec::new();
-        let mut cached_fallback: Option<SharedString> = None;
+        let mut runs: Vec<(SegmentKey, SharedString, bool, Vec<SegmentWord>)> = Vec::new();
+        let mut cached_fallback: Option<(SharedString, bool)> = None;
         for word in &segment.words {
             let resolved = word
                 .id
                 .as_deref()
                 .and_then(|id| stored_word_speakers.get(id))
-                .map(|(key, label)| ((*key).clone(), SharedString::from((*label).to_owned())));
-            let (key, label) = match resolved {
+                .map(|(key, label, is_self)| {
+                    (
+                        (*key).clone(),
+                        SharedString::from((*label).to_owned()),
+                        *is_self,
+                    )
+                });
+            let (key, label, is_self) = match resolved {
                 Some(found) => found,
                 None if !word.is_final => runs
                     .last()
-                    .map(|(key, label, _)| (key.clone(), label.clone()))
+                    .map(|(key, label, is_self, _)| (key.clone(), label.clone(), *is_self))
                     .unwrap_or_else(|| {
-                        let label = cached_fallback
+                        let (label, is_self) = cached_fallback
                             .get_or_insert_with(|| fallback_label(&rows, &mut labeler))
                             .clone();
-                        (segment.key.clone(), label)
+                        (segment.key.clone(), label, is_self)
                     }),
                 None => {
-                    let label = cached_fallback
+                    let (label, is_self) = cached_fallback
                         .get_or_insert_with(|| fallback_label(&rows, &mut labeler))
                         .clone();
-                    (segment.key.clone(), label)
+                    (segment.key.clone(), label, is_self)
                 }
             };
             match runs.last_mut() {
-                Some((last_key, last_label, words)) if *last_key == key && *last_label == label => {
+                Some((last_key, last_label, _, words))
+                    if *last_key == key && *last_label == label =>
+                {
                     words.push(word.clone());
                 }
-                _ => runs.push((key, label, vec![word.clone()])),
+                _ => runs.push((key, label, is_self, vec![word.clone()])),
             }
         }
         if runs.len() == 1 {
-            let (key, label, words) = runs.into_iter().next().unwrap();
+            let (key, label, is_self, words) = runs.into_iter().next().unwrap();
             rows.push(Row {
                 id: segment.id.clone(),
                 transcript,
                 key,
                 label,
+                is_self,
                 start_ms: segment.start_ms,
                 words,
                 text: segment.text.clone(),
             });
         } else {
-            for (index, (key, label, words)) in runs.into_iter().enumerate() {
+            for (index, (key, label, is_self, words)) in runs.into_iter().enumerate() {
                 let start_ms = words.first().map_or(segment.start_ms, |w| w.start_ms);
                 let text = words
                     .iter()
@@ -1572,6 +1608,7 @@ fn merge(
                     transcript: run_transcript,
                     key,
                     label,
+                    is_self,
                     start_ms,
                     words,
                     text,
@@ -2019,6 +2056,15 @@ impl TranscriptView {
     fn rows(&self, cx: &App) -> Vec<Row> {
         let live = self.live(cx);
         self.merge_rows(live.as_ref())
+    }
+
+    /// The speaker name the screen shows for `row`; the user's own turns read "<Name> (you)".
+    fn row_label(&self, row: &Row, cx: &App) -> SharedString {
+        if row.is_self {
+            speaker::self_display_label(self.self_identity.name.as_deref(), cx).into()
+        } else {
+            row.label.clone()
+        }
     }
 
     fn change_selected_speaker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2567,6 +2613,7 @@ impl Render for TranscriptView {
                             transcript: Some(editor.transcript.clone()),
                             key: editor.key.clone(),
                             label: editor.label.clone(),
+                            is_self: false,
                             start_ms: editor.source_words.first().map_or(0, |word| word.start_ms),
                             words: Vec::new(),
                             text: editor.input.read(cx).buffer.text.clone(),
@@ -2769,7 +2816,7 @@ impl Render for TranscriptView {
                                 .into_any_element()
                         });
                     let id = row.id.clone();
-                    let spoken = format!("{}: {}", row.label, row.text);
+                    let spoken = format!("{}: {}", self.row_label(row, cx), row.text);
                     children.push(
                         div()
                             .when(index > 0, |view| view.pt_4())
@@ -3120,6 +3167,7 @@ impl TranscriptView {
             .as_ref()
             .is_some_and(|picker| picker.is_segment_header(&row.id));
         let targets = speakers::Target::for_row(row, &self.word_transcripts, live_transcript);
+        let label = self.row_label(row, cx);
         div()
             .relative()
             .py_1()
@@ -3164,7 +3212,7 @@ impl TranscriptView {
                     .child(
                         div()
                             .id(("speaker", index))
-                            .a11y_button(format!("Speaker: {}", row.label))
+                            .a11y_button(format!("Speaker: {label}"))
                             .aria_expanded(open)
                             .my(px(-2.))
                             .py(px(2.))
@@ -3179,7 +3227,7 @@ impl TranscriptView {
                                     this.open_picker(segment.clone(), targets.clone(), window, cx)
                                 }))
                             })
-                            .child(row.label.clone()),
+                            .child(label),
                     )
                     .when(open, |view| {
                         view.children(self.speaker_picker(colors, cx).map(|picker| {
@@ -3976,6 +4024,7 @@ mod tests {
             transcript: None,
             key,
             label: "Speaker 1".into(),
+            is_self: false,
             start_ms: 0,
             words: vec![
                 timed("a", "One.", 0, 100),
@@ -4093,6 +4142,7 @@ mod tests {
                 speaker_human_id: None,
             },
             label: SharedString::default(),
+            is_self: false,
             start_ms: 0,
             words: vec![word(Some(id), "hi", true)],
             text: "hi".into(),
@@ -7228,8 +7278,8 @@ mod tests {
                 view.read_with(cx, |view, cx| {
                     let labels: Vec<String> = view
                         .rows(cx)
-                        .into_iter()
-                        .map(|row| row.label.to_string())
+                        .iter()
+                        .map(|row| view.row_label(row, cx).to_string())
                         .collect();
                     labels == expected
                 })
@@ -7244,7 +7294,11 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        wait_labels(cx, ["Jane Doe", "Speaker 1"]);
+        wait_labels(cx, ["Jane Doe (you)", "Speaker 1"]);
+        // Only the screen marks the user; stored labels, which exports use, keep the bare name.
+        view.read_with(cx, |view, _| {
+            assert_eq!(view.segments[0].speaker_label, "Jane Doe");
+        });
 
         // Blank contact name falls back to "You" instead of rendering an empty label.
         futures::executor::block_on(
@@ -7276,7 +7330,7 @@ mod tests {
             .receive(),
         )
         .unwrap();
-        wait_labels(cx, ["Jane Doe", "Speaker 1"]);
+        wait_labels(cx, ["Jane Doe (you)", "Speaker 1"]);
 
         futures::executor::block_on(
             ops::submit(&runtime, Write::SetSelfHuman(None))

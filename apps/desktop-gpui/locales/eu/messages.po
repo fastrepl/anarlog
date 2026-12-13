@@ -92,6 +92,10 @@ msgstr ""
 msgid "{months} months ago"
 msgstr ""
 
+#: src/meeting/speaker.rs
+msgid "{name} (you)"
+msgstr ""
+
 #: src/settings/stats/insights.tsx
 msgid "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
 msgstr ""

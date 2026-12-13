@@ -47,6 +47,15 @@ impl SelfIdentity {
     }
 }
 
+/// How transcript and meeting screens name the local user: "<Name> (you)", or "You" while no
+/// name is known. Stored speaker labels and exports keep the bare name.
+pub fn self_display_label(name: Option<&str>, cx: &gpui::App) -> String {
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => crate::i18n::tf("{name} (you)", &[("name", name)], cx),
+        None => DEFAULT_SELF_LABEL.to_owned(),
+    }
+}
+
 pub fn parse_self_human_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
