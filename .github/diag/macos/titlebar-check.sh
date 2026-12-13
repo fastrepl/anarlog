@@ -43,8 +43,12 @@ note "visible frame of the main screen: $vx,$vy ${vw}x$vh"
 # Harness self-test: the same synthetic double-click on a TextEdit document's native title bar.
 echo "title-bar double-click self-test" >"$out/selftest.txt"
 open -a TextEdit "$out/selftest.txt"
-sleep 4
 te() { osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to $1" 2>>"$out/osascript.err"; }
+for _ in $(seq 1 15); do
+  (($(te 'count windows' || echo 0) > 0)) && break
+  sleep 1
+done
+sleep 1
 te "set position of window 1 to {$((vx + 100)), $((vy + 100))}" >/dev/null
 te "set size of window 1 to {700, 500}" >/dev/null
 sleep 1
@@ -261,14 +265,24 @@ dy=90
 sw=$((vw - 190 < 1200 ? vw - 190 : 1200))
 sh=$((vh - 130 < 800 ? vh - 130 : 800))
 note "window before resizing: $(frame)"
-se "set position of window 1 to {$((vx + 20)), $((vy + 20))}" >/dev/null
-se "set size of window 1 to {$sw, $sh}" >/dev/null
-sleep 1
+for _ in $(seq 1 5); do
+  se "set position of window 1 to {$((vx + 20)), $((vy + 20))}" >/dev/null
+  se "set size of window 1 to {$sw, $sh}" >/dev/null
+  sleep 1
+  [[ "$(frame)" == "$((vx + 20)) $((vy + 20)) $sw $sh" ]] && break
+done
 note "windows: $(se 'count windows'); window 1 set to $(frame)"
 shot home
 
 pressed=$(ax_press "$note_title")
 note "AX press '$note_title': $pressed"
+if [[ "$pressed" == "not found" ]]; then
+  read -r wx wy ww wh < <(frame)
+  swift "$here/wheel.swift" $((wx + ww * 6 / 10)) $((wy + wh / 2)) -30 6 2>>"$out/wheel.err" || true
+  sleep 1
+  pressed=$(ax_press "$note_title")
+  note "AX press '$note_title' after scrolling Home down: $pressed"
+fi
 opened=
 for _ in $(seq 1 8); do
   sleep 2
