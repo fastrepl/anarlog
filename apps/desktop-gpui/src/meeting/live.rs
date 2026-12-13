@@ -117,6 +117,8 @@ pub struct LiveState {
     /// Earlier recordings still saving after a newer one started.
     saving: Vec<SessionId>,
     segments: BTreeMap<String, Arc<LiveTranscriptSegment>>,
+    /// The capture `segments` belong to, which takes words while it still loads its note.
+    segments_for: Option<SessionId>,
     revision: u64,
     /// How the recording note names its voices, for live captions.
     note_speakers: Option<(SessionId, Arc<NoteSpeakers>)>,
@@ -281,13 +283,17 @@ impl LiveState {
             Phase::Finalizing => SessionMode::Finalizing,
             Phase::Idle | Phase::Loading | Phase::Failed => SessionMode::Inactive,
         };
-        let session = update.session.filter(|_| mode != SessionMode::Inactive);
+        let loading = update.phase == Phase::Loading;
+        let session = update
+            .session
+            .filter(|_| mode != SessionMode::Inactive || loading);
         let Some(session) = session else {
             self.segments.clear();
             return None;
         };
-        if update.resync || self.current.as_ref().map(|live| &live.session) != Some(&session) {
+        if update.resync || self.segments_for.as_ref() != Some(&session) {
             self.segments.clear();
+            self.segments_for = Some(session.clone());
         }
         let changed = !update.changes.is_empty();
         for (id, segment) in update.changes {
@@ -295,6 +301,10 @@ impl LiveState {
                 Some(segment) => self.segments.insert(id, segment),
                 None => self.segments.remove(&id),
             };
+        }
+        // Words heard before the capture turns live wait for its recording.
+        if loading {
+            return None;
         }
         let segments = match &self.current {
             Some(current) if !changed && current.session == session => current.segments.clone(),
@@ -513,6 +523,36 @@ mod tests {
         assert_eq!(finalizing.segments, live.segments);
         assert_eq!(state.apply(update(Phase::Idle)), None);
         assert!(state.segments.is_empty());
+    }
+
+    #[test]
+    fn words_taken_while_the_capture_loads_show_once_it_listens() {
+        let mut state = LiveState::default();
+        let mut loading = update(Phase::Loading);
+        loading.changes = [("a".into(), segment("a", 0))].into();
+        assert_eq!(state.apply(loading), None);
+        // The poll that took those words moved past them, so the next one brings only new ones.
+        let live = state.apply(update(Phase::Listening)).unwrap();
+        let ids: Vec<_> = live
+            .segments
+            .iter()
+            .map(|segment| segment.id.as_str())
+            .collect();
+        assert_eq!(ids, ["a"], "the words heard while the capture loaded");
+
+        // Another note's capture never shows them.
+        let other = |phase| CaptureUpdate {
+            session: Some(SessionId("t".into())),
+            ..update(phase)
+        };
+        assert_eq!(state.apply(other(Phase::Loading)), None);
+        assert!(
+            state
+                .apply(other(Phase::Listening))
+                .unwrap()
+                .segments
+                .is_empty()
+        );
     }
 
     #[test]
