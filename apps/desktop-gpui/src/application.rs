@@ -27,7 +27,7 @@ use std::{
 };
 
 use desktop_runtime::{DocumentSnapshot, Reply, RuntimeHandle, ServiceError, SessionId};
-use futures::{FutureExt as _, StreamExt, future::BoxFuture};
+use futures::{StreamExt, future::BoxFuture};
 use gpui::{
     AppContext, Context, Entity, Focusable, Render, Subscription, Window, div, prelude::*, px,
 };
@@ -2063,10 +2063,10 @@ impl ApplicationView {
         self.pending_product = None;
         // Shipping records inside the note itself; only an explicit open shows the meeting pane.
         let reply = match &intent {
-            MeetingIntent::Start { session_id } => {
-                Some(host::acknowledged(host::start(&services, session_id.clone())).boxed())
+            MeetingIntent::Start { session_id } => Some(host::start(&services, session_id.clone())),
+            MeetingIntent::Stop { session_id } => {
+                Some(services.capture.stop_session(session_id.clone()))
             }
-            MeetingIntent::Stop { session_id } => Some(host::stop_session(&services, session_id)),
             MeetingIntent::Open(_) => None,
         };
         if let Some(reply) = reply {
@@ -2074,16 +2074,18 @@ impl ApplicationView {
                 MeetingIntent::Start { session_id } => Some(session_id.clone()),
                 _ => None,
             };
-            cx.spawn(async move |this, cx| match reply.await {
-                Ok(()) => {
-                    if let Some(session) = started {
-                        let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
+            cx.spawn(
+                async move |this, cx| match host::acknowledged(reply).await {
+                    Ok(()) => {
+                        if let Some(session) = started {
+                            let _ = this.update(cx, |this, cx| this.join_welcome_demo(session, cx));
+                        }
                     }
-                }
-                Err(error) => {
-                    let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
-                }
-            })
+                    Err(error) => {
+                        let _ = this.update(cx, |this, cx| this.capture_failed(&error, cx));
+                    }
+                },
+            )
             .detach();
             return;
         }
@@ -4057,7 +4059,8 @@ mod attachment_pause_tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    /// Swaps in a capture on mock audio; a note's start waits for `gate` when one is given.
+    /// Swaps in a capture on mock audio; a note's start waits for `gate` when one is given, and
+    /// fails if the gate is dropped.
     fn install_capture(
         app: &PauseTestApp,
         gate: Option<oneshot::Receiver<()>>,
@@ -4068,7 +4071,8 @@ mod attachment_pause_tests {
             let gate = gate.lock().unwrap().take();
             Box::pin(async move {
                 if let Some(gate) = gate {
-                    let _ = gate.await;
+                    gate.await
+                        .map_err(|_| desktop_runtime::ServiceError::Closed)?;
                 }
                 Ok(crate::meeting::capture::CaptureConfig {
                     params: anlg_listener_core::actors::SessionParams {
@@ -4247,6 +4251,61 @@ mod attachment_pause_tests {
 
         assert_ne!(settled(&capture).0, Phase::Listening);
         assert!(capture.active_capture().is_none());
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_stop_for_a_note_that_fails_to_start_spares_the_next_recording(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel::<()>();
+        let capture = install_capture(&app, Some(gate), cx);
+        let later = futures::executor::block_on(
+            app.runtime
+                .create_note("Later meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let starting = capture.start(app.session_id.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while capture.take_update(u64::MAX).session.as_ref() != Some(&app.session_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start never began"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let next = capture.start(later.clone()).unwrap();
+
+        // The Mac sleeps while the first note is still being prepared, and its start then fails.
+        cx.update(|cx| {
+            let window = cx
+                .windows()
+                .into_iter()
+                .find(|window| window.downcast::<ApplicationView>().is_some())
+                .unwrap();
+            cx.update_window(window, |_, window, cx| {
+                app.app_entity.update(cx, |app, cx| {
+                    app.automation_request(&crate::meeting::automation::Request::Stop, window, cx)
+                })
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        drop(release);
+        assert!(futures::executor::block_on(starting).unwrap().is_err());
+        futures::executor::block_on(next).unwrap().unwrap();
+        futures::executor::block_on(capture.devices().unwrap())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later)));
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 }

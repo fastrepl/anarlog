@@ -6365,6 +6365,7 @@ enum Command {
     },
     Stop(oneshot::Sender<Result<()>>),
     StopCapture(CaptureIdentity, oneshot::Sender<Result<bool>>),
+    StopSession(SessionId, oneshot::Sender<Result<()>>),
     Devices(oneshot::Sender<Result<Devices>>),
     Microphone(Option<String>, oneshot::Sender<Result<()>>),
     AudioPath(SessionId, oneshot::Sender<Result<PathBuf>>),
@@ -6594,6 +6595,25 @@ impl CaptureService {
                                 .await;
                                 let _ = reply.send(result);
                             }
+                            Some(Command::StopSession(session, reply)) => {
+                                let result = match thread_runtime.active_for_session(&session.0) {
+                                    Some(capture) => stop_capture_on_worker(
+                                        &runtime,
+                                        &root,
+                                        &shared,
+                                        &thread_runtime,
+                                        &thread_router,
+                                        &adapter,
+                                        &mut lifecycle,
+                                        &mut finishing,
+                                        capture,
+                                    )
+                                    .await
+                                    .map(drop),
+                                    None => Ok(()),
+                                };
+                                let _ = reply.send(result);
+                            }
                             Some(Command::Devices(reply)) => {
                                 let audio = thread_router.clone();
                                 let result = tokio::task::spawn_blocking(move || Devices {
@@ -6791,6 +6811,16 @@ impl CaptureService {
         let (reply, receive) = oneshot::channel();
         self.sender
             .try_send(Command::StopCapture(capture, reply))
+            .map_err(|_| ServiceError::Busy)?;
+        Ok(receive)
+    }
+
+    /// Stops the note's capture once the worker reaches this request, after any start queued
+    /// before it, and leaves another note's capture alone.
+    pub fn stop_session(&self, session: SessionId) -> Result<oneshot::Receiver<Result<()>>> {
+        let (reply, receive) = oneshot::channel();
+        self.sender
+            .try_send(Command::StopSession(session, reply))
             .map_err(|_| ServiceError::Busy)?;
         Ok(receive)
     }
