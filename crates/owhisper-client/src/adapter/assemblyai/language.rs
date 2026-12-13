@@ -2,14 +2,14 @@ use crate::adapter::{LanguageQuality, LanguageSupport};
 
 // https://www.assemblyai.com/docs/streaming/select-the-speech-model
 // https://www.assemblyai.com/docs/streaming/multilingual-transcription
-// universal-3-5-pro (default live speech_model) supports 18 streaming languages.
+// universal-3-5-pro (a saved, deprecated live choice) supports 18 streaming languages.
 pub(super) const STREAMING_LANGUAGES_U35: &[&str] = &[
     "en", "es", "de", "fr", "pt", "it", "tr", "nl", "sv", "no", "da", "fi", "hi", "vi", "ar", "he",
     "ja", "zh",
 ];
 
-// universal-3-6-pro and assemblyai-stt-3-7-realtime expand streaming coverage to 32 languages
-// (including ISO 639-3 "yue").
+// universal-3-6-pro and assemblyai-stt-3-7-realtime (the default live speech_model) expand
+// streaming coverage to 32 languages (including ISO 639-3 "yue").
 pub(super) const STREAMING_LANGUAGES_U36: &[&str] = &[
     "af", "ar", "ca", "da", "de", "en", "es", "et", "fa", "fi", "fr", "gl", "he", "hi", "it", "ja",
     "ko", "mr", "nl", "nn", "no", "pt", "ro", "ru", "sv", "tr", "ur", "vi", "xh", "yue", "zh",
@@ -49,9 +49,19 @@ pub(super) fn single_language_support_live(
     }
 }
 
-pub(super) fn single_language_support_batch(language: &anlg_language::Language) -> LanguageSupport {
+// AssemblyAI-STT-3.7 also hears these, which the rest of the recorded stack does not.
+const STT_3_7_ONLY_BATCH_LANGUAGES: &[&str] = &["nn", "xh", "yue", "zu"];
+
+pub(super) fn single_language_support_batch(
+    language: &anlg_language::Language,
+    model: Option<&str>,
+) -> LanguageSupport {
     let code = language.iso639().code();
-    if BATCH_LANGUAGES.contains(&code) {
+    let stt_3_7 = super::AssemblyAIAdapter::resolve_batch_speech_models(model)
+        .iter()
+        .any(|model| model == "assemblyai-stt-3-7");
+    if BATCH_LANGUAGES.contains(&code) || (stt_3_7 && STT_3_7_ONLY_BATCH_LANGUAGES.contains(&code))
+    {
         LanguageSupport::Supported {
             quality: LanguageQuality::NoData,
         }
