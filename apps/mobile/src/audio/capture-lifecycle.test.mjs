@@ -166,3 +166,22 @@ test("an expired stop wait never ends a capture that registered in time", async 
   assert.equal(isMobileSessionCaptureActive("in-time"), true);
   endMobileCapture("in-time");
 });
+
+test("a capture that registers after its stop's wait expired is stopped at once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => endMobileCapture("late"));
+  const stopped = [];
+  reserveMobileCapture("late");
+  const stopping = stopMobileCapture();
+  t.mock.timers.tick(60_000);
+  assert.equal(await stopping, false);
+
+  registerMobileCapture("late", async () => {
+    stopped.push("late");
+    endMobileCapture("late");
+  });
+  await new Promise(setImmediate);
+
+  assert.deepEqual(stopped, ["late"]);
+  assert.equal(getMobileCaptureActive(), false);
+});

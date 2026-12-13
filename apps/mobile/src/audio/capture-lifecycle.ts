@@ -5,8 +5,11 @@ type Capture =
       waiters: Array<(to: Capture | null) => void>;
       expiry?: ReturnType<typeof setTimeout>;
     }
-  | { kind: "registered"; stop: Stop };
-type Action = { type: "reserve" | "end" } | { type: "register"; stop: Stop };
+  | { kind: "registered"; stop: Stop }
+  | { kind: "stopped" };
+type Action =
+  | { type: "reserve" | "end" | "expire" }
+  | { type: "register"; stop: Stop };
 
 // A note that never mounts never registers or ends its reservation.
 const STOP_WAIT_MS = 10_000;
@@ -19,11 +22,15 @@ function transition(from: Capture | null, action: Action): Capture | null {
     case "reserve":
       if (from?.kind === "registered")
         console.warn("[capture] ignored reserve");
-      return from ?? { kind: "reserved", waiters: [] };
+      return from && from.kind !== "stopped"
+        ? from
+        : { kind: "reserved", waiters: [] };
     case "register":
       return { kind: "registered", stop: action.stop };
     case "end":
       return null;
+    case "expire":
+      return from?.kind === "reserved" ? { kind: "stopped" } : from;
   }
 }
 
@@ -35,9 +42,11 @@ function apply(sessionId: string, action: Action): void {
     clearTimeout(from.expiry);
     from.waiters.forEach((resolve) => resolve(to));
   }
+  if (from?.kind === "stopped" && to?.kind === "registered")
+    void Promise.resolve().then(to.stop);
   if (to?.kind !== from?.kind) captures.delete(sessionId);
   if (to) captures.set(sessionId, to);
-  if (!from || !to) listeners.forEach((notify) => notify());
+  if (to?.kind !== from?.kind) listeners.forEach((notify) => notify());
 }
 
 export const reserveMobileCapture = (sessionId: string) =>
@@ -55,11 +64,12 @@ export function subscribeMobileCapture(listener: () => void): () => void {
 }
 
 export function getMobileCaptureActive(): boolean {
-  return captures.size > 0;
+  return [...captures.keys()].some(isMobileSessionCaptureActive);
 }
 
 export function isMobileSessionCaptureActive(sessionId: string): boolean {
-  return captures.has(sessionId);
+  const kind = captures.get(sessionId)?.kind;
+  return kind === "reserved" || kind === "registered";
 }
 
 export async function stopMobileCapture(): Promise<boolean> {
@@ -71,7 +81,10 @@ export async function stopMobileCapture(): Promise<boolean> {
     (await new Promise<Capture | null>((resolve) => {
       if (!id || reserved?.kind !== "reserved") return resolve(null);
       reserved.waiters.push(resolve);
-      reserved.expiry ??= setTimeout(() => endMobileCapture(id), STOP_WAIT_MS);
+      reserved.expiry ??= setTimeout(
+        () => apply(id, { type: "expire" }),
+        STOP_WAIT_MS,
+      );
     }));
   if (capture?.kind !== "registered") return false;
   await capture.stop();
