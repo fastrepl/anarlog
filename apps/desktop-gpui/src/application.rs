@@ -4306,6 +4306,9 @@ mod attachment_pause_tests {
             .unwrap();
 
         assert_eq!(settled(&capture), (Phase::Listening, Some(later)));
+        futures::executor::block_on(capture.stop().unwrap())
+            .unwrap()
+            .unwrap();
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 
