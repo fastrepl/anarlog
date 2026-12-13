@@ -56,37 +56,9 @@ async fn do_transcribe_file(
     params: &ListenParams,
     file_path: PathBuf,
 ) -> Result<Response, Error> {
-    let language = params
-        .languages
-        .first()
-        .map(anlg_language::Language::iso639_code)
-        .unwrap_or("en");
-    let model = match params.model.as_deref() {
-        Some(model) if !crate::providers::is_meta_model(model) => model,
-        _ => "enhanced",
-    };
-    let mut transcription_config = serde_json::json!({
-        "language": language,
-        "model": model,
-    });
-    if params.num_speakers.is_some()
-        || params.min_speakers.is_some()
-        || params.max_speakers.is_some()
-    {
-        transcription_config["diarization"] = serde_json::json!("speaker");
-    }
-    if !params.keywords.is_empty() {
-        transcription_config["additional_vocab"] = serde_json::json!(
-            params
-                .keywords
-                .iter()
-                .map(|content| serde_json::json!({ "content": content }))
-                .collect::<Vec<_>>()
-        );
-    }
     let config = serde_json::json!({
         "type": "transcription",
-        "transcription_config": transcription_config,
+        "transcription_config": transcription_config(params),
     });
     let form = Form::new()
         .text("config", config.to_string())
@@ -117,6 +89,35 @@ async fn do_transcribe_file(
     };
 
     Ok(convert_response(transcript))
+}
+
+fn transcription_config(params: &ListenParams) -> serde_json::Value {
+    let language = params
+        .languages
+        .first()
+        .map(anlg_language::Language::iso639_code)
+        .unwrap_or("en");
+    let model = match params.model.as_deref() {
+        Some(model) if !crate::providers::is_meta_model(model) => model,
+        _ => "enhanced",
+    };
+    // Speechmatics labels speakers only when asked, and meetings arrive without a speaker
+    // count, so every speaker would share one label.
+    let mut transcription_config = serde_json::json!({
+        "language": language,
+        "model": model,
+        "diarization": "speaker",
+    });
+    if !params.keywords.is_empty() {
+        transcription_config["additional_vocab"] = serde_json::json!(
+            params
+                .keywords
+                .iter()
+                .map(|content| serde_json::json!({ "content": content }))
+                .collect::<Vec<_>>()
+        );
+    }
+    transcription_config
 }
 
 fn jobs_url(api_base: &str) -> Result<url::Url, Error> {
@@ -342,6 +343,32 @@ mod tests {
     use super::*;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[test]
+    fn meetings_without_a_speaker_count_are_diarized() {
+        assert_eq!(
+            transcription_config(&ListenParams::default()),
+            serde_json::json!({
+                "language": "en",
+                "model": "enhanced",
+                "diarization": "speaker",
+            })
+        );
+        assert_eq!(
+            transcription_config(&ListenParams {
+                model: Some("standard".to_string()),
+                languages: vec![anlg_language::ISO639::De.into()],
+                keywords: vec!["Anarlog".to_string()],
+                ..ListenParams::default()
+            }),
+            serde_json::json!({
+                "language": "de",
+                "model": "standard",
+                "diarization": "speaker",
+                "additional_vocab": [{ "content": "Anarlog" }],
+            })
+        );
+    }
 
     #[test]
     fn converts_json_v2_words_and_speakers() {
