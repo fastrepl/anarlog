@@ -15,6 +15,3 @@ serde_json = { workspace = true }
 askama = { workspace = true }
 
 rmcp = { workspace = true, features = ["server"] }
-
-[dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
