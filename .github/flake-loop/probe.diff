@@ -1,0 +1,176 @@
+diff --git a/apps/desktop-gpui/src/meeting/capture.rs b/apps/desktop-gpui/src/meeting/capture.rs
+index 880b91142..f6955385c 100644
+--- a/apps/desktop-gpui/src/meeting/capture.rs
++++ b/apps/desktop-gpui/src/meeting/capture.rs
+@@ -940,6 +940,7 @@ impl State {
+                     error,
+                     true,
+                 );
++                eprintln!("PROBE {} on_active stage={:?} rev={} transcription={:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, stage, self.revision + 1, active.transcription);
+                 self.lifecycle = Lifecycle::Listening(active);
+                 self.revision += 1;
+             }
+@@ -1154,6 +1155,7 @@ impl ListenerRuntime for Adapter {
+             .state
+             .lock()
+             .unwrap_or_else(|poison| poison.into_inner());
++        eprintln!("PROBE {} progress status={status} phase={:?}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, state.lifecycle.phase());
+         if matches!(
+             &state.lifecycle,
+             Lifecycle::Starting(active) | Lifecycle::Listening(active)
+@@ -1175,6 +1177,7 @@ impl ListenerRuntime for Adapter {
+             } => (session_id, error, true),
+             SessionErrorEvent::ConnectionError { session_id, error } => (session_id, error, false),
+         };
++        eprintln!("PROBE {} listener_error audio={audio} error={error}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+         let mut state = self
+             .state
+             .lock()
+@@ -1240,6 +1243,7 @@ impl ListenerRuntime for Adapter {
+                 }
+             }
+             SessionDataEvent::TranscriptSegmentDelta { session_id, delta } => {
++                eprintln!("PROBE {} seg_delta phase={:?} matched={} upserts={} removed={} rev={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, state.lifecycle.phase(), state.lifecycle.active().is_some_and(|active| active.matches_session(&session_id)), delta.upserts.len(), delta.removed_ids.len(), state.revision);
+                 if !state
+                     .lifecycle
+                     .active()
+@@ -6888,6 +6892,7 @@ impl CaptureService {
+             .lock()
+             .unwrap_or_else(|poison| poison.into_inner());
+         let stalled = state.lifecycle.is_stalled();
++        let pushed_probe = !state.changes.is_empty();
+         if !state.changes.is_empty() {
+             let changes = Arc::new(std::mem::take(&mut state.changes));
+             let revision = state.revision;
+@@ -6899,6 +6904,9 @@ impl CaptureService {
+             }
+         }
+         let resync = after < state.dropped_through;
++        if pushed_probe || (after != u64::MAX && (resync || state.history.iter().any(|(r, _)| *r > after))) {
++            eprintln!("PROBE {} take_update after={} rev={} phase={:?} pushed={} hist={} dropped_through={} resync={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, if after == u64::MAX { -1i128 } else { after as i128 }, state.revision, state.lifecycle.phase(), pushed_probe, state.history.len(), state.dropped_through, resync);
++        }
+         let mut changes = BTreeMap::new();
+         for (_, updates) in state
+             .history
+@@ -7392,6 +7400,7 @@ async fn start(
+                 active.transcription = Transcription::AudioOnly { setup, lost: None };
+             }
+             state.lifecycle = Lifecycle::Starting(active);
++            eprintln!("PROBE {} enter_starting rev={} pending_changes={} hist={} dropped_through={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, state.revision, state.changes.len(), state.history.len(), state.dropped_through);
+             state.changes.clear();
+             state.history.clear();
+         }
+@@ -8099,6 +8108,12 @@ async fn handle_lifecycle(
+             .await;
+         }
+     };
++    if matches!(event, Event::Active { .. })
++        && let Some(ms) = std::env::var("PROBE_DELAY_ACTIVE_MS").ok().and_then(|v| v.parse::<u64>().ok())
++    {
++        eprintln!("PROBE {} delaying_active {ms}ms", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
++        tokio::time::sleep(Duration::from_millis(ms)).await;
++    }
+     shared
+         .lock()
+         .unwrap_or_else(|poison| poison.into_inner())
+diff --git a/apps/desktop-gpui/src/meeting/live.rs b/apps/desktop-gpui/src/meeting/live.rs
+index cf439041b..064849b28 100644
+--- a/apps/desktop-gpui/src/meeting/live.rs
++++ b/apps/desktop-gpui/src/meeting/live.rs
+@@ -268,6 +268,24 @@ impl LiveState {
+     }
+ 
+     fn fold(&mut self, update: CaptureUpdate, saving: Vec<SessionId>) -> bool {
++        let probe_before = self.revision;
++        let probe_phase = update.phase;
++        let probe_changes = update.changes.len();
++        let probe_resync = update.resync;
++        let probe_rev = update.revision;
++        let probe_extra = format!("status={:?} transcription={:?} stalled={}", update.status, update.transcription, update.stalled);
++        let result = self.fold_inner(update, saving);
++        thread_local!(static LAST: std::cell::Cell<(u64, Option<super::capture::Phase>, usize)> = const { std::cell::Cell::new((0, None, 0)) });
++        let segs = self.current.as_ref().map_or(0, |c| c.segments.len());
++        let key = (probe_rev, Some(probe_phase), segs);
++        if probe_changes > 0 || probe_resync || LAST.with(|l| { let p = l.get(); p.1 != key.1 || p.2 != key.2 }) {
++            eprintln!("PROBE {} live_fold phase={:?} live_rev {}->{} capture_rev={} changes={} resync={} current={} segs={} {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, probe_phase, probe_before, self.revision, probe_rev, probe_changes, probe_resync, self.current.as_ref().map_or("none".to_string(), |c| format!("{:?}", c.mode)), segs, probe_extra);
++        }
++        LAST.with(|l| l.set(key));
++        result
++    }
++
++    fn fold_inner(&mut self, update: CaptureUpdate, saving: Vec<SessionId>) -> bool {
+         // A capture takes words while it still starts and forgets older ones when it does, so a
+         // loading capture's changes are asked for again until it listens and they show.
+         if update.phase != Phase::Loading {
+diff --git a/apps/desktop-gpui/tests/a11y/journey.rs b/apps/desktop-gpui/tests/a11y/journey.rs
+index 8494a1eee..894dcbbaa 100644
+--- a/apps/desktop-gpui/tests/a11y/journey.rs
++++ b/apps/desktop-gpui/tests/a11y/journey.rs
+@@ -413,17 +413,21 @@ async fn transcribe(stream: tokio::net::TcpStream) {
+     let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
+         return;
+     };
++    eprintln!("PROBE {} fakestt accepted", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+     let mut heard = false;
+     while let Some(Ok(message)) = socket.next().await {
+         let replies = if message.is_binary() && !heard {
+             heard = true;
++            eprintln!("PROBE {} fakestt first_audio -> SPOKEN", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+             vec![results(0, SPOKEN, false)]
+         } else if message
+             .to_text()
+             .is_ok_and(|text| text.contains("Finalize"))
+         {
++            eprintln!("PROBE {} fakestt finalize", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+             (0..2).map(|channel| results(channel, "", true)).collect()
+         } else if message.is_close() {
++            eprintln!("PROBE {} fakestt close", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+             break;
+         } else {
+             continue;
+diff --git a/apps/desktop-gpui/tests/a11y/main.rs b/apps/desktop-gpui/tests/a11y/main.rs
+index 74b67551c..451ec2e62 100644
+--- a/apps/desktop-gpui/tests/a11y/main.rs
++++ b/apps/desktop-gpui/tests/a11y/main.rs
+@@ -234,9 +234,12 @@ impl Harness {
+         // has answered. A job a test holds on purpose ends the wait once nothing has answered
+         // for a second, and the wait never runs past ten.
+         let started = Instant::now();
++        let mut probe_ticks = 0u32;
+         let mut answered = self.runtime.metrics().completed;
+         let mut last_answer = started;
+-        while started.elapsed() < Duration::from_secs(10)
++        let probe_still = std::env::var_os("PROBE_NO_STILL").is_none();
++        while probe_still
++            && started.elapsed() < Duration::from_secs(10)
+             && last_answer.elapsed() < Duration::from_secs(1)
+         {
+             let metrics = self.runtime.metrics();
+@@ -248,7 +251,19 @@ impl Harness {
+                 last_answer = Instant::now();
+             }
+             self.tick();
++            probe_ticks += 1;
+         }
++        if let Some(ms) = std::env::var("PROBE_STILL_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
++            while started.elapsed() < Duration::from_millis(ms) {
++                self.tick();
++                probe_ticks += 1;
++            }
++        }
++        if let Some(ms) = std::env::var("PROBE_ROUND_SLEEP_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
++            std::thread::sleep(Duration::from_millis(ms));
++        }
++        let m = self.runtime.metrics();
++        eprintln!("PROBE {} settle still_ticks={} still_ms={} accepted={} completed={}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000, probe_ticks, started.elapsed().as_millis(), m.accepted, m.completed);
+     }
+ 
+     fn tick(&self) {
+@@ -323,6 +338,7 @@ impl Harness {
+     /// Settles until `found` sees what it waits for in the tree, failing with the last tree
+     /// after a bounded number of tries.
+     pub fn until<T>(&self, what: &str, found: impl Fn(&Tree) -> Option<T>) -> T {
++        eprintln!("PROBE {} until {what}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() % 1_000_000);
+         for _ in 0..50 {
+             if let Some(value) = found(&self.tree()) {
+                 return value;

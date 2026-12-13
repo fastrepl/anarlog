@@ -1,0 +1,49 @@
+name: a11y flake loop (throwaway, do not merge)
+
+on:
+  pull_request:
+    paths:
+      - .github/flake-loop/**
+      - .github/workflows/zz_a11y_flake_loop.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  gpui_macos:
+    runs-on: macos-26
+    timeout-minutes: 170
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - run: rustup show
+      - run: |
+          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          rustup toolchain uninstall stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-macos
+          save-if: false
+      - working-directory: .
+        run: git apply .github/flake-loop/probe.diff
+      - run: cargo test --locked -p desktop-gpui --test a11y --no-run
+      - run: bash ../../.github/flake-loop/loop.sh
+        env:
+          ITERATIONS: "10"
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flake-out-${{ matrix.shard }}
+          path: flake-out
