@@ -4819,3 +4819,25 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
     });
     assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0), (1, 1), (1, 1)]);
 }
+
+#[gpui::test]
+fn dictation_the_note_rejects_is_not_taken_and_the_note_is_unchanged(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![json!({"type": "futureWidget"}), paragraph("Keep me")],
+    );
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    cx.simulate_keystrokes("secondary-a");
+    frame(cx);
+
+    let focus = editor.read_with(cx, |editor, _| editor.focus.clone());
+    let taken = cx.update(|window, cx| {
+        crate::ui::input::TypeDictation::send(Some("Dictated".into()), &focus, window, cx)
+    });
+
+    assert!(!taken);
+    let doc = body(&editor, cx);
+    assert_eq!(doc["content"][0]["type"], "futureWidget");
+    assert_eq!(doc["content"][1]["content"][0]["text"], "Keep me");
+}
