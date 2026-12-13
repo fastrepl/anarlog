@@ -1,5 +1,5 @@
 //! Shipping's folder picker (`session/components/folder-picker.tsx`): search, the folders with
-//! the current one checked, `Create "…"` and "See all folders". The note header's folder chip
+//! the current one checked, `Create "…"` and "See all folders". The note's ••• Move to submenu
 //! and the calendar event popover both show it.
 
 use std::{

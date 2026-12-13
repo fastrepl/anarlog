@@ -3799,6 +3799,10 @@ msgstr ""
 msgid "Move this note"
 msgstr ""
 
+#: src/workspace/open_note.rs
+msgid "Move to"
+msgstr ""
+
 #: src/templates/sections-editor.tsx
 msgid "Move up"
 msgstr ""

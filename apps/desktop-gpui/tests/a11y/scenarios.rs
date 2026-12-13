@@ -857,19 +857,20 @@ fn note_header_has_view_tabs_folder_and_a_more_menu() {
             .selected(),
         Some(true)
     );
-    assert!(
-        tree.root()
-            .items(Role::ComboBox)
-            .iter()
-            .any(|combo| combo.label().starts_with("Folder: ") || combo.label() == "Select folder")
-    );
 
     app.press(tree.find(Role::Button, "More").id);
     let tree = app.tree();
     assert_eq!(tree.find(Role::Button, "More").expanded(), Some(true));
     let menu = tree.find(Role::Menu, "More");
     assert_eq!(menu.id, tree.focus, "the open menu takes focus");
-    for item in ["Meeting info", "Version history", "Export", "Delete"] {
+    // The note's folder is picked from Move to, beside Meeting info.
+    for item in [
+        "Meeting info",
+        "Move to",
+        "Version history",
+        "Export",
+        "Delete",
+    ] {
         menu.find(Role::MenuItem, item);
     }
     menu.find(Role::MenuItemCheckBox, "Always on Top");
