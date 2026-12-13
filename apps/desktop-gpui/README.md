@@ -482,10 +482,8 @@ workspace, and clones `LaneContext` into every other pane.
 - Runtime owns paths/profile policy, native platform adapters, reactive
   subscription lifecycle, cancellation, startup/drain barriers, localization and
   accessibility foundations, and release-build instrumentation/fixtures.
-  `platform::WindowRole::{Main, Settings, MeetingOverlay}` and
-  `PlatformEvent::{DeepLink(String), Shortcut(String), OpenMainWindow,
-  Failed(ServiceError)}` define the native boundary. Concrete adapters are
-  installed by the host; unsupported platform cases remain explicit errors.
+  Concrete adapters are installed by the host; unsupported platform cases
+  remain explicit errors.
 
 ### Assets and theme
 

@@ -2321,16 +2321,6 @@ impl Sync {
                     self.start(core, services, lease).await?;
                 }
             }
-            SyncCommand::ReplaceDevice(fingerprint) => {
-                if let Err(error) = self.enroll(core, lease, Some(device(&fingerprint)?)).await {
-                    let block = block_for(&error);
-                    if is_approval(&block) {
-                        self.block(owner, block).await;
-                    }
-                    return Err(error);
-                }
-                self.start(core, services, lease).await?;
-            }
             SyncCommand::RequestApproval => {
                 *self.lock_enrollment() = None;
                 core.auth

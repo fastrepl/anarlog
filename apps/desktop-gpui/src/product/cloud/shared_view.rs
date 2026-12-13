@@ -50,8 +50,6 @@ pub struct SharedSnapshot {
     pub published_at: Option<String>,
 }
 
-pub type PreviewSnapshot = SharedSnapshot;
-
 struct WebEditBase {
     content_revision: i64,
     title: String,
@@ -598,17 +596,6 @@ async fn remove_cached_share(
     }
     tx.commit().await.map_err(unwritable)?;
     Ok(())
-}
-
-/// Atomically evicts a cached share, marks its cached attachment rows for disk deletion, and
-/// removes its activation and sync-state rows.
-#[allow(dead_code)]
-pub(crate) async fn evict_cached_share(
-    pool: &SqlitePool,
-    account: &str,
-    share_id: &str,
-) -> Result<()> {
-    remove_cached_share(pool, account, share_id, None).await
 }
 
 /// Marks any `shared_session_attachment_cache` rows whose parent `shared_session_cache` entry no

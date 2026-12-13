@@ -271,19 +271,6 @@ impl Navigation {
         }
     }
 
-    pub fn adjacent(&self, forward: bool) -> Option<SlotId> {
-        let index = self
-            .tabs
-            .iter()
-            .position(|tab| Some(tab.slot) == self.active)?;
-        let index = if forward {
-            (index + 1) % self.tabs.len()
-        } else {
-            (index + self.tabs.len() - 1) % self.tabs.len()
-        };
-        Some(self.tabs[index].slot)
-    }
-
     pub fn history_target(&self, forward: bool) -> Option<Route> {
         let tab = self.current()?;
         let index = if forward {

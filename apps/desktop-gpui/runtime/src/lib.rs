@@ -2,7 +2,6 @@
 
 pub mod deeplink;
 mod library;
-pub mod localization;
 mod metrics;
 mod queue;
 mod search;
@@ -204,18 +203,6 @@ enum Command {
 }
 
 impl Services {
-    /// Assigns a strictly increasing observation sequence number for a `DocumentSnapshot`
-    /// read or written inside the serialized database worker.
-    pub fn next_document_observation_seq(&self) -> u64 {
-        let mut tracker = self
-            .document_observations
-            .lock()
-            .expect("document observations lock");
-        let seq = tracker.next_seq();
-        tracker.unscoped_seq = seq;
-        seq
-    }
-
     /// Assigns a strictly increasing observation sequence number scoped to a document and its
     /// owning session so unrelated document writes do not trigger unchanged-row watch publishes.
     pub fn observe_document(&self, document_id: &DocumentId, session_id: &SessionId) -> u64 {

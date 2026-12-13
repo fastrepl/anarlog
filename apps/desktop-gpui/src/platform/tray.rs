@@ -14,7 +14,7 @@ use std::{
 
 use desktop_runtime::{Result, ServiceError};
 
-pub use schedule::{AgendaEvent, AgendaSection, ScheduleEvent, agenda_sections, menu_bar_title};
+pub use schedule::{ScheduleEvent, agenda_sections, menu_bar_title};
 
 /// Shipping's tray ID. Linux names the indicator by it, and macOS keeps the menu-bar position
 /// under it (`NSStatusItem Preferred Position anlg-tray`), so both carry over from shipping.
@@ -57,10 +57,6 @@ pub enum UpdateMenu {
 }
 
 impl UpdateMenu {
-    pub fn label(&self) -> Cow<'static, str> {
-        self.label_for(crate::i18n::active_locale())
-    }
-
     pub fn label_for(&self, locale: &str) -> Cow<'static, str> {
         let msgid = match self {
             Self::CheckForUpdate | Self::Available(_) | Self::Failed(..) => "Check for Updates",

@@ -317,10 +317,6 @@ impl SharedAttachmentCacheRunner {
         }
     }
 
-    pub fn paths(&self) -> &TransferPaths {
-        &self.paths
-    }
-
     pub async fn run_pass(&self, cancel: &CancellationToken) -> Result<SharedCachePassReport> {
         if cancel.is_cancelled() {
             return Err(ServiceError::Cancelled);
@@ -843,20 +839,6 @@ impl SharedAttachmentResolver {
                     sha256: cached.sha256,
                     path: PathBuf::from(cached.local_path),
                 })
-            })?
-            .receive()
-            .await
-    }
-
-    pub async fn clear_preview(&self, lease_id: &str) -> Result<u64> {
-        let this = self.clone();
-        let lease_id = lease_id.to_owned();
-        self.cloud
-            .runtime()
-            .service(move |_| async move {
-                clear_preview_scope(this.cloud.download_control(), &this.paths, &lease_id)
-                    .await
-                    .map_err(|error| failure(&error.to_string()))
             })?
             .receive()
             .await

@@ -40,10 +40,6 @@ impl BottomAnchor {
         self.pinned = true;
     }
 
-    pub fn unpin(&mut self) {
-        self.pinned = false;
-    }
-
     pub fn scroll_to_bottom(&mut self) {
         self.pinned = true;
         self.handle.scroll_to_bottom();
