@@ -24,6 +24,10 @@ for errn: Int32? in [-128, nil] {
     let seen = r.paramDescriptor(forKeyword: keyErrorNumber)?.int32Value
     m.resume(withSuspensionID: id)
     suspended = nil
-    print("errn before resume:", seen as Any, "survived resume")
+    var code: Int32 = 0
+    var actual = 0
+    var type: DescType = 0
+    let got = AEGetParamPtr(&rp, keyErrorNumber, typeSInt32, &type, &code, MemoryLayout<Int32>.size, &actual)
+    print("errn before resume:", seen as Any, "after resume from raw reply: status", got, "code", code)
 }
 print("done")
