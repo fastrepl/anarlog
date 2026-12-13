@@ -999,6 +999,10 @@ impl SecureStore for HeldSessionRead {
         Box::pin(async move {
             reading.notify_one();
             release.notified().await;
+            // Pending across two more polls, so a job that already saw shutdown is abandoned
+            // before the read can finish, unless it is shielded.
+            tokio::task::yield_now().await;
+            tokio::task::yield_now().await;
             read.await
         })
     }
@@ -1051,15 +1055,20 @@ async fn a_quit_that_lands_while_an_unsaved_renewal_is_retried_still_saves_it() 
     .unwrap();
     ready.receive().await.unwrap();
     store.held.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (token_tx, token_rx) = tokio::sync::oneshot::channel();
     let job = runtime
-        .abandonable_service(move |_| async move { auth.lease(ACCOUNT, false).await.map(drop) })
+        .abandonable_service(move |services| {
+            let _ = token_tx.send(services.shutdown_requested.clone());
+            async move { auth.lease(ACCOUNT, false).await.map(drop) }
+        })
         .unwrap();
+    let shutdown_requested = token_rx.await.unwrap();
     store.reading.notified().await;
     let shutdown = tokio::spawn({
         let runtime = runtime.clone();
         async move { runtime.shutdown().await }
     });
-    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    shutdown_requested.cancelled().await;
     store.release.notify_one();
     shutdown.await.unwrap().unwrap();
     let _ = job.receive().await;
