@@ -26,7 +26,7 @@ const manifestoSigners = MANIFESTO_SIGNERS;
 export function HomePage({
   formattedGithubStars,
 }: {
-  formattedGithubStars: string;
+  formattedGithubStars: string | null;
 }) {
   return (
     <SiteShell>
@@ -152,7 +152,7 @@ function FinalCtaSection() {
 function OpenSourceSection({
   formattedGithubStars,
 }: {
-  formattedGithubStars: string;
+  formattedGithubStars: string | null;
 }) {
   return (
     <section
@@ -184,7 +184,11 @@ function OpenSourceSection({
             className="shrink-0"
             aria-hidden="true"
           />
-          <span>{formattedGithubStars} stars on GitHub</span>
+          <span>
+            {formattedGithubStars
+              ? `${formattedGithubStars} stars on GitHub`
+              : "View on GitHub"}
+          </span>
         </a>
       </div>
     </section>
