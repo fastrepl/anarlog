@@ -6613,10 +6613,10 @@ impl Render for EditorPane {
                     {
                         return;
                     }
-                    if let Some(text) = &action.text {
-                        gpui::EntityInputHandler::replace_text_in_range(
-                            this, None, text, window, cx,
-                        );
+                    if let Some(text) = &action.text
+                        && !this.replace_text(None, text, cx)
+                    {
+                        return;
                     }
                     action
                         .taken
