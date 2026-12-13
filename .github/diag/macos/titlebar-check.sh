@@ -44,24 +44,29 @@ note "visible frame of the main screen: $vx,$vy ${vw}x$vh"
 echo "title-bar double-click self-test" >"$out/selftest.txt"
 open -a TextEdit "$out/selftest.txt"
 te() { osascript -e "tell application \"System Events\" to tell process \"TextEdit\" to $1" 2>>"$out/osascript.err"; }
+te_frame() { te 'get {position, size} of window 1' | tr -d ' ' | tr ',' ' ' | awk 'NF == 4 {printf "%d %d %d %d\n", $1, $2, $3, $4}'; }
+want="$((vx + 100)) $((vy + 100)) 700 500"
 for _ in $(seq 1 15); do
-  (($(te 'count windows' || echo 0) > 0)) && break
+  te "set position of window 1 to {$((vx + 100)), $((vy + 100))}" >/dev/null
+  te "set size of window 1 to {700, 500}" >/dev/null
   sleep 1
+  [[ "$(te_frame)" == "$want" ]] && break
 done
-sleep 1
-te "set position of window 1 to {$((vx + 100)), $((vy + 100))}" >/dev/null
-te "set size of window 1 to {700, 500}" >/dev/null
-sleep 1
-read -r ax0 ay0 aw0 ah0 < <(te 'get {position, size} of window 1' | tr -d ' ' | tr ',' ' ' | awk '{printf "%d %d %d %d\n", $1, $2, $3, $4}')
-pointer double $((ax0 + aw0 * 8 / 10)) $((ay0 + 14))
-sleep 2.5
-read -r ax1 ay1 aw1 ah1 < <(te 'get {position, size} of window 1' | tr -d ' ' | tr ',' ' ' | awk '{printf "%d %d %d %d\n", $1, $2, $3, $4}')
-screencapture -x "$out/selftest-textedit-screen.png" || true
-detail="double-clicked TextEdit's title bar at ($((ax0 + aw0 * 8 / 10)),$((ay0 + 14))): window $ax0,$ay0 ${aw0}x$ah0 -> $ax1,$ay1 ${aw1}x$ah1"
-if ((aw1 != aw0 || ah1 != ah0)); then
-  check selftest-native-double-click PASS "$detail"
+read -r ax0 ay0 aw0 ah0 < <(te_frame)
+if [[ "$ax0 $ay0 $aw0 $ah0" == "$want" ]]; then
+  pointer double $((ax0 + aw0 * 8 / 10)) $((ay0 + 14))
+  sleep 2.5
+  read -r ax1 ay1 aw1 ah1 < <(te_frame)
+  screencapture -x "$out/selftest-textedit-screen.png" || true
+  detail="double-clicked TextEdit's title bar at ($((ax0 + aw0 * 8 / 10)),$((ay0 + 14))): window $ax0,$ay0 ${aw0}x$ah0 -> ${ax1:-?},${ay1:-?} ${aw1:-?}x${ah1:-?}"
+  if [[ -n "${aw1:-}" ]] && ((aw1 != aw0 || ah1 != ah0)); then
+    check selftest-native-double-click PASS "$detail"
+  else
+    check selftest-native-double-click FAIL "$detail"
+  fi
 else
-  check selftest-native-double-click FAIL "$detail"
+  screencapture -x "$out/selftest-textedit-screen.png" || true
+  check selftest-native-double-click SKIP "TextEdit's window never reached $want (last read '$ax0 $ay0 $aw0 $ah0')"
 fi
 osascript -e 'tell application "TextEdit" to quit saving no' 2>>"$out/osascript.err" || true
 sleep 2
