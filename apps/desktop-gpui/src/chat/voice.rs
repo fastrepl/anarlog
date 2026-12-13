@@ -57,16 +57,6 @@ pub enum Tone {
     Error,
 }
 
-impl Tone {
-    /// Shipping's `TOAST_DURATIONS`.
-    pub fn duration(self) -> Duration {
-        match self {
-            Self::Warning => Duration::from_secs(6),
-            Self::Error => Duration::from_secs(5),
-        }
-    }
-}
-
 /// Bar `index`'s height at `delta` through shipping's 700ms `chat-input-waveform` cycle: each
 /// bar starts 70ms earlier and swings between 45% and 100% of its height.
 pub fn bar_height(index: usize, delta: f32) -> f32 {
