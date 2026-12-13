@@ -1,3 +1,5 @@
+import { Platform } from "react-native";
+
 import {
   DesignColors,
   DesignControl,
@@ -25,7 +27,8 @@ function palette(mode: keyof typeof DesignColors) {
     primaryForeground: tokens.background,
     secondary: tokens.secondary,
     mutedSurface: tokens.muted,
-    muted: tokens.mutedForeground,
+    // Desktop's dark muted text is 4.3:1 on card; mobile captions need 4.5:1 there and on muted.
+    muted: dark ? "#A19A95" : tokens.mutedForeground,
     accentSurface: tokens.accent,
     border: tokens.border,
     input: tokens.input,
@@ -73,7 +76,27 @@ export const CornerCurve = {
   squircle: "continuous",
 } as const;
 
-export const Typography = DesignTypography;
+// Desktop uses the system fonts: SF Pro and SF Mono on Apple platforms. SF can't ship on
+// Android, so Android bundles Geist and Geist Mono (the website's fonts) through expo-font.
+const sans = Platform.select({ android: { fontFamily: "Geist" }, default: {} });
+export const MonoFont = Platform.select({
+  android: "GeistMono",
+  default: "ui-monospace",
+});
+
+function withSans<T extends Record<string, object>>(styles: T) {
+  return Object.fromEntries(
+    Object.entries(styles).map(([name, style]) => [
+      name,
+      { ...style, ...sans },
+    ]),
+  ) as { [K in keyof T]: T[K] & { fontFamily?: string } };
+}
+
+export const Typography = {
+  ...withSans(DesignTypography),
+  meta: { ...DesignTypography.caption, fontFamily: MonoFont },
+};
 export const ControlSize = DesignControl;
 
 export const LISTENING_CONTROL_HEIGHT = DesignControl.listening;

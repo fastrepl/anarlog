@@ -1,6 +1,6 @@
-import { Platform, Text, View, type TextStyle } from "react-native";
+import { Text, View, type TextStyle } from "react-native";
 
-import { Spacing, Typography } from "@/constants/theme";
+import { MonoFont, Spacing, Typography } from "@/constants/theme";
 import {
   parseMarkdownBlocks,
   type InlineSpan,
@@ -98,7 +98,7 @@ const useStyles = createStyleHook((Colors) => ({
   bold: { fontWeight: "600" } satisfies TextStyle,
   italic: { fontStyle: "italic" } satisfies TextStyle,
   code: {
-    fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }),
+    fontFamily: MonoFont,
     backgroundColor: Colors.mutedSurface,
   } satisfies TextStyle,
 }));

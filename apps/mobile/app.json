@@ -19,7 +19,30 @@
       "./modules/quick-actions/app.plugin.js",
       "expo-asset",
       "expo-dev-client",
-      "expo-font",
+      [
+        "expo-font",
+        {
+          "android": {
+            "fonts": [
+              {
+                "fontFamily": "Geist",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/Geist-Regular.ttf", "weight": 400 },
+                  { "path": "./assets/fonts/Geist-Medium.ttf", "weight": 500 },
+                  { "path": "./assets/fonts/Geist-SemiBold.ttf", "weight": 600 }
+                ]
+              },
+              {
+                "fontFamily": "GeistMono",
+                "fontDefinitions": [
+                  { "path": "./assets/fonts/GeistMono-Regular.ttf", "weight": 400 },
+                  { "path": "./assets/fonts/GeistMono-Medium.ttf", "weight": 500 }
+                ]
+              }
+            ]
+          }
+        }
+      ],
       "expo-image",
       "expo-router",
       "expo-sharing",
