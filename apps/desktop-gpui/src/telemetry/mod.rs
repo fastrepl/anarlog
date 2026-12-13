@@ -18,6 +18,8 @@ pub use reason::{
     coverage_properties, failure_code_properties, failure_properties, failure_properties_text,
     is_retryable, setup_reason,
 };
+#[cfg(test)]
+pub(crate) use sentry::tests::{capture_sanitized, fingerprints};
 
 static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
 static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);

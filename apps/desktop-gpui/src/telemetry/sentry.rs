@@ -747,7 +747,7 @@ pub(super) fn redacting_stderr() -> RedactingStderr {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use ::sentry::protocol::{
         Breadcrumb, Exception, Frame, LogEntry, OsContext, Request, SessionStatus, SessionUpdate,
@@ -1188,7 +1188,7 @@ mod tests {
 
     /// Runs `report` on a hub no other test thread can inherit, and returns what it sent after
     /// sanitizing, so other tests' events can't reach these assertions.
-    fn capture_sanitized(report: impl FnOnce()) -> Vec<Event<'static>> {
+    pub(crate) fn capture_sanitized(report: impl FnOnce()) -> Vec<Event<'static>> {
         let outbox = Arc::new(Outbox::default());
         let client = ::sentry::Client::from(ClientOptions {
             dsn: parse_dsn(Some("https://public@example.ingest.sentry.io/123456")),
@@ -1206,7 +1206,7 @@ mod tests {
         outbox.events()
     }
 
-    fn fingerprints(events: &[Event<'static>]) -> Vec<Vec<String>> {
+    pub(crate) fn fingerprints(events: &[Event<'static>]) -> Vec<Vec<String>> {
         events
             .iter()
             .map(|event| {
