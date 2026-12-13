@@ -4148,17 +4148,9 @@ mod attachment_pause_tests {
             .unwrap()
             .unwrap();
         assert_eq!(settled(&capture), (Phase::Listening, Some(earlier.clone())));
-        cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
-        cx.run_until_parked();
-        cx.read(|cx| {
-            assert_eq!(
-                crate::meeting::live::LiveState::mode(cx, &earlier),
-                crate::meeting::live::SessionMode::Active
-            )
-        });
 
-        // The recording moves to the next note before the app polls it again, so the earlier
-        // note's live row still offers Stop, and that Stop lands now.
+        // The recording moves to the next note and the app polls it, while the earlier note's
+        // live row, painted before that, still offers Stop; that Stop lands now.
         futures::executor::block_on(capture.stop().unwrap())
             .unwrap()
             .unwrap();
@@ -4166,30 +4158,40 @@ mod attachment_pause_tests {
             .unwrap()
             .unwrap();
         assert_eq!(settled(&capture), (Phase::Listening, Some(later.clone())));
-        cx.update(|cx| {
-            app.app_entity.update(cx, |app, cx| {
-                app.workspace().update(cx, |workspace, cx| {
-                    workspace.handle_note(&crate::workspace::OpenNote::StopListening, cx)
-                })
-            })
-        });
+        cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
         cx.run_until_parked();
+        let note = |event: crate::workspace::OpenNote, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                app.app_entity.update(cx, |app, cx| {
+                    app.workspace()
+                        .update(cx, |workspace, cx| workspace.handle_note(&event, cx))
+                })
+            });
+            cx.run_until_parked();
+        };
+        note(
+            crate::workspace::OpenNote::StopListening(earlier.clone()),
+            cx,
+        );
         futures::executor::block_on(capture.devices().unwrap())
             .unwrap()
             .unwrap();
-
         assert_eq!(settled(&capture), (Phase::Listening, Some(later.clone())));
 
-        // Deleting the note that is recording still stops it.
-        cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
-        cx.run_until_parked();
+        // Deleting both notes while the workspace still marks the earlier one as recording
+        // stops the later note's recording.
         cx.update(|cx| {
             app.app_entity.update(cx, |app, cx| {
                 app.workspace().update(cx, |workspace, cx| {
-                    workspace.handle_note(&crate::workspace::OpenNote::Delete([later].into()), cx)
+                    workspace.set_recording(later.clone(), false, cx);
+                    workspace.set_recording(earlier.clone(), true, cx);
                 })
             })
         });
+        note(
+            crate::workspace::OpenNote::Delete([earlier, later].into()),
+            cx,
+        );
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         while capture.take_update(u64::MAX).phase == Phase::Listening {
             assert!(

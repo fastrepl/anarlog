@@ -130,8 +130,8 @@ pub enum OpenNote {
     /// Hide a calendar event or its recurring series.
     Ignore(anlg_db_app::IgnoredCalendarItemKind, Arc<str>),
     Calendar,
-    /// The live item's stop control.
-    StopListening,
+    /// The live item's stop control, for that item's note.
+    StopListening(SessionId),
 }
 impl EventEmitter<OpenNote> for LibraryView {}
 
@@ -803,7 +803,7 @@ impl LibraryView {
                     colors.muted_foreground,
                 ))
             })
-            .when(live, |view| {
+            .when_some(session.clone().filter(|_| live), |view, session| {
                 let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
                     div()
@@ -819,9 +819,9 @@ impl LibraryView {
                         .justify_center()
                         .hover(|style| style.bg(colors.destructive.opacity(0.15)))
                         .cursor_pointer()
-                        .on_click(cx.listener(|_, _, _, cx| {
+                        .on_click(cx.listener(move |_, _, _, cx| {
                             cx.stop_propagation();
-                            cx.emit(OpenNote::StopListening);
+                            cx.emit(OpenNote::StopListening(session.clone()));
                         }))
                         .child(
                             div()
@@ -1190,7 +1190,7 @@ impl LibraryView {
                         )),
                 )
             })
-            .when(live, |view| {
+            .when_some(session.clone().filter(|_| live), |view, session| {
                 let white = gpui::white();
                 let stop_listening = crate::i18n::t_resolved("Stop listening", cx);
                 view.child(
@@ -1214,9 +1214,9 @@ impl LibraryView {
                                 .text_color(white.opacity(0.8))
                                 .hover(|style| style.bg(white.opacity(0.15)).text_color(white))
                                 .cursor_pointer()
-                                .on_click(cx.listener(|_, _, _, cx| {
+                                .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.stop_propagation();
-                                    cx.emit(OpenNote::StopListening);
+                                    cx.emit(OpenNote::StopListening(session.clone()));
                                 }))
                                 .child(
                                     div()

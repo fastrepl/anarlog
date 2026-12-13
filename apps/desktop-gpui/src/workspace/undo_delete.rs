@@ -304,8 +304,11 @@ impl WorkspaceView {
         if ids.is_empty() {
             return;
         }
-        if let Some(session_id) = ids.iter().find(|id| self.recording.contains(*id)).cloned() {
-            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { session_id }));
+        // The polled marker can name one deleted note while another of them is the one recording.
+        if ids.iter().any(|id| self.recording.contains(id)) {
+            for session_id in ids.iter().cloned() {
+                cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { session_id }));
+            }
         }
         let open = ids
             .iter()
