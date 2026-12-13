@@ -1250,7 +1250,8 @@ impl AutomationsView {
                                     .line_height(px(20.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(title),
-                            ),
+                            )
+                            .child(crate::platform::windows::title_area()),
                     )
                     .child(actions),
             )

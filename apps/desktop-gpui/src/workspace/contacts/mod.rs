@@ -679,7 +679,8 @@ impl Contacts {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(title),
                     )
-                    .children(badge),
+                    .children(badge)
+                    .child(crate::platform::windows::title_area()),
             )
             .when(actions.is_some() || !read_only, |view| {
                 view.child(
