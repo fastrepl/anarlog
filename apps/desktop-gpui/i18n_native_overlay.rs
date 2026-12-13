@@ -18,6 +18,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Anarlog {0}(으)로 업데이트됨"),
             ("What's new", "새로운 기능"),
+            ("Later", "나중에"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "전사가 설정되지 않았습니다. 설정에서 제공업체를 선택하세요.",
@@ -178,6 +179,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
                 "Anarlog {0} にアップデートしました",
             ),
             ("What's new", "新機能"),
+            ("Later", "後で"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "文字起こしが設定されていません。「設定」でプロバイダーを選んでください。",
@@ -338,6 +340,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Actualizado a Anarlog {0}"),
             ("What's new", "Novedades"),
+            ("Later", "Más tarde"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcripción no está configurada. Elige un proveedor en Ajustes.",
@@ -507,6 +510,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Mis à jour vers Anarlog {0}"),
             ("What's new", "Nouveautés"),
+            ("Later", "Plus tard"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La transcription n'est pas configurée. Choisissez un fournisseur dans les Réglages.",
@@ -676,6 +680,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Auf Anarlog {0} aktualisiert"),
             ("What's new", "Neuigkeiten"),
+            ("Later", "Später"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Die Transkription ist nicht eingerichtet. Wählen Sie in den Einstellungen einen Anbieter aus.",
@@ -839,6 +844,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "已更新到 Anarlog {0}"),
             ("What's new", "新功能"),
+            ("Later", "稍后"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "尚未设置转录。请在设置中选择提供商。",
@@ -993,6 +999,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Atualizado para o Anarlog {0}"),
             ("What's new", "Novidades"),
+            ("Later", "Mais tarde"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "A transcrição não está configurada. Escolha um provedor em Configurações.",
@@ -1159,6 +1166,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Aggiornato ad Anarlog {0}"),
             ("What's new", "Novità"),
+            ("Later", "Più tardi"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "La trascrizione non è configurata. Scegli un provider nelle Impostazioni.",
@@ -1328,6 +1336,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Anarlog обновлён до версии {0}"),
             ("What's new", "Что нового"),
+            ("Later", "Позже"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Расшифровка не настроена. Выберите провайдера в настройках.",
@@ -1491,6 +1500,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "تم التحديث إلى Anarlog {0}"),
             ("What's new", "ما الجديد"),
+            ("Later", "لاحقًا"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "لم يتم إعداد النسخ النصي. اختر مزوّدًا من الإعدادات.",
@@ -1648,6 +1658,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Bijgewerkt naar Anarlog {0}"),
             ("What's new", "Wat is er nieuw"),
+            ("Later", "Later"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transcriptie is niet ingesteld. Kies een provider in Instellingen.",
@@ -1811,6 +1822,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Zaktualizowano do Anarlog {0}"),
             ("What's new", "Co nowego"),
+            ("Later", "Później"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkrypcja nie jest skonfigurowana. Wybierz dostawcę w Ustawieniach.",
@@ -1977,6 +1989,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Anarlog {0} sürümüne güncellendi"),
             ("What's new", "Yenilikler"),
+            ("Later", "Daha sonra"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Yazıya dökme ayarlanmadı. Ayarlar'dan bir sağlayıcı seçin.",
@@ -2143,6 +2156,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Đã cập nhật lên Anarlog {0}"),
             ("What's new", "Có gì mới"),
+            ("Later", "Để sau"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Chưa thiết lập chép lời. Hãy chọn nhà cung cấp trong Cài đặt.",
@@ -2312,6 +2326,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Uppdaterad till Anarlog {0}"),
             ("What's new", "Nyheter"),
+            ("Later", "Senare"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkription är inte konfigurerad. Välj en leverantör i Inställningar.",
@@ -2478,6 +2493,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Anarlog оновлено до версії {0}"),
             ("What's new", "Що нового"),
+            ("Later", "Пізніше"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Розшифровку не налаштовано. Виберіть постачальника в налаштуваннях.",
@@ -2635,6 +2651,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Diperbarui ke Anarlog {0}"),
             ("What's new", "Yang baru"),
+            ("Later", "Nanti"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "Transkripsi belum disiapkan. Pilih penyedia di Pengaturan.",
@@ -2792,6 +2809,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "อัปเดตเป็น Anarlog {0} แล้ว"),
             ("What's new", "มีอะไรใหม่"),
+            ("Later", "ภายหลัง"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "ยังไม่ได้ตั้งค่าการถอดเสียง เลือกผู้ให้บริการในการตั้งค่า",
@@ -2952,6 +2970,7 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
             ),
             ("Updated to Anarlog {0}", "Anarlog {0} में अपडेट किया गया"),
             ("What's new", "नया क्या है"),
+            ("Later", "बाद में"),
             (
                 "Transcription isn't set up. Choose a provider in Settings.",
                 "ट्रांसक्रिप्शन सेट अप नहीं है। सेटिंग्स में कोई प्रदाता चुनें।",

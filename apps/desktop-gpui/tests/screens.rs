@@ -2888,6 +2888,9 @@ fn updates(
             .update(cx, |root, _, cx| root.show_ready_update("2.0.13", cx))
             .unwrap()
     });
+    // With automatic updates on, the downloaded update's one toast takes the notice's place.
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "update-ready-toast");
     open(cx, window, Route::Settings("app".into()));
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "settings-update-ready");
