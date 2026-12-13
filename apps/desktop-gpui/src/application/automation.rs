@@ -50,7 +50,8 @@ impl ApplicationView {
                 if let Some(session_id) =
                     capture.and_then(|capture| capture.take_update(u64::MAX).session)
                 {
-                    self.open_meeting(MeetingIntent::Stop { session_id }, window, cx);
+                    let sessions = vec![session_id];
+                    self.open_meeting(MeetingIntent::Stop { sessions }, window, cx);
                 }
             }
         }

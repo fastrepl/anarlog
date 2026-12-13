@@ -2064,8 +2064,8 @@ impl ApplicationView {
         // Shipping records inside the note itself; only an explicit open shows the meeting pane.
         let reply = match &intent {
             MeetingIntent::Start { session_id } => Some(host::start(&services, session_id.clone())),
-            MeetingIntent::Stop { session_id } => {
-                Some(services.capture.stop_session(session_id.clone()))
+            MeetingIntent::Stop { sessions } => {
+                Some(services.capture.stop_sessions(sessions.clone()))
             }
             MeetingIntent::Open(_) => None,
         };
@@ -4306,6 +4306,49 @@ mod attachment_pause_tests {
             .unwrap();
 
         assert_eq!(settled(&capture), (Phase::Listening, Some(later)));
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_stop_for_several_notes_ends_the_one_whose_queued_start_runs_first(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel::<()>();
+        let capture = install_capture(&app, Some(gate), cx);
+        let queued = futures::executor::block_on(
+            app.runtime
+                .create_note("Queued meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let starting = capture.start(app.session_id.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while capture.take_update(u64::MAX).session.as_ref() != Some(&app.session_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start never began"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let next = capture.start(queued.clone()).unwrap();
+
+        // Deleting both notes while the queued note's start still waits behind the first one.
+        let stopped = capture
+            .stop_sessions(vec![app.session_id.clone(), queued.clone()])
+            .unwrap();
+        drop(release);
+        assert!(futures::executor::block_on(starting).unwrap().is_err());
+        futures::executor::block_on(next).unwrap().unwrap();
+        futures::executor::block_on(stopped).unwrap().unwrap();
+
+        assert_ne!(settled(&capture).0, Phase::Listening);
+        assert!(capture.active_capture().is_none());
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 }

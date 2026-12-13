@@ -6365,7 +6365,7 @@ enum Command {
     },
     Stop(oneshot::Sender<Result<()>>),
     StopCapture(CaptureIdentity, oneshot::Sender<Result<bool>>),
-    StopSession(SessionId, oneshot::Sender<Result<()>>),
+    StopSessions(Vec<SessionId>, oneshot::Sender<Result<()>>),
     Devices(oneshot::Sender<Result<Devices>>),
     Microphone(Option<String>, oneshot::Sender<Result<()>>),
     AudioPath(SessionId, oneshot::Sender<Result<PathBuf>>),
@@ -6595,8 +6595,11 @@ impl CaptureService {
                                 .await;
                                 let _ = reply.send(result);
                             }
-                            Some(Command::StopSession(session, reply)) => {
-                                let result = match thread_runtime.active_for_session(&session.0) {
+                            Some(Command::StopSessions(sessions, reply)) => {
+                                let active = thread_runtime.active().map(|active| active.identity).filter(|capture| {
+                                    sessions.iter().any(|session| *session.0 == capture.session_id)
+                                });
+                                let result = match active {
                                     Some(capture) => stop_capture_on_worker(
                                         &runtime,
                                         &root,
@@ -6815,12 +6818,12 @@ impl CaptureService {
         Ok(receive)
     }
 
-    /// Stops the note's capture once the worker reaches this request, after any start queued
-    /// before it, and leaves another note's capture alone.
-    pub fn stop_session(&self, session: SessionId) -> Result<oneshot::Receiver<Result<()>>> {
+    /// Once the worker reaches this request, after any start queued before it, stops the capture
+    /// in front if it belongs to one of these notes, and leaves any other note's capture alone.
+    pub fn stop_sessions(&self, sessions: Vec<SessionId>) -> Result<oneshot::Receiver<Result<()>>> {
         let (reply, receive) = oneshot::channel();
         self.sender
-            .try_send(Command::StopSession(session, reply))
+            .try_send(Command::StopSessions(sessions, reply))
             .map_err(|_| ServiceError::Busy)?;
         Ok(receive)
     }

@@ -37,7 +37,7 @@ pub enum EditorEvent {
 pub enum MeetingIntent {
     Open(SessionId),
     Start { session_id: SessionId },
-    Stop { session_id: SessionId },
+    Stop { sessions: Vec<SessionId> },
 }
 
 #[derive(Clone, Debug)]

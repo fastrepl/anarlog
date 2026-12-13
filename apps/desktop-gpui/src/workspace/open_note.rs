@@ -2785,7 +2785,9 @@ impl NoteView {
             let session_id = session.summary.id.clone();
             cx.emit(WorkspaceEvent::Meeting(
                 if self.mode != SessionMode::Inactive {
-                    MeetingIntent::Stop { session_id }
+                    MeetingIntent::Stop {
+                        sessions: vec![session_id],
+                    }
                 } else {
                     MeetingIntent::Start { session_id }
                 },
