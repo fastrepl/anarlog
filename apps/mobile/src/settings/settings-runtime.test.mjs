@@ -2946,6 +2946,7 @@ test("short transcripts skip summaries without a provider request and show a war
   while (!getToast()) await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(getToast(), {
     id: "auto-summary-too-short-note-1",
+    tone: "warning",
     title: "Summary wasn't generated",
     description: "Not enough words recorded (1/5 minimum)",
   });

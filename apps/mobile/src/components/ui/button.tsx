@@ -74,7 +74,10 @@ export function Button({
         styles.base,
         variantStyle,
         sizeStyle,
-        pressed && styles.pressed,
+        pressed &&
+          (variant === "primary" || variant === "destructive"
+            ? styles.pressedFilled
+            : styles.pressed),
         (disabled || loading) && styles.disabled,
         style,
       ]}
@@ -112,8 +115,8 @@ const useStyles = createStyleHook((Colors) => ({
   },
   outline: {
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderColor: Colors.input,
+    backgroundColor: Colors.background,
   },
   ghost: {
     backgroundColor: "transparent",
@@ -133,7 +136,10 @@ const useStyles = createStyleHook((Colors) => ({
     paddingHorizontal: Spacing.lg,
   },
   pressed: {
-    opacity: 0.78,
+    backgroundColor: Colors.accentSurface,
+  },
+  pressedFilled: {
+    opacity: 0.9,
   },
   disabled: {
     opacity: 0.5,
