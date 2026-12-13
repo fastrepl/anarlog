@@ -34,12 +34,12 @@ jobs:
           RUNS: "3"
         run: |
           for label in before after; do
-            ref="origin/test/quit-bench-$label"
-            if ! git rev-parse --verify -q "$ref" >/dev/null; then echo "skip $label"; continue; fi
-            git checkout -q --detach "$ref"
+            if ! git fetch -q origin "refs/heads/test/quit-bench-$label"; then echo "skip $label"; continue; fi
+            git checkout -q --detach FETCH_HEAD
             git log -1 --oneline
             git submodule update --init --recursive -q
-            cargo build --locked 2>&1 | tail -3
+            if ! cargo build --locked 2>&1 | tail -40; then echo "build failed for $label"; fi
+            [ -f target/debug/desktop-gpui ] || continue
             app="/tmp/bench-$label/Anarlog Bench.app"
             mkdir -p "$app/Contents/MacOS"
             cp target/debug/desktop-gpui "$app/Contents/MacOS/desktop-gpui"
