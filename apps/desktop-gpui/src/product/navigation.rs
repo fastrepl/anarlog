@@ -38,7 +38,6 @@ pub const PAGES: &[Page] = &[
             "Start Anarlog at login",
             "Install updates automatically",
             "Automatically install updates",
-            "Update model lists",
             "Show in Dock",
             "Show app in Dock",
             "Show in menu bar",

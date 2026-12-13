@@ -109,7 +109,7 @@ impl PreferencesView {
             _ => "system",
         };
         page(i18n::t_resolved("General", cx), 32.)
-            .children(self.lock_banner(&["automatic_updates", "model_catalog_updates"], &colors, cx))
+            .children(self.lock_banner(&["automatic_updates"], &colors, cx))
             .child(
                 div()
                     .flex()
@@ -132,17 +132,6 @@ impl PreferencesView {
                         cx,
                     ))
                     .children(self.ready_update(&colors, cx))
-                    .child(self.switch_row(
-                        "model_catalog_updates",
-                        i18n::t_resolved("Update model lists", cx),
-                        Some(i18n::t(
-                            "Download the latest provider model lists from GitHub at most once a day, when model settings open. Turn off to use the lists built into this version.",
-                            cx,
-                        )),
-                        true,
-                        &colors,
-                        cx,
-                    ))
                     .when(macos, |view| {
                         view.child(self.switch_row(
                             "show_app_in_dock",
@@ -179,7 +168,10 @@ impl PreferencesView {
                             .gap_4()
                             .child(setting_row(
                                 i18n::t_resolved("Language", cx),
-                                Some(i18n::t("Used for the app, transcripts, and summaries", cx).into()),
+                                Some(
+                                    i18n::t("Used for the app, transcripts, and summaries", cx)
+                                        .into(),
+                                ),
                                 true,
                                 self.dropdown_select(
                                     "ai_language",
