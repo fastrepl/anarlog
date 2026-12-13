@@ -242,21 +242,30 @@ impl Global for ToastStore {}
 
 /// Creates the app-wide stack; the main window renders the returned view.
 pub fn install(cx: &mut App) -> Entity<Toasts> {
-    let toasts = cx.new(|_| Toasts {
+    let toasts = stack(cx);
+    cx.set_global(ToastStore(toasts.clone()));
+    toasts
+}
+
+/// A stack of a view's own, for toasts that belong to a window other than the main one.
+pub fn stack(cx: &mut App) -> Entity<Toasts> {
+    cx.new(|_| Toasts {
         items: Vec::new(),
         hovered: false,
         hidden: false,
         ticker: None,
-    });
-    cx.set_global(ToastStore(toasts.clone()));
-    toasts
+    })
 }
 
 pub fn show(toast: Toast, cx: &mut App) {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return;
     };
-    store.update(cx, |toasts, cx| {
+    show_in(&store, toast, cx);
+}
+
+pub fn show_in(stack: &Entity<Toasts>, toast: Toast, cx: &mut App) {
+    stack.update(cx, |toasts, cx| {
         toasts.insert(toast, Instant::now());
         toasts.watch(cx);
         cx.notify();
@@ -443,6 +452,12 @@ impl Toasts {
         }
     }
 
+    pub(crate) fn showing(&self, id: &str) -> bool {
+        self.items
+            .iter()
+            .any(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
+    }
+
     #[cfg(test)]
     pub(crate) fn has_active_action(&self, id: &str) -> bool {
         self.items.iter().any(|item| {
@@ -465,14 +480,8 @@ pub(crate) fn time_left(id: &str, cx: &App) -> Option<Duration> {
 
 /// Whether the toast with this id is on screen and not leaving.
 pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
-    cx.try_global::<ToastStore>().is_some_and(|store| {
-        store
-            .0
-            .read(cx)
-            .items
-            .iter()
-            .any(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
-    })
+    cx.try_global::<ToastStore>()
+        .is_some_and(|store| store.0.read(cx).showing(id))
 }
 
 #[cfg(test)]

@@ -167,7 +167,8 @@ pub struct ChatView {
     /// Bumped when chat closes or changes conversation, so a late recording result is
     /// dropped like shipping's.
     voice_generation: u64,
-    toast: Option<(voice::Tone, &'static str, u64)>,
+    /// Voice input's toasts, in this chat's own window, which may be a note's.
+    toasts: Entity<crate::application::toasts::Toasts>,
     focus: FocusHandle,
     scroll: BottomAnchor,
     load: CancellationToken,
@@ -250,7 +251,7 @@ impl ChatView {
             voice: voice::VoicePhase::Idle,
             recording: None,
             voice_generation: 0,
-            toast: None,
+            toasts: crate::application::toasts::stack(cx),
             focus: cx.focus_handle(),
             scroll: BottomAnchor::new(true),
             load: CancellationToken::new(),
@@ -1002,19 +1003,12 @@ impl ChatView {
 
     /// Shipping's `toast.warning` / `toast.error`, shown for its usual duration.
     fn show_toast(&mut self, tone: voice::Tone, message: &'static str, cx: &mut Context<Self>) {
-        let id = self.toast.map_or(0, |(_, _, id)| id) + 1;
-        self.toast = Some((tone, message, id));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(tone.duration()).await;
-            let _ = this.update(cx, |this, cx| {
-                if this.toast.is_some_and(|(_, _, current)| current == id) {
-                    this.toast = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
+        use crate::application::toasts::{self, Toast};
+        let toast = match tone {
+            voice::Tone::Warning => Toast::warning(message),
+            voice::Tone::Error => Toast::error(message),
+        };
+        toasts::show_in(&self.toasts, toast.id(message), cx);
     }
 
     fn start_voice(&mut self, cx: &mut Context<Self>) {
@@ -2365,6 +2359,22 @@ mod tests {
             "regenerating an existing prompt must preserve its original metadata_json"
         );
 
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Voice input drew a toast of its own, with an icon and a timer that ran out under the
+    /// pointer. It now uses the app's toast, kept in the chat's window, which may be a note's.
+    #[gpui::test]
+    fn a_voice_error_is_a_toast_in_the_chats_own_window(cx: &mut TestAppContext) {
+        let (_directory, runtime, _, chat) = chat_with_model(cx);
+        let app = cx.update(crate::application::toasts::install);
+        chat.update(cx, |chat, cx| chat.start_voice(cx));
+        let own = chat.read_with(cx, |chat, _| chat.toasts.clone());
+        let shown = |stack: &Entity<crate::application::toasts::Toasts>, cx: &TestAppContext| {
+            stack.read_with(cx, |stack, _| stack.showing("Could not start voice input"))
+        };
+        assert!(shown(&own, cx));
+        assert!(!shown(&app, cx));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

@@ -3271,8 +3271,8 @@ fn chat_composer(
             StandInVoice,
         )))
     });
-    // The toast sits over the microphone; the first click dismisses it.
-    click(cx, window, 858., 561.);
+    // The toast sits over the microphone; its Dismiss clears it.
+    click(cx, window, 618., 559.);
     click(cx, window, 858., 561.);
     capture(cx, window, out, "chat-voice-recording");
     chat(cx, window, |chat, window, cx| {
