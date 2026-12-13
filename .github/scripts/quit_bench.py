@@ -78,8 +78,9 @@ def run_one(entry, scenario, i):
     os.rename(tmp, os.path.join(work, "trigger"))
     t_hook = wait_mark(f"trigger {entry}", 30)
     if t_hook is None:
-        result["error"] = "hook never fired"
+        result["error"] = f"hook never fired (exit={proc.poll()})"
         proc.kill()
+        print("\n".join(lines[-30:]))
         return result
     if entry == "dock":
         out = subprocess.run([AEQUIT, str(proc.pid)], capture_output=True, text=True)

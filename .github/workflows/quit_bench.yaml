@@ -32,6 +32,7 @@ jobs:
       - name: bench
         env:
           RUNS: "3"
+          SCENARIOS: "edit netjob"
         run: |
           for label in before after; do
             if ! git fetch -q origin "refs/heads/test/quit-bench-$label"; then echo "skip $label"; continue; fi
