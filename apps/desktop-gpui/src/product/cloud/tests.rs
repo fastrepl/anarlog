@@ -1374,6 +1374,291 @@ async fn a_stale_store_read_never_replaces_a_newer_session() {
 }
 
 #[tokio::test]
+async fn a_renewal_that_keeps_its_refresh_token_stays_saved() {
+    let server = MockServer::start().await;
+    let store = Arc::new(HeldSessionRead::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    // Supabase renews the access token and hands back the same refresh token.
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session(now() + 3600, "renewed-token")),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    auth.lease(ACCOUNT, false).await.unwrap();
+
+    // The renewal was saved, so a lease that needs no refresh serves it without the store.
+    store.held.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::select! {
+        lease = auth.lease(ACCOUNT, false) => {
+            assert_eq!(lease.unwrap().access_token().unwrap(), "renewed-token");
+        }
+        _ = store.reading.notified() => panic!("a saved renewal is settled with the store again"),
+    }
+}
+
+#[tokio::test]
+async fn an_unsaved_renewal_is_kept_over_another_apps_copy_of_it() {
+    let server = MockServer::start().await;
+    let store = Arc::new(LockedSession::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let mut renewed = session(now() + 3600, "renewed-token");
+    renewed["refresh_token"] = json!("rotated-refresh");
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    store.lock(true);
+    auth.lease(ACCOUNT, false).await.unwrap();
+
+    // Another app saved its own copy of the renewal: the same refresh token, but another access
+    // token whose expiry need not be on this device's clock.
+    let mut copy = session(now() + 3600, "copy-token");
+    copy["refresh_token"] = json!("rotated-refresh");
+    store
+        .0
+        .write("test:session".into(), Zeroizing::new(copy.to_string()))
+        .await
+        .unwrap();
+    store.lock(false);
+    assert_eq!(
+        auth.lease(ACCOUNT, false)
+            .await
+            .unwrap()
+            .access_token()
+            .unwrap(),
+        "renewed-token"
+    );
+}
+
+/// A secure store that can't remove the pending sign-in, and whose session reads find `stale`
+/// while it is set, as Linux's plaintext fallback does while the keyring can't be read.
+#[derive(Default)]
+struct StuckSignIn {
+    store: LockedSession,
+    stale: std::sync::Mutex<Option<String>>,
+}
+
+impl SecureStore for StuckSignIn {
+    fn read(
+        &self,
+        key: String,
+    ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+        match self.stale.lock().unwrap().clone() {
+            Some(stale) if key.ends_with(":session") => {
+                Box::pin(async move { Ok(Some(Zeroizing::new(stale))) })
+            }
+            _ => self.store.read(key),
+        }
+    }
+    fn write(
+        &self,
+        key: String,
+        value: Zeroizing<String>,
+    ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        self.store.write(key, value)
+    }
+    fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        if key.ends_with(":pending-sign-in") {
+            return Box::pin(async { Err(ServiceError::Failed("Keychain is locked".into())) });
+        }
+        self.store.remove(key)
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_whose_cleanup_fails_is_never_overwritten_by_the_previous_renewal() {
+    const OTHER: &str = "5f0c7d1e-2b7a-4c1e-9a7d-3e2f1b0c9d8a";
+    let server = MockServer::start().await;
+    let store = Arc::new(StuckSignIn::default());
+    let spent = session(1, "expired-token").to_string();
+    store
+        .write("test:session".into(), Zeroizing::new(spent.clone()))
+        .await
+        .unwrap();
+    let mut renewed = session(now() + 3600, "renewed-token");
+    renewed["refresh_token"] = json!("rotated-refresh");
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+        .up_to_n_times(1)
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
+        .respond_with(
+            ResponseTemplate::new(400)
+                .set_body_json(json!({"code": 400, "error_code": "refresh_token_already_used"})),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "rotated-refresh"})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(session(now() + 3600, "next-token")))
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    // The renewal can't be saved, so the store keeps the spent session.
+    store.store.lock(true);
+    auth.lease(ACCOUNT, false).await.unwrap();
+    store.store.lock(false);
+
+    // Signing in as another account saves its session, but the pending sign-in stays behind.
+    let login = auth.begin_sign_in().await.unwrap();
+    let state = login
+        .query_pairs()
+        .find(|(key, _)| key == "desktop_state")
+        .unwrap()
+        .1
+        .to_string();
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(
+                json!({"access_token": "handed-off", "refresh_token": "other-refresh"}),
+            ),
+        )
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "other-refresh"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session_for_account(
+                OTHER,
+                now() + 3600,
+                "other-token",
+            )),
+        )
+        .mount(&server)
+        .await;
+    let mut callback: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+    callback
+        .query_pairs_mut()
+        .append_pair("code", "fixture-code")
+        .append_pair("state", &state);
+    assert!(auth.deep_link(callback).await.is_err());
+
+    // A read that finds the spent session's leftover copy must not get the old renewal, or one
+    // renewed from it, saved over the new sign-in.
+    *store.stale.lock().unwrap() = Some(spent);
+    auth.lease(ACCOUNT, false).await.unwrap();
+    let _ = auth.lease(ACCOUNT, true).await;
+    *store.stale.lock().unwrap() = None;
+    let stored = store.read("test:session".into()).await.unwrap().unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap()["user"]["id"],
+        OTHER
+    );
+}
+
+#[tokio::test]
+async fn a_refused_refresh_token_is_not_sent_again_after_a_new_sign_in() {
+    let server = MockServer::start().await;
+    let store = Arc::new(MemoryStore::default());
+    let refused = session(1, "expired-token").to_string();
+    store
+        .write("test:session".into(), Zeroizing::new(refused.clone()))
+        .await
+        .unwrap();
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "fixture-refresh"})))
+        .respond_with(ResponseTemplate::new(401))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(auth.lease(ACCOUNT, false).await.is_err());
+
+    // Signing in to the same account again gives it a new refresh token.
+    let login = auth.begin_sign_in().await.unwrap();
+    let state = login
+        .query_pairs()
+        .find(|(key, _)| key == "desktop_state")
+        .unwrap()
+        .1
+        .to_string();
+    Mock::given(method("POST"))
+        .and(path("/api/desktop-auth/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(
+            json!({"access_token": "handed-off", "refresh_token": "signed-in-refresh"}),
+        ))
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(body_json(json!({"refresh_token": "signed-in-refresh"})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(session_for_account(
+                ACCOUNT,
+                now() + 3600,
+                "signed-in-token",
+            )),
+        )
+        .mount(&server)
+        .await;
+    let mut callback: reqwest::Url = "anarlog-dev://auth/callback".parse().unwrap();
+    callback
+        .query_pairs_mut()
+        .append_pair("code", "fixture-code")
+        .append_pair("state", &state);
+    auth.deep_link(callback).await.unwrap();
+
+    // Another app saves the refused session back before a forced lease reads the store.
+    store
+        .write("test:session".into(), Zeroizing::new(refused))
+        .await
+        .unwrap();
+    assert!(auth.lease(ACCOUNT, true).await.is_err());
+}
+
+#[tokio::test]
 async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};
