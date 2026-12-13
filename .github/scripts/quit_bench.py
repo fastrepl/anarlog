@@ -122,9 +122,10 @@ def run_one(entry, scenario, i):
 
 
 rows = []
+# Entry points take turns within each round, so runner drift over the job hits them all alike.
 for scenario in SCENARIOS:
-    for entry in ENTRIES:
-        for i in range(RUNS):
+    for i in range(RUNS):
+        for entry in ENTRIES:
             r = run_one(entry, scenario, i)
             print(f"{LABEL} {r}", flush=True)
             rows.append(r)
