@@ -2,14 +2,14 @@ use crate::adapter::{LanguageQuality, LanguageSupport};
 
 // https://www.assemblyai.com/docs/streaming/select-the-speech-model
 // https://www.assemblyai.com/docs/streaming/multilingual-transcription
-// universal-3-5-pro (default live speech_model) supports 18 streaming languages.
+// universal-3-5-pro (a saved, deprecated live choice) supports 18 streaming languages.
 pub(super) const STREAMING_LANGUAGES_U35: &[&str] = &[
     "en", "es", "de", "fr", "pt", "it", "tr", "nl", "sv", "no", "da", "fi", "hi", "vi", "ar", "he",
     "ja", "zh",
 ];
 
-// universal-3-6-pro and assemblyai-stt-3-7-realtime expand streaming coverage to 32 languages
-// (including ISO 639-3 "yue").
+// universal-3-6-pro and assemblyai-stt-3-7-realtime (the default live speech_model) expand
+// streaming coverage to 32 languages (including ISO 639-3 "yue").
 pub(super) const STREAMING_LANGUAGES_U36: &[&str] = &[
     "af", "ar", "ca", "da", "de", "en", "es", "et", "fa", "fi", "fr", "gl", "he", "hi", "it", "ja",
     "ko", "mr", "nl", "nn", "no", "pt", "ro", "ru", "sv", "tr", "ur", "vi", "xh", "yue", "zh",

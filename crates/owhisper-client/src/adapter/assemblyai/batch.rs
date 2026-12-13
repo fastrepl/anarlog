@@ -138,28 +138,26 @@ struct Utterance {
 
 impl AssemblyAIAdapter {
     fn resolve_batch_speech_models(params: &ListenParams) -> Vec<String> {
+        let current = || vec!["assemblyai-stt-3-7".to_string(), "universal-2".to_string()];
         match params.model.as_deref() {
-            Some("assemblyai-stt-3-7" | "assemblyai-stt-3-7-realtime") => {
-                vec!["assemblyai-stt-3-7".to_string(), "universal-2".to_string()]
-            }
-            // universal-3-pro was removed from the API on 2026-09-02; u3-rt-pro
-            // is redirected to universal-3-5-pro and rejected from late September.
-            Some(
-                "u3-rt-pro"
-                | "universal-3-pro"
-                | "universal-3-5-pro"
-                | "universal-3-5-pro-realtime"
-                // AssemblyAI's direct API serves 3.6 Pro only for streaming.
-                | "universal-3-6-pro-realtime",
-            ) => {
+            // Universal-3.5 Pro is deprecated for recorded audio; only a saved 3.5 Pro choice
+            // still asks for it.
+            Some("universal-3-5-pro" | "universal-3-5-pro-realtime") => {
                 vec!["universal-3-5-pro".to_string(), "universal-2".to_string()]
             }
+            // Retired Universal-3 ids, and 3.6 Pro, which AssemblyAI serves only for streaming,
+            // take STT 3.7 like the stt-3-7 ids do.
+            Some(
+                "assemblyai-stt-3-7"
+                | "assemblyai-stt-3-7-realtime"
+                | "u3-rt-pro"
+                | "universal-3-pro"
+                | "universal-3-6-pro-realtime",
+            ) => current(),
             Some(m) if !m.is_empty() && !crate::providers::is_meta_model(m) => {
                 vec![m.to_string()]
             }
-            _ => {
-                vec!["universal-3-5-pro".to_string(), "universal-2".to_string()]
-            }
+            _ => current(),
         }
     }
 
@@ -429,8 +427,9 @@ mod tests {
 
     #[test]
     fn batch_speech_models_resolve_to_current_stack() {
-        let cases: [(Option<&str>, Vec<&str>); 9] = [
-            (None, vec!["universal-3-5-pro", "universal-2"]),
+        let cases: [(Option<&str>, Vec<&str>); 10] = [
+            (None, vec!["assemblyai-stt-3-7", "universal-2"]),
+            (Some("cloud"), vec!["assemblyai-stt-3-7", "universal-2"]),
             (
                 Some("assemblyai-stt-3-7"),
                 vec!["assemblyai-stt-3-7", "universal-2"],
@@ -439,10 +438,10 @@ mod tests {
                 Some("assemblyai-stt-3-7-realtime"),
                 vec!["assemblyai-stt-3-7", "universal-2"],
             ),
-            (Some("u3-rt-pro"), vec!["universal-3-5-pro", "universal-2"]),
+            (Some("u3-rt-pro"), vec!["assemblyai-stt-3-7", "universal-2"]),
             (
                 Some("universal-3-pro"),
-                vec!["universal-3-5-pro", "universal-2"],
+                vec!["assemblyai-stt-3-7", "universal-2"],
             ),
             (
                 Some("universal-3-5-pro"),
@@ -454,7 +453,7 @@ mod tests {
             ),
             (
                 Some("universal-3-6-pro-realtime"),
-                vec!["universal-3-5-pro", "universal-2"],
+                vec!["assemblyai-stt-3-7", "universal-2"],
             ),
             (Some("universal-2"), vec!["universal-2"]),
         ];
