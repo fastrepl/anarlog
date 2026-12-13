@@ -226,6 +226,13 @@ struct PendingChunk {
     ready: Option<PathBuf>,
 }
 
+/// Whether writes reach storage. Not consulted once `aborted` is set.
+#[derive(Clone, Copy)]
+enum Health {
+    Healthy { last_write: Instant },
+    Delayed { last_retry: Instant },
+}
+
 /// Owns every audio file. Keeps encoded bytes in memory while storage is
 /// unhealthy and writes them in order once it recovers, so a slow or full disk
 /// delays saving instead of losing audio.
@@ -236,12 +243,10 @@ struct Persister {
     aborted: Arc<OnceLock<String>>,
     archive: Option<TargetState>,
     chunks: VecDeque<PendingChunk>,
-    healthy: bool,
+    health: Health,
     disk_space: DiskSpace,
     finishing: bool,
     last_check: Option<Instant>,
-    last_write: Instant,
-    last_retry: Instant,
 }
 
 impl Persister {
@@ -260,18 +265,18 @@ impl Persister {
             aborted,
             archive,
             chunks: VecDeque::new(),
-            healthy: true,
+            health: Health::Healthy {
+                last_write: Instant::now() - WRITE_INTERVAL,
+            },
             disk_space: DiskSpace::Ample,
             finishing: false,
             last_check: None,
-            last_write: Instant::now() - WRITE_INTERVAL,
-            last_retry: Instant::now(),
         }
     }
 
     fn run(mut self, ops: Receiver<PersistOp>) -> Result<(), String> {
         loop {
-            if let Some(error) = self.abort_message().map(str::to_owned) {
+            if let Some(error) = self.aborted.get().cloned() {
                 match ops.recv_timeout(self.config.retry_interval) {
                     Ok(PersistOp::Append { bytes, .. }) => {
                         self.buffered.fetch_sub(bytes.len(), Ordering::Relaxed);
@@ -288,10 +293,9 @@ impl Persister {
                 }
                 continue;
             }
-            let timeout = if self.healthy {
-                WRITE_INTERVAL
-            } else {
-                self.config.retry_interval
+            let timeout = match self.health {
+                Health::Healthy { .. } => WRITE_INTERVAL,
+                Health::Delayed { .. } => self.config.retry_interval,
             };
             match ops.recv_timeout(timeout) {
                 Ok(PersistOp::OpenChunk { partial }) => {
@@ -318,7 +322,7 @@ impl Persister {
                 }
                 #[cfg(test)]
                 Ok(PersistOp::Barrier(reply)) => loop {
-                    if self.abort_message().is_some() {
+                    if self.aborted.get().is_some() {
                         let _ = reply.send(());
                         break;
                     }
@@ -328,7 +332,7 @@ impl Persister {
                                 let _ = reply.send(());
                                 break;
                             }
-                            Err(error) => self.handle_error(&error),
+                            Err(error) => self.record(Err(error)),
                         }
                     }
                     std::thread::sleep(self.config.retry_interval);
@@ -358,67 +362,65 @@ impl Persister {
     /// Writes and publishes what it can, and returns whether everything
     /// received so far is on disk.
     fn pump(&mut self, force: bool) -> bool {
-        if self.abort_message().is_some() {
+        if self.aborted.get().is_some() {
             return false;
         }
-        if !self.healthy {
-            if !force && self.last_retry.elapsed() < self.config.retry_interval {
-                return false;
+        let waiting = match self.health {
+            Health::Healthy { last_write } => {
+                last_write.elapsed() < WRITE_INTERVAL && !self.has_ready_chunk()
             }
-            self.last_retry = Instant::now();
-        } else if !force && self.last_write.elapsed() < WRITE_INTERVAL && !self.has_ready_chunk() {
+            Health::Delayed { last_retry } => last_retry.elapsed() < self.config.retry_interval,
+        };
+        if !force && waiting {
             return self.persisted();
         }
-        match self.attempt() {
-            Ok(()) => {
-                self.last_write = Instant::now();
-                if !self.healthy {
-                    self.healthy = true;
-                    (self.config.on_health)(StorageHealth::Resumed);
+        let written = self.attempt();
+        let saved = written.is_ok();
+        self.record(written);
+        saved && self.persisted()
+    }
+
+    /// The only place `health` changes. A full disk sets `aborted` instead and
+    /// releases the buffered audio, since nothing more can be saved.
+    fn record(&mut self, write: std::io::Result<()>) {
+        let now = Instant::now();
+        let (health, event) = match (self.health, write) {
+            (_, Err(error))
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
+                ) =>
+            {
+                self.aborted.get_or_init(|| DISK_FULL_ERROR.to_owned());
+                let mut released = self
+                    .chunks
+                    .iter()
+                    .map(|chunk| chunk.state.unsynced.len())
+                    .sum::<usize>();
+                self.chunks.clear();
+                if let Some(archive) = self.archive.take() {
+                    released += archive.unsynced.len();
                 }
-                self.persisted()
+                if released > 0 {
+                    self.buffered.fetch_sub(released, Ordering::Relaxed);
+                }
+                return;
             }
-            Err(error) => {
-                self.handle_error(&error);
-                false
-            }
+            (Health::Healthy { .. }, Ok(())) => (Health::Healthy { last_write: now }, None),
+            (Health::Delayed { .. }, Ok(())) => (
+                Health::Healthy { last_write: now },
+                Some(StorageHealth::Resumed),
+            ),
+            (Health::Healthy { .. }, Err(error)) => (
+                Health::Delayed { last_retry: now },
+                Some(StorageHealth::Delayed(error.to_string())),
+            ),
+            (Health::Delayed { .. }, Err(_)) => (Health::Delayed { last_retry: now }, None),
+        };
+        self.health = health;
+        if let Some(event) = event {
+            (self.config.on_health)(event);
         }
-    }
-
-    fn abort_message(&self) -> Option<&str> {
-        self.aborted.get().map(String::as_str)
-    }
-
-    fn handle_error(&mut self, error: &std::io::Error) {
-        if matches!(
-            error.kind(),
-            std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded
-        ) {
-            self.aborted.get_or_init(|| DISK_FULL_ERROR.to_owned());
-            let mut released = self
-                .chunks
-                .iter()
-                .map(|chunk| chunk.state.unsynced.len())
-                .sum::<usize>();
-            self.chunks.clear();
-            if let Some(archive) = self.archive.take() {
-                released += archive.unsynced.len();
-            }
-            if released > 0 {
-                self.buffered.fetch_sub(released, Ordering::Relaxed);
-            }
-            self.healthy = false;
-        } else {
-            self.mark_unhealthy(error);
-        }
-    }
-
-    fn mark_unhealthy(&mut self, error: &std::io::Error) {
-        if self.healthy {
-            self.healthy = false;
-            (self.config.on_health)(StorageHealth::Delayed(error.to_string()));
-        }
-        self.last_retry = Instant::now();
     }
 
     #[cfg(test)]
@@ -466,7 +468,7 @@ impl Persister {
     }
 
     fn check(&mut self) -> std::io::Result<DiskSpace> {
-        if self.healthy
+        if matches!(self.health, Health::Healthy { .. })
             && self
                 .last_check
                 .is_some_and(|checked| checked.elapsed() < STORAGE_CHECK_INTERVAL)
@@ -524,7 +526,7 @@ impl Persister {
     }
 
     fn persisted(&self) -> bool {
-        self.healthy
+        matches!(self.health, Health::Healthy { .. })
             && !self.has_ready_chunk()
             && self.chunks.iter().all(|chunk| chunk.state.clean())
             && self.archive.as_ref().is_none_or(TargetState::clean)
@@ -539,15 +541,12 @@ impl Persister {
     }
 
     fn finish(mut self) -> Result<(), String> {
-        if let Some(error) = self.abort_message() {
-            return Err(error.to_owned());
-        }
         self.finishing = true;
         let deadline = Instant::now() + self.config.finish_deadline;
         loop {
             self.pump(true);
-            if let Some(error) = self.abort_message() {
-                return Err(error.to_owned());
+            if let Some(error) = self.aborted.get() {
+                return Err(error.clone());
             }
             if self.saved() {
                 return Ok(());
@@ -1441,6 +1440,46 @@ mod tests {
         assert!(finish.is_err());
         assert!(started.elapsed() < Duration::from_secs(1));
         assert!(list_recovery_chunks(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn storage_delay_and_recovery_are_each_reported_once() {
+        let health = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut config = test_config();
+        let reported = Arc::clone(&health);
+        config.on_health = Arc::new(move |event| {
+            reported.lock().unwrap().push(match event {
+                StorageHealth::Delayed(_) => "Delayed",
+                StorageHealth::Resumed => "Resumed",
+                StorageHealth::DiskLow => "DiskLow",
+                StorageHealth::DiskOk => "DiskOk",
+            });
+        });
+        let aborted = Arc::new(OnceLock::new());
+        let mut persister = Persister::new(
+            PathBuf::new(),
+            false,
+            config,
+            Arc::default(),
+            Arc::clone(&aborted),
+        );
+        let unavailable = || Err(std::io::Error::other("storage unavailable"));
+        for (write, healthy, events) in [
+            (Ok(()), true, &[][..]),
+            (unavailable(), false, &["Delayed"][..]),
+            (unavailable(), false, &[][..]),
+            (Ok(()), true, &["Resumed"][..]),
+            (Ok(()), true, &[][..]),
+            (unavailable(), false, &["Delayed"][..]),
+        ] {
+            persister.record(write);
+            assert_eq!(matches!(persister.health, Health::Healthy { .. }), healthy);
+            assert_eq!(health.lock().unwrap().drain(..).collect::<Vec<_>>(), events);
+        }
+
+        persister.record(Err(std::io::ErrorKind::StorageFull.into()));
+        assert!(health.lock().unwrap().is_empty());
+        assert_eq!(aborted.get().map(String::as_str), Some(DISK_FULL_ERROR));
     }
 
     #[test]
