@@ -177,6 +177,10 @@ fn main() {
         language_chips(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("note-menu") {
+        note_menu(&mut cx, window, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -2165,6 +2169,31 @@ fn note_header(
     right_click(cx, window, 62., 70.);
     capture(cx, window, out, "summary-tab-menu");
     click(cx, window, 700., 400.);
+}
+
+/// The note's ••• menu with its Meeting info submenu, for a note without and with a calendar
+/// event, then with chat docked on the right.
+fn note_menu(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    for (session, name) in [
+        ("s-sync", "note-menu-meeting-info"),
+        ("s-hiring", "note-menu-meeting-info-event"),
+    ] {
+        open(cx, window, Route::Session(SessionId(session.into())));
+        click(cx, window, 888., 70.);
+        click(cx, window, 800., 113.);
+        capture(cx, window, out, name);
+        type_text(cx, window, &["escape"]);
+    }
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::OpenRightPanel, window, cx)
+    });
+    click(cx, window, 568., 70.);
+    click(cx, window, 480., 113.);
+    capture(cx, window, out, "note-menu-meeting-info-chat-docked");
 }
 
 /// Account, plan and seat states, seeded through the same app-wide value the cloud service
