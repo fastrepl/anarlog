@@ -138,3 +138,31 @@ test("stop waits for a reserved session's registration", async () => {
   assert.deepEqual(stopped, ["reserved"]);
   assert.equal(getMobileCaptureActive(), false);
 });
+
+test("a stop on a reservation that never registers resolves once its wait expires", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => endMobileCapture("orphan"));
+  reserveMobileCapture("orphan");
+  const stopping = stopMobileCapture();
+
+  assert.equal(await settledOrPending(stopping), pending);
+
+  t.mock.timers.tick(60_000);
+
+  assert.equal(await settledOrPending(stopping), false);
+  assert.equal(getMobileCaptureActive(), false);
+});
+
+test("an expired stop wait never ends a capture that registered in time", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  reserveMobileCapture("in-time");
+  const stopping = stopMobileCapture();
+  registerMobileCapture("in-time", async () => {});
+
+  assert.equal(await stopping, true);
+
+  t.mock.timers.tick(60_000);
+
+  assert.equal(isMobileSessionCaptureActive("in-time"), true);
+  endMobileCapture("in-time");
+});
