@@ -800,25 +800,38 @@ mod test {
 
     #[tokio::test]
     async fn panicking_provider_task_reports_typed_failure() {
-        let task: ProviderTask =
+        let before_start: ProviderTask =
             Box::new(|_, _| async { panic!("provider task panicked") }.boxed());
+        let after_start: ProviderTask = Box::new(|myself, _| {
+            async move {
+                send_actor_message(&myself, BatchMsg::Started, "test", "stream started");
+                panic!("provider task panicked");
+            }
+            .boxed()
+        });
 
-        let error = run_batch_actor(
-            Arc::new(super::super::super::test_fixtures::NeverCancelled),
-            "s".to_string(),
-            "whispercpp",
-            task,
-        )
-        .await
-        .unwrap_err();
+        for (task, code) in [
+            (before_start, crate::BatchErrorCode::ProgressiveStartFailed),
+            (after_start, crate::BatchErrorCode::ProgressiveStreamError),
+        ] {
+            let run = run_batch_actor(
+                Arc::new(super::super::super::test_fixtures::NeverCancelled),
+                "s".to_string(),
+                "whispercpp",
+                task,
+            );
+            let error = tokio::time::timeout(Duration::from_secs(5), run)
+                .await
+                .expect("a panicking task must end the run")
+                .unwrap_err();
 
-        let crate::Error::BatchFailed(failure) = error else {
-            panic!("expected a batch failure, got {error:?}");
-        };
-        assert_eq!(
-            failure.code(),
-            crate::BatchErrorCode::ProgressiveStartFailed
-        );
-        assert_eq!(failure.kind(), crate::BatchFailureKind::Internal);
+            let crate::Error::BatchFailed(failure) = error else {
+                panic!("expected a batch failure, got {error:?}");
+            };
+            assert_eq!(
+                (failure.code(), failure.kind()),
+                (code, crate::BatchFailureKind::Internal)
+            );
+        }
     }
 }
