@@ -17,8 +17,8 @@ use std::{
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use futures::StreamExt as _;
 use gpui::{
-    AnyView, Context, Div, Entity, Focusable, Render, SharedString, Subscription, Task, Window,
-    div, prelude::*, px,
+    Context, Div, Entity, Focusable, Render, SharedString, Subscription, Task, Window, div,
+    prelude::*, px,
 };
 use serde_json::{Map, Value, json};
 
@@ -341,8 +341,6 @@ pub struct SharedNoteView {
     runtime: RuntimeHandle,
     id: String,
     preview: bool,
-    /// In the main window on macOS, the header is the title bar and starts with this.
-    title_bar: Option<AnyView>,
     state: State,
     signing_in: bool,
     viewer: Option<Arc<str>>,
@@ -402,7 +400,6 @@ impl SharedNoteView {
             runtime,
             id,
             preview,
-            title_bar: None,
             state: State::Loading,
             signing_in: false,
             viewer: None,
@@ -434,10 +431,6 @@ impl SharedNoteView {
         };
         this.load(cx);
         this
-    }
-
-    pub fn set_title_bar(&mut self, leading: AnyView) {
-        self.title_bar = Some(leading);
     }
 
     fn attachment_resolver(cx: &gpui::App) -> Option<SharedAttachmentResolver> {
@@ -2521,19 +2514,7 @@ impl Render for SharedNoteView {
             .size_full()
             .flex()
             .flex_col()
-            .text_color(colors.foreground)
-            .when_some(
-                self.title_bar
-                    .as_ref()
-                    .filter(|_| !matches!(self.state, State::Ready(_))),
-                |surface, leading| {
-                    surface.child(crate::workspace::title_bar(
-                        leading,
-                        crate::platform::windows::title_area(),
-                        cx,
-                    ))
-                },
-            );
+            .text_color(colors.foreground);
         match self.state.clone() {
             State::Loading => surface.child(skeleton(colors)),
             State::SignedOut => {
@@ -2605,19 +2586,11 @@ impl Render for SharedNoteView {
                 let attachments_section = show_attachments
                     .then(|| self.render_attachments_section(&note.attachments, colors, cx));
 
-                let in_title_bar = self.title_bar.is_some();
-                // Its text zooms on double-click like empty title bar; the title input keeps its
-                // own clicks.
-                let title_column = if in_title_bar {
-                    crate::platform::windows::title_area().justify_center()
-                } else {
-                    div().flex_1().min_w_0()
-                };
                 surface
-                    .child({
-                        let header = div().px_1().child(
+                    .child(
+                        div().px_1().child(
                             div()
-                                .when_else(in_title_bar, |row| row.h_full(), |row| row.h(px(48.)))
+                                .h(px(48.))
                                 .min_w_0()
                                 .px_3()
                                 .flex()
@@ -2625,7 +2598,9 @@ impl Render for SharedNoteView {
                                 .gap_2()
                                 .child(icon(note.icon, 16., colors.muted_foreground))
                                 .child(
-                                    title_column
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .flex()
                                         .flex_col()
                                         .when_else(
@@ -2683,7 +2658,9 @@ impl Render for SharedNoteView {
                                                     } else {
                                                         colors.muted_foreground
                                                     })
-                                                    .when(comments_open, |btn| btn.bg(colors.accent))
+                                                    .when(comments_open, |btn| {
+                                                        btn.bg(colors.accent)
+                                                    })
                                                     .hover(|style| {
                                                         style
                                                             .bg(colors.accent)
@@ -2712,17 +2689,8 @@ impl Render for SharedNoteView {
                                             }),
                                     )
                                 }),
-                        );
-                        match &self.title_bar {
-                            Some(leading) => crate::workspace::title_bar(
-                                leading,
-                                header.flex_1().min_w_0().h_full(),
-                                cx,
-                            )
-                            .into_any_element(),
-                            None => header.into_any_element(),
-                        }
-                    })
+                        ),
+                    )
                     .when(has_conflict, |view| {
                         view.child(
                             div()
