@@ -216,28 +216,22 @@ struct PublicGithub(RuntimeHandle);
 
 impl Github for PublicGithub {
     fn get(&self, path: String) -> BoxFuture<'static, Result<Value>> {
-        let reply = self.0.service(move |services| async move {
+        let reply = self.0.service(move |_| async move {
             let failed = |error: reqwest::Error| ServiceError::Failed(error.to_string().into());
-            let fetch = async {
-                let response = reqwest::Client::new()
-                    .get(format!("https://api.github.com{path}"))
-                    .header("accept", "application/vnd.github+json")
-                    .header("user-agent", "anarlog-desktop")
-                    .send()
-                    .await
-                    .map_err(failed)?;
-                let status = response.status();
-                if !status.is_success() {
-                    return Err(ServiceError::Failed(
-                        format!("GitHub API returned {status}").into(),
-                    ));
-                }
-                response.json::<Value>().await.map_err(failed)
-            };
-            tokio::select! {
-                _ = services.shutdown_requested.cancelled() => Err(ServiceError::Cancelled),
-                result = fetch => result,
+            let response = reqwest::Client::new()
+                .get(format!("https://api.github.com{path}"))
+                .header("accept", "application/vnd.github+json")
+                .header("user-agent", "anarlog-desktop")
+                .send()
+                .await
+                .map_err(failed)?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(ServiceError::Failed(
+                    format!("GitHub API returned {status}").into(),
+                ));
             }
+            response.json::<Value>().await.map_err(failed)
         });
         Box::pin(async move { reply?.receive().await })
     }
