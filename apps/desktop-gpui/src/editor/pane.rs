@@ -1478,6 +1478,7 @@ impl EditorPane {
                     cx.notify();
                     return;
                 }
+                this.back_up_new_attachments(&previews, cx);
                 if !this.can_mutate_document() {
                     this.retain_pending_attachments(drop_ctx.epoch, previews);
                     if let Some(error) = error {
@@ -3653,6 +3654,25 @@ impl EditorPane {
             || (self.can_disable_cloud_backup(cx) && (backup.enabled || backup.backed_up))
     }
 
+    /// With Cloud Sync on, an attachment added to the note starts backing up right away; the
+    /// toggle's own checks keep it local when sync is off, signed out, or on the free plan.
+    fn back_up_new_attachments(
+        &mut self,
+        previews: &[super::AttachmentPreview],
+        cx: &mut Context<Self>,
+    ) {
+        for preview in previews {
+            if let Some(backup) = preview.backup.as_ref().filter(|backup| !backup.enabled) {
+                self.toggle_attachment_cloud_backup(
+                    preview.id.clone(),
+                    backup.catalog_id.clone(),
+                    true,
+                    cx,
+                );
+            }
+        }
+    }
+
     pub(crate) fn toggle_attachment_cloud_backup(
         &mut self,
         doc_id: String,
@@ -3808,6 +3828,7 @@ impl EditorPane {
         }
         match result {
             Ok(Some(preview)) => {
+                self.back_up_new_attachments(std::slice::from_ref(&preview), cx);
                 if self.can_mutate_document() {
                     self.insert_attachments(vec![preview], None, cx);
                 } else {
@@ -3865,6 +3886,7 @@ impl EditorPane {
                 }
                 match result {
                     Ok(preview) => {
+                        this.back_up_new_attachments(std::slice::from_ref(&preview), cx);
                         if this.can_mutate_document() {
                             this.insert_attachments(vec![preview], None, cx);
                         } else {
@@ -3953,11 +3975,20 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let pending = self.attachment_backup_pending.contains(&doc_id);
-        let status = backup.status();
+        let status = match backup.status() {
+            super::AttachmentBackupStatus::LocalOnly if pending => {
+                super::AttachmentBackupStatus::Syncing
+            }
+            status => status,
+        };
+        let retry_upload = backup.enabled
+            && status == super::AttachmentBackupStatus::Failed
+            && self.can_enable_cloud_backup(cx);
+        let show_label = status != super::AttachmentBackupStatus::BackedUp;
         let (icon_path, icon_color, status_label) = match status {
             super::AttachmentBackupStatus::BackedUp => (
                 "catalog/CloudIcon.svg",
-                gpui::Hsla::from(gpui::rgb(0x10b981)),
+                colors.muted_foreground,
                 crate::i18n::t("Synced", cx),
             ),
             super::AttachmentBackupStatus::Syncing => (
@@ -3993,7 +4024,7 @@ impl EditorPane {
                 .flex_shrink_0()
                 .items_center()
                 .gap_1()
-                .px(px(10.))
+                .px(px(if show_label { 10. } else { 6. }))
                 .py(px(3.))
                 .rounded(crate::ui::theme::radius::FULL)
                 .border_1()
@@ -4013,7 +4044,7 @@ impl EditorPane {
                         .flex_shrink_0()
                         .text_color(icon_color),
                 )
-                .child(status_label)
+                .when(show_label, |view| view.child(status_label))
                 .into_any_element();
         }
         let focus = self.attachment_backup_focus(node_id, cx);
@@ -4022,12 +4053,14 @@ impl EditorPane {
             .insert(node_id);
         let focused = focus.is_focused(window);
         let retrying_removal = backup.removal_failed();
-        let action_label = if backup.enabled || retrying_removal {
+        let action_label = if retry_upload {
+            crate::i18n::t("Retry", cx)
+        } else if backup.enabled || retrying_removal {
             crate::i18n::t("Remove attachment from cloud backup", cx)
         } else {
             crate::i18n::t("Back up attachment to cloud", cx)
         };
-        let next_enabled = !(backup.enabled || retrying_removal);
+        let next_enabled = retry_upload || !(backup.enabled || retrying_removal);
         let catalog_id = backup.catalog_id.clone();
         let doc_id_press = doc_id.clone();
         let catalog_id_press = catalog_id.clone();
@@ -4040,7 +4073,7 @@ impl EditorPane {
             .id(("attachment-cloud-backup", node_id))
             .track_focus(&focus)
             .when_else(
-                retrying_removal,
+                retrying_removal || retry_upload,
                 |view| view.a11y_button(action_label),
                 |view| view.a11y_switch(action_label, backup.enabled),
             )
@@ -4049,7 +4082,7 @@ impl EditorPane {
             .flex_shrink_0()
             .items_center()
             .gap_1()
-            .px(px(10.))
+            .px(px(if show_label { 10. } else { 6. }))
             .py(px(3.))
             .rounded(crate::ui::theme::radius::FULL)
             .border_1()
@@ -4154,7 +4187,7 @@ impl EditorPane {
                     .flex_shrink_0()
                     .text_color(icon_color),
             )
-            .child(status_label)
+            .when(show_label, |view| view.child(status_label))
             .into_any_element()
     }
 

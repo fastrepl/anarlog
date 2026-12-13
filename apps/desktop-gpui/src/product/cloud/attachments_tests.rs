@@ -7730,3 +7730,205 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_after_failure() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("note-attachment-backfill.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Backfill").await;
+    let vault = dir.path().join("vault");
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
+
+    // Four local-only attachments: one in the note, one in the note that was backed up and then
+    // removed from backup on this device, one meeting screen capture, and one no longer in any
+    // document.
+    let mut seeded = Vec::new();
+    for name in ["in-note.png", "opted-out.png", "screen.jpg", "removed.pdf"] {
+        let body = format!("{name} bytes");
+        let saved = FsSyncCore::new(vault.clone())
+            .attachment_save(session_id.0.as_ref(), body.as_bytes(), name)
+            .unwrap();
+        seeded.push((
+            Uuid::new_v4().to_string(),
+            saved.attachment_id,
+            name,
+            sha256_hex(body.as_bytes()),
+            body.len() as i64,
+        ));
+    }
+    {
+        let session = session_id.clone();
+        let seeded = seeded.clone();
+        runtime
+            .submit(move |services| async move {
+                let pool = services.db.pool();
+                for (id, local_id, name, sha, size) in &seeded {
+                    let relative = format!("attachments/{local_id}");
+                    sqlx::query(
+                        "INSERT INTO session_attachments (
+                           id, workspace_id, session_id, filename, relative_path, content_type,
+                           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                           source_type, source_id
+                         ) VALUES (?, ?, ?, ?, ?, 'image/png', ?, ?, 'local_file', '', 0,
+                                   'note_upload', ?)",
+                    )
+                    .bind(id)
+                    .bind(ACCOUNT)
+                    .bind(session.0.as_ref())
+                    .bind(name)
+                    .bind(&relative)
+                    .bind(size)
+                    .bind(sha)
+                    .bind(local_id)
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                    sqlx::query(
+                        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                         VALUES (?, ?, ?, 'present')",
+                    )
+                    .bind(id)
+                    .bind(session.0.as_ref())
+                    .bind(&relative)
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                }
+                let note = json!({"type": "doc", "content": [
+                    {"type": "image", "attrs": {"attachmentId": seeded[0].1}},
+                    {"type": "image", "attrs": {"attachmentId": seeded[1].1}},
+                ]});
+                let updated = sqlx::query(
+                    "UPDATE session_documents SET body = ? WHERE session_id = ? AND kind = 'note'",
+                )
+                .bind(note.to_string())
+                .bind(session.0.as_ref())
+                .execute(pool)
+                .await
+                .unwrap();
+                assert_eq!(updated.rows_affected(), 1);
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                     VALUES (?, ?, 'meeting_screen', 'json', ?)",
+                )
+                .bind(format!("{}:meeting-screen:{}", session.0, seeded[2].1))
+                .bind(session.0.as_ref())
+                .bind(json!({"attachment_id": seeded[2].1}).to_string())
+                .execute(pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_transfer_jobs (
+                       id, attachment_id, session_id, workspace_id, direction,
+                       expected_sha256, expected_size_bytes, phase
+                     ) VALUES (?, ?, ?, ?, 'upload', ?, ?, 'completed')",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(&seeded[1].0)
+                .bind(session.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(&seeded[1].3)
+                .bind(seeded[1].4)
+                .execute(pool)
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let set_sync = |enabled: bool| {
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('cloud_sync_enabled', ?)",
+                )
+                .bind(enabled.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+    };
+    let flags = || {
+        let ids: Vec<String> = seeded.iter().map(|(id, ..)| id.clone()).collect();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let mut flags = Vec::new();
+                for id in &ids {
+                    let flag: i64 = sqlx::query_scalar(
+                        "SELECT cloud_sync_enabled FROM session_attachments WHERE id = ?",
+                    )
+                    .bind(id)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+                    flags.push(flag);
+                }
+                Ok(flags)
+            })
+            .unwrap()
+            .receive()
+    };
+    let quota_exceeded = || {
+        Mock::given(method("POST"))
+            .and(path("/sync/attachment-backups/reserve"))
+            .respond_with(ResponseTemplate::new(507).set_body_json(json!({
+                "error": { "code": "storage_quota_exceeded" }
+            })))
+            .expect(1)
+    };
+
+    // Cloud Sync off on this device, as a managed policy sets it: nothing is enabled or sent.
+    set_sync(false).await.unwrap();
+    let forbid_reserve = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let off = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(off.queued, 0);
+    assert_eq!(flags().await.unwrap(), [0, 0, 0, 0]);
+    drop(forbid_reserve);
+
+    // Cloud Sync on: only the attachment in the note is backed up, without anyone clicking.
+    set_sync(true).await.unwrap();
+    let full_quota = quota_exceeded().mount_as_scoped(&server).await;
+    let first = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(first.queued, 1);
+    assert_eq!(first.failed, 1);
+    assert_eq!(flags().await.unwrap(), [1, 0, 0, 0]);
+    drop(full_quota);
+
+    // Retry after a terminal failure reaches the server again; nothing else is picked up.
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), seeded[0].0.clone(), true)
+            .await
+            .unwrap()
+    );
+    let retry_quota = quota_exceeded().mount_as_scoped(&server).await;
+    let retried = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(retried.queued, 0);
+    assert_eq!(retried.failed, 1);
+    assert_eq!(flags().await.unwrap(), [1, 0, 0, 0]);
+    drop(retry_quota);
+
+    runtime.shutdown().await.unwrap();
+}

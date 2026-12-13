@@ -1860,6 +1860,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                                 return Ok(
                                     crate::product::cloud::attachments::AttachmentSyncPassReport {
                                         processed: 1,
+                                        queued: 0,
                                         uploaded: 0,
                                         deleted: 0,
                                         failed: 1,
@@ -1902,6 +1903,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                             Ok(
                                 crate::product::cloud::attachments::AttachmentSyncPassReport {
                                     processed: 1,
+                                    queued: 0,
                                     uploaded: 1,
                                     deleted: 0,
                                     failed: 0,
@@ -1930,6 +1932,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                                 return Ok(
                                     crate::product::cloud::attachments::AttachmentSyncPassReport {
                                         processed: 1,
+                                        queued: 0,
                                         uploaded: 0,
                                         deleted: 0,
                                         failed: 1,
@@ -1970,6 +1973,7 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
                             Ok(
                                 crate::product::cloud::attachments::AttachmentSyncPassReport {
                                     processed: 1,
+                                    queued: 0,
                                     uploaded: 0,
                                     deleted: 1,
                                     failed: 0,
@@ -4595,4 +4599,107 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
             offset_in_item: px(120.),
         }
     );
+}
+
+#[gpui::test]
+fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mut TestAppContext) {
+    const ONE_PX_PNG: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+
+    let (fixture, cx) = fixture(cx, vec![paragraph("Synced note")]);
+    let editor = fixture.editor.clone();
+    let runtime = fixture._runtime.clone();
+    let vault = fixture.directory.path().join("vault");
+    let session = editor.read_with(cx, |e, _| e.init.session_id.clone());
+    editor.update(cx, |e, cx| e.configure_attachments(vault.clone(), cx));
+
+    let account = |pro: bool| crate::product::account::Account {
+        user: Some(crate::product::account::User {
+            id: "user-1".into(),
+            email: Some("owner@example.com".into()),
+            created_at: None,
+        }),
+        claims: pro.then(|| crate::product::account::Claims {
+            entitlements: vec!["hyprnote_pro".into()],
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // (local id, cloud_sync_enabled, queued uploads) per attachment, oldest first.
+    let backups = || -> Vec<(String, i64, i64)> {
+        let session = session.clone();
+        block_on(
+            runtime
+                .submit(move |services| async move {
+                    Ok(sqlx::query_as(
+                        "SELECT substr(a.relative_path, 13), a.cloud_sync_enabled,
+                                (SELECT COUNT(*) FROM attachment_transfer_jobs AS job
+                                 WHERE job.attachment_id = a.id AND job.direction = 'upload'
+                                   AND job.phase = 'queued')
+                         FROM session_attachments AS a
+                         WHERE a.session_id = ?
+                         ORDER BY a.created_at, a.rowid",
+                    )
+                    .bind(session.0.as_ref())
+                    .fetch_all(services.db.pool())
+                    .await
+                    .unwrap())
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+    };
+    let paste = |cx: &mut VisualTestContext| {
+        editor.update(cx, |e, cx| {
+            e.paste_image(
+                gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
+                cx,
+            )
+        });
+        settle(cx, |cx| {
+            editor.read_with(cx, |e, _| !e.is_attachment_importing())
+        });
+    };
+    let flags = |rows: Vec<(String, i64, i64)>| -> Vec<(i64, i64)> {
+        rows.into_iter()
+            .map(|(_, enabled, queued)| (enabled, queued))
+            .collect()
+    };
+
+    // Free plan: the pasted image stays local, as before.
+    cx.update(|_, cx| {
+        crate::product::account::set(account(false), cx);
+        crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
+    });
+    paste(cx);
+    // Pro with Cloud Sync turned off (or locked off by a managed policy): still local.
+    cx.update(|_, cx| {
+        crate::product::account::set(account(true), cx);
+        crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
+    });
+    paste(cx);
+    cx.run_until_parked();
+    assert_eq!(flags(backups()), [(0, 0), (0, 0)]);
+
+    // Pro with Cloud Sync on: the next image is queued for backup without a click and shows as
+    // syncing rather than local-only.
+    cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
+    paste(cx);
+    settle(cx, |_| {
+        backups().last().is_some_and(|row| row.1 == 1 && row.2 == 1)
+    });
+    let local_id = backups().last().unwrap().0.clone();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| {
+            e.attachment_backup_state(&local_id)
+                .is_some_and(|backup| backup.status() == super::AttachmentBackupStatus::Syncing)
+        })
+    });
+    assert_eq!(flags(backups()), [(0, 0), (0, 0), (1, 1)]);
 }

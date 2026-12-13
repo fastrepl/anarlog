@@ -195,6 +195,7 @@ pub struct AttachmentResolution {
 #[derive(Clone, Debug, Default)]
 pub struct AttachmentSyncPassReport {
     pub processed: usize,
+    pub queued: usize,
     pub uploaded: usize,
     pub deleted: usize,
     pub failed: usize,
@@ -343,6 +344,69 @@ pub async fn set_attachment_cloud_sync_enabled(
         .await
 }
 
+/// Backs up attachments placed in a note while Cloud Sync is on. Only files this device never
+/// queued for backup qualify, so an attachment someone removed from backup stays local, and
+/// meeting screen captures (kept outside note bodies) never leave the device on their own. The
+/// search reads without the write lock; only matches are updated.
+async fn enable_note_attachment_backups(pool: &SqlitePool) -> Result<usize> {
+    let select = format!(
+        "SELECT attachment.id
+         FROM session_attachments AS attachment
+         JOIN attachment_local_state AS local ON local.attachment_id = attachment.id
+         JOIN sessions AS session
+           ON session.id = attachment.session_id AND session.deleted_at IS NULL
+         WHERE attachment.source_type = 'note_upload'
+           AND attachment.cloud_sync_enabled = 0
+           AND attachment.cloud_object_key = ''
+           AND attachment.deleted_at IS NULL
+           AND {local_present}
+           AND NOT EXISTS (
+             SELECT 1 FROM attachment_transfer_jobs AS job
+             WHERE job.attachment_id = attachment.id
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM session_documents AS capture
+             WHERE capture.id = attachment.session_id || ':meeting-screen:'
+               || substr(attachment.relative_path, 13)
+           )
+           AND EXISTS (
+             SELECT 1 FROM session_documents AS document
+             WHERE document.session_id = attachment.session_id
+               AND document.kind IN ('note', 'summary', 'template_output')
+               AND document.deleted_at IS NULL
+               AND (
+                 instr(document.body, '\"' || attachment.id || '\"') > 0
+                 OR instr(document.body, '\"' || substr(attachment.relative_path, 13) || '\"') > 0
+               )
+           )",
+        local_present = anlg_db_app::ATTACHMENT_LOCAL_PRESENT_SQL,
+    );
+    let ids: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(select))
+        .fetch_all(pool)
+        .await
+        .map_err(|error| failure(&error.to_string()))?;
+    if ids.is_empty() {
+        return Ok(0);
+    }
+    let result = sqlx::query(
+        "UPDATE session_attachments
+         SET cloud_sync_enabled = 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id IN (SELECT value FROM json_each(?))
+           AND cloud_sync_enabled = 0
+           AND cloud_object_key = ''
+           AND deleted_at IS NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM attachment_transfer_jobs AS job
+             WHERE job.attachment_id = session_attachments.id
+           )",
+    )
+    .bind(json!(ids).to_string())
+    .execute(pool)
+    .await
+    .map_err(|error| failure(&error.to_string()))?;
+    Ok(result.rows_affected() as usize)
+}
+
 /// Runs private E2EE attachment upload, download, and delete-guarded removal passes against
 /// `CloudServices`.
 #[derive(Clone)]
@@ -434,6 +498,7 @@ impl AttachmentSyncRunner {
                 recover_interrupted_transfers(pool, &active, &stale_before)
                     .await
                     .map_err(map_core_error)?;
+                let mut queued = 0;
                 let required_remote_workspaces = if delete_only {
                     reconcile_delete_transfer_jobs(pool)
                         .await
@@ -456,6 +521,7 @@ impl AttachmentSyncRunner {
                     }
                     remote_workspaces
                 } else {
+                    queued = enable_note_attachment_backups(pool).await?;
                     reconcile_transfer_jobs(pool)
                         .await
                         .map_err(map_core_error)?;
@@ -489,7 +555,10 @@ impl AttachmentSyncRunner {
                     AttachmentBackupClient::new(runner.cloud.api_url().as_str(), access_token)
                         .map_err(|error| failure(&error.to_string()))?;
 
-                let mut report = AttachmentSyncPassReport::default();
+                let mut report = AttachmentSyncPassReport {
+                    queued,
+                    ..Default::default()
+                };
                 while report.processed < MAX_JOBS_PER_PASS && !cancel.is_cancelled() {
                     let next_job = if delete_only {
                         claim_next_delete_transfer_job(pool).await

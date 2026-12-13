@@ -132,6 +132,7 @@ pub(crate) fn watch_passes<V: 'static>(
                     match run_pass(mode, cancel).await {
                         Ok(report) => {
                             if !report.restored.is_empty()
+                                || report.queued > 0
                                 || report.uploaded > 0
                                 || report.deleted > 0
                                 || report.failed > 0
