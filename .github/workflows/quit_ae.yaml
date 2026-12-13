@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        label: [fix, main]
+        label: [fix]
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       LABEL: ${{ matrix.label }}
@@ -46,7 +46,9 @@ jobs:
         run: cp .github/scripts/aex/ae_bench.py /tmp/ae_bench.py
       - name: bench
         env:
-          RUNS: "10"
+          RUNS: "2"
+          DIAG: "1"
+          AE_TIMEOUT: "25"
         run: |
           git fetch -q origin "refs/heads/test/quit-ae-$LABEL"
           git checkout -q --detach FETCH_HEAD
@@ -72,3 +74,11 @@ jobs:
           /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$app"
           python3 /tmp/ae_bench.py "$app" "$LABEL" | tee /tmp/ae.txt
           sed -n '/^## /,$p' /tmp/ae.txt >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ matrix.label }}
+          path: |
+            /tmp/diag-*.png
+            /tmp/bench/
+          retention-days: 2

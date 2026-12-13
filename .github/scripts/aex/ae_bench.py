@@ -6,7 +6,27 @@ APP, LABEL = sys.argv[1], sys.argv[2]
 EXE = os.path.join(APP, "Contents/MacOS/desktop-gpui")
 BUNDLE = "so.anarlog.quitbench"
 RUNS = int(os.environ.get("RUNS", "10"))
-QUIT = ["osascript", "-e", f'tell application id "{BUNDLE}" to quit']
+QUIT = ["osascript", "-e", f'with timeout of {os.environ.get("AE_TIMEOUT", "120")} seconds\ntell application id "{BUNDLE}" to quit\nend timeout']
+DIAG = os.environ.get("DIAG") == "1"
+DUMP = '''on run argv
+  set pid to (item 1 of argv) as integer
+  tell application "System Events"
+    set p to first process whose unix id is pid
+    set out to "frontmost=" & (frontmost of p) & " windows=" & (count windows of p)
+    repeat with w in windows of p
+      set out to out & linefeed & "window [" & (name of w as text) & "] role=" & (role of w) & " subrole=" & (subrole of w)
+      repeat with e in UI elements of w
+        try
+          set out to out & linefeed & "  " & (role of e) & " [" & (name of e as text) & "]"
+        end try
+      end repeat
+      repeat with s in sheets of w
+        set out to out & linefeed & "  sheet with buttons " & (name of every button of s as text)
+      end repeat
+    end repeat
+  end tell
+  return out
+end run'''
 
 CLICK = '''on run argv
   set pid to (item 1 of argv) as integer
@@ -51,8 +71,12 @@ def launch(recording):
     env = dict(os.environ, RUST_LOG="warn")
     if recording:
         env["ANARLOG_QUIT_BENCH_RECORDING"] = "1"
+    if DIAG:
+        env["RUST_LOG"] = "info"
+        env["ANARLOG_QUIT_TIMING"] = "1"
     proc = subprocess.Popen([EXE, "--profile", profile], env=env, stdout=subprocess.DEVNULL,
-                            stderr=subprocess.DEVNULL)
+                            stderr=open(os.path.join(work, "stderr.log"), "w"))
+    proc.work = work
     end = time.time() + 180
     while time.time() < end and windows(proc.pid) == 0:
         if proc.poll() is not None:
@@ -93,7 +117,13 @@ def prompted(i, label):
     clicked, t_click = "none", None
     end = time.time() + 30
     while time.time() < end and quit.poll() is None:
-        r = subprocess.run(["osascript", "-e", CLICK, str(proc.pid), label], capture_output=True, text=True)
+        r = subprocess.run(["osascript", "-e", CLICK, str(proc.pid), label], capture_output=True, text=True, timeout=20)
+        if DIAG:
+            d = subprocess.run(["osascript", "-e", DUMP, str(proc.pid)], capture_output=True, text=True, timeout=20)
+            print(f"DIAG t+{round(ms() - t0)} click=[{r.stdout.strip()}|{r.stderr.strip()}] dump=[{d.stdout.strip()}|{d.stderr.strip()}]", flush=True)
+            if not os.path.exists(f"/tmp/diag-{label.replace(' ', '')}-{i}.png"):
+                subprocess.run(["screencapture", "-x", f"/tmp/diag-{label.replace(' ', '')}-{i}.png"])
+            time.sleep(1)
         if r.stdout.strip().startswith("clicked"):
             clicked, t_click = r.stdout.strip(), ms()
             break
@@ -107,6 +137,8 @@ def prompted(i, label):
     t1 = ms()
     returned_before_click = t_click is None
     app = finish(proc, 15 if label == "Stop and Quit" else 3)
+    if DIAG:
+        print("STDERR tail:\n" + "".join(open(os.path.join(proc.work, "stderr.log")).readlines()[-25:]), flush=True)
     return {"scenario": label, "run": i, "rc": quit.returncode, "out": (output or "").strip(), "click": clicked,
             "osascript_ms": round(t1 - t0), "after_click_ms": None if t_click is None else round(t1 - t_click),
             "returned_before_click": returned_before_click, "app": app}
