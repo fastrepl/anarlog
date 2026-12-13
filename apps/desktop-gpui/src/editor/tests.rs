@@ -572,6 +572,29 @@ fn block_atom_inserted_on_an_empty_line_leaves_no_empty_line_above_it() {
         editor.selection,
         Selection::caret(caret_at(&editor, &[2], 0))
     );
+
+    // A list item keeps the leading paragraph that carries its bullet.
+    let mut editor = fixture(
+        json!({"type":"doc","content":[{"type":"bulletList","content":[
+            {"type":"listItem","content":[paragraph("item")]}
+        ]}]}),
+    );
+    editor.select(Selection::caret(caret_at(&editor, &[0, 0, 0], 0)));
+    editor
+        .insert_block_atom(
+            "image",
+            serde_json::Map::from_iter([("attachmentId".into(), json!("attachment"))]),
+        )
+        .unwrap();
+    let item = editor.document.root.value()["content"][0]["content"][0]["content"].clone();
+    let kinds: Vec<_> = item
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["type"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(kinds, ["paragraph", "image", "paragraph"]);
+    assert_eq!(item[2]["content"][0]["text"], "item");
 }
 
 #[test]
