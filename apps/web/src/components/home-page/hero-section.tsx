@@ -185,7 +185,7 @@ function HeroWorkflowDemo() {
 
   return (
     <div className="relative w-full max-w-[420px] self-end pb-6">
-      <div className="surface border-color-brand relative overflow-hidden rounded-xl border shadow-xl">
+      <div className="surface border-color-brand relative overflow-hidden rounded-2xl border shadow-xl [corner-shape:round]">
         <div className="flex items-center gap-2 px-4 py-3">
           <div className="flex gap-2 [&>*]:[corner-shape:round]">
             <div className="h-3 w-3 rounded-full bg-red-400"></div>
