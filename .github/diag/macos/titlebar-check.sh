@@ -151,10 +151,18 @@ shot() {
   echo "$name window position,size: $rect" | tee -a "$out/windows.txt"
   [[ -n "$rect" ]] && screencapture -x -o -R"$rect" "$out/$name.png" || true
 }
-# Switches the system to dark (true) or light (false) appearance; the app follows it live.
+# Switches the system to dark (true) or light (false) appearance; the app follows it live. Some
+# pages repaint only on their next frame, so a 1-point resize and back draws the window again.
 appearance() {
+  local x y w h
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1" 2>>"$out/osascript.err"
   sleep 2
+  read -r x y w h < <(frame)
+  if [[ -n "${h:-}" ]]; then
+    se "set size of $win to {$((w - 1)), $h}" >/dev/null
+    sleep 0.5
+    place "$x" "$y" "$w" "$h" || true
+  fi
 }
 # Shots the window as <name> in light appearance, then as <name>-dark.
 shot_themes() {
