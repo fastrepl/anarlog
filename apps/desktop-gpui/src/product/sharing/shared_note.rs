@@ -2845,6 +2845,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::test_support::wait_until;
 
     #[test]
     fn cached_rows_describe_access_editability_and_attachments() {
@@ -3298,19 +3299,16 @@ mod tests {
         .unwrap();
     }
 
+    #[track_caller]
     fn settle_view(
         cx: &mut gpui::VisualTestContext,
         done: impl Fn(&mut gpui::VisualTestContext) -> bool,
     ) {
-        for _ in 0..400 {
+        wait_until(cx.executor(), "the shared note view settle", || {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("shared note view did not settle");
+            done(cx)
+        });
     }
 
     fn test_doc(text: &str) -> Value {
