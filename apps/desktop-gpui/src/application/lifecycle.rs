@@ -325,7 +325,7 @@ pub(super) struct Lifecycle {
     /// Where the downloaded update waits for the next launch (`updater::pending`).
     pending_dir: PathBuf,
     /// The last save or removal of the pending update; each waits for the one before it.
-    pending_task: Option<Task<()>>,
+    pending_task: Option<futures::future::Shared<Task<()>>>,
     /// The "Stop recording and quit?" alert while it is open.
     quit_confirm: Option<Task<()>>,
     /// Quit hid every window while a recording finalizes.
@@ -1182,8 +1182,12 @@ impl ApplicationView {
     }
 
     /// Keeps the downloaded update on disk, so the next launch installs it before its window
-    /// opens unless Restart installs it first.
+    /// opens unless Restart installs it first. A download that finishes once quit has begun
+    /// isn't kept, so no save outlives the quit; the next run downloads it again.
     pub(super) fn save_pending_update(&mut self, cx: &mut Context<Self>) {
+        if self.closing || self.drained {
+            return;
+        }
         let Some(update) = self.lifecycle.ready.clone() else {
             return;
         };
@@ -1208,11 +1212,11 @@ impl ApplicationView {
         self.pending_update_task(cx, move || pending::clear(&dir));
     }
 
-    /// Before quit exits: a save still writing finishes, and the download is dropped when the
-    /// stored setting turns automatic updates off, even before the settings observer has run, or
-    /// when a busy library can't confirm the setting within 2 seconds.
+    /// Before quit exits: every save asked for so far finishes, also across a refused quit, and a
+    /// kept download is dropped when the stored setting turns automatic updates off, even before
+    /// the settings observer has run. A library too busy to answer within 2 seconds keeps it.
     pub(super) fn settle_pending_update(&mut self, cx: &mut Context<Self>) -> Task<()> {
-        let previous = self.lifecycle.pending_task.take();
+        let previous = self.lifecycle.pending_task.clone();
         let dir = self.lifecycle.pending_dir.clone();
         let runtime = self.runtime.clone();
         let executor = cx.background_executor().clone();
@@ -1220,15 +1224,15 @@ impl ApplicationView {
             if let Some(previous) = previous {
                 previous.await;
             }
+            if pending::find(&dir).is_none() {
+                return;
+            }
             let timeout = executor.timer(Duration::from_secs(2));
             let read = std::pin::pin!(crate::meeting::config::preferences(&runtime));
-            let automatic = match futures::future::select(read, std::pin::pin!(timeout)).await {
-                futures::future::Either::Left((Ok(settings), _)) => {
-                    settings.value("automatic_updates") != &Value::Bool(false)
-                }
-                _ => false,
-            };
-            if !automatic {
+            if let futures::future::Either::Left((Ok(settings), _)) =
+                futures::future::select(read, std::pin::pin!(timeout)).await
+                && settings.value("automatic_updates") == &Value::Bool(false)
+            {
                 pending::clear(&dir);
             }
         })
@@ -1237,12 +1241,13 @@ impl ApplicationView {
     /// Saves and removals run in the order they were asked for, so the last one wins.
     fn pending_update_task(&mut self, cx: &mut Context<Self>, run: impl FnOnce() + Send + 'static) {
         let previous = self.lifecycle.pending_task.take();
-        self.lifecycle.pending_task = Some(cx.background_executor().spawn(async move {
+        let task = cx.background_executor().spawn(async move {
             if let Some(previous) = previous {
                 previous.await;
             }
             run();
-        }));
+        });
+        self.lifecycle.pending_task = Some(futures::FutureExt::shared(task));
     }
 }
 
@@ -6036,10 +6041,11 @@ mod tests {
         cx.update(|cx| {
             fixture.app_entity.update(cx, |app, cx| {
                 let dir = dir.clone();
-                app.lifecycle.pending_task = Some(cx.background_executor().spawn(async move {
+                let save = cx.background_executor().spawn(async move {
                     let _ = release_rx.await;
                     pending::save(&dir, "9.9.9", b"package").unwrap();
-                }));
+                });
+                app.lifecycle.pending_task = Some(futures::FutureExt::shared(save));
                 app.request_quit(cx);
             });
         });
@@ -6060,6 +6066,56 @@ mod tests {
             })
         });
         assert!(cx.read(|cx| fixture.app_entity.read(cx).drained));
+        assert_eq!(
+            pending::find(&dir).map(|(version, _)| version).as_deref(),
+            Some("9.9.9")
+        );
+        let _ = cx.update(|cx| {
+            cx.update_window(fixture.main_window, |_, window, _| window.remove_window())
+        });
+    }
+
+    #[gpui::test]
+    fn a_retried_quit_still_waits_for_a_download_save_that_outlived_the_first(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fixture = open_app_with_detached_note(cx);
+        let dir = cx.read(|cx| fixture.app_entity.read(cx).lifecycle.pending_dir.clone());
+        let (release_tx, release_rx) = futures::channel::oneshot::channel::<()>();
+        cx.update(|cx| {
+            fixture.app_entity.update(cx, |app, cx| {
+                let dir = dir.clone();
+                let save = cx.background_executor().spawn(async move {
+                    let _ = release_rx.await;
+                    pending::save(&dir, "9.9.9", b"package").unwrap();
+                });
+                app.lifecycle.pending_task = Some(futures::FutureExt::shared(save));
+                app.request_quit(cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.run_until_parked();
+        assert!(
+            !cx.read(|cx| fixture.app_entity.read(cx).closing),
+            "a save past the drain cap refuses the first quit"
+        );
+
+        cx.update(|cx| {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.request_quit(cx))
+        });
+        for _ in 0..100 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !cx.read(|cx| fixture.app_entity.read(cx).drained),
+            "the retry must still wait for the save"
+        );
+        release_tx.send(()).unwrap();
+        wait_until(cx, |cx| cx.read(|cx| fixture.app_entity.read(cx).drained));
         assert_eq!(
             pending::find(&dir).map(|(version, _)| version).as_deref(),
             Some("9.9.9")
