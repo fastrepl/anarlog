@@ -169,6 +169,10 @@ fn main() {
         updates(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("note-title") {
+        note_title(&mut cx, window, &runtime, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
         language_chips(&mut cx, window, &runtime, &out);
         return;
@@ -2463,6 +2467,43 @@ fn meeting(
     capture(cx, window, out, "meeting-stopped");
 }
 
+/// An untitled note's title field: new, recording, recorded without a summary, and with a
+/// summary, whose heading carries the title.
+fn note_title(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    sql(
+        runtime,
+        "UPDATE sessions SET title = '' WHERE id IN ('s-standup', 's-vendor')",
+    );
+    let new =
+        futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+    open(cx, window, Route::Session(new.summary.id));
+    capture(cx, window, out, "note-title-new");
+    let standup = SessionId("s-standup".into());
+    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    live.amplitude = 0.35;
+    set_live(cx, Some(live));
+    open(cx, window, Route::Session(standup));
+    capture(cx, window, out, "note-title-live");
+    set_live(cx, None);
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "note-title-recorded");
+    // Typing where the title sits beside the view tabs, then Enter.
+    click(cx, window, 240., 63.);
+    write(cx, window, "Vendor review");
+    type_text(cx, window, &["enter"]);
+    capture(cx, window, out, "note-title-recorded-typed");
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    capture(cx, window, out, "note-title-summary");
+    // The Memos tab of a summarized note.
+    click(cx, window, 150., 63.);
+    capture(cx, window, out, "note-title-summary-memos");
+}
+
 /// Transcript and audio file flows: saved audio without a transcript, a running and a failed
 /// re-transcription (with fake providers), the note menu's recording rows, the Transcript tab
 /// and timeline menus, segment selection, and the audio drop overlay.
@@ -2917,6 +2958,9 @@ fn updates(
             .update(cx, |root, _, cx| root.show_ready_update("2.0.13", cx))
             .unwrap()
     });
+    // With automatic updates on, the downloaded update's one toast takes the notice's place.
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "update-ready-toast");
     open(cx, window, Route::Settings("app".into()));
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "settings-update-ready");

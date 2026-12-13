@@ -9,8 +9,8 @@ import { useCallback, useRef, useState } from "react";
 import { Alert, AppState, PermissionsAndroid, Platform } from "react-native";
 
 import {
-  beginMobileCapture,
   endMobileCapture,
+  registerMobileCapture,
 } from "@/audio/capture-lifecycle";
 import { pcmAmplitude, WAV_HEADER_BYTES } from "@/audio/pcm-wav";
 import {
@@ -105,7 +105,7 @@ export function useSessionRecorder(
   const registerCapture = useCallback(() => {
     if (captureRegisteredRef.current) return;
     captureRegisteredRef.current = true;
-    beginMobileCapture(sessionId, () => stopRef.current());
+    registerMobileCapture(sessionId, () => stopRef.current());
   }, [sessionId]);
 
   const unregisterCapture = useCallback(() => {
