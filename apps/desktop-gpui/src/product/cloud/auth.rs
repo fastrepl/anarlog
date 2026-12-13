@@ -389,7 +389,8 @@ impl Auth {
             return Err(ServiceError::Conflict);
         }
         if !state.unsaved.is_empty() {
-            self.settle_unsaved(&mut state, account, true).await;
+            // The token on disk is spent, so a quit lets this save of the renewal finish too.
+            desktop_runtime::shielded(self.settle_unsaved(&mut state, account, true)).await;
         }
         let needs_refresh = |session: &Session| {
             force || session.requires_refresh(SystemTime::now(), Duration::from_secs(90))
@@ -431,42 +432,48 @@ impl Auth {
                 .supabase
                 .join("/auth/v1/token?grant_type=refresh_token")
                 .map_err(|_| failure("Invalid auth route"))?;
-            let response = self
-                .transport
-                .send(
-                    Method::POST,
-                    url,
-                    None,
-                    Some(&json!({"refresh_token": refresh_token})),
-                    &[("apikey", self.transport.config.anon_key.clone())],
-                )
-                .await?;
-            if is_session_expired_response(response.status, &response.body) {
-                state.rejected_refresh =
-                    Some((Zeroizing::new(refresh_token.clone()), Instant::now()));
-            }
-            let mut renewed: Session = serde_json::from_value(Transport::checked(response)?)
-                .map_err(|_| failure("Invalid refreshed session"))?;
-            self.validate_session(&renewed)?;
-            if renewed.user.as_ref().map(|user| user.id.as_str()) != Some(account) {
-                return Err(ServiceError::Conflict);
-            }
-            normalize_expiry(&mut renewed);
-            // Kept and marked unsaved before the save, so a lease dropped mid-save still has it.
-            state.session = Some(renewed.clone());
-            let first = state.unsaved.is_empty();
-            state.spent.push(Zeroizing::new(refresh_token.clone()));
-            state.unsaved.push(Zeroizing::new(refresh_token));
-            if !first {
-                self.settle_unsaved(&mut state, account, false).await;
-            } else if self
-                .persist(&renewed)
-                .await
-                .inspect_err(|error| tracing::warn!(%error, "renewed session not saved"))
-                .is_ok()
-            {
-                state.unsaved.clear();
-            }
+            // Once the server answers, it has spent the old refresh token, so a quit lets this
+            // refresh and its save finish instead of abandoning the job mid-way.
+            desktop_runtime::shielded(async {
+                let response = self
+                    .transport
+                    .send(
+                        Method::POST,
+                        url,
+                        None,
+                        Some(&json!({"refresh_token": refresh_token})),
+                        &[("apikey", self.transport.config.anon_key.clone())],
+                    )
+                    .await?;
+                if is_session_expired_response(response.status, &response.body) {
+                    state.rejected_refresh =
+                        Some((Zeroizing::new(refresh_token.clone()), Instant::now()));
+                }
+                let mut renewed: Session = serde_json::from_value(Transport::checked(response)?)
+                    .map_err(|_| failure("Invalid refreshed session"))?;
+                self.validate_session(&renewed)?;
+                if renewed.user.as_ref().map(|user| user.id.as_str()) != Some(account) {
+                    return Err(ServiceError::Conflict);
+                }
+                normalize_expiry(&mut renewed);
+                // Kept and marked unsaved before the save, so a lease dropped mid-save still has it.
+                state.session = Some(renewed.clone());
+                let first = state.unsaved.is_empty();
+                state.spent.push(Zeroizing::new(refresh_token.clone()));
+                state.unsaved.push(Zeroizing::new(refresh_token));
+                if !first {
+                    self.settle_unsaved(&mut state, account, false).await;
+                } else if self
+                    .persist(&renewed)
+                    .await
+                    .inspect_err(|error| tracing::warn!(%error, "renewed session not saved"))
+                    .is_ok()
+                {
+                    state.unsaved.clear();
+                }
+                Ok(())
+            })
+            .await?;
         }
         let session = state
             .session

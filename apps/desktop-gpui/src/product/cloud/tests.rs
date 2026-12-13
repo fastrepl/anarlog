@@ -977,6 +977,115 @@ async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_leas
     );
 }
 
+/// Holds every session read until `release`, after telling `reading`.
+#[derive(Default)]
+struct HeldSessionRead {
+    store: LockedSession,
+    held: std::sync::atomic::AtomicBool,
+    reading: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl SecureStore for HeldSessionRead {
+    fn read(
+        &self,
+        key: String,
+    ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+        let read = self.store.read(key.clone());
+        if !key.ends_with(":session") || !self.held.load(std::sync::atomic::Ordering::SeqCst) {
+            return read;
+        }
+        let (reading, release) = (self.reading.clone(), self.release.clone());
+        Box::pin(async move {
+            reading.notify_one();
+            release.notified().await;
+            // Pending across two more polls, so a job that already saw shutdown is abandoned
+            // before the read can finish, unless it is shielded.
+            tokio::task::yield_now().await;
+            tokio::task::yield_now().await;
+            read.await
+        })
+    }
+    fn write(
+        &self,
+        key: String,
+        value: Zeroizing<String>,
+    ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        self.store.write(key, value)
+    }
+    fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        self.store.remove(key)
+    }
+}
+
+#[tokio::test]
+async fn a_quit_that_lands_while_an_unsaved_renewal_is_retried_still_saves_it() {
+    let server = MockServer::start().await;
+    let store = Arc::new(HeldSessionRead::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let mut renewed = session(now() + 3600, "renewed-token");
+    renewed["refresh_token"] = json!("rotated-refresh");
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    store.store.lock(true);
+    auth.lease(ACCOUNT, false).await.unwrap();
+    store.store.lock(false);
+
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: root.path().join("library.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    store.held.store(true, std::sync::atomic::Ordering::SeqCst);
+    let (token_tx, token_rx) = tokio::sync::oneshot::channel();
+    let job = runtime
+        .abandonable_service(move |services| {
+            let _ = token_tx.send(services.shutdown_requested.clone());
+            async move { auth.lease(ACCOUNT, false).await.map(drop) }
+        })
+        .unwrap();
+    let shutdown_requested = token_rx.await.unwrap();
+    store.reading.notified().await;
+    let shutdown = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { runtime.shutdown().await }
+    });
+    shutdown_requested.cancelled().await;
+    store.release.notify_one();
+    shutdown.await.unwrap().unwrap();
+    let _ = job.receive().await;
+
+    let stored = store
+        .store
+        .read("test:session".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap()["refresh_token"],
+        "rotated-refresh",
+        "the renewal whose save failed must be saved even though quit abandoned the job"
+    );
+}
+
 #[tokio::test]
 async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
     let server = MockServer::start().await;
@@ -5347,6 +5456,53 @@ mod shipping_session {
 
         assert_eq!(lease.access_token().unwrap(), "cli-token");
         assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_quit_that_lands_mid_refresh_still_saves_the_rotated_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .and(query_param("grant_type", "refresh_token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(300))
+                    .set_body_json({
+                        let mut renewed = session(now() + 3600, "renewed-token");
+                        renewed["refresh_token"] = json!("rotated-refresh");
+                        renewed
+                    }),
+            )
+            .mount(&server)
+            .await;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("auth.json");
+        let key = "sb-127-auth-token";
+        let map = HashMap::from([(key.to_string(), session(1, "expired-token").to_string())]);
+        std::fs::write(&path, serde_json::to_string(&map).unwrap()).unwrap();
+        let auth = auth(&server, SessionStore::file(path.clone())).await;
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: root.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let job = runtime
+            .abandonable_service(move |_| async move { auth.lease(ACCOUNT, false).await.map(drop) })
+            .unwrap();
+        while server.received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        runtime.shutdown().await.unwrap();
+        let _ = job.receive().await;
+
+        let stored: HashMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            shipping_reads(&stored[key])["refresh_token"],
+            "rotated-refresh",
+            "the token the server rotated must be saved even though quit abandoned the job"
+        );
     }
 }
 

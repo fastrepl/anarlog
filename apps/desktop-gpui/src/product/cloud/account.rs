@@ -175,7 +175,7 @@ impl CloudServices {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
-                .service(move |_| async move { this.core.referrals().await })?
+                .abandonable_service(move |_| async move { this.core.referrals().await })?
                 .receive()
                 .await
         })
@@ -234,7 +234,7 @@ impl CloudServices {
         let this = self.clone();
         Box::pin(async move {
             this.runtime
-                .service(move |_| async move { this.core.trial_check().await })?
+                .abandonable_service(move |_| async move { this.core.trial_check().await })?
                 .receive()
                 .await
         })
