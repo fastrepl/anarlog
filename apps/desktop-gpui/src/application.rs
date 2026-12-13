@@ -3468,6 +3468,114 @@ mod attachment_pause_tests {
     }
 
     #[gpui::test]
+    fn a_quit_refused_on_a_stalled_import_lets_imports_run_again(cx: &mut gpui::TestAppContext) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault);
+        let stalled = service.clone();
+        let stalled_session = session_id.clone();
+        let (staged_tx, staged_rx) = mpsc::channel::<PathBuf>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        cx.spawn(async move |_| {
+            let _ = stalled
+                .import_bytes_with_stage_barrier_for_test(
+                    stalled_session,
+                    "stalled.bin".into(),
+                    b"written in place".to_vec(),
+                    staged_tx,
+                    release_rx,
+                )
+                .await;
+        })
+        .detach();
+        cx.run_until_parked();
+        let staged_path = staged_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.request_quit(cx)));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.run_until_parked();
+        assert!(
+            !cx.read(|cx| app_entity.read(cx).closing),
+            "a stalled import must refuse the quit"
+        );
+        let recovered = futures::executor::block_on(service.import_bytes(
+            session_id,
+            "recovered.txt".into(),
+            b"ok".to_vec(),
+        ));
+        assert!(
+            recovered.is_ok(),
+            "imports must run again after a refused quit"
+        );
+
+        release_tx.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while staged_path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the import cancelled by the refused quit must remove its file"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn quit_does_not_wait_on_an_import_still_queued_behind_busy_service_slots(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
+        for _ in 0..4 {
+            let _ = runtime
+                .service(|services| async move {
+                    services.shutdown_requested.cancelled().await;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault);
+        let (staged_tx, _staged_rx) = mpsc::channel::<PathBuf>();
+        let (_release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        cx.spawn(async move |_| {
+            let _ = service
+                .import_bytes_with_stage_barrier_for_test(
+                    session_id,
+                    "queued.bin".into(),
+                    b"never written".to_vec(),
+                    staged_tx,
+                    release_rx,
+                )
+                .await;
+        })
+        .detach();
+        cx.run_until_parked();
+
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.request_quit(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        while !cx.read(|cx| app_entity.read(cx).drained) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "quit waited on an import that never started"
+            );
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[gpui::test]
     fn pause_writers_fails_recoverably_when_stalled_import_cannot_drain(
         cx: &mut gpui::TestAppContext,
     ) {
