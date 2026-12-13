@@ -211,15 +211,22 @@ impl WorkspaceView {
         if !cfg!(target_os = "macos") || !self.has_toolbar() {
             return None;
         }
-        let gutter = crate::zoom::window_controls_gutter(cx);
+        // Without the control the row starts beside the open sidebar, clear of the traffic
+        // lights, so all of it is title-bar space.
+        let gutter = if with_control {
+            crate::zoom::window_controls_gutter(cx)
+        } else {
+            px(0.)
+        };
         Some(
             div()
                 .h(title_bar_height(cx))
                 .flex_shrink_0()
+                .pl(gutter)
                 .flex()
                 .items_center()
                 .when(with_control, |row| {
-                    row.pl(gutter).child(self.toolbar_leading(window, cx))
+                    row.child(self.toolbar_leading(window, cx))
                 })
                 .child(crate::platform::windows::title_area()),
         )
