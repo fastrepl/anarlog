@@ -113,7 +113,7 @@ function NavLink({
 function SideNav() {
   return (
     <aside className="wide:w-[160px] relative z-20 hidden w-[120px] shrink-0 xl:block">
-      <div className="wide:w-[160px] fixed top-0 flex w-[120px] flex-col px-4">
+      <div className="wide:w-[160px] fixed top-0 flex max-h-dvh w-[120px] flex-col overflow-y-auto px-4">
         <div className="pt-12 pb-4">
           <Link to="/" aria-label="Anarlog home" className="inline-flex">
             <AnarlogLogo className="wide:h-8 h-6 w-auto transition-transform duration-75 hover:scale-105" />
