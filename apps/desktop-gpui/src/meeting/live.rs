@@ -9,7 +9,7 @@ use desktop_runtime::{CancellationToken, RuntimeHandle, SessionId};
 use gpui::{App, AppContext, Context, Entity, Global, SharedString, Task};
 use serde_json::json;
 
-use super::capture::{CaptureService, CaptureUpdate, Health, Phase};
+use super::capture::{CaptureService, CaptureUpdate, Health, Phase, Transcription};
 use super::store::{SessionTranscript, TranscriptStore};
 
 /// What the recording note's speaker names depend on: participants, the transcripts' words and
@@ -308,22 +308,22 @@ impl LiveState {
         };
         let (mic, speaker) = update.amplitude;
         let level = |value: u16| (f32::from(value) / 1000.).clamp(0., 1.);
-        let active = mode == SessionMode::Active;
-        let interrupted = active
-            && update.requested_live == Some(true)
-            && (update.live_active == Some(false) || update.degraded.is_some() || update.stalled);
+        let (capture, interrupted) = match &update.transcription {
+            Transcription::AudioOnly { setup, .. } => (CaptureMode::SetupRequired(*setup), false),
+            Transcription::Batch { by_choice, .. } if *by_choice => {
+                (CaptureMode::RecordOnly, false)
+            }
+            Transcription::Batch { .. } => (CaptureMode::FallbackRecordOnly, true),
+            Transcription::AwaitingListener => (CaptureMode::Live, false),
+            Transcription::Live => (CaptureMode::Live, update.stalled),
+        };
         Some(LiveMeeting {
             session,
             mode,
             amplitude: level(mic).hypot(level(speaker)).min(1.),
-            capture: match (update.setup, update.live_active, update.requested_live) {
-                (Some(setup), ..) => CaptureMode::SetupRequired(setup),
-                (None, Some(false), Some(true)) => CaptureMode::FallbackRecordOnly,
-                (None, Some(false), _) => CaptureMode::RecordOnly,
-                _ => CaptureMode::Live,
-            },
+            capture,
             warning: capture_warning(&update.health, update.audio_interrupted).map(Into::into),
-            paused: interrupted.then(|| {
+            paused: (mode == SessionMode::Active && interrupted).then(|| {
                 paused_message(update.degraded.as_ref(), &update.provider, online()).into()
             }),
             segments,
@@ -433,8 +433,7 @@ mod tests {
             resync: false,
             health: Health::default(),
             audio_interrupted: false,
-            requested_live: Some(true),
-            live_active: Some(true),
+            transcription: Transcription::Live,
             degraded: None,
             stalled: false,
             provider: "deepgram".into(),
@@ -495,7 +494,10 @@ mod tests {
         state.current = Some(live);
 
         let mut stalled = update(Phase::Listening);
-        stalled.live_active = Some(false);
+        stalled.transcription = Transcription::Batch {
+            by_choice: false,
+            degraded: None,
+        };
         stalled.changes = [("a".into(), None)].into();
         let live = state.apply(stalled).unwrap();
         assert_eq!(live.capture, CaptureMode::FallbackRecordOnly);
