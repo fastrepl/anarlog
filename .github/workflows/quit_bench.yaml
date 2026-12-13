@@ -1,0 +1,60 @@
+# Throwaway: quit timing per entry point, before and after. Never merged.
+name: quit_bench
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  quit_bench:
+    if: ${{ github.head_ref == 'test/quit-bench-throwaway' }}
+    runs-on: macos-26
+    timeout-minutes: 170
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+    defaults:
+      run:
+        working-directory: apps/desktop-gpui
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+      - run: rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-macos
+          save-if: false
+      - working-directory: .
+        run: swiftc -O -o /tmp/aequit .github/scripts/aequit.swift && cp .github/scripts/quit_bench.py /tmp/quit_bench.py
+      - name: bench
+        env:
+          RUNS: "3"
+        run: |
+          for label in before after; do
+            ref="origin/test/quit-bench-$label"
+            if ! git rev-parse --verify -q "$ref" >/dev/null; then echo "skip $label"; continue; fi
+            git checkout -q --detach "$ref"
+            git log -1 --oneline
+            git submodule update --init --recursive -q
+            cargo build --locked 2>&1 | tail -3
+            app="/tmp/bench-$label/Anarlog Bench.app"
+            mkdir -p "$app/Contents/MacOS"
+            cp target/debug/desktop-gpui "$app/Contents/MacOS/desktop-gpui"
+            cat > "$app/Contents/Info.plist" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleIdentifier</key><string>so.anarlog.quitbench</string>
+          <key>CFBundleExecutable</key><string>desktop-gpui</string>
+          <key>CFBundleName</key><string>Anarlog Bench</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleShortVersionString</key><string>0.0.0</string>
+          <key>NSHighResolutionCapable</key><true/>
+          </dict></plist>
+          PLIST
+            python3 /tmp/quit_bench.py "$app" "$label" /tmp/aequit | tee "/tmp/bench-$label.txt"
+          done
+          for label in before after; do [ -f "/tmp/bench-$label.txt" ] && sed -n '/^## /,$p' "/tmp/bench-$label.txt" >> "$GITHUB_STEP_SUMMARY"; done
