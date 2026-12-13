@@ -54,6 +54,12 @@ async fn forward(
     urls: &[String],
 ) -> io::Result<()> {
     let request = serde_json::to_vec(urls)?;
+    if request.len() > MAX_REQUEST_BYTES as usize {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "launch too long",
+        ));
+    }
     let answer = timeout(TIMEOUT, async {
         stream.write_u32(request.len() as u32).await?;
         stream.write_all(&request).await?;
@@ -120,7 +126,7 @@ mod transport {
 
     use tokio::{
         net::{UnixListener, UnixStream},
-        time::{Instant, sleep},
+        time::{Instant, sleep, timeout_at},
     };
 
     pub struct Listener {
@@ -149,25 +155,32 @@ mod transport {
                 Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
                 Err(error) => return Err(error),
             }
-            let handed = async {
+            let handed = timeout_at(deadline, async {
                 let stream = StdUnixStream::connect_addr(&address)?;
                 stream.set_nonblocking(true)?;
                 let stream = UnixStream::from_std(stream)?;
                 same_user(&stream, user)?;
                 super::forward(stream, urls).await
-            }
-            .await;
+            })
+            .await
+            .unwrap_or_else(|_| {
+                Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "The running app did not answer",
+                ))
+            });
             match handed {
                 Ok(()) => return Ok(None),
                 // The serving instance is exiting, or a child it spawned still holds its socket
-                // until it execs: once the socket closes, this launch serves the profile.
+                // until it execs. Linux resets a connection whose links were never read, so this
+                // launch serves the profile once the socket closes. A plain end of stream means
+                // the instance read the links and may have opened them, so they aren't sent again.
                 Err(error)
                     if matches!(
                         error.kind(),
                         io::ErrorKind::ConnectionRefused
                             | io::ErrorKind::ConnectionReset
                             | io::ErrorKind::BrokenPipe
-                            | io::ErrorKind::UnexpectedEof
                     ) && Instant::now() < deadline =>
                 {
                     sleep(Duration::from_millis(25)).await;
@@ -402,6 +415,35 @@ mod tests {
         assert!(
             claimed.unwrap().is_some(),
             "the launch serves the profile once the exiting instance is gone"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_launch_whose_links_an_exiting_instance_read_does_not_send_them_again() {
+        use std::io::Read;
+
+        let digest = format!("read-then-exited-{}", std::process::id());
+        let exiting =
+            std::os::unix::net::UnixListener::bind_addr(&transport::address(&digest).unwrap())
+                .unwrap();
+        // It reads the launch's links, which it may have opened, then quits before answering.
+        let quitting = std::thread::spawn(move || {
+            let (mut stream, _) = exiting.accept().unwrap();
+            let mut length = [0; 4];
+            stream.read_exact(&mut length).unwrap();
+            stream
+                .read_exact(&mut vec![0; u32::from_be_bytes(length) as usize])
+                .unwrap();
+        });
+
+        let link = "anarlog-staging://auth/callback?code=test";
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let claimed = runtime.block_on(transport::claim(&digest, &[link.into()]));
+        quitting.join().unwrap();
+        assert!(
+            claimed.is_err(),
+            "a link the exiting instance may have opened is not opened again"
         );
     }
 }
