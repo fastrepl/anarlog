@@ -10,12 +10,12 @@ permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  CANDIDATE_REF: fix/macos-title-drag-select
+  # fd4cc3775 is the head of fix/reland-macos-titlebar-headers, pinned so build_sha.py checks it.
+  CANDIDATE_REF: fd4cc377520e44141344da32e8e7ec8490932930
   # The control build: main with #8785 and without the fix, whose drag-select checks fail.
   CONTROL_REF: 723a1f5e6f
 jobs:
   check:
-    if: ${{ !contains(github.event.head_commit.message, '[harness-only]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -118,46 +118,9 @@ jobs:
           path: ${{ runner.temp }}/out
           retention-days: 3
 
-  # Temporary, for harness iteration: desktop_cd's stable 2.0.15 DMG of the control commit.
-  harness-dev:
-    runs-on: macos-26
-    timeout-minutes: 40
-    permissions:
-      contents: read
-      actions: read
-    defaults:
-      run:
-        shell: bash
-    env:
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/diag/macos
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: 723a1f5e6f0a04d2f14d76ae662bfdca070462c6
-          path: app
-          persist-credentials: false
-          sparse-checkout: apps/desktop-gpui/tests/screens
-      - run: printf '0.0.0.0 %s\n' us.i.posthog.com us.posthog.com app.posthog.com eu.i.posthog.com i.posthog.com us-assets.i.posthog.com eu-assets.i.posthog.com | sudo tee -a /etc/hosts >/dev/null
-      - run: |
-          gh run download 49083685491 -R fastrepl/anarlog -n anarlog-gpui-stable-macos-silicon -D "$RUNNER_TEMP/dl"
-          echo "EXPECT_SHAS=723a1f5" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/out"
-          echo "desktop_cd run 49083685491 (stable 2.0.15) -> 723a1f5e6f0a04d2f14d76ae662bfdca070462c6" > "$RUNNER_TEMP/out/build.txt"
-      - run: bash .github/diag/macos/titlebar-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" app/apps/desktop-gpui/tests/screens control
-      - if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: diag-titlebar-dev
-          path: ${{ runner.temp }}/out
-          retention-days: 3
-
   verdict:
     needs: check
-    if: ${{ !cancelled() && needs.check.result != 'skipped' }}
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     defaults:
       run:

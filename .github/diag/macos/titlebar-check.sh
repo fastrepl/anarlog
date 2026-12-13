@@ -2,9 +2,10 @@
 # Drives the macOS title-bar row of an installed desktop build (fastrepl/anarlog#8785 and its
 # reland): drags, double-clicks, clicks and drag-selects in the note page's header with the sidebar
 # hidden and shown, in the note's own window, on a folder page and on What's new, plus drags from
-# the top of Settings, Contacts and Automations. Logs the window frame and the row's AX elements
-# around each step, screenshots each one, writes checks.txt, and exits with verdict.py's judgement
-# for the target (control is expected to fail only the drag-select checks).
+# the top of Settings, Contacts (with a contact shown, then with none) and Automations. Logs the
+# window frame and the row's AX elements around each step, screenshots each one, writes
+# checks.txt, and exits with verdict.py's judgement for the target (control is expected to fail
+# only the drag-select checks).
 #
 #   titlebar-check.sh <dmg> <out-dir> <fixtures-dir> <control|candidate>
 set -uo pipefail
@@ -728,8 +729,8 @@ else
 fi
 
 # 6. Drags from the top padding of pages whose own sidebar replaces the workspace's: Settings,
-# Contacts with no contact selected, and the Automations overview. These pages have no sidebar
-# toggle, so one still showing means the page did not open.
+# Contacts (which shows a contact whenever one exists) and the Automations overview. Each page is
+# recognised by an element only it has.
 open_page() {
   frontmost
   key 'keystroke "k" using command down'
@@ -739,29 +740,55 @@ open_page() {
   key 'key code 36'
   sleep 3
 }
-toggle_shown() { has 'Hide sidebar' || has 'Show sidebar'; }
 frontmost
 key 'keystroke "," using command down'
 sleep 3
 ax_dump settings-full full
 shot settings-open
-if has 'Go home' && ! toggle_shown; then
+if has 'Search settings'; then
   drag_check settings-top-drag top_point
   note "AX press 'Go home': $(ax_press 'Go home')"
   sleep 2
 else
   skip_all "Cmd-, did not open Settings" settings-top-drag
 fi
-for page in Contacts Automations; do
+for page in "Contacts:Add contact" "Automations:Save meetings to Google Drive"; do
+  marker=${page#*:}
+  page=${page%%:*}
   name="$(tr '[:upper:]' '[:lower:]' <<<"$page")-top-drag"
   open_page "$page"
   ax_dump "$page-full" full
   shot "$page-open"
-  if toggle_shown; then
-    skip_all "Cmd-K '$page' did not open the page (a sidebar toggle is still showing)" "$name"
-  else
+  if has "$marker"; then
     drag_check "$name" top_point
+  else
+    skip_all "Cmd-K '$page' did not open the page (no '$marker' in the window)" "$name"
   fi
 done
+
+# 7. Contacts with no contact selected. The page shows the owner or the first contact whenever one
+# exists, so this relaunches with the fixtures' contacts removed.
+quit
+sqlite3 "$db" "DELETE FROM session_participants; DELETE FROM humans; DELETE FROM organizations;" 2>&1 | tee -a "$log"
+note "contacts left: $(sqlite3 "$db" 'SELECT count(*) FROM humans') people, $(sqlite3 "$db" 'SELECT count(*) FROM organizations') organizations"
+launch third
+if wait_for 'button' 45 third; then
+  sleep 3
+  frontmost
+  place $((vx + 20)) $((vy + 20)) "$sw" "$sh"
+  open_page Contacts
+  ax_dump contacts-empty-full full
+  shot contacts-empty-open
+  if ! has 'Add contact'; then
+    skip_all "Cmd-K 'Contacts' did not open the page (no 'Add contact' in the window)" contacts-empty-top-drag
+  elif has 'This is me'; then
+    skip_all "a contact is still selected" contacts-empty-top-drag
+  else
+    drag_check contacts-empty-top-drag top_point
+  fi
+else
+  screencapture -x "$out/third-launch-failed-screen.png" || true
+  skip_all "the app showed no window after removing the contacts" contacts-empty-top-drag
+fi
 
 finish

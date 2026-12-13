@@ -53,6 +53,7 @@ CHECKS = [
     "settings-top-drag",
     "contacts-top-drag",
     "automations-top-drag",
+    "contacts-empty-top-drag",
 ]
 
 
