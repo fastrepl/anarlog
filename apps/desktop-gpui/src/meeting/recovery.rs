@@ -2145,25 +2145,6 @@ pub async fn remove_delete_on_stop(directory: PathBuf) -> Result<bool> {
     .map_err(failure)
 }
 
-pub async fn acknowledge_finalization(
-    runtime: &RuntimeHandle,
-    session: SessionId,
-    transcript: Arc<str>,
-) -> Result<()> {
-    finalize_marker(
-        runtime,
-        session,
-        transcript,
-        FinalizeMarkerOptions {
-            extra_closed_transcript: None,
-            primary_transcript: PrimaryTranscriptClose::RequirePresent,
-            discard_processing_audio: false,
-            require_marker: true,
-        },
-    )
-    .await
-}
-
 #[derive(Clone, Copy)]
 enum PrimaryTranscriptClose {
     Skip,
