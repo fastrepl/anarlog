@@ -271,25 +271,25 @@ pub fn locked(page: &str, requires_pro: bool, account: &Account) -> bool {
 
 /// `useNotifyPlanRequired("pro")`: a warning toast whose Upgrade opens checkout.
 pub fn notify_plan_required(cx: &mut App) {
-    plan_required_toast(
-        |_, cx| {
-            let Some(cloud) = super::cloud::calls::installed(cx) else {
-                return;
-            };
-            let open = cloud.open_web(
-                "/app/checkout",
-                vec![("source", "feature_gate".into())],
-                None,
-            );
-            cx.spawn(async move |cx| {
-                if let Err(error) = open.await {
-                    cx.update(|cx| crate::application::toasts::error(error.to_string(), cx));
-                }
-            })
-            .detach();
-        },
-        cx,
+    plan_required_toast(|_, cx| open_checkout(cx), cx);
+}
+
+/// Opens Pro checkout for a feature gate.
+pub fn open_checkout(cx: &mut App) {
+    let Some(cloud) = super::cloud::calls::installed(cx) else {
+        return;
+    };
+    let open = cloud.open_web(
+        "/app/checkout",
+        vec![("source", "feature_gate".into())],
+        None,
     );
+    cx.spawn(async move |cx| {
+        if let Err(error) = open.await {
+            cx.update(|cx| crate::application::toasts::error(error.to_string(), cx));
+        }
+    })
+    .detach();
 }
 
 /// The plan-required warning toast, with the caller's Upgrade.

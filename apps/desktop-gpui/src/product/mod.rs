@@ -533,40 +533,21 @@ impl ProductPane {
                 ("feature", serde_json::json!("pro_plan")),
             ],
         );
-        let pane = cx.entity().downgrade();
+        // The toast outlives the pane when Settings closes.
         account::plan_required_toast(
-            move |_, cx| {
-                let _ = pane.update(cx, |this, cx| this.upgrade_to_pro(cx));
+            |_, cx| {
+                crate::telemetry::track(
+                    "upgrade_clicked",
+                    &[
+                        ("target_plan", serde_json::json!("pro")),
+                        ("period", serde_json::json!("monthly")),
+                        ("source", serde_json::json!("feature_gate")),
+                    ],
+                );
+                account::open_checkout(cx);
             },
             cx,
         );
-    }
-
-    fn upgrade_to_pro(&mut self, cx: &mut Context<Self>) {
-        crate::telemetry::track(
-            "upgrade_clicked",
-            &[
-                ("target_plan", serde_json::json!("pro")),
-                ("period", serde_json::json!("monthly")),
-                ("source", serde_json::json!("feature_gate")),
-            ],
-        );
-        if let Some(cloud) = self.cloud.clone() {
-            cx.spawn(async move |this, cx| {
-                if let Err(error) = cloud
-                    .open_web(
-                        "/app/checkout",
-                        vec![("source", "feature_gate".into())],
-                        None,
-                    )
-                    .await
-                {
-                    let _ = this.update(cx, |_, cx| cx.emit(ProductEvent::Failed(error)));
-                }
-            })
-            .detach();
-        }
-        cx.notify();
     }
 }
 
@@ -1214,6 +1195,120 @@ mod tests {
         assert!(cx.debug_bounds("integrations-advanced").is_some());
 
         drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Opens checkout and refuses every other call.
+    #[derive(Default)]
+    struct Checkout(std::sync::Mutex<Vec<&'static str>>);
+
+    impl cloud::calls::CloudCalls for Checkout {
+        fn rpc(
+            &self,
+            _: &'static str,
+            _: serde_json::Value,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn api(
+            &self,
+            _: reqwest::Method,
+            _: String,
+            _: Option<serde_json::Value>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn select(
+            &self,
+            _: &'static str,
+            _: Vec<(&'static str, String)>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn open_web(
+            &self,
+            path: &'static str,
+            _: Vec<(&'static str, String)>,
+            _: Option<&'static str>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.0.lock().unwrap().push(path);
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: zeroize::Zeroizing<String>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<()>> {
+            unreachable!()
+        }
+        fn invitation_url(&self, _: &str, _: &str) -> desktop_runtime::Result<String> {
+            unreachable!()
+        }
+        fn devices(
+            &self,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn sync_state(
+            &self,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<cloud::calls::SyncState>>
+        {
+            unreachable!()
+        }
+        fn sync(
+            &self,
+            _: cloud::calls::SyncCommand,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<Option<zeroize::Zeroizing<String>>>,
+        > {
+            unreachable!()
+        }
+        fn refresh_account(&self, _: &mut gpui::App) {}
+    }
+
+    /// Settings' Pro toast stays up after Settings closes, but its Upgrade reached checkout
+    /// only through the pane, so a press after closing did nothing.
+    #[gpui::test]
+    fn the_pro_toasts_upgrade_opens_checkout_after_settings_closes(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let checkout = Arc::new(Checkout::default());
+        cx.update(|cx| {
+            crate::application::toasts::install(cx);
+            cx.set_global(cloud::calls::AccountCloud(checkout.clone()));
+        });
+        let cx = cx.add_empty_window();
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: runtime.clone(),
+                    },
+                    ProductRoute::Settings,
+                    window,
+                    cx,
+                )
+            })
+        });
+        pane.update(cx, |pane, cx| pane.notify_plan_required(cx));
+        let closed = pane.downgrade();
+        drop(pane);
+        cx.run_until_parked();
+        assert!(closed.upgrade().is_none(), "Settings closed");
+        assert!(cx.update(|window, cx| {
+            crate::application::toasts::trigger_action("plan-required", window, cx)
+        }));
+        assert_eq!(*checkout.0.lock().unwrap(), ["/app/checkout"]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
