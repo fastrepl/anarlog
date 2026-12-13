@@ -4832,10 +4832,13 @@ fn dictation_the_note_rejects_is_not_taken_and_the_note_is_unchanged(cx: &mut Te
     frame(cx);
 
     let focus = editor.read_with(cx, |editor, _| editor.focus.clone());
+    let eligible =
+        cx.update(|window, cx| crate::ui::input::TypeDictation::send(None, &focus, window, cx));
     let taken = cx.update(|window, cx| {
         crate::ui::input::TypeDictation::send(Some("Dictated".into()), &focus, window, cx)
     });
 
+    assert!(eligible);
     assert!(!taken);
     let doc = body(&editor, cx);
     assert_eq!(doc["content"][0]["type"], "futureWidget");
