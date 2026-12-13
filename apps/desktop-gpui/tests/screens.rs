@@ -2172,7 +2172,7 @@ fn note_header(
 }
 
 /// The note's ••• menu with its Meeting info submenu, for a note without and with a calendar
-/// event, then with chat docked on the right.
+/// event, then with chat docked on the right, and in the narrowest windows.
 fn note_menu(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -2194,6 +2194,23 @@ fn note_menu(
     click(cx, window, 568., 70.);
     click(cx, window, 480., 113.);
     capture(cx, window, out, "note-menu-meeting-info-chat-docked");
+    type_text(cx, window, &["escape"]);
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+    // The main and note windows' minimum widths: the card narrows to the room left of the menu.
+    for width in [500., 420.] {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+        click(cx, window, width - 22., 70.);
+        click(cx, window, width - 110., 113.);
+        capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
+        type_text(cx, window, &["escape"]);
+    }
 }
 
 /// Account, plan and seat states, seeded through the same app-wide value the cloud service
