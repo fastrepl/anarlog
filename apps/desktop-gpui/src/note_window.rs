@@ -153,6 +153,8 @@ impl NoteWindow {
                 window,
                 |this, window, cx| window.set_window_title(window_title(&this.title, cx)),
             ),
+            // GPUI records a light/dark switch without redrawing the window.
+            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
             // Summary editors' links and chips go where the memo's do.
             cx.subscribe(&note, |_, _, event: &EditorEvent, cx| {
                 cx.emit(event.clone())
