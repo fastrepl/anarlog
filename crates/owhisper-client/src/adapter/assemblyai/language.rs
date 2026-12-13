@@ -24,8 +24,11 @@ pub(super) fn streaming_languages(model: Option<&str>) -> &'static [&'static str
 }
 
 // https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages
+// Universal-2's languages, plus the four that only AssemblyAI-STT-3.7 (first in the default
+// recorded stack) hears: Nynorsk, Xhosa, Cantonese and Zulu.
 pub(super) const BATCH_LANGUAGES: &[&str] = &[
-    // High
+    // AssemblyAI-STT-3.7 only
+    "nn", "xh", "yue", "zu", // High
     "en", "es", "fr", "de", "id", "it", "ja", "nl", "pl", "pt", "ru", "tr", "uk", "ca",
     // Good
     "ar", "az", "bg", "bs", "zh", "cs", "da", "el", "et", "fi", "gl", "hi", "hr", "hu", "ko", "mk",

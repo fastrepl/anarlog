@@ -71,6 +71,7 @@ struct TranscriptRequest {
     multichannel: Option<bool>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     keyterms_prompt: Vec<String>,
+    disfluencies: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -140,18 +141,21 @@ impl AssemblyAIAdapter {
     fn resolve_batch_speech_models(params: &ListenParams) -> Vec<String> {
         let current = || vec!["assemblyai-stt-3-7".to_string(), "universal-2".to_string()];
         match params.model.as_deref() {
-            // Universal-3.5 Pro is deprecated for recorded audio; only a saved 3.5 Pro choice
-            // still asks for it.
+            // Universal-3.5 Pro and Universal-3 Pro are deprecated for recorded audio but still
+            // served; only a saved choice of one still asks for it.
             Some("universal-3-5-pro" | "universal-3-5-pro-realtime") => {
                 vec!["universal-3-5-pro".to_string(), "universal-2".to_string()]
             }
-            // Retired Universal-3 ids, and 3.6 Pro, which AssemblyAI serves only for streaming,
+            Some("universal-3-pro") => {
+                vec!["universal-3-pro".to_string(), "universal-2".to_string()]
+            }
+            // The retired u3-rt-pro, and 3.6 Pro, which AssemblyAI serves only for streaming,
             // take STT 3.7 like the stt-3-7 ids do.
             Some(
                 "assemblyai-stt-3-7"
                 | "assemblyai-stt-3-7-realtime"
                 | "u3-rt-pro"
-                | "universal-3-pro"
+                | "universal-3-6-pro"
                 | "universal-3-6-pro-realtime",
             ) => current(),
             Some(m) if !m.is_empty() && !crate::providers::is_meta_model(m) => {
@@ -262,6 +266,9 @@ impl AssemblyAIAdapter {
             speaker_options,
             multichannel: Some(params.channels > 1),
             keyterms_prompt: params.keywords.clone(),
+            // STT 3.7 keeps fillers and false starts unless told not to; Universal-3.5 Pro and
+            // Universal-2 dropped them.
+            disfluencies: false,
         };
 
         let mut transcript_url = base_url.clone();
@@ -424,10 +431,73 @@ impl AssemblyAIAdapter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    #[tokio::test]
+    async fn recorded_meetings_use_stt_3_7_without_fillers_in_zulu() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v2/upload"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "upload_url": "https://cdn.test/audio" })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/v2/transcript"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!({ "id": "t1", "status": "queued" })),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v2/transcript/t1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "id": "t1",
+                "status": "completed",
+                "text": "Sawubona.",
+                "words": []
+            })))
+            .mount(&server)
+            .await;
+        let languages = vec![anlg_language::ISO639::Zu.into()];
+        assert!(AssemblyAIAdapter::is_supported_languages_batch(&languages));
+        let params = ListenParams {
+            languages,
+            ..Default::default()
+        };
+
+        AssemblyAIAdapter
+            .transcribe_file(
+                &crate::http_client::create_client(),
+                &server.uri(),
+                "test-key",
+                &params,
+                anlg_data::english_1::AUDIO_PATH,
+            )
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let create = requests
+            .iter()
+            .find(|request| request.url.path() == "/v2/transcript")
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&create.body).unwrap();
+        assert_eq!(
+            body["speech_models"],
+            serde_json::json!(["assemblyai-stt-3-7", "universal-2"])
+        );
+        assert_eq!(body["language_code"], "zu");
+        assert_eq!(body["disfluencies"], false);
+    }
 
     #[test]
     fn batch_speech_models_resolve_to_current_stack() {
-        let cases: [(Option<&str>, Vec<&str>); 10] = [
+        let cases: [(Option<&str>, Vec<&str>); 11] = [
             (None, vec!["assemblyai-stt-3-7", "universal-2"]),
             (Some("cloud"), vec!["assemblyai-stt-3-7", "universal-2"]),
             (
@@ -441,6 +511,10 @@ mod tests {
             (Some("u3-rt-pro"), vec!["assemblyai-stt-3-7", "universal-2"]),
             (
                 Some("universal-3-pro"),
+                vec!["universal-3-pro", "universal-2"],
+            ),
+            (
+                Some("universal-3-6-pro"),
                 vec!["assemblyai-stt-3-7", "universal-2"],
             ),
             (
