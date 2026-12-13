@@ -811,12 +811,18 @@ if ! has 'Hide sidebar'; then
   key 'keystroke "\\" using command down'
   sleep 1.5
 fi
-note "AX press '$folder_name': $(ax_press "$folder_name")"
 opened=
-for _ in $(seq 1 6); do
-  sleep 2
-  folder_field folder-open >/dev/null && { opened=1; break; }
-done
+# The breadcrumb's click may already show the folder page; pressing its sidebar row again doesn't
+# keep it open.
+if folder_field folder-open >/dev/null; then
+  opened=1
+else
+  note "AX press '$folder_name': $(ax_press "$folder_name")"
+  for _ in $(seq 1 6); do
+    sleep 2
+    folder_field folder-open >/dev/null && { opened=1; break; }
+  done
+fi
 ax_dump folder-full full
 shot folder-open
 if [[ -n "$opened" ]]; then
