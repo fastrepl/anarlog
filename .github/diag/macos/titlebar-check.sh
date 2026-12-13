@@ -299,10 +299,17 @@ skip_all() {
 
 dx=150
 dy=90
-# drag_check <name> <point-finder>: presses where the finder points and drags by (dx, dy); passes
-# when the window moved with the pointer. Puts the window back afterwards.
+steps=24
+# A window move may start on the first drag event after the press, as Zed's title bar does, and
+# then follows the pointer from there, so it can trail the pointer by one step: 4 points plus
+# ceil(|d| / steps) per axis.
+tol_x=$((4 + (dx + steps - 1) / steps))
+tol_y=$((4 + (dy + steps - 1) / steps))
+# drag_check <name> <point-finder>: presses where the finder points and drags by (dx, dy) in
+# $steps events; passes when the window moved with the pointer to within one step and kept its
+# size. Puts the window back afterwards.
 drag_check() {
-  local name=$1 finder=$2 x0 y0 w0 h0 x1 y1 w1 h1 detail
+  local name=$1 finder=$2 x0 y0 w0 h0 x1 y1 w1 h1 mx my lag detail
   frontmost
   if ! "$finder" "$name-before"; then
     shot "$name-no-point"
@@ -311,12 +318,19 @@ drag_check() {
   fi
   read -r x0 y0 w0 h0 < <(frame)
   shot "$name-before"
-  pointer drag "$gx" "$gy" $((gx + dx)) $((gy + dy)) 24
+  pointer drag "$gx" "$gy" $((gx + dx)) $((gy + dy)) "$steps"
   sleep 1.5
   read -r x1 y1 w1 h1 < <(frame)
   shot "$name-after"
-  detail="pressed ($gx,$gy), dragged by ($dx,$dy): window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1, moved ($((x1 - x0)),$((y1 - y0)))"
-  if near $((x1 - x0)) $dx 4 && near $((y1 - y0)) $dy 4 && ((w1 == w0 && h1 == h0)); then
+  mx=$((x1 - x0))
+  my=$((y1 - y0))
+  if ((mx == dx && my == dy)); then
+    lag="exact"
+  else
+    lag="off by ($((mx - dx)),$((my - dy))); one step is ($(((dx + steps - 1) / steps)),$(((dy + steps - 1) / steps)))"
+  fi
+  detail="pressed ($gx,$gy), dragged by ($dx,$dy) in $steps steps: window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1, moved ($mx,$my), $lag; tolerance ($tol_x,$tol_y)"
+  if near "$mx" $dx $tol_x && near "$my" $dy $tol_y && ((w1 == w0 && h1 == h0)); then
     check "$name" PASS "$detail"
   else
     check "$name" FAIL "$detail"
