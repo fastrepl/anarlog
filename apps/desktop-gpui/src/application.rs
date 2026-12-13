@@ -2908,6 +2908,7 @@ impl Render for ApplicationView {
                 .into_any_element()
         };
         let root = div()
+            .relative()
             .size_full()
             .when(input_blocked, |view| view.track_focus(&self.focus))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -2921,7 +2922,8 @@ impl Render for ApplicationView {
                     cx.stop_propagation();
                 }
             }))
-            .child(body);
+            .child(body)
+            .children(crate::platform::windows::window_controls_area(cx));
         // Untranslated workspace subtrees stay tagged as English; localized views wrap themselves
         // in `LocalizedRoot` / resolved-language scopes.
         crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, root)

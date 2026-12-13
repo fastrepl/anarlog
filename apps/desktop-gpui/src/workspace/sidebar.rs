@@ -401,8 +401,7 @@ impl WorkspaceView {
 
 /// The macOS top row's height, which centres its 28px controls on the traffic lights.
 pub(super) fn title_bar_height(cx: &App) -> Pixels {
-    let inset = crate::zoom::window_controls_top(cx);
-    inset + inset + px(28.)
+    crate::zoom::title_bar_height(cx)
 }
 
 /// The start of a main-pane header that takes the surface's top row's place on macOS: that row's

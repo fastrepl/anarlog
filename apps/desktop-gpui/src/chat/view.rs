@@ -532,7 +532,11 @@ impl ChatView {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .child(trigger),
+                            .child(trigger)
+                            // The docked panel's top sits in the macOS title bar.
+                            .when(right, |view| {
+                                view.child(crate::platform::windows::title_area())
+                            }),
                     )
                     .child(div().flex().flex_none().items_center().children(actions)),
             )

@@ -260,6 +260,10 @@ impl WindowIdentity {
                 })
             },
             app_id: crate::platform::package::window_app_id(),
+            // Their headers sit in the macOS title bar, so the app moves the window from empty
+            // title-bar space (`title_area`) and AppKit leaves drags on text and controls alone.
+            app_owns_titlebar_drag: cfg!(target_os = "macos")
+                && matches!(self, Self::Main | Self::Note(_)),
             ..Default::default()
         })
     }
@@ -512,10 +516,9 @@ pub fn attach_parent_console() {
     }
 }
 
-/// On macOS the app draws in place of the title bar, and AppKit moves the window from there but
-/// leaves double-clicks to the app. A double-click on empty space does what "Double-click a
-/// window's title bar to" says; returns whether it was one. Windows and Linux title rows handle
-/// their own.
+/// On macOS the app draws in place of the title bar and owns its clicks. A double-click on empty
+/// space does what "Double-click a window's title bar to" says; returns whether it was one.
+/// Windows and Linux title rows handle their own.
 pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> bool {
     #[cfg(target_os = "macos")]
     if event.click_count == 2 {
@@ -526,15 +529,33 @@ pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> 
     false
 }
 
-/// Empty space in a row that stands in for the macOS title bar.
+/// Empty space in a row that stands in for the macOS title bar: the window moves from here, and
+/// only from here, since the app owns title-bar dragging there (`app_owns_titlebar_drag`).
 pub fn title_area() -> gpui::Div {
     use gpui::prelude::*;
     gpui::div().flex_1().min_w_0().h_full().on_mouse_down(
         gpui::MouseButton::Left,
         |event, window, _| {
-            title_bar_double_click(event, window);
+            if cfg!(target_os = "macos") && !title_bar_double_click(event, window) {
+                #[cfg(not(test))]
+                start_window_move(window);
+            }
         },
     )
+}
+
+/// The macOS traffic lights' corner, which no row draws in: title-bar space the window moves
+/// from, over everything else in the window. None on other platforms.
+pub fn window_controls_area(cx: &App) -> Option<gpui::Div> {
+    use gpui::prelude::*;
+    cfg!(target_os = "macos").then(|| {
+        title_area()
+            .absolute()
+            .top_0()
+            .left_0()
+            .w(crate::zoom::window_controls_gutter(cx))
+            .h(crate::zoom::title_bar_height(cx))
+    })
 }
 
 /// GPUI's pinned Windows backend only maximizes; the titlebar must also restore.
