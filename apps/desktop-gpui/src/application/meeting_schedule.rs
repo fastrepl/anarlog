@@ -5086,7 +5086,23 @@ mod tests {
             Some(later.0.to_string())
         );
 
-        block_on(capture.stop().unwrap()).unwrap().unwrap();
+        // The later recording's own countdown still stops it.
+        let countdown = cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.auto_stop(Event::PhaseChanged, cx);
+                app.schedule.prompts.key(&later)
+            })
+        });
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                assert!(app.schedule_notification_action(&countdown, Action::Timeout, cx));
+            })
+        });
+        cx.run_until_parked();
+        block_on(capture.devices().unwrap()).unwrap().unwrap();
+        assert_ne!(settled(&later).0, Phase::Listening);
+        assert!(capture.active_capture().is_none());
+
         drop(capture);
         let _ = window.update(cx, |_, window, _| window.remove_window());
         cx.run_until_parked();
