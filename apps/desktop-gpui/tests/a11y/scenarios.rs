@@ -152,10 +152,31 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
         "{:?}",
         current_route(&app)
     );
+
+    // A note page doesn't offer New note: Ask anything takes the whole bar, and ⌘N still makes
+    // a note there.
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "New note").is_none());
+    let ask_on_note = tree
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out button");
+    assert!(
+        ((ask_on_note.x1 - ask_on_note.x0) - (ask.x1 - new_note.x0)).abs() < 2.,
+        "{ask_on_note:?} {new_note:?} {ask:?}"
+    );
+    let notes = note_count(&app);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
+    assert_eq!(note_count(&app), notes + 1);
 }
 
-/// New note on a note whose title is still being saved waits for the save; leaving for Home
-/// before it lands cancels it, so no note is created and Home stays open.
+/// ⌘N on a note whose title is still being saved waits for the save; leaving for Home before it
+/// lands cancels it, so no note is created and Home stays open.
 #[test]
 fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
     let app = Harness::start();
@@ -174,7 +195,11 @@ fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
             Ok(())
         })
         .unwrap();
-    app.press(app.tree().find(Role::Button, "New note").id);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
     app.open(Route::Home);
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
