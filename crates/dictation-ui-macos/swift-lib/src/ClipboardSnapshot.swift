@@ -6,8 +6,8 @@ struct ClipboardSnapshot {
   /// nil when the clipboard can't be read in full, or changed while it was read.
   init?(_ pasteboard: NSPasteboard) {
     let changeCount = pasteboard.changeCount
-    // No items means a read error, unless the clipboard is simply empty.
-    let empty = (pasteboard.types ?? []).isEmpty
+    // No items means a read error, unless the clipboard was read and is simply empty.
+    let empty = pasteboard.types?.isEmpty == true
     guard let pasteboardItems = pasteboard.pasteboardItems ?? (empty ? [] : nil) else {
       return nil
     }

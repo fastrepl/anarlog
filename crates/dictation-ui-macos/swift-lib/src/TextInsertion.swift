@@ -66,7 +66,7 @@ private final class DictationTarget {
       return (nil, error == .success ? .noValue : error)
     }
     let element = unsafeBitCast(value, to: AXUIElement.self)
-    AXUIElementSetMessagingTimeout(element, 1)
+    AXUIElementSetMessagingTimeout(element, timeout)
     return (element, .success)
   }
 
@@ -97,6 +97,7 @@ private final class DictationTarget {
   /// Anarlog may not control this app, as with a macOS 27.3 grant limited to chosen apps.
   private func focusedWakingTree(_ pid: pid_t) -> (AXUIElement?, AXError) {
     let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.25)
     if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
       == .apiDisabled
     {
@@ -457,6 +458,13 @@ private final class DictationTarget {
       restoreClipboard(saved, expectedChangeCount: changeCount, retries: 2)
       return .failure(.focus)
     }
+    // Something was copied meanwhile: Command-V would paste that, so leave it and send nothing.
+    guard pasteboard.changeCount == changeCount else {
+      clipboardSnapshot = nil
+      clipboardChangeCount = nil
+      clipboardProvider = nil
+      return .failure(.clipboard)
+    }
     let id = nextPaste
     nextPaste += 1
     pastes[id] = PasteRecord(provider: provider, saved: saved, changeCount: changeCount)
@@ -482,7 +490,8 @@ private final class DictationTarget {
     guard clipboardChangeCount == expectedChangeCount else { return }
     let pasteboard = NSPasteboard.general
     if pasteboard.changeCount == expectedChangeCount {
-      let count = pasteboard.clearContents()
+      // The snapshot can't tell whether the original was local-only, so keep it off other devices.
+      let count = pasteboard.prepareForNewContents(with: .currentHostOnly)
       if !saved.write(to: pasteboard) {
         guard pasteboard.changeCount == count else {
           clipboardSnapshot = nil
