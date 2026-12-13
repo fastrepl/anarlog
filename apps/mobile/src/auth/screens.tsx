@@ -7,6 +7,7 @@ import { useState } from "react";
 import {
   Platform,
   Share,
+  StyleSheet,
   Switch,
   Text,
   useWindowDimensions,
@@ -24,11 +25,12 @@ import { isAppleSignInAvailable, type SignInMethod } from "@/auth/sign-in";
 import { Button } from "@/components/ui/button";
 import { IconButton } from "@/components/ui/icon-button";
 import {
+  ArtOpacity,
   CornerCurve,
-  Gradients,
   Radius,
   Spacing,
   Typography,
+  WordmarkSize,
 } from "@/constants/theme";
 import { captureAnalytics } from "@/lib/analytics";
 import { env } from "@/lib/env";
@@ -40,7 +42,7 @@ import {
 } from "@/settings/privacy-store";
 import {
   createStyleHook,
-  LightTheme,
+  useAppColorScheme,
   useColors,
 } from "@/settings/theme-provider";
 
@@ -82,7 +84,7 @@ const desktopDownloadUrl = "https://anarlog.so/download";
 const iosDesktopDownloadUrl = `${desktopDownloadUrl}?client=ios`;
 const desktopDownloadSubject = "Set up Anarlog on your computer";
 const usageDataCaption =
-  "Covers usage events and error reports. You can change this later in Settings → Privacy.";
+  "Usage events and error reports. Change anytime in Settings → Privacy.";
 
 async function shareDesktopDownloadLink() {
   try {
@@ -110,27 +112,34 @@ export function SignInScreen({
   lastSignInMethod: SignInMethod | null;
 }) {
   const styles = useStyles();
+  const scheme = useAppColorScheme();
   const [showSignInMethods, setShowSignInMethods] = useState(false);
   const { width } = useWindowDimensions();
 
   return (
-    <SafeAreaView style={[styles.safeArea, styles.brandBackground]}>
-      <View style={styles.signInBrand} testID="sign-in-screen">
+    <View style={styles.signInCanvas}>
+      <View pointerEvents="none" style={styles.signInArt}>
         <Image
-          contentFit="contain"
-          source={require("../../assets/images/anarlog-wordmark.png")}
-          style={styles.wordmark}
+          contentFit="cover"
+          contentPosition="bottom"
+          source={require("../../assets/images/onboarding-background.png")}
+          style={[StyleSheet.absoluteFill, { opacity: ArtOpacity[scheme] }]}
         />
-        <Text style={styles.signInTitle}>
-          Set up Anarlog on your computer first
-        </Text>
-        <Text style={styles.signInCopy}>
-          The desktop app records your meetings and turns them into notes.
-          Create your account there, then sign in here.
-        </Text>
+        <View style={styles.signInArtFade} />
       </View>
+      <SafeAreaView style={styles.signInContent}>
+        <View style={styles.signInHeader} testID="sign-in-screen">
+          <Image
+            contentFit="contain"
+            source={require("../../assets/images/anarlog-wordmark.png")}
+            style={styles.wordmark}
+          />
+          <Text style={styles.signInTitle}>Start on your computer</Text>
+          <Text style={styles.signInCopy}>
+            The desktop app turns meetings into notes.
+          </Text>
+        </View>
 
-      <LightTheme>
         <Button
           label="Send link to my computer"
           onPress={() => void shareDesktopDownloadLink()}
@@ -140,8 +149,8 @@ export function SignInScreen({
           testID="send-desktop-link"
         />
         <Button
-          label="I already have an account"
-          variant="secondary"
+          label="Sign in"
+          variant="outline"
           onPress={() => setShowSignInMethods(true)}
           disabled={busy}
           loading={busy}
@@ -157,67 +166,69 @@ export function SignInScreen({
             style={styles.createAccountLink}
             testID="create-account"
           >
-            Create an account on this phone
+            Sign up on this phone
           </Text>
         )}
         <UsageDataSwitch />
-      </LightTheme>
 
-      <BottomSheet
-        isPresented={showSignInMethods}
-        onDismiss={() => setShowSignInMethods(false)}
-        modifiers={
-          Platform.OS === "ios"
-            ? [ignoreSafeArea({ regions: "container", edges: "bottom" })]
-            : undefined
-        }
-        testID="sign-in-methods"
-      >
-        <RNHostView matchContents>
-          <View style={[styles.signInMethodList, { width }]}>
-            {signInMethods
-              .filter(
-                ({ method }) =>
-                  method !== "apple" || isAppleSignInAvailable(Platform.OS),
-              )
-              .map(({ method, label, iconSource }) => (
-                <SignInMethodButton
-                  key={method}
-                  method={method}
-                  label={label}
-                  iconSource={iconSource}
-                  onSignIn={onSignIn}
-                  disabled={busy}
-                  lastSignInMethod={lastSignInMethod}
-                />
-              ))}
-            <Text style={styles.legalNotice}>
-              By signing up, you agree to our{" "}
-              <Text
-                accessibilityRole="link"
-                onPress={() =>
-                  void WebBrowser.openBrowserAsync("https://anarlog.so/terms")
-                }
-                style={styles.legalLink}
-              >
-                Terms of Service
-              </Text>{" "}
-              and{" "}
-              <Text
-                accessibilityRole="link"
-                onPress={() =>
-                  void WebBrowser.openBrowserAsync("https://anarlog.so/privacy")
-                }
-                style={styles.legalLink}
-              >
-                Privacy Policy
+        <BottomSheet
+          isPresented={showSignInMethods}
+          onDismiss={() => setShowSignInMethods(false)}
+          modifiers={
+            Platform.OS === "ios"
+              ? [ignoreSafeArea({ regions: "container", edges: "bottom" })]
+              : undefined
+          }
+          testID="sign-in-methods"
+        >
+          <RNHostView matchContents>
+            <View style={[styles.signInMethodList, { width }]}>
+              {signInMethods
+                .filter(
+                  ({ method }) =>
+                    method !== "apple" || isAppleSignInAvailable(Platform.OS),
+                )
+                .map(({ method, label, iconSource }) => (
+                  <SignInMethodButton
+                    key={method}
+                    method={method}
+                    label={label}
+                    iconSource={iconSource}
+                    onSignIn={onSignIn}
+                    disabled={busy}
+                    lastSignInMethod={lastSignInMethod}
+                  />
+                ))}
+              <Text style={styles.legalNotice}>
+                By signing up, you agree to our{" "}
+                <Text
+                  accessibilityRole="link"
+                  onPress={() =>
+                    void WebBrowser.openBrowserAsync("https://anarlog.so/terms")
+                  }
+                  style={styles.legalLink}
+                >
+                  Terms of Service
+                </Text>{" "}
+                and{" "}
+                <Text
+                  accessibilityRole="link"
+                  onPress={() =>
+                    void WebBrowser.openBrowserAsync(
+                      "https://anarlog.so/privacy",
+                    )
+                  }
+                  style={styles.legalLink}
+                >
+                  Privacy Policy
+                </Text>
+                .
               </Text>
-              .
-            </Text>
-          </View>
-        </RNHostView>
-      </BottomSheet>
-    </SafeAreaView>
+            </View>
+          </RNHostView>
+        </BottomSheet>
+      </SafeAreaView>
+    </View>
   );
 }
 
@@ -447,45 +458,53 @@ const useStyles = createStyleHook((Colors) => ({
     backgroundColor: Colors.background,
     paddingHorizontal: Spacing.lg,
   },
-  brandBackground: {
-    backgroundColor: Colors.brandBackgroundTop,
-    experimental_backgroundImage: Gradients.brandBackground,
-  },
   body: {
     flex: 1,
     justifyContent: "center",
   },
-  signInBrand: {
+  signInCanvas: {
     flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: Spacing.lg,
+    backgroundColor: Colors.background,
+  },
+  signInArt: {
+    position: "absolute",
+    right: 0,
+    bottom: 0,
+    left: 0,
+    height: "70%",
+  },
+  signInArtFade: {
+    ...StyleSheet.absoluteFill,
+    experimental_backgroundImage: Colors.artFade,
+  },
+  signInContent: {
+    flex: 1,
+    paddingHorizontal: Spacing.lg,
+  },
+  signInHeader: {
+    flex: 1,
+    gap: Spacing.sm,
+    paddingTop: Spacing.md,
   },
   wordmark: {
-    width: 200,
-    height: 56,
+    ...WordmarkSize,
+    marginBottom: Spacing.lg,
+    tintColor: Colors.ink,
   },
   signInTitle: {
-    maxWidth: 340,
-    color: "#272321",
-    fontWeight: "600",
-    fontSize: 30,
-    lineHeight: 36,
-    letterSpacing: -0.6,
-    textAlign: "center",
+    ...Typography.largeTitle,
+    color: Colors.ink,
   },
   signInCopy: {
-    maxWidth: 320,
     ...Typography.body,
-    color: "#272321",
-    textAlign: "center",
+    color: Colors.muted,
   },
   createAccountLink: {
     alignSelf: "center",
     marginBottom: Spacing.md,
     paddingVertical: Spacing.xs,
     ...Typography.label,
-    color: "#272321",
+    color: Colors.muted,
     textDecorationLine: "underline",
   },
   usageDataRow: {
@@ -500,11 +519,11 @@ const useStyles = createStyleHook((Colors) => ({
   },
   usageDataLabel: {
     ...Typography.label,
-    color: "#272321",
+    color: Colors.ink,
   },
   usageDataCaption: {
     ...Typography.caption,
-    color: "#272321",
+    color: Colors.muted,
   },
   signInMethodList: {
     gap: Spacing.sm,
