@@ -977,6 +977,106 @@ async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_leas
     );
 }
 
+/// Holds every session read until `release`, after telling `reading`.
+#[derive(Default)]
+struct HeldSessionRead {
+    store: LockedSession,
+    held: std::sync::atomic::AtomicBool,
+    reading: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+impl SecureStore for HeldSessionRead {
+    fn read(
+        &self,
+        key: String,
+    ) -> BoxFuture<'static, desktop_runtime::Result<Option<Zeroizing<String>>>> {
+        let read = self.store.read(key.clone());
+        if !key.ends_with(":session") || !self.held.load(std::sync::atomic::Ordering::SeqCst) {
+            return read;
+        }
+        let (reading, release) = (self.reading.clone(), self.release.clone());
+        Box::pin(async move {
+            reading.notify_one();
+            release.notified().await;
+            read.await
+        })
+    }
+    fn write(
+        &self,
+        key: String,
+        value: Zeroizing<String>,
+    ) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        self.store.write(key, value)
+    }
+    fn remove(&self, key: String) -> BoxFuture<'static, desktop_runtime::Result<()>> {
+        self.store.remove(key)
+    }
+}
+
+#[tokio::test]
+async fn a_quit_that_lands_while_an_unsaved_renewal_is_retried_still_saves_it() {
+    let server = MockServer::start().await;
+    let store = Arc::new(HeldSessionRead::default());
+    store
+        .write(
+            "test:session".into(),
+            Zeroizing::new(session(1, "expired-token").to_string()),
+        )
+        .await
+        .unwrap();
+    let mut renewed = session(now() + 3600, "renewed-token");
+    renewed["refresh_token"] = json!("rotated-refresh");
+    Mock::given(method("POST"))
+        .and(path("/auth/v1/token"))
+        .and(query_param("grant_type", "refresh_token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    store.store.lock(true);
+    auth.lease(ACCOUNT, false).await.unwrap();
+    store.store.lock(false);
+
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: root.path().join("library.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    store.held.store(true, std::sync::atomic::Ordering::SeqCst);
+    let job = runtime
+        .abandonable_service(move |_| async move { auth.lease(ACCOUNT, false).await.map(drop) })
+        .unwrap();
+    store.reading.notified().await;
+    let shutdown = tokio::spawn({
+        let runtime = runtime.clone();
+        async move { runtime.shutdown().await }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    store.release.notify_one();
+    shutdown.await.unwrap().unwrap();
+    let _ = job.receive().await;
+
+    let stored = store
+        .store
+        .read("test:session".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored).unwrap()["refresh_token"],
+        "rotated-refresh",
+        "the renewal whose save failed must be saved even though quit abandoned the job"
+    );
+}
+
 #[tokio::test]
 async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
     let server = MockServer::start().await;

@@ -389,7 +389,8 @@ impl Auth {
             return Err(ServiceError::Conflict);
         }
         if !state.unsaved.is_empty() {
-            self.settle_unsaved(&mut state, account, true).await;
+            // The token on disk is spent, so a quit lets this save of the renewal finish too.
+            desktop_runtime::shielded(self.settle_unsaved(&mut state, account, true)).await;
         }
         let needs_refresh = |session: &Session| {
             force || session.requires_refresh(SystemTime::now(), Duration::from_secs(90))
