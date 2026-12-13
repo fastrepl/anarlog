@@ -2556,6 +2556,7 @@ impl ApplicationView {
                         }
                     }
                     toasts::dismiss("quit", cx);
+                    crate::native_events::answer_quit_events(false);
                     this.status(&format!("Quit paused: {error}"), cx);
                 }
             });
@@ -2642,6 +2643,7 @@ impl ApplicationView {
                         quit_drained(cx);
                     }
                     Err(error) => {
+                        crate::native_events::answer_quit_events(false);
                         this.show_quit_paused_toast(&error, cx);
                     }
                 }
@@ -3054,6 +3056,7 @@ fn quit_drained(cx: &mut gpui::App) {
     }
     // Telemetry never holds quit: this send only lands if it finishes before the process exits.
     std::thread::spawn(|| crate::telemetry::close_sentry(Duration::from_secs(2)));
+    crate::native_events::answer_quit_events(true);
     cx.quit();
 }
 

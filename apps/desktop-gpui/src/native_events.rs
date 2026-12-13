@@ -656,6 +656,17 @@ impl NativeEvents {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use quit_monitor::tests as quit_event_tests;
+
+/// Answers the quit Apple Events waiting on this quit's outcome; only macOS has them.
+pub fn answer_quit_events(quitting: bool) {
+    #[cfg(target_os = "macos")]
+    quit_monitor::answer_quit_events(quitting);
+    #[cfg(not(target_os = "macos"))]
+    let _ = quitting;
+}
+
 /// An AppKit local event monitor: it sees ⌘Q and ⌘⇧Q in every window before the menu's key
 /// equivalent, swallowing held key repeats so holding ⌘Q / ⌘⇧Q across a drain deadline cannot
 /// bypass the drain.
@@ -664,7 +675,9 @@ mod quit_monitor {
     use std::ffi::CStr;
 
     use objc2::{
-        class, msg_send,
+        class,
+        encode::{Encode, Encoding},
+        msg_send,
         runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel},
         sel,
     };
@@ -726,8 +739,33 @@ mod quit_monitor {
     const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
     const QUIT_APPLICATION: u32 = u32::from_be_bytes(*b"quit");
 
+    const ERROR_NUMBER: u32 = u32::from_be_bytes(*b"errn");
+    const USER_CANCELED: i32 = -128;
+
     static QUITS: std::sync::Mutex<Option<futures::channel::mpsc::UnboundedSender<()>>> =
         std::sync::Mutex::new(None);
+    thread_local! {
+        /// Quit Apple Events still waiting for their quit's outcome. AppKit hands them over and
+        /// quit answers them on the main thread.
+        static SUSPENDED: std::cell::RefCell<Vec<Suspension>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// An `NSAppleEventManagerSuspensionID`.
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct Suspension(*const std::ffi::c_void);
+
+    // SAFETY: matches `NSAppleEventManagerSuspensionID`, a pointer to an opaque struct.
+    unsafe impl Encode for Suspension {
+        const ENCODING: Encoding =
+            Encoding::Pointer(&Encoding::Struct("__NSAppleEventManagerSuspension", &[]));
+    }
+
+    fn event_manager() -> *mut AnyObject {
+        // SAFETY: the shared manager lives for the process.
+        unsafe { msg_send![class!(NSAppleEventManager), sharedAppleEventManager] }
+    }
 
     extern "C-unwind" fn handle_quit_event(
         _: &AnyObject,
@@ -735,14 +773,44 @@ mod quit_monitor {
         _: *mut AnyObject,
         _: *mut AnyObject,
     ) {
+        // SAFETY: AppKit calls this on the main thread while it dispatches the quit event.
+        let suspension: Suspension =
+            unsafe { msg_send![event_manager(), suspendCurrentAppleEvent] };
+        if !suspension.0.is_null() {
+            SUSPENDED.with_borrow_mut(|held| held.push(suspension));
+        }
         if let Some(quits) = &*QUITS.lock().unwrap_or_else(|e| e.into_inner()) {
             let _ = quits.unbounded_send(());
         }
     }
 
+    /// Answers every quit Apple Event still waiting: success as the app quits, "User canceled"
+    /// when the quit stopped, so a logout or shutdown is cancelled instead of timing out.
+    pub fn answer_quit_events(quitting: bool) {
+        let suspended = SUSPENDED.take();
+        let manager = event_manager();
+        for suspension in suspended {
+            // SAFETY: each id came from `suspendCurrentAppleEvent` and is resumed only once, on
+            // the main thread that quit runs on.
+            unsafe {
+                if !quitting {
+                    let reply: *mut AnyObject =
+                        msg_send![manager, replyAppleEventForSuspensionID: suspension];
+                    let code: *mut AnyObject = msg_send![
+                        class!(NSAppleEventDescriptor),
+                        descriptorWithInt32: USER_CANCELED
+                    ];
+                    let _: () =
+                        msg_send![reply, setParamDescriptor: code, forKeyword: ERROR_NUMBER];
+                }
+                let _: () = msg_send![manager, resumeWithSuspensionID: suspension];
+            }
+        }
+    }
+
     /// The Dock's Quit, `NSRunningApplication.terminate` and logout or shutdown send the quit
     /// Apple Event, which AppKit's own handler answers by terminating at once, skipping the drain.
-    /// The event is answered immediately; the app exits once the drain finishes.
+    /// The event waits for the quit's outcome (`answer_quit_events`) while the drain runs.
     pub(super) fn install_quit_event(events: &NativeEvents) -> *mut AnyObject {
         *QUITS.lock().unwrap_or_else(|e| e.into_inner()) = Some(events.quits.clone());
         let class = AnyClass::get(c"AnarlogQuitEvents").unwrap_or_else(|| {
@@ -761,8 +829,7 @@ mod quit_monitor {
         // SAFETY: the Apple Event manager keeps an unretained handler, so it is never released.
         unsafe {
             let handler: *mut AnyObject = msg_send![class, new];
-            let manager: *mut AnyObject =
-                msg_send![class!(NSAppleEventManager), sharedAppleEventManager];
+            let manager = event_manager();
             let _: () = msg_send![
                 manager,
                 setEventHandler: handler,
@@ -791,18 +858,89 @@ mod quit_monitor {
     }
 
     #[cfg(test)]
-    pub(super) mod tests {
+    pub(crate) mod tests {
         use std::ffi::CStr;
 
         use objc2::{
             class,
-            encode::{Encode, Encoding},
+            encode::{Encode, Encoding, RefEncode},
             msg_send,
-            rc::autoreleasepool,
+            rc::{Retained, autoreleasepool},
             runtime::{AnyObject, Bool},
         };
 
         use super::*;
+
+        /// The quit Apple Event handler is process-wide, so one test installs it at a time.
+        pub(crate) static QUIT_EVENT_HANDLER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+        const ANSWER: u32 = u32::from_be_bytes(*b"ansr");
+
+        #[repr(C)]
+        struct AeDesc {
+            kind: u32,
+            data: *mut std::ffi::c_void,
+        }
+
+        // SAFETY: matches the Apple Event Manager's `AEDesc`.
+        unsafe impl RefEncode for AeDesc {
+            const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct(
+                "AEDesc",
+                &[
+                    Encoding::UInt,
+                    Encoding::Pointer(&Encoding::Pointer(&Encoding::Struct(
+                        "OpaqueAEDataStorageType",
+                        &[],
+                    ))),
+                ],
+            ));
+        }
+
+        pub(crate) fn install(events: &NativeEvents) {
+            install_quit_event(events);
+        }
+
+        /// Hands the handler a quit Apple Event as AppKit does; returns the reply it answers.
+        pub(crate) fn dispatch_quit() -> Retained<AnyObject> {
+            // SAFETY: plain Foundation calls; both events outlive the dispatch.
+            unsafe {
+                let target: *mut AnyObject = msg_send![
+                    class!(NSAppleEventDescriptor),
+                    descriptorWithProcessIdentifier: std::process::id() as i32
+                ];
+                let event = |id: u32| {
+                    let event: *mut AnyObject = msg_send![
+                        class!(NSAppleEventDescriptor),
+                        appleEventWithEventClass: CORE_EVENT_CLASS,
+                        eventID: id,
+                        targetDescriptor: target,
+                        returnID: -1i16,
+                        transactionID: 0i32
+                    ];
+                    Retained::retain(event).expect("an Apple Event")
+                };
+                let (quit, reply) = (event(QUIT_APPLICATION), event(ANSWER));
+                let quit_desc: *const AeDesc = msg_send![&*quit, aeDesc];
+                let reply_desc: *const AeDesc = msg_send![&*reply, aeDesc];
+                let status: i16 = msg_send![
+                    event_manager(),
+                    dispatchRawAppleEvent: quit_desc,
+                    withRawReply: reply_desc.cast_mut(),
+                    handlerRefCon: std::ptr::null_mut::<std::ffi::c_void>()
+                ];
+                assert_eq!(status, 0);
+                reply
+            }
+        }
+
+        pub(crate) fn error_number(reply: &AnyObject) -> Option<i32> {
+            // SAFETY: `reply` is a live Apple Event descriptor.
+            unsafe {
+                let code: *mut AnyObject =
+                    msg_send![reply, paramDescriptorForKeyword: ERROR_NUMBER];
+                (!code.is_null()).then(|| msg_send![code, int32Value])
+            }
+        }
 
         #[repr(C)]
         #[derive(Clone, Copy)]
@@ -1042,6 +1180,9 @@ mod tests {
             });
             reaches("⌘Q", cx);
 
+            let _handler_owner = quit_monitor::tests::QUIT_EVENT_HANDLER
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let handler = quit_monitor::install_quit_event(&events);
             // SAFETY: the handler registered for the quit Apple Event, called as AppKit calls it.
             let _: () = unsafe {
