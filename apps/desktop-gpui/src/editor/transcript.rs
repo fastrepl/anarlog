@@ -3690,8 +3690,13 @@ impl TranscriptView {
                     .role(gpui::Role::Menu)
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                    .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                         this.text_menu = None;
+                        // Like a native menu, a click outside only dismisses it, so the
+                        // selection is kept; a right-click still reopens it there.
+                        if event.button == MouseButton::Left {
+                            cx.stop_propagation();
+                        }
                         cx.notify();
                     }))
                     .children(copy)
@@ -4826,9 +4831,9 @@ mod tests {
         let painted = view.read_with(cx, |view, _| {
             view.text_selection.current_painted().borrow().clone()
         });
-        let word = selectable_text::layout_byte_rects(&painted[0].layout, 0.."Hello".len(), false)
-            [0]
-        .center();
+        let hello =
+            selectable_text::layout_byte_rects(&painted[0].layout, 0.."Hello".len(), false)[0];
+        let word = hello.center();
         let right_click = |cx: &mut gpui::VisualTestContext| {
             cx.simulate_mouse_down(word, MouseButton::Right, gpui::Modifiers::none());
             cx.simulate_mouse_up(word, MouseButton::Right, gpui::Modifiers::none());
@@ -4862,6 +4867,22 @@ mod tests {
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         assert!(cx.debug_bounds("transcript-text-select-all").is_none());
+
+        // A click on the text outside the menu (which opens rightward from the pointer) only
+        // dismisses it, so the selection is still there to copy.
+        right_click(cx);
+        cx.simulate_click(
+            gpui::point(hello.left() + px(1.), word.y),
+            gpui::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("transcript-text-select-all").is_none());
+        cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into())));
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("Hello there.\n\nGeneral Kenobi.".into())
+        );
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
