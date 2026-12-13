@@ -2911,6 +2911,7 @@ impl CalendarView {
                         },
                     ),
             )
+            .children(crate::platform::windows::title_bar_space())
             .child(
                 div()
                     .h(px(28.))

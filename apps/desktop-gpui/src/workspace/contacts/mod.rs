@@ -667,6 +667,7 @@ impl Contacts {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .flex()
                     .items_center()
                     .gap_2()
@@ -678,7 +679,8 @@ impl Contacts {
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(title),
                     )
-                    .children(badge),
+                    .children(badge)
+                    .children(crate::platform::windows::title_bar_space()),
             )
             .when(actions.is_some() || !read_only, |view| {
                 view.child(
@@ -958,6 +960,7 @@ impl Render for Contacts {
                         _ => crate::i18n::t("Select a person to view details", cx),
                     },
                 ))
+                .children(crate::platform::windows::title_bar_strip(cx))
                 .into_any_element(),
         };
         div()

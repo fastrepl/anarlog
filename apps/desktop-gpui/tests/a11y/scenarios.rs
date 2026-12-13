@@ -439,6 +439,99 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
     assert_eq!(app.title_bar_double_clicks(), 2);
 }
 
+/// The app moves the macOS window itself, and only from empty title-bar space: a drag from there
+/// moves it however fast the pointer leaves, while one that starts on a control in the band, or
+/// after an earlier press ended as another button, leaves it where it is.
+#[cfg(target_os = "macos")]
+#[test]
+fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
+    use gpui::{MouseButton, PlatformInput};
+
+    let app = Harness::start();
+    let window = app.platform.window(app.window.into());
+    let modifiers = gpui::Modifiers::default();
+    let down = |button, position| {
+        PlatformInput::MouseDown(gpui::MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+            first_mouse: false,
+        })
+    };
+    let up = |button, position| {
+        PlatformInput::MouseUp(gpui::MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: 1,
+        })
+    };
+    let drag = |from, to| {
+        app.hover(from);
+        app.pointer([
+            down(MouseButton::Left, from),
+            PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position: to,
+                pressed_button: Some(MouseButton::Left),
+                modifiers,
+            }),
+            up(MouseButton::Left, to),
+        ]);
+    };
+    let toggle = app
+        .tree()
+        .find(Role::Button, "Hide sidebar")
+        .raw()
+        .bounds()
+        .unwrap();
+    let empty = gpui::point(gpui::px((toggle.x1 + 40.) as f32), center(toggle).y);
+    let below = center(
+        app.tree()
+            .find(Role::List, "Timeline")
+            .raw()
+            .bounds()
+            .unwrap(),
+    );
+
+    drag(empty, below);
+    assert_eq!(window.borrow().moves, 1);
+    drag(center(toggle), empty);
+    assert_eq!(window.borrow().moves, 1);
+    // Control held as the button comes up turns its release into a right-button one.
+    app.pointer([
+        down(MouseButton::Left, empty),
+        up(MouseButton::Right, empty),
+    ]);
+    drag(center(toggle), empty);
+    assert_eq!(window.borrow().moves, 1);
+
+    app.open(Route::Settings("ai".into()));
+    let manage = app
+        .tree()
+        .find(Role::Button, "Manage local models")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(manage), below);
+    assert_eq!(window.borrow().moves, 1);
+
+    // Zoomed out, the traffic lights' corner is taller than Settings' header, above its search.
+    let dir = tempfile::tempdir().unwrap();
+    let zoom = dir.path().join("zoom.json");
+    std::fs::write(&zoom, "0.5").unwrap();
+    app.app
+        .update(|cx| cx.set_global(desktop_gpui::zoom::Zoom::load(zoom)));
+    let search = app
+        .tree()
+        .find(Role::TextInput, "Search settings")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(search), below);
+    assert_eq!(window.borrow().moves, 1);
+}
+
 fn current_route(app: &Harness) -> Route {
     app.app.update(|cx| {
         app.window

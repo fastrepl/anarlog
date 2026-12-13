@@ -592,6 +592,7 @@ impl Render for NoteWindow {
                         }),
                 )
                 .child(self.toasts.clone())
+                .children(crate::platform::windows::window_controls_area(cx))
                 .into_any_element()
         };
         crate::i18n::locale_scope("note-window-locale-root", crate::i18n::SOURCE_LOCALE, body)

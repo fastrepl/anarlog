@@ -515,7 +515,17 @@ impl ChatView {
         div()
             .flex()
             .flex_shrink_0()
-            .when(right, |view| view.h(px(36.)).items_start().pt(px(9.)))
+            .when(right, |view| {
+                view.h(px(36.))
+                    .items_start()
+                    .pt(px(9.))
+                    // Its top padding is in the macOS title bar too, apart from the panel's
+                    // resize grip along its left edge.
+                    .children(
+                        crate::platform::windows::title_bar_space()
+                            .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
+                    )
+            })
             .when(!right, |view| view.h(px(44.)).items_center())
             .child(
                 div()
@@ -532,7 +542,11 @@ impl ChatView {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .child(trigger),
+                            .child(trigger)
+                            // The docked panel's top sits in the macOS title bar.
+                            .when(right, |view| {
+                                view.children(crate::platform::windows::title_bar_space())
+                            }),
                     )
                     .child(div().flex().flex_none().items_center().children(actions)),
             )
