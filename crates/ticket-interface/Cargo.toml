@@ -9,5 +9,4 @@ utoipa = ["dep:utoipa"]
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
-specta = { workspace = true, features = ["derive"] }
 utoipa = { workspace = true, optional = true }

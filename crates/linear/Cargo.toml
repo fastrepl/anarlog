@@ -5,7 +5,6 @@ edition = "2024"
 
 [features]
 default = []
-specta = ["dep:specta"]
 utoipa = ["dep:utoipa"]
 
 [dependencies]
@@ -13,7 +12,6 @@ anlg-http = { workspace = true }
 
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 utoipa = { workspace = true, optional = true }

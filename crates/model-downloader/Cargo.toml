@@ -3,15 +3,11 @@ name = "model-downloader"
 version = "0.1.0"
 edition = "2024"
 
-[features]
-specta = ["dep:specta"]
-
 [dependencies]
 anlg-download-interface = { workspace = true }
 anlg-file = { workspace = true }
 
 serde = { workspace = true }
-specta = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["rt", "macros", "fs", "sync"] }
 tokio-util = { workspace = true }

@@ -34,7 +34,6 @@ pub fn now_ms() -> u64 {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum CameraAccess {
     Allowed,
@@ -44,7 +43,6 @@ pub enum CameraAccess {
 
 /// The Camera Extension as macOS reported it after the last request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionState {
     Active,
@@ -55,7 +53,6 @@ pub enum ExtensionState {
 
 /// The agent's launchd registration, as `SMAppService` reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum AgentRegistration {
     Enabled,

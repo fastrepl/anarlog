@@ -4,13 +4,11 @@ use serde::{Deserialize, Serialize};
 macro_rules! common_derives {
     ($item:item) => {
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-        #[cfg_attr(feature = "specta", derive(specta::Type))]
         $item
     };
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReminderFilter {
     pub kind: ReminderFilterKind,
     pub list_ids: Option<Vec<String>>,
@@ -80,7 +78,6 @@ impl ReminderFilter {
 pub type ReminderQuery = ReminderFilter;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ReminderFilterKind {
     All,
     Incomplete {
@@ -236,7 +233,6 @@ impl DateComponents {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CreateReminderInput {
     pub title: String,
     pub list_id: Option<String>,
@@ -353,7 +349,6 @@ impl CreateReminderInput {
 pub type CreateReminder = CreateReminderInput;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReminderIdentifierInput {
     pub calendar_item_identifier: Option<String>,
     pub external_identifier: Option<String>,
@@ -713,7 +708,6 @@ impl Reminder {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum ReadPathResult {
     Lists(Vec<ReminderList>),

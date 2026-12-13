@@ -4,7 +4,6 @@ use crate::common_derives;
 // https://developers.deepgram.com/reference/speech-to-text-api/listen-streaming#receive.receiveTranscription
 
 common_derives! {
-    #[specta(rename = "StreamWord")]
     #[cfg_attr(feature = "openapi", schema(as = StreamWord))]
     pub struct Word {
         pub word: String,
@@ -18,7 +17,6 @@ common_derives! {
 }
 
 common_derives! {
-    #[specta(rename = "StreamAlternatives")]
     #[cfg_attr(feature = "openapi", schema(as = StreamAlternatives))]
     pub struct Alternatives {
         pub transcript: String,
@@ -30,7 +28,6 @@ common_derives! {
 }
 
 common_derives! {
-    #[specta(rename = "StreamChannel")]
     #[cfg_attr(feature = "openapi", schema(as = StreamChannel))]
     pub struct Channel {
         pub alternatives: Vec<Alternatives>,
@@ -38,7 +35,6 @@ common_derives! {
 }
 
 common_derives! {
-    #[specta(rename = "StreamModelInfo")]
     #[cfg_attr(feature = "openapi", schema(as = StreamModelInfo))]
     pub struct ModelInfo {
         pub name: String,
@@ -48,14 +44,12 @@ common_derives! {
 }
 
 common_derives! {
-    #[specta(rename = "StreamMetadata")]
     #[cfg_attr(feature = "openapi", schema(as = StreamMetadata))]
     pub struct Metadata {
         pub request_id: String,
         pub model_info: ModelInfo,
         pub model_uuid: String,
         #[serde(default)]
-        #[specta(type = Extra)]
         #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
         pub extra: Option<std::collections::HashMap<String, serde_json::Value>>,
     }
@@ -81,7 +75,6 @@ pub const SEGMENT_INDEX_EXTRA_KEY: &str = "segment_index";
 pub const PENDING_COMMIT_ID_EXTRA_KEY: &str = "pending_commit_id";
 
 common_derives! {
-    #[specta(rename = "StreamExtra")]
     pub struct Extra {
         pub started_unix_millis: u64,
     }

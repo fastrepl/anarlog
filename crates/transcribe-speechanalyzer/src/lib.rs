@@ -20,9 +20,7 @@ pub fn local_model_from_request(base_url: &str, model: &str) -> Option<AppleSpee
 
 /// Apple's Speech framework exposes a single on-device transcriber whose behavior is
 /// selected by locale rather than by model, so this carries one variant.
-#[derive(
-    Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type, Eq, Hash, PartialEq,
-)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, Eq, Hash, PartialEq)]
 pub enum AppleSpeechModel {
     #[serde(rename = "apple-speech")]
     Default,

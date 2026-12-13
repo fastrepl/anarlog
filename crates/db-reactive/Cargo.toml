@@ -3,16 +3,12 @@ name = "db-reactive"
 version = "0.1.0"
 edition = "2024"
 
-[features]
-specta = ["dep:specta"]
-
 [dependencies]
 anlg-db-change = { workspace = true }
 anlg-db-core = { workspace = true }
 anlg-db-execute = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta = { workspace = true, optional = true, features = ["serde_json"] }
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "sqlite-unbundled"] }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["macros", "sync", "time"] }
