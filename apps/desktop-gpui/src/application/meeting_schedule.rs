@@ -1220,9 +1220,13 @@ impl ApplicationView {
                                         if declined {
                                             let _ = this.update(cx, |this, cx| {
                                                 if this.listening(&session) {
-                                                    warn(
-                                                        "meeting-consent-declined",
-                                                        capture::PARTICIPANT_DECLINED,
+                                                    // The note's chat keeps the decline, and
+                                                    // listening visibly stops.
+                                                    super::toasts::show(
+                                                        super::toasts::Toast::warning(
+                                                            capture::PARTICIPANT_DECLINED,
+                                                        )
+                                                        .id("meeting-consent-declined"),
                                                         cx,
                                                     );
                                                     this.stop_capture(cx);
@@ -1369,12 +1373,10 @@ impl ApplicationView {
                 });
             },
             move |cx| {
-                // Nothing else in the app says the participants weren't told, so it stays.
                 let _ = this_failed.update(cx, |_, cx| {
-                    super::toasts::show(
-                        super::toasts::Toast::warning(capture::DISCLOSURE_FAILED)
-                            .id("meeting-disclosure-send-failed")
-                            .sticky(),
+                    warn(
+                        "meeting-disclosure-send-failed",
+                        capture::DISCLOSURE_FAILED,
                         cx,
                     )
                 });
@@ -1641,9 +1643,11 @@ fn spawn_post_disclosure(
     })
 }
 
-/// Shipping's capture warnings: a `toast.warning`.
+/// Shipping's capture warnings: a `toast.warning` that stays until dismissed. Each is posted
+/// once, and nothing else in the app says why chat or screens weren't captured or that the
+/// participants weren't told.
 fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
-    super::toasts::show(super::toasts::Toast::warning(message).id(id), cx);
+    super::toasts::show(super::toasts::Toast::warning(message).id(id).sticky(), cx);
 }
 
 /// Apps reporting a call in progress themselves, read off the UI thread.
