@@ -4431,6 +4431,140 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
     fixture.close().await;
 }
 
+/// A batch provider that answers every request with `status`, counting the requests.
+async fn status_provider(status: u16) -> (NetworkFixture, Arc<std::sync::atomic::AtomicUsize>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = requests.clone();
+    let task = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let counted = counted.clone();
+            tokio::spawn(async move {
+                let mut data = Vec::new();
+                let mut buffer = [0; 8192];
+                let headers = loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        return;
+                    }
+                    data.extend_from_slice(&buffer[..count]);
+                    if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break end + 4;
+                    }
+                };
+                let length = String::from_utf8_lossy(&data[..headers])
+                    .lines()
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                while data.len() < headers + length {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    if count == 0 {
+                        return;
+                    }
+                    data.extend_from_slice(&buffer[..count]);
+                }
+                counted.fetch_add(1, Ordering::SeqCst);
+                let response = format!(
+                    "HTTP/1.1 {status} Fixture\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            });
+        }
+    });
+    (NetworkFixture { url, task }, requests)
+}
+
+#[tokio::test]
+async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
+    // A rejected key fails the same way at every launch; an unavailable provider can come back.
+    for (status, retryable) in [(401, false), (503, true)] {
+        let fixture = Fixture::new().await;
+        let (server, requests) = status_provider(status).await;
+        fixture
+            .setting("current_stt_provider", json!("deepgram"))
+            .await;
+        fixture.setting("current_stt_model", json!("nova-3")).await;
+        fixture.setting("spoken_languages", json!("[\"en\"]")).await;
+        fixture
+            .setting("ai_provider:stt:deepgram", json!({"base_url": server.url}))
+            .await;
+        let directory =
+            super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+        let chunks = directory.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
+        let archive = directory.join("audio.wav");
+        let chunk = chunks.join("1000-0-1000-0.mp3");
+        silent_chunk(&archive);
+        silent_chunk(&chunk);
+        let marker_key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+        fixture
+            .setting(
+                &marker_key,
+                json!({
+                    "version": 1, "sessionId": fixture.session, "transcriptId": fixture.transcript,
+                    "retainAudio": true, "startedAt": 1000, "exactChunkStamp": true,
+                }),
+            )
+            .await;
+        let launch = async || {
+            super::recovery::recover_startup(
+                &fixture.runtime,
+                fixture.directory.clone(),
+                Activities::default(),
+                fixture.providers(&server.url).recovery_resolver(),
+            )
+            .await
+            .unwrap()
+            .iter()
+            .filter(|report| report.result.is_err())
+            .map(|report| report.retries_next_launch)
+            .collect::<Vec<_>>()
+        };
+
+        // Each failed report is a toast, saying whether the next launch retries.
+        let toasts = [launch().await, launch().await];
+
+        assert_eq!(
+            (requests.load(Ordering::SeqCst), toasts),
+            if retryable {
+                (2, [vec![true], vec![true]])
+            } else {
+                (1, [vec![false], vec![]])
+            },
+            "HTTP {status}"
+        );
+        // The interrupted recording keeps its audio and stays pending.
+        assert!(archive.exists() && chunk.exists());
+        assert_eq!(
+            fixture
+                .sql(
+                    "SELECT id FROM app_settings WHERE id = ?",
+                    vec![json!(marker_key)]
+                )
+                .await
+                .len(),
+            1
+        );
+        if !retryable {
+            // A newer build may have fixed the failure, so it tries once more.
+            fixture
+                .sql(
+                    "UPDATE app_settings SET value_json = json_set(value_json, '$.repairFailure.appVersion', '0.0.0') WHERE id = ?",
+                    vec![json!(marker_key)],
+                )
+                .await;
+            assert_eq!(launch().await, [false]);
+            assert_eq!(requests.load(Ordering::SeqCst), 2);
+        }
+        fixture.close().await;
+    }
+}
+
 #[tokio::test]
 async fn recovery_transcribes_a_configured_attempt_after_an_audio_only_one() {
     let fixture = Fixture::new().await;

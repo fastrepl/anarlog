@@ -2976,8 +2976,11 @@ fn interrupted_recovery_toast(
     } else {
         &capture.title
     };
-    let retry_guidance =
-        "Anarlog retries at the next launch, or you can discard its unrecovered audio.";
+    let retry_guidance = if capture.retries_next_launch {
+        "Anarlog retries at the next launch, or you can discard its unrecovered audio."
+    } else {
+        "Anarlog retries after an update, or you can discard its unrecovered audio."
+    };
     let description = if error.is_empty() {
         retry_guidance.to_owned()
     } else if error.ends_with(['.', '!', '?']) {

@@ -68,9 +68,14 @@ pub fn failure_code_properties(
     [
         ("failure_stage", json!(stage)),
         ("error_code", json!(error_code)),
-        ("retryable", json!(RETRYABLE_CODES.contains(&error_code))),
+        ("retryable", json!(is_retryable(error_code))),
         ("attempt", json!(1)),
     ]
+}
+
+/// Whether a failure with this code can succeed when tried again without changing anything.
+pub fn is_retryable(error_code: &str) -> bool {
+    RETRYABLE_CODES.contains(&error_code)
 }
 
 /// How much of a recording's speech its on-device transcript kept, as counts and a ratio only.
