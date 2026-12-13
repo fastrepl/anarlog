@@ -529,23 +529,59 @@ pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> 
     false
 }
 
-/// Empty space in a row that stands in for the macOS title bar: the window moves from here, and
-/// only from here, since the app owns title-bar dragging there (`app_owns_titlebar_drag`).
+/// A press on macOS title-bar space that moves the window once the pointer moves.
+static TITLE_BAR_PRESS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Empty space in a row that stands in for the macOS title bar. The app owns title-bar dragging
+/// there (`app_owns_titlebar_drag`): a drag that starts here moves the window, a double-click
+/// does what "Double-click a window's title bar to" says, and a click still reaches what's below.
 pub fn title_area() -> gpui::Div {
+    use std::sync::atomic::Ordering::Relaxed;
+
     use gpui::prelude::*;
-    gpui::div().flex_1().min_w_0().h_full().on_mouse_down(
-        gpui::MouseButton::Left,
-        |event, window, _| {
-            if cfg!(target_os = "macos") && !title_bar_double_click(event, window) {
+    gpui::div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .on_mouse_down(gpui::MouseButton::Left, |event, window, _| {
+            if cfg!(target_os = "macos") {
+                TITLE_BAR_PRESS.store(!title_bar_double_click(event, window), Relaxed);
+            }
+        })
+        .on_mouse_move(|event, window, _| {
+            if event.pressed_button == Some(gpui::MouseButton::Left)
+                && TITLE_BAR_PRESS.swap(false, Relaxed)
+            {
                 #[cfg(not(test))]
                 start_window_move(window);
+                #[cfg(test)]
+                let _ = window;
             }
-        },
-    )
+        })
+        .on_mouse_up(gpui::MouseButton::Left, |_, _, _| {
+            TITLE_BAR_PRESS.store(false, Relaxed)
+        })
+        .on_mouse_up_out(gpui::MouseButton::Left, |_, _, _| {
+            TITLE_BAR_PRESS.store(false, Relaxed)
+        })
 }
 
-/// The macOS traffic lights' corner, which no row draws in: title-bar space the window moves
-/// from, over everything else in the window. None on other platforms.
+/// Title-bar space along the top of a macOS pane whose content starts in the title bar with no
+/// header row of its own, at the title bar's height. None on other platforms.
+pub fn title_bar_strip(cx: &App) -> Option<gpui::Div> {
+    use gpui::prelude::*;
+    cfg!(target_os = "macos").then(|| {
+        title_area()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(crate::zoom::title_bar_height(cx))
+    })
+}
+
+/// The macOS traffic lights' corner, which no row draws in, as title-bar space over everything
+/// else in the window. None on other platforms.
 pub fn window_controls_area(cx: &App) -> Option<gpui::Div> {
     use gpui::prelude::*;
     cfg!(target_os = "macos").then(|| {

@@ -1250,8 +1250,7 @@ impl AutomationsView {
                                     .line_height(px(20.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(title),
-                            )
-                            .child(crate::platform::windows::title_area()),
+                            ),
                     )
                     .child(actions),
             )
@@ -3537,6 +3536,8 @@ impl Render for AutomationsView {
                 }),
             )
             .child(content)
+            // Each page starts in the macOS title bar with only its title there.
+            .children(crate::platform::windows::title_bar_strip(cx))
             .children(notice)
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))
