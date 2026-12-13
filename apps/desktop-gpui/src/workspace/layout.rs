@@ -2,8 +2,13 @@ use gpui::{Context, MouseButton, Render, SharedString, Window, canvas, div, prel
 
 use super::{
     navigation::Route,
-    shell::{Navigate, WorkspaceAction, WorkspaceView},
+    shell::{
+        GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, StartMeeting, ToggleChat,
+        ToggleSidebar, WorkspaceAction, WorkspaceView,
+    },
 };
+use crate::chat::state::ChatEvent;
+use crate::native_events::{NewNote, Settings};
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
@@ -483,6 +488,32 @@ impl Render for WorkspaceView {
             .text_color(colors.foreground)
             .bg(colors.background)
             .track_focus(&self.focus)
+            // Bound actions run before any key listener, so the delete confirmation and an input
+            // block (a quit drain, paused writers) turn the shortcuts off instead of catching keys.
+            .when(
+                self.confirm_delete.is_none()
+                    && !crate::ui::a11y::is_window_input_blocked(window, cx),
+                |view| view.key_context(KEY_CONTEXT),
+            )
+            .on_action(cx.listener(|this, _: &NewNote, _, cx| this.create(false, cx)))
+            .on_action(cx.listener(|this, _: &StartMeeting, _, cx| this.create(true, cx)))
+            .on_action(cx.listener(|this, _: &OpenPicker, window, cx| this.show_picker(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleChat, window, cx| {
+                this.chat
+                    .update(cx, |chat, cx| chat.event(ChatEvent::Toggle, window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &Settings, _, cx| {
+                this.navigate(Navigate::Open(Route::settings("app"), false), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(
+                cx.listener(|this, _: &GoBack, _, cx| this.navigate(Navigate::History(false), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &GoForward, _, cx| {
+                    this.navigate(Navigate::History(true), cx)
+                }),
+            )
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
             .on_key_down(cx.listener(Self::tab_through_star_prompt))

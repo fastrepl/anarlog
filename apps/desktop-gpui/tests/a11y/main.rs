@@ -162,6 +162,8 @@ impl Harness {
                 meeting::upload::FilesGlobal, product, ui::theme::UiFonts, workspace::task,
             };
             UiFonts::init(cx);
+            // The app binds its shortcuts with the native menus, which these tests never install.
+            cx.bind_keys(desktop_gpui::native_events::workspace_bindings(cx));
             // Imports, Reminders, GitHub, file pickers and meeting audio answer from here, never
             // this machine.
             cx.set_global(product::local::imports::InstalledAppsOverride(Arc::new(
