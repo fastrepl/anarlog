@@ -15,17 +15,19 @@ VALUES
     'Design standup',
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
-      max(
-        julianday('now', '-3 minutes'),
-        julianday('now', 'localtime', 'start of day', 'utc')
-      )
+      'now',
+      CASE
+        WHEN date('now', '-3 minutes', 'localtime') = date('now', 'localtime') THEN '-3 minutes'
+        ELSE '+0 seconds'
+      END
     ),
     strftime(
       '%Y-%m-%dT%H:%M:%SZ',
-      max(
-        julianday('now', '-3 minutes'),
-        julianday('now', 'localtime', 'start of day', 'utc')
-      )
+      'now',
+      CASE
+        WHEN date('now', '-3 minutes', 'localtime') = date('now', 'localtime') THEN '-3 minutes'
+        ELSE '+0 seconds'
+      END
     ),
     '',
     ''
