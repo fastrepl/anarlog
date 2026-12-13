@@ -2364,6 +2364,7 @@ impl ApplicationView {
             .map(|ai| ai.ai.pause_chat());
         // An import writes its file in place, so it stops and cleans up before the process exits.
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
+        let settle_update = self.settle_pending_update(cx);
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
@@ -2390,8 +2391,9 @@ impl ApplicationView {
                 let mut saved = Vec::new();
                 // A summary saves only once it is complete, so one still generating is abandoned.
                 let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
-                let drain = futures::future::join3(
+                let drain = futures::future::join4(
                     drain_imports,
+                    settle_update,
                     async move {
                         if let Some(drain_summaries) = drain_summaries {
                             futures::future::select(drain_summaries, summary_cap).await;
@@ -2410,7 +2412,7 @@ impl ApplicationView {
                     futures::future::Either::Right(_)
                 ) {
                     saved.push(Err(ServiceError::Failed(
-                        "A chat reply or attachment import did not stop in time; retry quitting.".into(),
+                        "A chat reply, attachment import or update save did not stop in time; retry quitting.".into(),
                     )));
                 }
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
