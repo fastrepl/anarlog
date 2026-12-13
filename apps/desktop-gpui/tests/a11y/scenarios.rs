@@ -58,6 +58,23 @@ fn note_editor_and_title_expose_their_text_and_caret() {
     assert!(runs.iter().any(|run| run.id == selection.focus.node));
 }
 
+/// On macOS the open sidebar's top row sat inside the workspace's 4px padding, so the toggle
+/// moved right when the sidebar opened.
+#[test]
+fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
+    let app = Harness::start();
+    let bounds = |name| {
+        app.tree()
+            .find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let open = bounds("Hide sidebar");
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(bounds("Show sidebar"), open);
+}
+
 #[test]
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
