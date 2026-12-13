@@ -30,20 +30,19 @@ export function SyncLog() {
   return (
     <FieldGroup.Section title="Sync log">
       <Button
-        label={open ? "Hide sync log" : "View sync log"}
+        label={open ? "Hide log" : "Show log"}
         onPress={() => setOpen((value) => !value)}
       />
       {open && (
         <>
           <FieldGroup.SectionFooter>
             <Text>
-              Recent sync status changes since this app opened, newest first.
-              This history resets when the app restarts. Note contents and
-              credentials are not included.
+              Since the app opened, newest first. Excludes note contents and
+              credentials.
             </Text>
           </FieldGroup.SectionFooter>
           {entries.length === 0 ? (
-            <Text>No sync activity yet.</Text>
+            <Text variant="detail">No activity yet</Text>
           ) : (
             entries.map(({ atMs, status }, index) => {
               const presentation = syncStatusPresentation(
@@ -58,13 +57,13 @@ export function SyncLog() {
               return (
                 <SettingsRow
                   key={`${atMs}-${index}`}
-                  title={`${new Date(atMs).toLocaleString()} · ${presentation.healthy ? "Synced" : presentation.title}`}
+                  title={presentation.healthy ? "Synced" : presentation.title}
+                  value={new Date(atMs).toLocaleString()}
+                  mono
                   description={[
                     presentation.detail ?? presentation.description,
-                    `Background sync: ${status.running ? "running" : "stopped"}.`,
-                    `Pending changes: ${status.hasUnsentChanges === null ? "unknown" : status.hasUnsentChanges ? "yes" : "no"}.`,
-                    `Consecutive failures: ${status.consecutiveFailures}.`,
-                  ].join(" ")}
+                    `Background ${status.running ? "running" : "stopped"} · Pending ${status.hasUnsentChanges === null ? "unknown" : status.hasUnsentChanges ? "yes" : "no"} · Failures ${status.consecutiveFailures}`,
+                  ].join("\n")}
                 />
               );
             })

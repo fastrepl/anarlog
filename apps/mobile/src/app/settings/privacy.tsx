@@ -96,10 +96,10 @@ export default function PrivacySettings() {
     },
   });
   const aiFooterText = !aiStatus.hasAnyConsent
-    ? "Off. Audio recordings, transcripts, and meeting notes are not sent to third-party AI services until you allow them."
+    ? "Recordings, transcripts and notes aren’t sent to third-party AI until you allow it."
     : aiStatus.missingActiveRecipients.length > 0
-      ? `Permission is still needed before sending data to ${aiStatus.missingActiveRecipients.map((recipient) => recipient.providerName).join(" and ")}. Turning this off revokes all third-party AI sharing.`
-      : "Anarlog sends audio recordings for transcription and transcripts or meeting notes for summaries to your active AI providers. Turn this off anytime to revoke permission.";
+      ? `Not yet allowed: ${aiStatus.missingActiveRecipients.map((recipient) => recipient.providerName).join(" and ")}. Turning this off revokes all third-party AI sharing.`
+      : "Sends recordings for transcription, and transcripts or notes for summaries, to your active AI providers. Turn off anytime to revoke.";
 
   return (
     <SettingsPage title="Privacy">
@@ -113,8 +113,8 @@ export default function PrivacySettings() {
         <FieldGroup.SectionFooter>
           <Text>
             {security.data === LocalAuthentication.SecurityLevel.NONE
-              ? "Set up a device passcode to lock Anarlog."
-              : "Require Face ID, fingerprint, or your device passcode to open Anarlog. Recording continues while the app is locked."}
+              ? "Needs a device passcode."
+              : "Unlock with Face ID, fingerprint or passcode. Recording continues while locked."}
           </Text>
         </FieldGroup.SectionFooter>
       </FieldGroup.Section>
@@ -183,8 +183,7 @@ export default function PrivacySettings() {
         />
         <FieldGroup.SectionFooter>
           <Text>
-            Covers usage events and error reports. Notes, transcripts,
-            recordings, and API keys are excluded.
+            Never includes notes, transcripts, recordings or API keys.
           </Text>
         </FieldGroup.SectionFooter>
         <SettingsError error={save.error || security.error} />

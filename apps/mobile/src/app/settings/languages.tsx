@@ -14,10 +14,10 @@ export default function LanguageSettings() {
     .filter((code) => code !== preferences.ai_language)
     .sort((a, b) => languageName(a).localeCompare(languageName(b)));
   return (
-    <SettingsPage title="Spoken languages">
+    <SettingsPage title="Other languages">
       <FieldGroup.Section>
         <FieldGroup.SectionFooter>
-          <Text>{`Main language: ${languageName(preferences.ai_language)}. Choose up to eight additional languages.`}</Text>
+          <Text>{`Pick up to 8 besides ${languageName(preferences.ai_language)}.`}</Text>
         </FieldGroup.SectionFooter>
         {codes.map((code) => (
           <Switch

@@ -26,8 +26,8 @@ function palette(mode: keyof typeof DesignColors) {
     primaryForeground: tokens.background,
     secondary: tokens.secondary,
     mutedSurface: tokens.muted,
-    // Desktop's dark muted text is 4.3:1 on card; mobile captions need 4.5:1 there and on muted.
-    muted: dark ? "#A19A95" : tokens.mutedForeground,
+    // Desktop's muted text is 4.3:1 on dark card and 4.35:1 on light muted; mobile captions need 4.5:1 on both.
+    muted: dark ? "#A19A95" : "#756F6A",
     accentSurface: tokens.accent,
     border: tokens.border,
     input: tokens.input,

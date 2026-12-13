@@ -35,7 +35,7 @@ export default function DictionarySettings() {
       <FieldGroup.Section>
         <TextInput
           value={input}
-          placeholder="Add a name, acronym, or term"
+          placeholder="Name, acronym or term"
           autoCorrect={false}
           onChangeText={(value) => {
             input.value = value;
@@ -48,7 +48,7 @@ export default function DictionarySettings() {
         <form.Subscribe selector={(state) => state.values.term}>
           {(term) => (
             <Button
-              label="Add term"
+              label="Add"
               disabled={
                 save.isPending ||
                 !term.trim() ||
@@ -63,21 +63,21 @@ export default function DictionarySettings() {
         </form.Subscribe>
         <FieldGroup.SectionFooter>
           <Text>
-            Help transcription recognize teammate names, company jargon, and
-            product terms. Up to 100 terms, 100 characters each.
+            Helps transcription spell names and jargon. Up to 100 terms, 100
+            characters each.
           </Text>
         </FieldGroup.SectionFooter>
         <SettingsError error={save.error} />
       </FieldGroup.Section>
       <FieldGroup.Section
-        title={`${preferences.personalization_dictionary_terms.length} terms`}
+        title={`${preferences.personalization_dictionary_terms.length} ${preferences.personalization_dictionary_terms.length === 1 ? "term" : "terms"}`}
       >
         {preferences.personalization_dictionary_terms.length === 0 ? (
-          <Text>Your dictionary is empty.</Text>
+          <Text variant="detail">No terms yet</Text>
         ) : (
           preferences.personalization_dictionary_terms.map((term) => (
             <Row key={term} alignment="center">
-              <Text>{term}</Text>
+              <Text variant="label">{term}</Text>
               <Spacer flexible />
               <Button
                 label="Remove"

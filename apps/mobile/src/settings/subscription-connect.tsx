@@ -241,21 +241,23 @@ export function SubscriptionConnect({
   const done = poll.data === true || complete.isSuccess;
   return (
     <Column spacing={12}>
-      <Text>{`Use your ${name} subscription for summaries. Sign in once on this device.`}</Text>
+      <Text variant="detail">{`Use your ${name} subscription for summaries.`}</Text>
       {session && !done && !poll.error ? (
         <>
           {session.kind === "device" ? (
-            <Text>{`Enter this code in ${name}: ${session.userCode}`}</Text>
+            <>
+              <Text variant="detail">{`Enter this code in ${name}`}</Text>
+              <Text variant="code">{session.userCode}</Text>
+            </>
           ) : (
-            <Text>
-              Approve access in your browser, then paste the authorization code
-              here.
+            <Text variant="detail">
+              Approve in your browser, then paste the code here.
             </Text>
           )}
           {provider === "chatgpt" && (
-            <Text>
-              Enable device code login in ChatGPT Settings → Security if
-              prompted.
+            <Text variant="detail">
+              If asked, turn on device code login in ChatGPT Settings →
+              Security.
             </Text>
           )}
           <Button
@@ -285,10 +287,7 @@ export function SubscriptionConnect({
               />
             </>
           ) : (
-            <Text>
-              Waiting for approval… After approving, return here to finish
-              connecting.
-            </Text>
+            <Text variant="detail">Waiting for approval…</Text>
           )}
           <Button
             label="Cancel"
@@ -306,7 +305,7 @@ export function SubscriptionConnect({
         <Button
           label={
             start.isPending
-              ? "Starting sign-in…"
+              ? "Starting…"
               : connected
                 ? `Reconnect ${name}`
                 : `Connect ${name}`
@@ -323,7 +322,7 @@ export function SubscriptionConnect({
         />
       )}
       {done && (
-        <Text>{`${name} connected. Choose it as your summary provider above.`}</Text>
+        <Text variant="detail">{`${name} connected. Choose it above.`}</Text>
       )}
       {connected && (
         <Row>
@@ -341,7 +340,7 @@ export function SubscriptionConnect({
         </Row>
       )}
       {(error || verificationError) && (
-        <Text textStyle={{ color: Colors.destructive }}>
+        <Text variant="detail" textStyle={{ color: Colors.alertForeground }}>
           {error?.message ?? verificationError}
         </Text>
       )}
