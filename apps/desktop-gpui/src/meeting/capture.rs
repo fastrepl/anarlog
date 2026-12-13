@@ -6714,96 +6714,28 @@ impl CaptureService {
         }
         let phase = state.lifecycle.phase();
         let revision = state.revision;
-        match &state.lifecycle {
-            Lifecycle::Idle(IdleState::Ready { error }) => CaptureUpdate {
-                session: None,
-                phase,
-                status: "Ready".into(),
-                error: error.clone(),
-                amplitude: (0, 0),
-                changes,
-                revision,
-                resync,
-                health: Health::default(),
-                audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
-                degraded: None,
-                stalled: false,
-                provider: "".into(),
-                setup: None,
-                audio_stopped_at_ms: None,
-            },
+        let (session, status, error, audio_stopped_at_ms) = match &state.lifecycle {
+            Lifecycle::Idle(IdleState::Ready { error }) => {
+                (None, "Ready".into(), error.clone(), None)
+            }
             Lifecycle::Idle(IdleState::Saved {
                 session,
                 status,
-                audio_stopped_at_ms,
-            }) => CaptureUpdate {
-                session: Some(session.clone()),
-                phase,
-                status: status.clone(),
-                error: None,
-                amplitude: (0, 0),
-                changes,
-                revision,
-                resync,
-                health: Health::default(),
-                audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
-                degraded: None,
-                stalled: false,
-                provider: "".into(),
-                setup: None,
-                audio_stopped_at_ms: *audio_stopped_at_ms,
-            },
+                audio_stopped_at_ms: stopped,
+            }) => (Some(session.clone()), status.clone(), None, *stopped),
             Lifecycle::Idle(IdleState::Failed {
                 session,
                 status,
                 error,
-            }) => CaptureUpdate {
-                session: session.clone(),
-                phase,
-                status: status.clone(),
-                error: Some(error.clone()),
-                amplitude: (0, 0),
-                changes,
-                revision,
-                resync,
-                health: Health::default(),
-                audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
-                degraded: None,
-                stalled: false,
-                provider: "".into(),
-                setup: None,
-                audio_stopped_at_ms: None,
-            },
-            Lifecycle::Preparing { session, status } => CaptureUpdate {
-                session: Some(session.clone()),
-                phase,
-                status: status.clone(),
-                error: None,
-                amplitude: (0, 0),
-                changes,
-                revision,
-                resync,
-                health: Health::default(),
-                audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
-                degraded: None,
-                stalled: false,
-                provider: "".into(),
-                setup: None,
-                audio_stopped_at_ms: None,
-            },
+            }) => (session.clone(), status.clone(), Some(error.clone()), None),
+            Lifecycle::Preparing { session, status } => {
+                (Some(session.clone()), status.clone(), None, None)
+            }
             Lifecycle::Starting(active)
             | Lifecycle::Listening(active)
             | Lifecycle::Finalizing(active) => {
                 let persistence_error = active.persistence.error.borrow().clone();
-                CaptureUpdate {
+                return CaptureUpdate {
                     session: Some(active.session.clone()),
                     phase,
                     status: active.status.clone(),
@@ -6827,8 +6759,27 @@ impl CaptureService {
                     provider: active.provider.clone(),
                     setup: active.setup,
                     audio_stopped_at_ms: None,
-                }
+                };
             }
+        };
+        CaptureUpdate {
+            session,
+            phase,
+            status,
+            error,
+            amplitude: (0, 0),
+            changes,
+            revision,
+            resync,
+            health: Health::default(),
+            audio_interrupted: false,
+            requested_live: None,
+            live_active: None,
+            degraded: None,
+            stalled: false,
+            provider: "".into(),
+            setup: None,
+            audio_stopped_at_ms,
         }
     }
 }
