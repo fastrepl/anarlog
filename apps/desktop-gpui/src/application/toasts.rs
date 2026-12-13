@@ -59,6 +59,7 @@ pub struct Toast {
     action: Option<ToastAction>,
     duration: Option<Duration>,
     dismissible: bool,
+    dismiss_label: Option<crate::i18n::LocalizedText>,
     action_dismisses: bool,
     gauge: Option<(Instant, Duration)>,
     on_dismiss: Option<Handler>,
@@ -78,6 +79,7 @@ impl Toast {
             action: None,
             duration,
             dismissible: true,
+            dismiss_label: None,
             action_dismisses: true,
             gauge: None,
             on_dismiss: None,
@@ -171,6 +173,12 @@ impl Toast {
     /// Without it the toast has no Dismiss button (`closeButton: false`).
     pub fn dismissible(mut self, dismissible: bool) -> Self {
         self.dismissible = dismissible;
+        self
+    }
+
+    /// The Dismiss button's label, such as Later.
+    pub fn dismiss_label(mut self, label: crate::i18n::LocalizedText) -> Self {
+        self.dismiss_label = Some(label);
         self
     }
 
@@ -399,7 +407,7 @@ impl Toasts {
     }
 }
 
-#[cfg(test)]
+/// Whether the toast with this id is on screen and not leaving.
 pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
     cx.try_global::<ToastStore>().is_some_and(|store| {
         store
@@ -589,7 +597,9 @@ impl Toasts {
                 );
             }
             if toast.dismissible {
-                let dismiss = crate::i18n::t_resolved("Dismiss", cx);
+                let dismiss = toast
+                    .dismiss_label
+                    .unwrap_or_else(|| crate::i18n::t_resolved("Dismiss", cx));
                 actions.push(
                     button(
                         format!("toast-dismiss-{id}").into(),

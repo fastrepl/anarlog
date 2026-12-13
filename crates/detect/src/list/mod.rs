@@ -123,7 +123,7 @@ pub fn list_apps_holding_power_assertion(name: &str) -> Result<Vec<InstalledApp>
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct InstalledApp {
     pub id: String,
     pub name: String,

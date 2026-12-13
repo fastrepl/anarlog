@@ -6,5 +6,4 @@ edition = "2024"
 [dependencies]
 anlg-language = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-specta = { workspace = true, features = ["derive"] }
 strum = { workspace = true, features = ["derive"] }

@@ -990,22 +990,6 @@ msgid "Choose a file format and what to include."
 msgstr ""
 
 #: src/settings/automations/index.tsx
-msgid "Choose a Google Drive folder first."
-msgstr ""
-
-#: src/settings/automations/index.tsx
-msgid "Choose a Linear team first."
-msgstr ""
-
-#: src/settings/automations/index.tsx
-msgid "Choose a Notion page first."
-msgstr ""
-
-#: src/settings/automations/index.tsx
-msgid "Choose a Slack channel first."
-msgstr ""
-
-#: src/settings/automations/index.tsx
 msgid "Choose a starter from the sidebar, or create a workflow and add steps like Zapier."
 msgstr ""
 
@@ -1015,10 +999,6 @@ msgstr ""
 
 #: src/settings/ai/stt/local-file-model.tsx
 msgid "Choose a transcription model"
-msgstr ""
-
-#: src/settings/automations/index.tsx
-msgid "Choose an export folder first."
 msgstr ""
 
 #: src/settings/automations/markdown-export-options.tsx
@@ -1680,10 +1660,6 @@ msgstr ""
 msgid "Default"
 msgstr ""
 
-#: src/folders/folder-editor.tsx
-msgid "Default access"
-msgstr ""
-
 #: src/settings/general/default-share-access.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Default sharing"
@@ -2038,14 +2014,6 @@ msgstr ""
 
 #: src/settings/automations/google-drive-config.tsx
 msgid "Every note summarized after enabling this automation is saved here as one file with its summary and transcript in the selected format. Anarlog must be open."
-msgstr ""
-
-#. placeholder {0}: owned.workspaceName
-#. placeholder {0}: workspace.name
-#: src/folders/folder-editor.tsx
-#: src/resource-sharing/share-dialog.tsx
-#: src/session-sharing/general-access.tsx
-msgid "Everyone in {0}"
 msgstr ""
 
 #: src/folders/sidebar.tsx
@@ -3064,11 +3032,6 @@ msgstr ""
 #: src/main/empty.tsx
 #: src/main/windows-title-bar.tsx
 msgid "New Note"
-msgstr ""
-
-#. placeholder {0}: accessConfirmation?.label
-#: src/folders/folder-editor.tsx
-msgid "New notes in this folder will be shared with {0} once their summary is ready. Notes already in the folder are not changed."
 msgstr ""
 
 #: src/settings/referrals.tsx
@@ -4312,14 +4275,6 @@ msgstr ""
 
 #: src/settings/privacy/index.tsx
 msgid "Share error reports"
-msgstr ""
-
-#: src/folders/folder-editor.tsx
-msgid "Share new notes in this folder when their summary is ready. You can still change access on each note."
-msgstr ""
-
-#: src/folders/folder-editor.tsx
-msgid "Share new notes in this folder?"
 msgstr ""
 
 #: src/session-sharing/index.tsx

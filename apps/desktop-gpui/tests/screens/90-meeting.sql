@@ -13,8 +13,22 @@ VALUES
   (
     's-standup',
     'Design standup',
-    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 minutes'),
-    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 minutes'),
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      'now',
+      CASE
+        WHEN date('now', '-3 minutes', 'localtime') = date('now', 'localtime') THEN '-3 minutes'
+        ELSE '+0 seconds'
+      END
+    ),
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      'now',
+      CASE
+        WHEN date('now', '-3 minutes', 'localtime') = date('now', 'localtime') THEN '-3 minutes'
+        ELSE '+0 seconds'
+      END
+    ),
     '',
     ''
   ),

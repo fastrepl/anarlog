@@ -26,14 +26,7 @@ pub use webhook::*;
 macro_rules! common_derives {
     ($item:item) => {
         #[derive(
-            Debug,
-            Eq,
-            PartialEq,
-            Clone,
-            serde::Serialize,
-            serde::Deserialize,
-            specta::Type,
-            schemars::JsonSchema,
+            Debug, Eq, PartialEq, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
         )]
         $item
     };

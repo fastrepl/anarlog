@@ -23,7 +23,7 @@ const AUDIO_ARTIFACTS: [&str; 7] = [
     "audio_spk.wav",
 ];
 
-#[derive(Clone, serde::Serialize, specta::Type)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioSourceMetadata {
     pub created_at: Option<String>,
@@ -31,7 +31,7 @@ pub struct AudioSourceMetadata {
     pub duration_ms: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioFileMetadata {
     pub filename: String,

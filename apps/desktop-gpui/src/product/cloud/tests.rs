@@ -1182,6 +1182,89 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
 }
 
 #[tokio::test]
+async fn a_stale_store_read_never_replaces_a_newer_session() {
+    let server = MockServer::start().await;
+    let store = Arc::new(LockedSession::default());
+    let spent = session(1, "expired-token").to_string();
+    store
+        .write("test:session".into(), Zeroizing::new(spent.clone()))
+        .await
+        .unwrap();
+    for (from, to, token) in [
+        ("fixture-refresh", "rotated-refresh", "renewed-token"),
+        ("rotated-refresh", "second-refresh", "second-token"),
+        ("second-refresh", "third-refresh", "third-token"),
+    ] {
+        let refresh = || {
+            Mock::given(method("POST"))
+                .and(path("/auth/v1/token"))
+                .and(query_param("grant_type", "refresh_token"))
+                .and(body_json(json!({"refresh_token": from})))
+        };
+        let mut renewed = session(now() + 3600, token);
+        renewed["refresh_token"] = json!(to);
+        refresh()
+            .respond_with(ResponseTemplate::new(200).set_body_json(renewed))
+            .up_to_n_times(1)
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        // Supabase never accepts a refresh token it already rotated.
+        refresh()
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "code": 400,
+                "error_code": "refresh_token_already_used",
+                "msg": "Invalid Refresh Token: Already Used"
+            })))
+            .mount(&server)
+            .await;
+    }
+    let auth = Auth::new(
+        Transport::new(config(&server, "test")).unwrap(),
+        store.clone(),
+    )
+    .await
+    .unwrap();
+    let lease = |force| {
+        let auth = auth.clone();
+        async move {
+            auth.lease(ACCOUNT, force)
+                .await
+                .unwrap()
+                .access_token()
+                .unwrap()
+                .to_owned()
+        }
+    };
+    let stored_refresh = || async {
+        let stored = store.read("test:session".into()).await.unwrap().unwrap();
+        serde_json::from_str::<Value>(&stored).unwrap()["refresh_token"].clone()
+    };
+    assert_eq!(lease(false).await, "renewed-token");
+
+    // The store hands back a session this app already renewed, as a stale copy another app
+    // saved or a leftover plaintext copy read while the keyring can't be.
+    store
+        .write("test:session".into(), Zeroizing::new(spent.clone()))
+        .await
+        .unwrap();
+    assert_eq!(lease(true).await, "second-token");
+    assert_eq!(stored_refresh().await, json!("second-refresh"));
+
+    // The same holds while a later renewal is still unsaved.
+    store.lock(true);
+    assert_eq!(lease(true).await, "third-token");
+    store
+        .0
+        .write("test:session".into(), Zeroizing::new(spent))
+        .await
+        .unwrap();
+    store.lock(false);
+    assert_eq!(lease(false).await, "third-token");
+    assert_eq!(stored_refresh().await, json!("third-refresh"));
+}
+
+#[tokio::test]
 async fn sign_in_handoff_redeems_only_a_code_with_its_pkce_verifier_and_rejects_replay() {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use sha2::{Digest, Sha256};

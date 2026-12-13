@@ -2,13 +2,11 @@ use std::ffi::OsString;
 
 use crate::naming::cli_flag;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum HookEvent {
     #[serde(rename = "afterListeningStopped")]
-    #[specta(rename = "afterListeningStopped")]
     AfterListeningStopped { args: AfterListeningStoppedArgs },
     #[serde(rename = "beforeListeningStarted")]
-    #[specta(rename = "beforeListeningStarted")]
     BeforeListeningStarted { args: BeforeListeningStartedArgs },
 }
 
@@ -37,7 +35,7 @@ fn push_cli_arg(args: &mut Vec<OsString>, field_name: &str, value: &str) {
     args.push(OsString::from(value));
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AfterListeningStoppedArgs {
     pub resource_dir: String,
     pub app_hyprnote: String,
@@ -59,7 +57,7 @@ impl HookArgs for AfterListeningStoppedArgs {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BeforeListeningStartedArgs {
     pub resource_dir: String,
     pub app_hyprnote: String,

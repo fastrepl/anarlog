@@ -8,7 +8,6 @@ conformance = ["dep:anlg-data"]
 
 [dependencies]
 anlg-audio-chunking = { workspace = true }
-anlg-audio-utils = { workspace = true }
 anlg-data = { workspace = true, optional = true }
 owhisper-interface = { workspace = true }
 

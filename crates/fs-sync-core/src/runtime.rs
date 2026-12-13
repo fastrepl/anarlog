@@ -1,4 +1,4 @@
-#[derive(serde::Serialize, Clone, specta::Type)]
+#[derive(serde::Serialize, Clone)]
 #[serde(tag = "type")]
 pub enum AudioImportEvent {
     #[serde(rename = "audioImportStarted")]

@@ -3266,6 +3266,123 @@ mod tests {
     }
 
     #[gpui::test]
+    fn the_automatic_update_toast_counts_as_shown_once_it_times_out(cx: &mut gpui::TestAppContext) {
+        use crate::application::toasts::is_showing;
+
+        let _quit_guard = QUIT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(desktop_runtime::Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
+                        .bind(crate::product::onboarding::NEEDED_KEY)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let root = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                runtime.clone(),
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root.clone(),
+                    database_dir: root.clone(),
+                    pointer: Some(root.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        // With no transcription set up, the registry's next notice asks for a provider.
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.read(|cx| is_showing("missing-stt", cx))
+        });
+        assert_eq!(
+            cx.read(|cx| app.read(cx).notifications.automatic_updates()),
+            Some(true)
+        );
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
+        wait_until(cx, |cx| {
+            cx.read(|cx| is_showing("desktop-update:9.9.9:ready", cx))
+        });
+        assert!(
+            cx.read(|cx| !is_showing("missing-stt", cx)),
+            "one at a time"
+        );
+
+        // It times out like other toasts; that counts as shown for 9.9.9 and frees its slot.
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| {
+                !is_showing("desktop-update:9.9.9:ready", cx) && is_showing("missing-stt", cx)
+            })
+        });
+        let saved = futures::executor::block_on(crate::product::local::data::setting_value(
+            &runtime,
+            "gpui_toast_dismissals".into(),
+        ))
+        .unwrap()
+        .unwrap();
+        assert_eq!(saved["shown_update"], "9.9.9");
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.9.9", cx)));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| !is_showing("desktop-update:9.9.9:ready", cx)));
+
+        cx.update(|cx| app.update(cx, |app, cx| app.show_ready_update("9.10.0", cx)));
+        wait_until(cx, |cx| {
+            cx.read(|cx| {
+                is_showing("desktop-update:9.10.0:ready", cx) && !is_showing("missing-stt", cx)
+            })
+        });
+
+        // The lock screen draws no toasts, so the toast waits past its timeout for the unlock.
+        let approve = cx.update(crate::application::lock::lock_for_test);
+        for _ in 0..60 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        approve.store(true, std::sync::atomic::Ordering::SeqCst);
+        cx.update(|cx| crate::application::lock::unlock_app(cx).detach());
+        wait_until(cx, |cx| {
+            cx.read(|cx| is_showing("desktop-update:9.10.0:ready", cx))
+        });
+
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let _ =
+            cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
     fn settings_requested_before_native_ready_opens_section_unless_dismissed(
         cx: &mut gpui::TestAppContext,
     ) {

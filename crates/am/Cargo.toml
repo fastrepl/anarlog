@@ -14,7 +14,6 @@ anlg-language = { workspace = true }
 reqwest = { workspace = true, features = ["json", "query"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta = { workspace = true, features = ["derive"] }
 strum = { workspace = true, features = ["derive"] }
 tar = "0.4.44"
 thiserror = { workspace = true }

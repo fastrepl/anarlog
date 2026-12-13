@@ -5,7 +5,7 @@ pub use error::{Error, Result};
 mod error;
 
 // https://docs.stripe.com/api/subscriptions/object#subscription_object-status
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubscriptionStatus {
     Incomplete,
@@ -18,7 +18,7 @@ pub enum SubscriptionStatus {
     Paused,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Claims {
     pub sub: String,
     #[serde(default)]
@@ -28,7 +28,6 @@ pub struct Claims {
     #[serde(default)]
     pub subscription_status: Option<SubscriptionStatus>,
     #[serde(default, with = "chrono::serde::ts_seconds_option")]
-    #[specta(type = Option<i64>)]
     pub trial_end: Option<DateTime<Utc>>,
     #[serde(default)]
     pub has_payment_method: Option<bool>,

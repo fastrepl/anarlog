@@ -239,11 +239,6 @@ impl fmt::Debug for AuthLease {
 }
 
 impl AuthLease {
-    pub fn authorize(&self, request: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> {
-        self.check()?;
-        Ok(request.bearer_auth(self.token.as_str()))
-    }
-
     pub fn access_token(&self) -> Result<&str> {
         self.check()?;
         Ok(self.token.as_str())
@@ -275,6 +270,8 @@ struct State {
     /// The refresh tokens Supabase spent since the store last saved a renewal; the store may
     /// still hold any of them. Empty when nothing is unsaved.
     unsaved: Vec<Zeroizing<String>>,
+    /// Every refresh token Supabase spent since sign-in. A stored session holding one is stale.
+    spent: Vec<Zeroizing<String>>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -330,6 +327,7 @@ impl Auth {
                 cancel: CancellationToken::new(),
                 rejected_refresh: None,
                 unsaved: Vec::new(),
+                spent: Vec::new(),
             }),
             writing: Arc::default(),
         });
@@ -406,6 +404,9 @@ impl Auth {
             // renewal still unsaved, the store was read above and holds nothing newer.
             if let Some(stored) = self.session.load().await?
                 && stored.user.as_ref().map(|user| user.id.as_str()) == Some(account)
+                && !stored
+                    .refresh_token()
+                    .is_some_and(|token| state.spent.iter().any(|spent| **spent == token))
             {
                 state.session = Some(stored);
             }
@@ -454,6 +455,7 @@ impl Auth {
             // Kept and marked unsaved before the save, so a lease dropped mid-save still has it.
             state.session = Some(renewed.clone());
             let first = state.unsaved.is_empty();
+            state.spent.push(Zeroizing::new(refresh_token.clone()));
             state.unsaved.push(Zeroizing::new(refresh_token));
             if !first {
                 self.settle_unsaved(&mut state, account, false).await;
@@ -523,7 +525,7 @@ impl Auth {
             return;
         }
         let token = stored.refresh_token();
-        if token.is_some_and(|token| state.unsaved.iter().any(|spent| spent.as_str() == token)) {
+        if token.is_some_and(|token| state.spent.iter().any(|spent| spent.as_str() == token)) {
             if self.persist(session).await.is_err() {
                 return;
             }
@@ -677,6 +679,7 @@ impl Auth {
         self.persist(&session).await?;
         // The stored sign-in replaces any unsaved renewal, even if the cleanup below fails.
         state.unsaved.clear();
+        state.spent.clear();
         self.store.remove(self.secrets().pending_sign_in()).await?;
         self.announce(&mut state, Some(&session));
         state.session = Some(session);
@@ -703,6 +706,7 @@ impl Auth {
         let mut state = self.state.lock().await;
         let old = state.session.take();
         state.unsaved.clear();
+        state.spent.clear();
         self.announce(&mut state, None);
         let removed = self.session.clear().await;
         let pending_removed = self.store.remove(self.secrets().pending_sign_in()).await;

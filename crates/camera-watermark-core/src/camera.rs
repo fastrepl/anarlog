@@ -28,7 +28,6 @@ const LOGIN_ITEMS_AND_EXTENSIONS: &str =
     "x-apple.systempreferences:com.apple.LoginItems-Settings.extension";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableReason {
     /// Not macOS.
@@ -38,7 +37,6 @@ pub enum UnavailableReason {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum CameraAvailability {
     Available,
@@ -47,7 +45,6 @@ pub enum CameraAvailability {
 
 /// Whether macOS has the extension, as far as Anarlog can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionSetup {
     NotAdded,
@@ -59,7 +56,6 @@ pub enum ExtensionSetup {
 /// Which apps Anarlog drives itself, and which stay manual. Static: these are what the code and
 /// its fixtures support, not a live check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AutomationSupport {
     /// Apps whose camera Anarlog switches through Accessibility. Meet is the browser extension's.
     pub switches_camera: Vec<CameraApp>,
@@ -88,7 +84,6 @@ impl AutomationSupport {
 
 /// Everything settings shows about Anarlog Camera.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CameraWatermarkState {
     pub prefs: CameraPrefs,
     pub availability: CameraAvailability,

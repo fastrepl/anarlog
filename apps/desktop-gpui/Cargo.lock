@@ -310,7 +310,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
- "specta",
  "sqlx",
  "thiserror 2.0.18",
  "tiptap",
@@ -409,7 +408,6 @@ dependencies = [
  "reqwest 0.13.2",
  "serde",
  "serde_json",
- "specta",
  "strum 0.28.0",
  "tar",
  "thiserror 2.0.18",
@@ -512,7 +510,6 @@ dependencies = [
  "schemars 1.2.1",
  "serde",
  "serde_json",
- "specta",
  "strum 0.28.0",
  "thiserror 2.0.18",
 ]
@@ -1176,7 +1173,6 @@ dependencies = [
  "cidre",
  "libpulse-binding",
  "serde",
- "specta",
  "thiserror 2.0.18",
  "tracing",
  "windows 0.62.2",
@@ -1932,7 +1928,6 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "serde",
- "specta",
 ]
 
 [[package]]
@@ -3598,7 +3593,6 @@ dependencies = [
  "overlay-kit",
  "plist",
  "serde",
- "specta",
  "sqlx",
  "sys-locale",
  "sysinfo 0.38.4",
@@ -3636,7 +3630,6 @@ name = "dictation-ui-macos"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
  "swift-rs",
 ]
 
@@ -4100,7 +4093,6 @@ dependencies = [
  "chrono",
  "pulldown-cmark",
  "serde",
- "specta",
  "thiserror 2.0.18",
  "typst",
  "typst-assets",
@@ -4496,7 +4488,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "specta",
 ]
 
 [[package]]
@@ -4508,16 +4499,11 @@ dependencies = [
  "chrono",
  "frontmatter",
  "fs-format",
- "glob",
- "rayon",
  "rodio",
  "serde",
  "serde_json",
- "serde_yaml",
  "sha2 0.11.0",
- "specta",
  "thiserror 2.0.18",
- "tiptap",
  "tracing",
  "uuid",
  "vad",
@@ -4810,16 +4796,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gguf"
-version = "0.1.0"
-dependencies = [
- "byteorder",
- "memmap2",
- "strum 0.28.0",
- "thiserror 2.0.18",
-]
-
-[[package]]
 name = "gif"
 version = "0.13.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5049,7 +5025,6 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
- "specta",
  "thiserror 2.0.18",
  "urlencoding",
 ]
@@ -5749,7 +5724,6 @@ dependencies = [
  "serde",
  "serde_json",
  "shellexpand",
- "specta",
  "thiserror 2.0.18",
  "tokio",
 ]
@@ -6837,7 +6811,6 @@ dependencies = [
  "codes-iso-639",
  "schemars 1.2.1",
  "serde",
- "specta",
  "thiserror 2.0.18",
  "whichlang",
  "whisper",
@@ -7205,14 +7178,11 @@ dependencies = [
 name = "local-llm-core"
 version = "0.1.0"
 dependencies = [
- "dirs",
  "file",
- "gguf",
  "lmstudio",
  "local-model",
  "serde",
  "thiserror 2.0.18",
- "tokio",
 ]
 
 [[package]]
@@ -7223,7 +7193,6 @@ dependencies = [
  "file",
  "model-downloader",
  "serde",
- "specta",
  "transcribe-soniqo",
  "transcribe-speechanalyzer",
  "whisper-local-model",
@@ -7234,7 +7203,6 @@ name = "local-stt-core"
 version = "0.1.0"
 dependencies = [
  "local-model",
- "serde",
 ]
 
 [[package]]
@@ -8966,7 +8934,6 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
- "specta",
  "thiserror 2.0.18",
  "urlencoding",
 ]
@@ -9037,7 +9004,6 @@ dependencies = [
  "serde",
  "serde_bytes",
  "serde_json",
- "specta",
  "uuid",
 ]
 
@@ -11680,7 +11646,6 @@ name = "shortcut-macos"
 version = "0.1.0"
 dependencies = [
  "serde",
- "specta",
  "thiserror 2.0.18",
 ]
 
@@ -11877,7 +11842,6 @@ version = "2.0.0-rc.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab7f01e9310a820edd31c80fde3cae445295adde21a3f9416517d7d65015b971"
 dependencies = [
- "chrono",
  "serde_json",
  "specta-macros",
  "thiserror 1.0.69",
@@ -12151,7 +12115,6 @@ dependencies = [
  "shellexpand",
  "tempfile",
  "thiserror 2.0.18",
- "tokio",
  "windows 0.62.2",
 ]
 
@@ -12325,7 +12288,6 @@ dependencies = [
  "reqwest 0.13.2",
  "serde",
  "serde_json",
- "specta",
  "thiserror 2.0.18",
  "tokio",
 ]
@@ -12975,7 +12937,6 @@ dependencies = [
  "askama-utils",
  "minijinja",
  "serde",
- "specta",
  "thiserror 2.0.18",
 ]
 
@@ -13080,7 +13041,6 @@ name = "ticket-interface"
 version = "0.1.0"
 dependencies = [
  "serde",
- "specta",
 ]
 
 [[package]]
@@ -13614,7 +13574,6 @@ name = "transcribe-core"
 version = "0.1.0"
 dependencies = [
  "audio-chunking",
- "audio-utils",
  "axum",
  "futures-util",
  "owhisper-interface",
@@ -13631,7 +13590,6 @@ dependencies = [
  "owhisper-interface",
  "serde",
  "serde_json",
- "specta",
  "swift-rs",
  "thiserror 2.0.18",
  "tracing",
@@ -13645,7 +13603,6 @@ dependencies = [
  "owhisper-interface",
  "serde",
  "serde_json",
- "specta",
  "swift-rs",
  "thiserror 2.0.18",
  "tracing",
@@ -13688,7 +13645,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "specta",
  "template-app",
  "thiserror 2.0.18",
  "uuid",
@@ -15337,7 +15293,6 @@ dependencies = [
  "rodio",
  "serde",
  "serde_json",
- "specta",
  "thiserror 2.0.18",
  "tracing",
  "uuid",
@@ -15351,7 +15306,6 @@ version = "0.1.0"
 dependencies = [
  "language",
  "serde",
- "specta",
  "strum 0.28.0",
 ]
 
@@ -16203,7 +16157,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
- "tracing",
 ]
 
 [[package]]

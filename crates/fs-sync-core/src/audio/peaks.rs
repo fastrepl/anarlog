@@ -10,7 +10,7 @@ pub const PEAKS_PER_CHANNEL: usize = 8000;
 const MAX_CHANNELS: usize = 2;
 const PRECISION: f32 = 10_000.0;
 
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioPeaks {
     pub duration: f64,
