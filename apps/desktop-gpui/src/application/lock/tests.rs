@@ -1517,3 +1517,146 @@ fn an_unreadable_lock_value_acts_as_on_with_and_without_device_auth(cx: &mut Tes
         }
     });
 }
+
+/// A note kept open because it was still recording when the app locked closed only when the app
+/// saw that capture end. When a newer recording started before the app saw the end, the locked
+/// note stayed open to meeting writes.
+#[gpui::test]
+fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut TestAppContext) {
+    use std::{path::PathBuf, time::Duration};
+
+    use desktop_runtime::Profile;
+    use futures::executor::block_on;
+
+    use crate::meeting::{
+        MeetingServices,
+        capture::{CAPTURE_TEST_LOCK, CaptureConfig, CaptureService, StartResolver},
+        model::Retention,
+        playback::Playback,
+    };
+
+    struct TestStorage(PathBuf);
+    impl anlg_storage::StorageRuntime for TestStorage {
+        fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+            Ok(self.0.clone())
+        }
+        fn vault_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+            Ok(self.0.clone())
+        }
+    }
+
+    cx.executor().allow_parking();
+    let _capture_lock = block_on(CAPTURE_TEST_LOCK.lock());
+    let tempdir = tempfile::tempdir().unwrap();
+    let vault = tempdir.path().to_path_buf();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: vault.join("library.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let note = |title: &str| {
+        block_on(runtime.create_note(title.into()).unwrap().receive())
+            .unwrap()
+            .summary
+            .id
+    };
+    let (earlier, newer) = (note("Earlier"), note("Newer"));
+    let start_resolver: StartResolver = Arc::new(|session| {
+        Box::pin(async move {
+            Ok(CaptureConfig {
+                params: anlg_listener_core::actors::SessionParams {
+                    session_id: session.0.to_string(),
+                    retain_audio: Some(true),
+                    languages: Vec::new(),
+                    onboarding: false,
+                    transcription_mode: anlg_listener_core::TranscriptionMode::Batch,
+                    model: "fixture-batch".into(),
+                    base_url: "http://127.0.0.1:1".into(),
+                    api_key: String::new(),
+                    keywords: Vec::new(),
+                    mic_device: None,
+                    participant_human_ids: Vec::new(),
+                    self_human_id: None,
+                    speaker_assignments: Vec::new(),
+                    capture_started_at_ms: None,
+                    preserve_existing_archive: false,
+                },
+                provider: "fixture".into(),
+                retention: Retention::Forever,
+                memo: String::new(),
+                recovery: None,
+                setup: None,
+            })
+        })
+    });
+    let capture = CaptureService::spawn(
+        runtime.clone(),
+        Arc::new(anlg_audio_mock::MockAudio::new(1)),
+        Arc::new(TestStorage(vault.clone())),
+        start_resolver,
+    )
+    .unwrap();
+    let settle = |done: &dyn Fn(&CaptureService) -> bool| {
+        for _ in 0..500 {
+            if done(&capture) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("timed out waiting for the capture");
+    };
+    let records = |session: &SessionId| {
+        block_on(capture.start(session.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        settle(&|capture| {
+            let update = capture.take_update(u64::MAX);
+            update.session.as_ref() == Some(session) && update.phase == Phase::Listening
+        });
+    };
+    let stops = || {
+        let _ = block_on(capture.stop().unwrap());
+        settle(&|capture| {
+            matches!(
+                capture.take_update(u64::MAX).phase,
+                Phase::Idle | Phase::Failed
+            ) && capture.saving_in_background().is_empty()
+        });
+    };
+    let open = |session: &SessionId| access::param().as_str().unwrap().contains(&*session.0);
+
+    let auth = install_fake(false, &[&earlier.0], cx);
+    cx.update(|cx| {
+        cx.set_global(MeetingServices {
+            capture: capture.clone(),
+            playback: Playback::spawn().unwrap(),
+            vault: vault.clone(),
+        });
+        reveal_note(earlier.clone(), cx).detach();
+    });
+    auth.answer(true, cx);
+    records(&earlier);
+    cx.update(lock_app);
+    assert!(
+        open(&earlier),
+        "a recording note keeps writing after the app locks"
+    );
+
+    // The earlier capture ends and a newer one starts before the app sees the end.
+    stops();
+    records(&newer);
+    stops();
+    cx.update(|cx| capture_ended(&newer, cx));
+    cx.read(|cx| assert_eq!(note_access(&earlier, cx), NoteAccess::Locked));
+    assert!(
+        !open(&earlier),
+        "a locked note whose capture ended must close to meeting writes"
+    );
+
+    // The capture worker must stop before the next capture test takes the lock.
+    drop(cx.update(|cx| cx.remove_global::<MeetingServices>()));
+    drop(capture);
+    block_on(runtime.shutdown()).unwrap();
+    access::close(&earlier.0);
+    access::close(&newer.0);
+}

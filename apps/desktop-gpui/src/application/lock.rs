@@ -12,9 +12,11 @@ use gpui::{
 };
 use serde_json::Value;
 
+#[cfg(test)]
+use crate::meeting::capture::Phase;
 use crate::ui::a11y::Accessible;
 use crate::{
-    meeting::{access, capture::Phase},
+    meeting::access,
     platform::device_auth,
     product::settings,
     ui::theme::{MEDIUM, Theme, radius, theme},
@@ -334,6 +336,7 @@ fn authenticate_then(
                 lock.authenticating = false;
                 apply(lock, authenticated)
             });
+            sync_access(&[], cx);
             prompt_if_due(cx);
             result
         })
@@ -389,21 +392,20 @@ pub fn save_failed(value: &Value, cx: &mut App) {
 }
 
 pub fn lock_app(cx: &mut App) {
-    let capturing = capturing(cx);
     let (revealed, locked_notes) = update(cx, |lock| {
         lock.epoch += 1;
         lock.unlocked = false;
         let locked_notes = lock.locked_notes.clone();
         (lock.revealed.drain().collect::<Vec<_>>(), locked_notes)
     });
+    sync_access(&revealed, cx);
     for id in revealed {
-        close_access(&id, &capturing);
         // Only dismiss recovery toasts for notes that actually relock; permanently unlocked
         // notes remain accessible after app authentication and must keep their Discard action.
         let becomes_locked = locked_notes
             .as_ref()
             .is_none_or(|locked| locked.contains(&id));
-        if becomes_locked && !capturing.contains(&id) {
+        if becomes_locked && !capturing(&id, cx) {
             super::toasts::dismiss(&super::recovery_toast_id(&id), cx);
         }
     }
@@ -411,33 +413,31 @@ pub fn lock_app(cx: &mut App) {
 
 /// Shipping's capture keeps writing when its note locks, so that note stays open to meeting
 /// work until the capture ends, as do notes whose earlier recordings are still saving.
-fn capturing(cx: &App) -> Vec<SessionId> {
-    let Some(services) = cx.try_global::<crate::meeting::MeetingServices>() else {
-        return Vec::new();
-    };
-    let update = services.capture.take_update(u64::MAX);
-    let mut sessions = services.capture.saving_in_background();
-    if matches!(
-        update.phase,
-        Phase::Loading | Phase::Listening | Phase::Finalizing
-    ) && let Some(session) = update.session
-    {
-        sessions.push(session);
-    }
-    sessions
+fn capturing(id: &SessionId, cx: &App) -> bool {
+    cx.try_global::<crate::meeting::MeetingServices>()
+        .is_some_and(|services| services.capture.is_active(id))
 }
 
-fn close_access(id: &SessionId, capturing: &[SessionId]) {
-    if !capturing.contains(id) {
-        access::close(&id.0);
+/// The one writer of the meeting access set: revealed notes open, and every locked note and
+/// each of `closing` closes once neither revealed nor capturing. A capture end the app missed
+/// therefore still closes its note on the next call.
+fn sync_access(closing: &[SessionId], cx: &App) {
+    let Some(lock) = cx.try_global::<AppLock>() else {
+        return;
+    };
+    for id in closing.iter().chain(lock.locked_notes.iter().flatten()) {
+        if !lock.revealed.contains(id) && !capturing(id, cx) {
+            access::close(&id.0);
+        }
+    }
+    for id in &lock.revealed {
+        access::open(&id.0);
     }
 }
 
 /// A finished capture's note closes to meeting work unless it is still revealed.
 pub fn capture_ended(id: &SessionId, cx: &App) {
-    if !read(cx, |lock| lock.revealed.contains(id)) {
-        access::close(&id.0);
-    }
+    sync_access(std::slice::from_ref(id), cx);
 }
 
 /// `revealLockedNote`: shows a locked note until the app locks again, and resumes any
@@ -451,7 +451,6 @@ pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
     let auth = authenticate_then(OPEN_APP, cx, move |lock, authenticated| {
         let revealed = authenticated && lock.epoch == epoch;
         if revealed {
-            access::open(&id.0);
             lock.revealed.insert(id);
         }
         revealed
@@ -467,7 +466,6 @@ pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
 
 /// Records a lock change before the watch reports it, so the note reacts at once.
 pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
-    let capturing = capturing(cx);
     let session = id.clone();
     update(cx, |lock| {
         let notes = lock.locked_notes.get_or_insert_default();
@@ -475,15 +473,14 @@ pub fn note_lock_changed(id: SessionId, locked: bool, cx: &mut App) {
             notes.insert(id.clone());
             lock.revealed.remove(&id);
             lock.pending_recoveries.remove(&id);
-            close_access(&id, &capturing);
         } else {
             notes.remove(&id);
-            access::open(&id.0);
             lock.revealed.insert(id);
         }
     });
+    sync_access(&[], cx);
     if locked {
-        if !capturing.contains(&session) {
+        if !capturing(&session, cx) {
             super::toasts::dismiss(&super::recovery_toast_id(&session), cx);
         }
     } else {
