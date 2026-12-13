@@ -5,8 +5,9 @@
                                                                and build.txt; exit 1 unless both are as expected
 
 The control build (main with fastrepl/anarlog#8785, without the fix) is expected to fail every
-drag-select check, because AppKit's title-bar drag takes the drag, and to pass everything else.
-The candidate is expected to pass everything.
+drag-select check, because AppKit's title-bar drag takes the drag, and to pass everything else
+except the informational checks, which it reports without judging. The candidate is expected to
+pass everything.
 """
 
 import pathlib
@@ -54,11 +55,20 @@ CHECKS = [
     "contacts-top-drag",
     "automations-top-drag",
     "contacts-empty-top-drag",
+    # A press on a control in the band must not move the window; native on control, so informational.
+    "settings-button-no-drag",
 ]
+INFO_ON_CONTROL = {"settings-button-no-drag"}
 
 
 def expected(target, name):
+    if target == "control" and name in INFO_ON_CONTROL:
+        return "INFO"
     return "FAIL" if target == "control" and "drag-select" in name else "PASS"
+
+
+def matches(target, name, status):
+    return expected(target, name) == "INFO" or status == expected(target, name)
 
 
 def load(path):
@@ -77,7 +87,7 @@ def judge(target, results):
     deviations = [
         f"{name}: {results.get(name, 'MISSING')}, expected {expected(target, name)}"
         for name in CHECKS
-        if results.get(name, "MISSING") != expected(target, name)
+        if not matches(target, name, results.get(name, "MISSING"))
     ]
     if target == "candidate":
         headline = (
@@ -87,9 +97,10 @@ def judge(target, results):
         )
     else:
         known = [name for name in CHECKS if expected(target, name) == "FAIL"]
+        judged = [name for name in CHECKS if expected(target, name) == "PASS"]
         reproduced = [name for name in known if results.get(name) == "FAIL"]
         headline = (
-            f"control: known failure reproduced ({len(known)} drag-select checks FAIL, the other {len(CHECKS) - len(known)} PASS)"
+            f"control: known failure reproduced ({len(known)} drag-select checks FAIL, the other {len(judged)} judged checks PASS)"
             if not deviations
             else f"control: DEVIATES from the known failure ({len(reproduced)} of {len(known)} drag-select checks FAIL; {len(deviations)} deviation(s))"
         )
@@ -113,6 +124,9 @@ def main():
             print(f"  deviation {line}")
         for name in HARNESS:
             print(f"  harness {name}: {results.get(name, 'MISSING')}")
+        for name in CHECKS:
+            if expected(target, name) == "INFO":
+                print(f"  informational {name}: {results.get(name, 'MISSING')}")
         sys.exit(1 if deviations else 0)
 
     control_dir, candidate_dir = sys.argv[2], sys.argv[3]
@@ -130,7 +144,9 @@ def main():
     print()
     print("| check | control (expected) | candidate (expected) |")
     print("| --- | --- | --- |")
-    mark = lambda got, want: f"{got} ({want})" + ("" if got == want else " ⚠️")
+    mark = lambda target, name, got: f"{got} ({expected(target, name)})" + (
+        "" if matches(target, name, got) else " ⚠️"
+    )
     for name in HARNESS + CHECKS:
         got_control = control.get(name, "MISSING")
         got_candidate = candidate.get(name, "MISSING")
@@ -138,7 +154,7 @@ def main():
             print(f"| {name} (harness) | {got_control} | {got_candidate} |")
         else:
             print(
-                f"| {name} | {mark(got_control, expected('control', name))} | {mark(got_candidate, expected('candidate', name))} |"
+                f"| {name} | {mark('control', name, got_control)} | {mark('candidate', name, got_candidate)} |"
             )
     sys.exit(0 if ok else 1)
 

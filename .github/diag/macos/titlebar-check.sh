@@ -461,6 +461,32 @@ toggle_check() {
     check "$name" PASS "window did not move and '$expect' appeared; $detail"
   fi
 }
+# button_check <name> <label>: presses the button named <label> and drags 120 points right; passes
+# when the window stayed put, because a press on a control must not start a window move.
+button_check() {
+  local name=$1 label=$2 x0 y0 w0 h0 x1 y1 w1 h1 cx cy detail
+  frontmost
+  if ! element "$name-before" "$label"; then
+    shot "$name-no-button"
+    check "$name" SKIP "no '$label' button in the window"
+    return
+  fi
+  cx=$((ex_x + ex_w / 2))
+  cy=$((ex_y + ex_h / 2))
+  read -r x0 y0 w0 h0 < <(frame)
+  shot "$name-before"
+  pointer drag "$cx" "$cy" $((cx + 120)) "$cy" 24
+  sleep 1.5
+  read -r x1 y1 w1 h1 < <(frame)
+  shot "$name-after"
+  detail="pressed '$label' at ($cx,$cy) ($ex_x,$ex_y ${ex_w}x$ex_h), dragged 120 right: window $x0,$y0 ${w0}x$h0 -> $x1,$y1 ${w1}x$h1"
+  if [[ "$x1 $y1 $w1 $h1" == "$x0 $y0 $w0 $h0" ]]; then
+    check "$name" PASS "window did not move; $detail"
+  else
+    check "$name" FAIL "window moved by ($((x1 - x0)),$((y1 - y0))); $detail"
+    place "$x0" "$y0" "$w0" "$h0"
+  fi
+}
 finish() {
   local verdict status
   use_window ""
@@ -747,10 +773,15 @@ ax_dump settings-full full
 shot settings-open
 if has 'Search settings'; then
   drag_check settings-top-drag top_point
+  note "AX press 'AI': $(ax_press AI)"
+  sleep 2
+  ax_dump settings-ai-full full
+  shot settings-ai-open
+  button_check settings-button-no-drag 'Manage local models'
   note "AX press 'Go home': $(ax_press 'Go home')"
   sleep 2
 else
-  skip_all "Cmd-, did not open Settings" settings-top-drag
+  skip_all "Cmd-, did not open Settings" settings-top-drag settings-button-no-drag
 fi
 for page in "Contacts:Add contact" "Automations:Save meetings to Google Drive"; do
   marker=${page#*:}

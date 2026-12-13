@@ -10,8 +10,8 @@ permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # fd4cc3775 is the head of fix/reland-macos-titlebar-headers, pinned so build_sha.py checks it.
-  CANDIDATE_REF: fd4cc377520e44141344da32e8e7ec8490932930
+  # 17568eda2 is the head of fix/reland-macos-titlebar-headers, pinned so build_sha.py checks it.
+  CANDIDATE_REF: 17568eda2f3a0fac71c0876ca82c58e5df23378a
   # The control build: main with #8785 and without the fix, whose drag-select checks fail.
   CONTROL_REF: 723a1f5e6f
 jobs:
