@@ -393,6 +393,61 @@ const ADVANCED: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The AI page's tabs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AiTab {
+    #[default]
+    Transcription,
+    Summaries,
+}
+
+impl AiTab {
+    pub const ALL: [Self; 2] = [Self::Transcription, Self::Summaries];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Transcription => "ai-tab-transcription",
+            Self::Summaries => "ai-tab-summaries",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Transcription => "Transcription",
+            Self::Summaries => "Summaries and chat",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Transcription => "editor/TranscriptAudioIcon.svg",
+            Self::Summaries => "editor/SparkleIcon.svg",
+        }
+    }
+
+    /// Search terms of the rows only this tab holds.
+    fn terms(self) -> &'static [&'static str] {
+        match self {
+            Self::Transcription => &[
+                "Transcription",
+                "Vocabulary",
+                "Dictionary",
+                "Add names, jargon, or product terms to prefer",
+            ],
+            Self::Summaries => &["Summaries and chat", "Intelligence", "Reasoning effort"],
+        }
+    }
+}
+
+/// The AI tab holding a row one of `query`'s words names, so the settings search opens it.
+pub fn ai_tab(query: &str, locale: &str) -> Option<AiTab> {
+    AiTab::ALL.into_iter().find(|tab| {
+        query
+            .split_whitespace()
+            .any(|word| matches_terms(tab.terms().iter(), word, locale))
+    })
+}
+
 /// These open from General's About section, Account and billing or Integrations rather than the
 /// settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {

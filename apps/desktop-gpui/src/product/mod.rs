@@ -78,6 +78,7 @@ pub struct ProductPane {
     /// The Permissions surface shown at the end of Privacy and data.
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
     active: navigation::Page,
+    ai_tab: navigation::AiTab,
     account_ui: account_view::AccountUi,
     profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
     onboarding: Option<Entity<OnboardingView>>,
@@ -135,7 +136,7 @@ impl ProductPane {
         });
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed | InputEvent::Rejected) {
-                this.open_matching_advanced(cx);
+                this.open_search_match(cx);
                 cx.notify();
             }
         });
@@ -170,6 +171,7 @@ impl ProductPane {
             service: None,
             permissions: None,
             active: navigation::page("app"),
+            ai_tab: navigation::AiTab::default(),
             account_ui: Default::default(),
             profile: None,
             onboarding: None,
@@ -219,10 +221,7 @@ impl ProductPane {
         if let Some((_, card)) = &self.profile {
             card.update(cx, |card, cx| card.flush(cx));
         }
-        if self
-            .providers
-            .iter()
-            .any(|view| view.read(cx).has_unsaved(cx))
+        if self.show_unsaved_provider(cx)
             || self
                 .preferences
                 .as_ref()
@@ -248,7 +247,14 @@ impl ProductPane {
         self.onboarding_root = None;
         let (page, surface) = match route {
             ProductRoute::Settings => ("app", None),
-            ProductRoute::Transcription | ProductRoute::Intelligence => ("ai", None),
+            ProductRoute::Transcription => {
+                self.ai_tab = navigation::AiTab::Transcription;
+                ("ai", None)
+            }
+            ProductRoute::Intelligence => {
+                self.ai_tab = navigation::AiTab::Summaries;
+                ("ai", None)
+            }
             ProductRoute::Account => ("account", None),
             ProductRoute::Billing => ("account", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
@@ -449,13 +455,23 @@ impl ProductPane {
             .any(|view| view.read(cx).has_unsaved(cx))
     }
 
-    fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
-        if self
+    /// Whether a provider has unsaved edits, opening its AI tab so they're on screen.
+    fn show_unsaved_provider(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self
             .providers
             .iter()
-            .any(|view| view.read(cx).has_unsaved(cx))
-            && page != self.active
-        {
+            .position(|view| view.read(cx).has_unsaved(cx))
+        else {
+            return false;
+        };
+        if self.active.id == "ai" {
+            self.ai_tab = navigation::AiTab::ALL[index];
+        }
+        true
+    }
+
+    fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
+        if page != self.active && self.show_unsaved_provider(cx) {
             self.notice = "Save or restore provider edits before changing pages.".into();
             cx.notify();
             return;
@@ -496,14 +512,22 @@ impl ProductPane {
         }
         self.active = page;
         self.show_surface(surface, cx);
-        self.open_matching_advanced(cx);
+        self.open_search_match(cx);
     }
 
-    /// Expands the open page's Advanced group when the settings search names a row in it.
-    fn open_matching_advanced(&mut self, cx: &mut Context<Self>) {
+    /// Shows the row the settings search names on the open page: AI's tab holding it, or the
+    /// page's expanded Advanced group.
+    fn open_search_match(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).buffer.text.clone();
         let page = self.active;
-        if !navigation::opens_advanced(page, &query, crate::i18n::current_locale(cx)) {
+        let locale = crate::i18n::current_locale(cx);
+        if page.id == "ai"
+            && navigation::matches(page, &query, locale)
+            && let Some(tab) = navigation::ai_tab(&query, locale)
+        {
+            self.ai_tab = tab;
+        }
+        if !navigation::opens_advanced(page, &query, locale) {
             return;
         }
         if let Some(view) = &self.service {
@@ -877,31 +901,45 @@ impl ProductPane {
             .children(self.notice(colors))
             .when_some(self.service.clone(), |view, service| view.child(service))
             .when(self.active.id == "ai" && self.service.is_none(), |view| {
-                let sections = ["Transcription", "Summaries and chat"]
-                    .into_iter()
-                    .zip(self.providers.clone())
-                    .map(|(title, providers)| {
-                        let title = crate::i18n::t_resolved(title, cx);
+                let label = crate::i18n::t_resolved("AI", cx);
+                let tabs = navigation::AiTab::ALL.map(|tab| {
+                    let tab_label = crate::i18n::t_resolved(tab.label(), cx);
+                    controls::tab(
+                        tab.id(),
+                        tab.icon(),
+                        tab_label.text,
+                        tab == self.ai_tab,
+                        colors,
+                    )
+                    .a11y_language(tab_label.locale)
+                    .debug_selector(move || tab.id().into())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.ai_tab = tab;
+                        cx.notify();
+                    }))
+                });
+                let content = match self.ai_tab {
+                    navigation::AiTab::Transcription => {
+                        let vocabulary = self
+                            .preferences_root
+                            .clone()
+                            .map(|root| root.into_any_element())
+                            .or_else(|| {
+                                self.preferences.clone().map(|view| view.into_any_element())
+                            });
                         div()
                             .flex()
                             .flex_col()
-                            .gap_4()
-                            .child(controls::section_title(title.text).a11y_language(title.locale))
-                            .child(providers)
-                    });
-                let vocabulary = self
-                    .preferences_root
-                    .clone()
-                    .map(|root| root.into_any_element())
-                    .or_else(|| self.preferences.clone().map(|view| view.into_any_element()));
-                view.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_10()
-                        .children(sections)
-                        .children(vocabulary),
-                )
+                            .gap_10()
+                            .children(self.providers.first().cloned())
+                            .children(vocabulary)
+                    }
+                    navigation::AiTab::Summaries => div().children(self.providers.get(1).cloned()),
+                };
+                view.child(div().flex().child(
+                    controls::tabs("ai-tabs", label.text, tabs, colors).a11y_language(label.locale),
+                ))
+                .child(content)
             })
     }
 }
@@ -1081,6 +1119,58 @@ mod tests {
     }
 
     #[gpui::test]
+    fn ai_tabs_open_by_click_and_by_settings_search(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Intelligence,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let tab = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
+            pane.read_with(cx, |pane, _| pane.ai_tab)
+        };
+        assert_eq!(tab(&pane, cx), navigation::AiTab::Summaries);
+
+        let transcription = cx
+            .debug_bounds("ai-tab-transcription")
+            .expect("AI's Transcription tab");
+        cx.simulate_click(transcription.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(tab(&pane, cx), navigation::AiTab::Transcription);
+
+        for (query, expected) in [
+            ("reasoning effort", navigation::AiTab::Summaries),
+            ("vocabulary", navigation::AiTab::Transcription),
+        ] {
+            pane.update(cx, |pane, cx| {
+                pane.search
+                    .update(cx, |search, cx| search.set_text(query.into(), cx));
+                pane.open_search_match(cx);
+            });
+            assert_eq!(tab(&pane, cx), expected, "searching {query:?}");
+        }
+
+        drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn privacy_and_data_shows_why_leaving_was_blocked(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
@@ -1245,7 +1335,7 @@ mod tests {
         pane.update(cx, |pane, cx| {
             pane.search
                 .update(cx, |search, cx| search.set_text("webhooks".into(), cx));
-            pane.open_matching_advanced(cx);
+            pane.open_search_match(cx);
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();

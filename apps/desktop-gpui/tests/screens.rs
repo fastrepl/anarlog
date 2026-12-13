@@ -670,9 +670,13 @@ fn settings_pages(
         }
         if page == "ai" {
             provider_menus(cx, window, runtime, out);
-            click(cx, window, 774., chrome + 230.);
+            click(cx, window, 774., chrome + 238.);
             capture(cx, window, out, "settings-provider-search-focused");
             click(cx, window, 600., chrome + 23.);
+            // AI's Summaries and chat tab, below the toolbar beside Transcription.
+            click(cx, window, 400., chrome + 85.);
+            capture(cx, window, out, "settings-ai-summaries");
+            click(cx, window, 290., chrome + 85.);
         }
     }
 }
