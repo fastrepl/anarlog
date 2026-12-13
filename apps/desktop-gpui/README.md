@@ -208,8 +208,8 @@ own at launch, because its install asks for an administrator password; it downlo
 quietly and installs through Restart only. The tray, the macOS app menu and Settings › General
 offer Restart to Apply Update for a downloaded update at any time. With automatic updates off,
 the toast and tray offer Download and Restart, nothing is saved for the next launch, and turning
-them off removes a saved update; a launch right after that removal can still find it, because
-the launch checks only the managed `automatic_updates` policy. A downloaded update
+them off removes a saved update. If Anarlog quits before that removal finishes, the next launch
+can still install it, because the launch checks only the managed `automatic_updates` policy. A downloaded update
 installs only while the feed still offers that version, which every install re-checks (waiting at
 most 10 seconds while the app runs, 5 at launch); one the feed withdrew or replaced (a rollback)
 is dropped. After an update, the first launch shows an "Updated to Anarlog X" notice whose What's
