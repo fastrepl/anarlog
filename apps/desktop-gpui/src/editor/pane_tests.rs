@@ -18,6 +18,7 @@ use super::{
     menu::EditorRequest,
 };
 use crate::contracts::{EditorInit, LaneContext};
+use crate::test_support::wait_until;
 
 /// The editor beside a draggable timeline note, inside a parent that records the drops the
 /// editor leaves to it (as the note does for a recording).
@@ -112,16 +113,11 @@ fn frame(cx: &mut VisualTestContext) {
 /// Draws, then runs foreground work until `done`, letting the runtime's replies land.
 #[track_caller]
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
-    let start = std::time::Instant::now();
-    while start.elapsed() < Duration::from_secs(20) {
+    wait_until(cx.executor(), "the editor settle", || {
         frame(cx);
         cx.run_until_parked();
-        if done(cx) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("editor did not settle within {:?}", start.elapsed());
+        done(cx)
+    });
 }
 
 fn body(editor: &Entity<EditorPane>, cx: &mut VisualTestContext) -> Value {
@@ -4818,4 +4814,29 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
         })
     });
     assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0), (1, 1), (1, 1)]);
+}
+
+#[gpui::test]
+fn dictation_the_note_rejects_is_not_taken_and_the_note_is_unchanged(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(
+        cx,
+        vec![json!({"type": "futureWidget"}), paragraph("Keep me")],
+    );
+    let editor = fixture.editor.clone();
+    editor.update_in(cx, |editor, window, cx| editor.focus.focus(window, cx));
+    cx.simulate_keystrokes("secondary-a");
+    frame(cx);
+
+    let focus = editor.read_with(cx, |editor, _| editor.focus.clone());
+    let eligible =
+        cx.update(|window, cx| crate::ui::input::TypeDictation::send(None, &focus, window, cx));
+    let taken = cx.update(|window, cx| {
+        crate::ui::input::TypeDictation::send(Some("Dictated".into()), &focus, window, cx)
+    });
+
+    assert!(eligible);
+    assert!(!taken);
+    let doc = body(&editor, cx);
+    assert_eq!(doc["content"][0]["type"], "futureWidget");
+    assert_eq!(doc["content"][1]["content"][0]["text"], "Keep me");
 }

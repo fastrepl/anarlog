@@ -924,7 +924,6 @@ impl Core {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn invite_to_share(
         &self,
         services: &Services,
@@ -1080,7 +1079,6 @@ impl Core {
         Ok((draft, legacy_raw_fingerprint, source.summary_id))
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn publish_created_share_locked<'a>(
         &'a self,
         services: &Services,
@@ -1223,7 +1221,6 @@ impl Core {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn publish_locked<'a>(
         &'a self,
         services: &Services,
@@ -1248,7 +1245,6 @@ impl Core {
         .map(|_| ())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn publish_tracking_send_locked<'a>(
         &'a self,
         services: &Services,
@@ -1373,7 +1369,6 @@ impl Core {
 
     /// Publishes the desktop copy to resolve a reviewed conflict while keeping the reviewed
     /// snapshot and retryable mutation intact until the snapshot PUT returns 200 OK.
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn publish_conflict_resolution_locked<'a>(
         &'a self,
         services: &Services,
@@ -1588,7 +1583,6 @@ impl Core {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn commit_publication_receipt(
         &self,
         services: &Services,
@@ -1612,7 +1606,6 @@ impl Core {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn commit_publication_receipt_with_auto_publish(
         &self,
         services: &Services,
@@ -4534,7 +4527,6 @@ struct CachedManagedShare {
 }
 
 impl Core {
-    #[allow(clippy::too_many_arguments)]
     async fn execute_web_edit_cas(
         &self,
         services: &Services,
@@ -4749,7 +4741,6 @@ impl Core {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn upsert_sync_state(
         &self,
         services: &Services,
@@ -4885,7 +4876,6 @@ impl Core {
 
     /// Records a reconciliation conflict only if no newer reconciliation has advanced
     /// `acknowledged_content_revision` since `observed_sync_state` was read.
-    #[allow(clippy::too_many_arguments)]
     async fn record_reconciliation_conflict_if_current(
         &self,
         services: &Services,
@@ -5520,7 +5510,6 @@ impl Core {
         Ok(AutoPublishPrecheck::Ready)
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn publish_managed_share_if_changed<'a>(
         &'a self,
         services: &Services,

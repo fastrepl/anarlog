@@ -2866,6 +2866,14 @@ mod tests {
             assert!(editor.is_dirty());
         });
 
+        // Let revision 2's debounced save hit the trigger before the remote revert lands. Landing
+        // after it, the save loses its CAS instead, and the save-conflict banner replaces merge.
+        wait(cx, "revision 2 autosave is blocked", |cx| {
+            editor.read_with(cx, |editor, _| {
+                editor.shows_retry_save() && editor.shows_merge_external()
+            })
+        });
+
         // Persist the remote revert in SQLite, let watch deliver it, and retry merge_external:
         // with the unchanged journal base [Alpha 1, Beta, Gamma], the retry succeeds and keeps
         // the remote revert to Alpha ([Alpha, Beta remote, Gamma 2]).

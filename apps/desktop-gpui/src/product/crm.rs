@@ -888,6 +888,7 @@ mod tests {
 
     use super::*;
     use crate::product::integrations::fake::FakeIntegrations;
+    use crate::test_support::wait_until;
 
     #[test]
     fn best_crm_match_fills_only_empty_fields() {
@@ -1049,7 +1050,6 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         use gpui::AppContext;
-        use std::time::Duration;
 
         cx.executor().allow_parking();
         let fake = Arc::new(FakeIntegrations::default());
@@ -1068,18 +1068,7 @@ mod tests {
             );
         });
         let view = cx.new(CrmView::new);
-        let settle = |cx: &mut gpui::TestAppContext,
-                      done: &dyn Fn(&mut gpui::TestAppContext) -> bool| {
-            for _ in 0..400 {
-                cx.run_until_parked();
-                if done(cx) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            panic!("crm view did not settle");
-        };
-        settle(cx, &|cx| {
+        wait_until(cx.executor(), "CRM connections load", || {
             view.read_with(cx, |view, _| view.connections.is_some())
         });
 
@@ -1088,7 +1077,7 @@ mod tests {
             "Your session has expired. Sign in again",
         ));
         view.update(cx, |view, cx| view.connect(hubspot, cx));
-        settle(cx, &|cx| {
+        wait_until(cx.executor(), "the expired-session HubSpot error", || {
             view.read_with(cx, |view, _| {
                 view.rows
                     .get("hubspot")
@@ -1104,7 +1093,7 @@ mod tests {
 
         *fake.open_error.lock().unwrap() = Some(ServiceError::Closed);
         view.update(cx, |view, cx| view.connect(hubspot, cx));
-        settle(cx, &|cx| {
+        wait_until(cx.executor(), "the HubSpot setup error", || {
             view.read_with(cx, |view, _| {
                 view.rows.get("hubspot").is_some_and(|row| {
                     row.connecting.is_none()

@@ -60,6 +60,7 @@ export function notifySummarySkipped(sessionId: string, error: unknown) {
   if (!(error instanceof SummarySkippedError)) return;
   showToast({
     id: `auto-summary-too-short-${sessionId}`,
+    tone: "warning",
     title: "Summary wasn't generated",
     description: error.reason,
   });

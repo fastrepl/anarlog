@@ -3,9 +3,16 @@ import Cocoa
 struct ClipboardSnapshot {
   private let items: [[(NSPasteboard.PasteboardType, Data)]]
 
+  /// nil when the clipboard can't be read in full, or changed while it was read.
   init?(_ pasteboard: NSPasteboard) {
+    let changeCount = pasteboard.changeCount
+    // No items means a read error, unless the clipboard was read and is simply empty.
+    let empty = pasteboard.types?.isEmpty == true
+    guard let pasteboardItems = pasteboard.pasteboardItems ?? (empty ? [] : nil) else {
+      return nil
+    }
     var items: [[(NSPasteboard.PasteboardType, Data)]] = []
-    for item in pasteboard.pasteboardItems ?? [] {
+    for item in pasteboardItems {
       var representations: [(NSPasteboard.PasteboardType, Data)] = []
       for type in item.types {
         guard let data = item.data(forType: type) else { return nil }
@@ -13,6 +20,7 @@ struct ClipboardSnapshot {
       }
       items.append(representations)
     }
+    guard pasteboard.changeCount == changeCount else { return nil }
     self.items = items
   }
 

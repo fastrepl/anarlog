@@ -169,7 +169,6 @@ struct Notice {
     lifecycle: Lifecycle,
     error: bool,
     loading: bool,
-    logo: bool,
 }
 
 impl Notice {
@@ -190,7 +189,6 @@ impl Notice {
             lifecycle,
             error: false,
             loading: false,
-            logo: false,
         }
     }
 
@@ -411,7 +409,6 @@ fn registry(inputs: &Inputs) -> Vec<Notice> {
         notices.push(Notice {
             dismissal: "auth-promotion".into(),
             action: Some((crate::i18n::t_resolved_for(locale, "Sign in"), Act::SignIn)),
-            logo: true,
             ..Notice::new(
                 "sign-in-benefits",
                 message.text,
@@ -486,17 +483,25 @@ impl Notifications {
     }
 
     fn dismissed(&self, notice: &Notice, now: i64) -> bool {
+        if self.session_dismissed.contains(&notice.dismissal) {
+            return true;
+        }
         let Some(stored) = &self.stored else {
             // Persisted dismissals are still loading.
             return notice.lifecycle != Lifecycle::Condition;
         };
         match notice.lifecycle {
-            Lifecycle::Condition => false,
+            Lifecycle::Condition | Lifecycle::Session => false,
             Lifecycle::Permanent => stored.dismissed.contains(&notice.dismissal),
-            Lifecycle::Day if stored.snoozed.get(&notice.dismissal) > Some(&now) => true,
+            Lifecycle::Day => stored.snoozed.get(&notice.dismissal) > Some(&now),
             Lifecycle::UntilNewer => stored.update_hidden(&notice.dismissal),
-            _ => self.session_dismissed.contains(&notice.dismissal),
         }
+    }
+
+    /// A notice whose toast timed out stays away for the session, like a dismissed one, so its
+    /// next change, such as a download's progress, doesn't bring it back.
+    fn timed_out(&mut self, dismissal: String) {
+        self.session_dismissed.insert(dismissal);
     }
 
     fn current(&self, notices: Vec<Notice>, now: i64) -> Option<Notice> {
@@ -594,12 +599,7 @@ impl ApplicationView {
                                 });
                                 crate::telemetry::apply_consent(&snapshot);
                                 crate::telemetry::sync_settings_properties(&snapshot);
-                                crate::product::catalog_remote::set_enabled(
-                                    snapshot
-                                        .get("model_catalog_updates")
-                                        .and_then(|setting| setting.value.as_bool())
-                                        .unwrap_or(true),
-                                );
+                                crate::product::catalog_remote::apply_settings(&snapshot);
                                 this.automation.update(cx, |automation, _| {
                                     automation.set_preferences(snapshot.clone())
                                 });
@@ -780,6 +780,7 @@ impl ApplicationView {
                     "The rest of the meeting wasn't recorded. The note keeps what was captured.",
                     cx,
                 ))
+                // Nothing else in the app says the recording stopped early.
                 .sticky(),
             cx,
         );
@@ -795,16 +796,13 @@ impl ApplicationView {
             toasts::Toast::info(notice.message.clone())
                 .dismiss_label(crate::i18n::t_resolved("Later", cx))
         } else {
-            toasts::Toast::info(notice.message.clone()).sticky()
+            toasts::Toast::info(notice.message.clone())
         }
         .id(SharedString::from(notice.id.clone()))
         .locale(notice.locale)
         .dismissible(notice.lifecycle != Lifecycle::Condition);
         if let Some(detail) = notice.detail.clone() {
             toast = toast.description(detail);
-        }
-        if notice.logo {
-            toast = toast.image("product/AnarlogIcon.png");
         }
         if let Some((label, act)) = notice.action {
             // What's new removes its notice once the release notes open, and keeps it while
@@ -817,9 +815,18 @@ impl ApplicationView {
                 let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
             });
         }
-        toast.on_dismiss(move |_, cx| {
-            let _ = view.update(cx, |this, cx| this.dismiss_notice(&notice, cx));
-        })
+        let dismissal = notice.dismissal.clone();
+        let timed_out = view.clone();
+        toast
+            .on_dismiss(move |_, cx| {
+                let _ = view.update(cx, |this, cx| this.dismiss_notice(&notice, cx));
+            })
+            .on_timeout(move |cx| {
+                let _ = timed_out.update(cx, |this, cx| {
+                    this.notifications.timed_out(dismissal.clone());
+                    cx.notify();
+                });
+            })
     }
 
     /// A recording that can't start until a setting changes gets a toast that opens it.
@@ -838,8 +845,7 @@ impl ApplicationView {
         let title = crate::i18n::t_resolved("Recording without a transcript", cx);
         let toast = toasts::Toast::warning(title.text)
             .locale(title.locale)
-            .description(setup.saved_audio_message(cx))
-            .sticky();
+            .description(setup.saved_audio_message(cx));
         if setup == Setup::SignIn {
             self.setup_toast(toast, setup, cx);
         } else {
@@ -857,8 +863,7 @@ impl ApplicationView {
         let title = crate::i18n::t_resolved("Recording saved without a transcript", cx);
         let toast = toasts::Toast::warning(title.text)
             .locale(title.locale)
-            .description(crate::i18n::t(setup.message(), cx))
-            .sticky();
+            .description(crate::i18n::t(setup.message(), cx));
         self.setup_toast(toast, setup, cx);
     }
 
@@ -1117,9 +1122,23 @@ mod tests {
         );
         notifications.stored = Some(Stored::default());
         assert_eq!(
-            notifications.current(notices, now).map(|notice| notice.id),
+            notifications
+                .current(notices.clone(), now)
+                .map(|notice| notice.id),
             Some("desktop-update:1.2.0:available".into())
         );
+        // A notice whose toast timed out stays away for the session, whatever its lifecycle,
+        // and the next one takes its place.
+        for next in [Some("sign-in-benefits"), Some("missing-stt"), None] {
+            let shown = notifications.current(notices.clone(), now).unwrap();
+            notifications.timed_out(shown.dismissal);
+            assert_eq!(
+                notifications
+                    .current(notices.clone(), now)
+                    .map(|notice| notice.id),
+                next.map(String::from)
+            );
+        }
         assert_eq!(
             Stored::decode(Some(
                 &json!({"dismissed": ["auth-promotion"], "snoozed": {"a": 5}})

@@ -919,8 +919,8 @@ fn ai_features(
 const BRIEF: (f32, f32) = (150., 150.);
 const MEETING_INFO: (f32, f32) = (790., 112.);
 const ENHANCE_SAM: (f32, f32) = (596., 246.);
-/// App toasts, stacked and expanded on hover; a timeline delete's Undo toast and its undo;
-/// and the multi-selection's delete confirmation.
+/// App toasts, stacked and expanded on hover, and one of each kind; a timeline delete's Undo
+/// toast and its undo; and the multi-selection's delete confirmation.
 fn toasts(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -960,24 +960,52 @@ fn toasts(
         toasts::dismiss("failed", cx);
     });
     pointer(cx, window, 600., 30.);
-    // Notices as the registry shows them, each with its action and Dismiss.
+    // One toast of each kind, as the app posts them. Undo's gauge starts draining at once, so
+    // it goes first.
     for (name, toast) in [
         (
-            "toast-sign-in",
-            Toast::info("Sign in to get the most out of Anarlog")
-                .id("sign-in-benefits")
-                .image("product/AnarlogIcon.png")
-                .action("Sign in", |_, _| {}),
+            "toast-gauge",
+            Toast::info("Note deleted")
+                .id("undo")
+                .duration(Duration::from_secs(5))
+                .dismissible(false)
+                .action("Undo", |_, _| {}),
         ),
         (
-            "toast-upgrade",
-            Toast::info("Pro features available")
-                .id("upgrade-to-pro")
-                .action("Upgrade", |_, _| {}),
+            "toast-info",
+            Toast::info("Updated to Anarlog 2.0.14")
+                .id("updated:2.0.14")
+                .action("What's new", |_, _| {}),
+        ),
+        (
+            "toast-success",
+            Toast::success("Note copied to clipboard").id("copied"),
+        ),
+        (
+            "toast-warning",
+            Toast::warning("Recording saved without a transcript")
+                .id("capture-setup")
+                .description("Transcription isn't set up. Choose a provider in Settings.")
+                .action("Open Settings", |_, _| {}),
+        ),
+        (
+            "toast-error",
+            Toast::error("Could not delete this note. Please try again.").id("failed"),
+        ),
+        (
+            "toast-loading",
+            Toast::loading("Downloading Anarlog 2.0.15 (42%)").id("desktop-update:2.0.15"),
+        ),
+        (
+            "toast-sticky",
+            Toast::error("Your session has expired. Sign in again to reconnect.")
+                .id("session-expired")
+                .action("Sign in again", |_, _| {})
+                .sticky(),
         ),
     ] {
         let id = toast.id_ref().clone();
-        cx.update(|cx| toasts::show(toast.sticky(), cx));
+        cx.update(|cx| toasts::show(toast, cx));
         pointer(cx, window, 600., 30.);
         capture(cx, window, out, name);
         cx.update(|cx| toasts::dismiss(&id, cx));
@@ -3250,8 +3278,8 @@ fn chat_composer(
             StandInVoice,
         )))
     });
-    // The toast sits over the microphone; the first click dismisses it.
-    click(cx, window, 858., 561.);
+    // The toast sits over the microphone; its Dismiss clears it.
+    click(cx, window, 618., 559.);
     click(cx, window, 858., 561.);
     capture(cx, window, out, "chat-voice-recording");
     chat(cx, window, |chat, window, cx| {

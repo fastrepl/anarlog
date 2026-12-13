@@ -1207,8 +1207,18 @@ impl ApplicationView {
                         Ok(result) => {
                             let sample = state.observe(&result);
                             if let Some(warning) = sample.warning {
-                                let _ = this.update(cx, |_, cx| {
-                                    warn("meeting-chat-capture-warning", warning.message(), cx)
+                                let id = "meeting-chat-capture-warning";
+                                let _ = this.update(cx, |_, cx| match warning {
+                                    // Settings > Permissions shows the missing permission.
+                                    capture::Warning::AccessibilityPermission => {
+                                        super::toasts::show(
+                                            super::toasts::Toast::warning(warning.message()).id(id),
+                                            cx,
+                                        )
+                                    }
+                                    capture::Warning::AccessibilityBus => {
+                                        warn(id, warning.message(), cx)
+                                    }
                                 });
                             }
                             if !sample.entries.is_empty() {
@@ -1220,9 +1230,13 @@ impl ApplicationView {
                                         if declined {
                                             let _ = this.update(cx, |this, cx| {
                                                 if this.listening(&session) {
-                                                    warn(
-                                                        "meeting-consent-declined",
-                                                        capture::PARTICIPANT_DECLINED,
+                                                    // The note's chat keeps the decline, and
+                                                    // listening visibly stops.
+                                                    super::toasts::show(
+                                                        super::toasts::Toast::warning(
+                                                            capture::PARTICIPANT_DECLINED,
+                                                        )
+                                                        .id("meeting-consent-declined"),
                                                         cx,
                                                     );
                                                     this.stop_capture(&session, cx);
@@ -1639,7 +1653,9 @@ fn spawn_post_disclosure(
     })
 }
 
-/// Shipping's capture warnings: a `toast.warning` that stays until dismissed.
+/// Shipping's capture warnings: a `toast.warning` that stays until dismissed. Each is posted
+/// once, and nothing else in the app says why chat or screens weren't captured or that the
+/// participants weren't told.
 fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
     super::toasts::show(super::toasts::Toast::warning(message).id(id).sticky(), cx);
 }

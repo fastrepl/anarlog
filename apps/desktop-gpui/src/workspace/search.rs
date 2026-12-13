@@ -1,7 +1,8 @@
 //! What shipping's open-note dialog lists (`apps/desktop/src/shared/open-note-dialog.tsx`):
 //! "Go to" pages, recently opened notes and all notes, filtered by title, with the same group
 //! order, separators and spacing, and cmdk's keyboard movement between the items.
-//! Unlike shipping, it also lists the people a query finds, between the recent and all notes.
+//! Unlike shipping, it also lists the folders, people and organizations a query finds, between
+//! the recent and all notes.
 
 use std::sync::Arc;
 
@@ -13,8 +14,8 @@ use crate::product::navigation::{PAGES, Page, former_labels, opens_workspace};
 /// Recently opened notes kept (and persisted), newest first; the dialog shows the first five.
 pub const MAX_RECENT: usize = 10;
 const MAX_RECENT_DISPLAY: usize = 5;
-/// Like the recent notes, at most five people, so the notes below stay in view.
-const MAX_PEOPLE: usize = 5;
+/// Like the recent notes, at most five of each kind, so the notes below stay in view.
+const MAX_ENTITIES: usize = 5;
 
 /// Shipping appends this entry to the settings navigation in its page results.
 const SETTINGS: Page = Page {
@@ -35,33 +36,64 @@ pub struct Note {
     pub participants: Arc<str>,
 }
 
-/// A contact, opened on its page.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Person {
-    pub id: Arc<str>,
-    pub name: Arc<str>,
-    pub email: Arc<str>,
-    /// What the person is found by, from `participant_words`.
-    pub words: Arc<str>,
+/// What else the dialog finds, each opened on its own page, in its section order: the Go to
+/// order of their pages, so folders, then Contacts' people and organizations.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Kind {
+    Folder,
+    Person,
+    Organization,
 }
 
-impl Person {
-    /// Its name, else its email.
-    pub fn label(&self) -> &Arc<str> {
-        if self.name.is_empty() {
-            &self.email
-        } else {
-            &self.name
+impl Kind {
+    const ALL: [Self; 3] = [Self::Folder, Self::Person, Self::Organization];
+
+    fn heading(self) -> &'static str {
+        match self {
+            Self::Folder => "Folders",
+            Self::Person => "People",
+            Self::Organization => "Organizations",
         }
     }
 
-    /// What a screen reader reads for its row: the name and, like the row, the email beside it,
-    /// so two people with the same name can be told apart.
+    /// Its search analytics type, which is also its row key's prefix.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Folder => "folder",
+            Self::Person => "human",
+            Self::Organization => "organization",
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            Self::Folder => "workspace/Folder01Icon.svg",
+            Self::Person => "product/UserIcon.svg",
+            Self::Organization => "contacts/Building03Icon.svg",
+        }
+    }
+}
+
+/// A folder, person or organization.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entity {
+    pub kind: Kind,
+    pub id: Arc<str>,
+    pub label: Arc<str>,
+    /// Shown muted beside the label: a named person's email, a folder's parent path.
+    pub hint: Arc<str>,
+    /// What it is found by, from `participant_words`.
+    pub words: Arc<str>,
+}
+
+impl Entity {
+    /// What a screen reader reads for its row: the label and, like the row, the hint beside it,
+    /// so two with the same label can be told apart.
     pub fn spoken_label(&self) -> String {
-        if self.name.is_empty() || self.email.is_empty() {
-            self.label().to_string()
+        if self.hint.is_empty() {
+            self.label.to_string()
         } else {
-            format!("{}, {}", self.name, self.email)
+            format!("{}, {}", self.label, self.hint)
         }
     }
 }
@@ -170,14 +202,14 @@ pub enum Row {
         note: Note,
         recent: bool,
     },
-    Person(Person),
+    Entity(Entity),
     /// The `pb-1.5` closing a group that another group follows.
     Gap,
 }
 
 impl Row {
     pub fn selectable(&self) -> bool {
-        matches!(self, Self::Page(_) | Self::Note { .. } | Self::Person(_))
+        matches!(self, Self::Page(_) | Self::Note { .. } | Self::Entity(_))
     }
 
     /// cmdk's item value, so a selection survives a reload of the same results.
@@ -190,18 +222,26 @@ impl Row {
                 Route::SharedSession(id) => format!("shared_session-{id}"),
                 _ => return None,
             },
-            Self::Person(person) => format!("human-{}", person.id),
+            Self::Entity(entity) => format!("{}-{}", entity.kind.key(), entity.id),
             Self::Heading { .. } | Self::Gap => return None,
         })
     }
 
     /// Where choosing the row goes, and whether it opens in a new tab: pages open a new tab,
-    /// notes and people replace the current one.
+    /// notes and the other entities replace the current one.
     pub fn destination(&self) -> Option<(Route, bool)> {
         match self {
             Self::Page(page) => Some((page_route(*page), true)),
             Self::Note { note, .. } => Some((note.route.clone(), false)),
-            Self::Person(person) => Some((Route::Human(person.id.clone()), false)),
+            Self::Entity(entity) => {
+                let id = entity.id.clone();
+                let route = match entity.kind {
+                    Kind::Folder => Route::Folder(id),
+                    Kind::Person => Route::Human(id),
+                    Kind::Organization => Route::Organization(id),
+                };
+                Some((route, false))
+            }
             Self::Heading { .. } | Self::Gap => None,
         }
     }
@@ -232,10 +272,10 @@ pub fn rows(notes: &[Note], recent: &[SessionId], query: &str) -> Vec<Row> {
     rows_for_locale(notes, &[], recent, query, crate::i18n::SOURCE_LOCALE)
 }
 
-/// `people` are in the order the dialog lists them.
+/// `entities` are in the order their sections list them.
 pub fn rows_for_locale(
     notes: &[Note],
-    people: &[Person],
+    entities: &[Entity],
     recent: &[SessionId],
     query: &str,
     locale: &str,
@@ -312,69 +352,49 @@ pub fn rows_for_locale(
         .filter(matches)
         .collect::<Vec<_>>();
     let recent = recent.into_iter().filter(matches).collect::<Vec<_>>();
-    let people = people
-        .iter()
-        .filter(|person| !empty && words_match(&person.words))
-        .take(MAX_PEOPLE)
-        .collect::<Vec<_>>();
+    let entities = Kind::ALL.map(|kind| {
+        entities
+            .iter()
+            .filter(|entity| !empty && entity.kind == kind && words_match(&entity.words))
+            .take(MAX_ENTITIES)
+            .map(|entity| Row::Entity(entity.clone()))
+            .collect::<Vec<_>>()
+    });
+    let go_to = || pages.iter().copied().map(Row::Page).collect::<Vec<_>>();
+    let note_rows = |notes: Vec<&Note>, recent: bool| {
+        notes
+            .into_iter()
+            .map(|note| Row::Note {
+                note: note.clone(),
+                recent,
+            })
+            .collect::<Vec<_>>()
+    };
 
+    // Each group after the first is closed by a gap and opened under a separator.
     let mut rows = Vec::new();
-    let go_to = |rows: &mut Vec<Row>, separator: bool, gap: bool| {
-        if pages.is_empty() {
+    let mut group = |label: &'static str, items: Vec<Row>| {
+        if items.is_empty() {
             return;
         }
-        rows.push(Row::Heading {
-            label: "Go to",
-            separator,
-        });
-        rows.extend(pages.iter().copied().map(Row::Page));
-        if gap {
+        let separator = !rows.is_empty();
+        if separator {
             rows.push(Row::Gap);
         }
+        rows.push(Row::Heading { label, separator });
+        rows.extend(items);
     };
     if !empty {
-        go_to(
-            &mut rows,
-            false,
-            !recent.is_empty() || !people.is_empty() || !others.is_empty(),
-        );
+        group("Go to", go_to());
     }
-    if !recent.is_empty() {
-        rows.push(Row::Heading {
-            label: "Recent",
-            separator: !empty && !pages.is_empty(),
-        });
-        rows.extend(recent.iter().map(|note| Row::Note {
-            note: (*note).clone(),
-            recent: true,
-        }));
-        if !people.is_empty() || !others.is_empty() || (empty && !pages.is_empty()) {
-            rows.push(Row::Gap);
-        }
-    }
-    if !people.is_empty() {
-        rows.push(Row::Heading {
-            label: "People",
-            separator: !pages.is_empty() || !recent.is_empty(),
-        });
-        rows.extend(people.iter().map(|person| Row::Person((*person).clone())));
-        if !others.is_empty() {
-            rows.push(Row::Gap);
-        }
-    }
+    group("Recent", note_rows(recent, true));
     if empty {
-        go_to(&mut rows, !recent.is_empty(), !others.is_empty());
+        group("Go to", go_to());
     }
-    if !others.is_empty() {
-        rows.push(Row::Heading {
-            label: "All Notes",
-            separator: !pages.is_empty() || !recent.is_empty() || !people.is_empty(),
-        });
-        rows.extend(others.into_iter().map(|note| Row::Note {
-            note: note.clone(),
-            recent: false,
-        }));
+    for (kind, items) in Kind::ALL.into_iter().zip(entities) {
+        group(kind.heading(), items);
     }
+    group("All Notes", note_rows(others, false));
     rows
 }
 
@@ -461,7 +481,7 @@ mod tests {
                 }
                 Row::Page(page) => format!("page:{}", page.id),
                 Row::Note { note, .. } => format!("{}", note.title),
-                Row::Person(person) => format!("person:{}", person.id),
+                Row::Entity(entity) => format!("{:?}:{}", entity.kind, entity.id).to_lowercase(),
                 Row::Gap => "gap".into(),
             })
             .collect()
@@ -596,12 +616,21 @@ mod tests {
         }
     }
 
-    fn person(id: &str, name: &str, email: &str) -> Person {
-        Person {
+    fn entity(kind: Kind, id: &str, label: &str, hint: &str) -> Entity {
+        Entity {
+            kind,
             id: id.into(),
-            name: name.into(),
-            email: email.into(),
-            words: participant_words(&format!("{name} {email}")),
+            label: label.into(),
+            hint: hint.into(),
+            words: participant_words(&format!("{label} {hint}")),
+        }
+    }
+
+    fn person(id: &str, name: &str, email: &str) -> Entity {
+        if name.is_empty() {
+            entity(Kind::Person, id, email, "")
+        } else {
+            entity(Kind::Person, id, name, email)
         }
     }
 
@@ -652,7 +681,7 @@ mod tests {
         );
         for query in ["", "ana", "example", "dana priya"] {
             assert!(
-                !rows(query).iter().any(|row| matches!(row, Row::Person(_))),
+                !rows(query).iter().any(|row| matches!(row, Row::Entity(_))),
                 "{query:?}"
             );
         }
@@ -745,6 +774,82 @@ mod tests {
         for query in ["수민", "ana", "itfield", "회사", "한국"] {
             assert!(titles(query).is_empty(), "{query}");
         }
+    }
+
+    /// Cmd-K listed no folders or organizations, so their pages could only be opened from the
+    /// sidebar and Contacts.
+    #[test]
+    fn folders_and_organizations_found_by_a_word_start_get_sections_that_open_their_pages() {
+        let entities = [
+            entity(Kind::Folder, "f-acme", "Acme", "Clients"),
+            entity(Kind::Folder, "f-plans", "기획", "Projects"),
+            person("p-acme", "Acme Bot", "bot@example.com"),
+            entity(Kind::Organization, "o-acme", "Acme Corp", ""),
+            entity(Kind::Organization, "o-kr", "한빛상사", ""),
+        ];
+        let rows =
+            |query: &str| rows_for_locale(&[], &entities, &[], query, crate::i18n::SOURCE_LOCALE);
+        let acme = rows("acme");
+        assert_eq!(
+            outline(&acme),
+            [
+                "Folders",
+                "folder:f-acme",
+                "gap",
+                "--People",
+                "person:p-acme",
+                "gap",
+                "--Organizations",
+                "organization:o-acme",
+            ]
+        );
+        assert_eq!(acme[1].key().unwrap(), "folder-f-acme");
+        assert_eq!(
+            acme[1].destination(),
+            Some((Route::Folder("f-acme".into()), false))
+        );
+        assert_eq!(acme[7].key().unwrap(), "organization-o-acme");
+        assert_eq!(
+            acme[7].destination(),
+            Some((Route::Organization("o-acme".into()), false))
+        );
+        assert_eq!(outline(&rows("clients")), ["Folders", "folder:f-acme"]);
+        assert_eq!(outline(&rows("획")), ["Folders", "folder:f-plans"]);
+        assert_eq!(outline(&rows("빛")), ["Organizations", "organization:o-kr"]);
+        for query in ["", "cme", "corp acme bot"] {
+            assert!(
+                !rows(query).iter().any(|row| matches!(row, Row::Entity(_))),
+                "{query:?}"
+            );
+        }
+        assert_eq!(entities[0].spoken_label(), "Acme, Clients");
+        let folders = (0..7)
+            .map(|index| {
+                entity(
+                    Kind::Folder,
+                    &format!("f{index}"),
+                    &format!("Sprint {index}"),
+                    "",
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            outline(&rows_for_locale(
+                &[],
+                &folders,
+                &[],
+                "sprint",
+                crate::i18n::SOURCE_LOCALE
+            )),
+            [
+                "Folders",
+                "folder:f0",
+                "folder:f1",
+                "folder:f2",
+                "folder:f3",
+                "folder:f4"
+            ]
+        );
     }
 
     #[test]

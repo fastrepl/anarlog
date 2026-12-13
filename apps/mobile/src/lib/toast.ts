@@ -1,5 +1,6 @@
 export type Toast = {
   id: string;
+  tone: "warning" | "error";
   title: string;
   description?: string;
 };

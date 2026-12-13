@@ -763,7 +763,6 @@ mod portal {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn close_active_session<S: PortalSession>(
         active_session: &mut Option<S>,
         active_closed: &mut Option<BoxStream<'static, ()>>,
@@ -788,7 +787,6 @@ mod portal {
             .is_some()
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn handle_active_loss<S: PortalSession>(
         active_session: &mut Option<S>,
         active_closed: &mut Option<BoxStream<'static, ()>>,
@@ -821,7 +819,6 @@ mod portal {
         Shutdown,
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn await_while_serving<S, T>(
         future: impl Future<Output = T>,
         timeout: Duration,
@@ -963,7 +960,6 @@ mod portal {
             .any(|binding| !desired_roles.contains(shortcut_role(binding.id.as_ref())))
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn close_active_if_removed<S: PortalSession>(
         active_session: &mut Option<S>,
         active_closed: &mut Option<BoxStream<'static, ()>>,

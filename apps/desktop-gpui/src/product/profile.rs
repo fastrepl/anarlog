@@ -524,12 +524,11 @@ impl Render for ProfileCard {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use desktop_runtime::Profile;
     use gpui::{AppContext, TestAppContext};
 
     use super::*;
+    use crate::test_support::wait_until;
 
     #[gpui::test]
     fn an_edit_still_in_its_debounce_is_saved_when_settings_close(cx: &mut TestAppContext) {
@@ -541,13 +540,9 @@ mod tests {
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
         let card = cx.new(|cx| ProfileCard::new(runtime.clone(), Some(("me".into(), None)), cx));
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if card.read_with(cx, |card, _| matches!(card.load, Load::Ready)) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_until(cx.executor(), "the profile card load", || {
+            card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
+        });
         card.update(cx, |card, cx| {
             card.inputs[0]
                 .2

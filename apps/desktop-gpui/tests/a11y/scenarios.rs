@@ -355,20 +355,23 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
 #[test]
 fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     let app = Harness::start();
-    // The startup notice has to be up first to be the older toast; a busy machine can show it late.
+    // The startup notice has to be up first, or it could land on top of the stack later; a busy
+    // machine can show it late.
     app.until("the startup notice", |tree| {
         tree.try_find(Role::Status, "Transcription provider needed")
             .map(|_| ())
     });
-    // Sticky, so a slow runner can't see it time out before the click.
+    // The notice times out on its own, so two sticky toasts stack above it, and a slow runner
+    // can't see either time out before the click.
     app.app.update(|cx| {
         use desktop_gpui::application::toasts;
-        toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx)
+        toasts::show(toasts::Toast::info("Moved to Archive").sticky(), cx);
+        toasts::show(toasts::Toast::info("Saved to Clients").sticky(), cx);
     });
     app.settle();
     let tree = app.tree();
     let behind = tree
-        .find(Role::Status, "Transcription provider needed")
+        .find(Role::Status, "Moved to Archive")
         .raw()
         .bounds()
         .expect("a laid-out toast");
@@ -394,7 +397,7 @@ fn a_click_on_a_stacked_toast_does_not_open_the_note_beneath() {
     app.hover(center(front));
     let tree = app.tree();
     let behind = tree
-        .find(Role::Status, "Transcription provider needed")
+        .find(Role::Status, "Moved to Archive")
         .raw()
         .bounds()
         .unwrap();

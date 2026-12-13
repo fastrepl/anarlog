@@ -1028,7 +1028,6 @@ async fn load_session_attachment_rows(
 
 /// Uploads one local attachment for a share via `prepare_shared_upload` -> reserve -> upload-grant ->
 /// signed TUS -> validate -> 11-minute finalize -> validate -> cleanup.
-#[allow(clippy::too_many_arguments)]
 pub async fn prepare_session_share_attachment(
     pool: &SqlitePool,
     vault: &Path,
@@ -1697,7 +1696,6 @@ impl super::Core {
         ))
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn toggle_shared_attachment(
         &self,
         services: &Services,

@@ -36,7 +36,6 @@ use crate::{
 };
 
 const SAVE_DELAY: Duration = Duration::from_millis(250);
-const PRO_REQUIRED: &str = "This requires Anarlog Pro";
 
 pub enum TemplatesEvent {
     Back,
@@ -95,9 +94,6 @@ pub struct TemplatesView {
     signed_in: bool,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
-    /// The visible "requires Pro" toast, by sequence number.
-    notice: Option<(u64, list::WarningToast)>,
-    notices: u64,
     message: String,
     cancel: CancellationToken,
     focus: FocusHandle,
@@ -188,8 +184,6 @@ impl TemplatesView {
             signed_in: false,
             sharing: None,
             shared_library,
-            notice: None,
-            notices: 0,
             message: String::new(),
             auto: None,
             dragged_section: None,
@@ -478,47 +472,15 @@ impl TemplatesView {
 
     /// `useNotifyPlanRequired`: a six-second warning toast with Upgrade.
     fn notify_pro(&mut self, cx: &mut Context<Self>) {
-        const TOTAL: u64 = 6_000;
-        const TICK: u64 = 100;
-        self.notices += 1;
-        let id = self.notices;
-        self.notice = Some((
-            id,
-            list::WarningToast {
-                message: crate::i18n::t(PRO_REQUIRED, cx),
-                action: crate::i18n::t("Upgrade", cx),
-                remaining_ms: TOTAL,
-                total_ms: TOTAL,
-                paused: false,
-            },
-        ));
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(TICK))
-                    .await;
-                let open = this.update(cx, |this, cx| {
-                    let Some((_, toast)) =
-                        this.notice.as_mut().filter(|(current, _)| *current == id)
-                    else {
-                        return false;
-                    };
-                    if !toast.paused {
-                        toast.remaining_ms = toast.remaining_ms.saturating_sub(TICK);
-                        if toast.remaining_ms == 0 {
-                            this.notice = None;
-                        }
-                        cx.notify();
-                    }
-                    this.notice.is_some()
+        let view = cx.entity().downgrade();
+        crate::product::account::plan_required_toast(
+            move |_, cx| {
+                let _ = view.update(cx, |_, cx| {
+                    cx.emit(TemplatesEvent::Product(ProductRoute::Billing))
                 });
-                if !matches!(open, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.notify();
+            },
+            cx,
+        );
     }
 
     /// Runs a write; ids it returns become the selection, errors become the message.
@@ -2088,29 +2050,6 @@ impl Render for TemplatesView {
                         .child(self.message.clone()),
                 )
             })
-            .when_some(self.notice.as_ref(), |view, (_, toast)| {
-                view.child(toast.render(
-                    [
-                        Box::new(cx.listener(|this, _, _, cx| {
-                            this.notice = None;
-                            cx.emit(TemplatesEvent::Product(ProductRoute::Billing));
-                            cx.notify();
-                        })),
-                        Box::new(cx.listener(|this, _, _, cx| {
-                            this.notice = None;
-                            cx.notify();
-                        })),
-                        Box::new(cx.listener(|this, _, _, cx| {
-                            if let Some((_, toast)) = &mut this.notice {
-                                toast.paused = !toast.paused;
-                            }
-                            cx.notify();
-                        })),
-                    ],
-                    window,
-                    colors,
-                ))
-            })
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))
             })
@@ -2263,6 +2202,39 @@ mod tests {
         // With nothing pending or in flight, a flush stays immediate.
         let idle = view.update(cx, |view, cx| view.flush(cx));
         assert!(idle.now_or_never().expect("nothing to save").is_ok());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Templates drew its own Pro notice, with the old countdown strip and a timer that ignored
+    /// the pointer, instead of the app's toast.
+    #[gpui::test]
+    fn the_pro_notice_is_an_app_toast_whose_upgrade_opens_billing(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| crate::application::toasts::install(cx));
+        let view = cx.new(|cx| TemplatesView::new(runtime.clone(), cx));
+        let billing = std::rc::Rc::new(std::cell::Cell::new(false));
+        cx.update(|_, cx| {
+            let billing = billing.clone();
+            cx.subscribe(&view, move |_, event, _| {
+                if matches!(event, TemplatesEvent::Product(ProductRoute::Billing)) {
+                    billing.set(true);
+                }
+            })
+            .detach();
+        });
+        view.update(cx, |view, cx| view.notify_pro(cx));
+        assert!(cx.update(|_, cx| crate::application::toasts::is_showing("plan-required", cx)));
+        assert!(cx.update(|window, cx| {
+            crate::application::toasts::trigger_action("plan-required", window, cx)
+        }));
+        assert!(billing.get());
         block_on(runtime.shutdown()).unwrap();
     }
 }
