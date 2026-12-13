@@ -517,7 +517,7 @@ fn header_tabs(
     pointer(cx, window, 455., 300.);
     sql(
         runtime,
-        "UPDATE sessions SET title = 'Vendor review with Northwind procurement, security and legal' WHERE id = 's-vendor'",
+        "UPDATE sessions SET title = 'Vendor review with Northwind procurement, security, legal and finance on the analytics renewal' WHERE id = 's-vendor'",
     );
     open(cx, window, Route::Session(SessionId("s-critique".into())));
     open(cx, window, Route::Session(SessionId("s-vendor".into())));

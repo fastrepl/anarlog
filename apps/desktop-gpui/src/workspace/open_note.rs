@@ -3741,8 +3741,9 @@ impl NoteView {
         // Only the breadcrumb sits over the memo it hands Enter and the arrows on to.
         self.title
             .update(cx, |title, _| title.set_editor_keys(breadcrumb));
-        // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
-        // `max-w-56`; the input itself draws 14px semibold text.
+        // The title is `w-fit` over itself and its placeholder, uncapped so a long title fills the
+        // room up to the tabs and actions before it ends in an ellipsis; the input draws 14px
+        // semibold text.
         let title_width = {
             let font = gpui::Font {
                 weight: gpui::FontWeight::SEMIBOLD,
@@ -3764,7 +3765,7 @@ impl NoteView {
             };
             let title = self.title.read(cx).buffer.text.clone();
             let untitled = crate::i18n::t("Untitled", cx);
-            (measure(&title).max(measure(untitled)) + px(2.)).min(px(224.))
+            measure(&title).max(measure(untitled)) + px(2.)
         };
         let in_title_bar = self.title_bar.is_some();
         let header = div()
