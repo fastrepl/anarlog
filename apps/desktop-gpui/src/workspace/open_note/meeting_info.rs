@@ -2069,6 +2069,7 @@ mod tests {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
+            panic!("Meeting info did not settle");
         };
         let chips = || {
             let tree = window.draw_tree();
