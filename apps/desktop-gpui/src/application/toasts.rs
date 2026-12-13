@@ -370,7 +370,9 @@ impl Toasts {
             .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
         {
             Some(item) => {
-                item.deadline = None;
+                if let Some(deadline) = item.deadline.take() {
+                    item.remaining = Some(deadline.saturating_duration_since(now));
+                }
                 item.leaving = Some(now);
                 true
             }
@@ -385,6 +387,7 @@ impl Toasts {
         for item in &mut self.items {
             if item.leaving.is_none() && item.deadline.is_some_and(|deadline| deadline <= now) {
                 item.deadline = None;
+                item.remaining = Some(Duration::ZERO);
                 item.leaving = Some(now);
                 timed_out.extend(item.toast.on_timeout.clone());
             }
@@ -977,6 +980,11 @@ mod tests {
         };
         toasts.expire(start + Duration::from_secs(3));
         assert!(leaving(&toasts, "a"));
+        assert_eq!(
+            toasts.items[0].remaining(start + Duration::from_secs(3)),
+            Some(Duration::ZERO),
+            "a toast leaving on timeout shows its timer ran out"
+        );
         assert!(!leaving(&toasts, "b"));
         toasts.expire(start + Duration::from_secs(5));
         assert!(leaving(&toasts, "b"));

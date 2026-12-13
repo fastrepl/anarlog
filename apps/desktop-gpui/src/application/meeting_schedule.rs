@@ -1207,8 +1207,18 @@ impl ApplicationView {
                         Ok(result) => {
                             let sample = state.observe(&result);
                             if let Some(warning) = sample.warning {
-                                let _ = this.update(cx, |_, cx| {
-                                    warn("meeting-chat-capture-warning", warning.message(), cx)
+                                let id = "meeting-chat-capture-warning";
+                                let _ = this.update(cx, |_, cx| match warning {
+                                    // Settings > Permissions shows the missing permission.
+                                    capture::Warning::AccessibilityPermission => {
+                                        super::toasts::show(
+                                            super::toasts::Toast::warning(warning.message()).id(id),
+                                            cx,
+                                        )
+                                    }
+                                    capture::Warning::AccessibilityBus => {
+                                        warn(id, warning.message(), cx)
+                                    }
                                 });
                             }
                             if !sample.entries.is_empty() {

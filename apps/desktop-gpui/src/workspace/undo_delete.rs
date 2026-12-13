@@ -437,9 +437,11 @@ impl WorkspaceView {
                 let mut wait = UNDO_TIMEOUT;
                 while !wait.is_zero() {
                     cx.background_executor().timer(wait).await;
+                    // A held toast's time left stays put, so the check backs off.
                     wait = cx
                         .update(|cx| toasts::time_left(&toast_id, cx))
-                        .unwrap_or_default();
+                        .filter(|left| !left.is_zero())
+                        .map_or(Duration::ZERO, |left| left.max(Duration::from_millis(100)));
                 }
                 let _ = this.update(cx, |this, cx| this.confirm_deletion(&key, cx));
             })
