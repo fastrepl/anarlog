@@ -1,5 +1,6 @@
 -- Fictional library for visual comparison. Times are relative to `now` so Home's Upcoming
--- days and Past notes buckets (Today, 6 days ago, ...) render the same way on every run.
+-- days and Past notes buckets (Today, 6 days ago, ...) render the same way on every run. A note
+-- meant for Today starts no earlier than the local midnight, so a run just after it keeps it there.
 INSERT INTO
   calendars (id, name, enabled, provider, source, color)
 VALUES
@@ -136,7 +137,13 @@ VALUES
   (
     's-welcome',
     'Welcome to Anarlog',
-    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-90 minutes'),
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      max(
+        julianday('now', '-90 minutes'),
+        julianday('now', 'localtime', 'start of day', 'utc')
+      )
+    ),
     '',
     '',
     ''

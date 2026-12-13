@@ -13,8 +13,20 @@ VALUES
   (
     's-standup',
     'Design standup',
-    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 minutes'),
-    strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-3 minutes'),
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      max(
+        julianday('now', '-3 minutes'),
+        julianday('now', 'localtime', 'start of day', 'utc')
+      )
+    ),
+    strftime(
+      '%Y-%m-%dT%H:%M:%SZ',
+      max(
+        julianday('now', '-3 minutes'),
+        julianday('now', 'localtime', 'start of day', 'utc')
+      )
+    ),
     '',
     ''
   ),
