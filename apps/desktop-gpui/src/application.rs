@@ -2388,13 +2388,11 @@ impl ApplicationView {
                 // timeout) stops the quit: dropping the template save would cancel it, and its
                 // failed edits restore only from it.
                 let mut saved = Vec::new();
-                // A summary saves only once it is complete, so one still generating is abandoned.
-                let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
                 let drain = futures::future::join3(
                     drain_imports,
                     async move {
                         if let Some(drain_summaries) = drain_summaries {
-                            futures::future::select(drain_summaries, summary_cap).await;
+                            drain_summaries.await;
                         }
                     },
                     async move {
@@ -2410,7 +2408,7 @@ impl ApplicationView {
                     futures::future::Either::Right(_)
                 ) {
                     saved.push(Err(ServiceError::Failed(
-                        "A chat reply or attachment import did not stop in time; retry quitting.".into(),
+                        "A summary, chat reply or attachment import did not stop in time; retry quitting.".into(),
                     )));
                 }
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
@@ -3041,8 +3039,7 @@ fn quit_drained(cx: &mut gpui::App) {
         );
         tracing::error!(%error, "the app could not relaunch");
     }
-    // Telemetry never holds quit: this send only lands if it finishes before the process exits.
-    std::thread::spawn(|| crate::telemetry::close_sentry(Duration::from_secs(2)));
+    crate::telemetry::close_sentry(Duration::from_secs(2));
     cx.quit();
 }
 
