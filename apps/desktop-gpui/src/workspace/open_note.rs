@@ -3785,72 +3785,90 @@ impl NoteView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
-            .when(switcher, |view| {
-                view.child(self.view_switcher(&tabs, &current, colors, cx))
-            })
-            .when(inline_title, |view| {
-                view.child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .w(title_width)
-                        .when(switcher, |view| view.ml_2())
-                        .child(self.title.clone()),
-                )
-            })
-            .when(breadcrumb, |view| {
-                let folder = folder_label(&self.details.folder_path);
-                view.child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap_1()
-                        .when(!folder.is_empty(), |view| {
-                            view.child(
-                                div()
-                                    .id("note-breadcrumb-folder")
-                                    .debug_selector(|| "note-breadcrumb-folder".into())
-                                    .a11y_link(folder.clone())
-                                    .min_w_0()
-                                    .max_w(px(144.))
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(colors.muted_foreground)
-                                    .hover(|view| view.text_color(colors.foreground))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        cx.emit(NoteEvent::Open(this.folder_route()))
-                                    }))
-                                    .child(folder),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(colors.muted_foreground)
-                                    .child("/"),
-                            )
-                        })
-                        .child(
+            // The title's side takes only the room the tabs and actions leave: the title gives way
+            // first, and starts in the same place on every tab.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .when(inline_title, |view| {
+                        view.child(
                             div()
                                 .flex()
                                 .min_w_0()
                                 .w(title_width)
                                 .child(self.title.clone()),
-                        ),
-                )
-            })
-            // A standalone window's header is its macOS title bar, as is the main window's there.
-            .child(if self.standalone || in_title_bar {
-                crate::platform::windows::title_area()
-            } else {
-                div().flex_1().min_w_0()
-            })
+                        )
+                    })
+                    .when(breadcrumb, |view| {
+                        let folder = folder_label(&self.details.folder_path);
+                        view.child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1()
+                                .when(!folder.is_empty(), |view| {
+                                    view.child(
+                                        div()
+                                            .id("note-breadcrumb-folder")
+                                            .debug_selector(|| "note-breadcrumb-folder".into())
+                                            .a11y_link(folder.clone())
+                                            .min_w_0()
+                                            .max_w(px(144.))
+                                            .truncate()
+                                            .text_sm()
+                                            .text_color(colors.muted_foreground)
+                                            .hover(|view| view.text_color(colors.foreground))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                cx.emit(NoteEvent::Open(this.folder_route()))
+                                            }))
+                                            .child(folder),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(colors.muted_foreground)
+                                            .child("/"),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .min_w_0()
+                                        .w(title_width)
+                                        .child(self.title.clone()),
+                                ),
+                        )
+                    })
+                    // A standalone window's header is its macOS title bar, as is the main window's
+                    // there.
+                    .child(if self.standalone || in_title_bar {
+                        crate::platform::windows::title_area()
+                    } else {
+                        div().flex_1().min_w_0()
+                    }),
+            )
+            // The tabs lead the actions; once the title is gone, the open tab's label truncates.
             .child(
                 div()
                     .flex()
-                    .flex_shrink_0()
+                    .min_w_0()
                     .items_center()
+                    .when(switcher, |view| {
+                        view.child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .mr_2()
+                                .child(self.view_switcher(&tabs, &current, colors, cx)),
+                        )
+                    })
                     .when(has_share_comments, |view| {
                         let tint = if comments_open {
                             colors.foreground
@@ -3905,6 +3923,7 @@ impl NoteView {
                             .a11y_language(more.locale)
                             .aria_expanded(self.menu)
                             .size(px(28.))
+                            .flex_shrink_0()
                             .rounded(radius::FULL)
                             .flex()
                             .items_center()

@@ -189,6 +189,10 @@ fn main() {
         meeting_info_self(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("header-tabs") {
+        header_tabs(&mut cx, window, &runtime, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -242,9 +246,9 @@ fn main() {
         Route::Session(SessionId("s-critique".into())),
     );
     capture(&mut cx, window, &out, "note-summary");
-    click(&mut cx, window, 141., 70.);
+    click(&mut cx, window, 781., 70.);
     capture(&mut cx, window, &out, "note-memos");
-    click(&mut cx, window, 154., 70.);
+    click(&mut cx, window, 818., 70.);
     capture(&mut cx, window, &out, "note-transcript");
     // Note pages hide the sidebar; its shortcut still shows it for the visit.
     type_text(&mut cx, window, &["cmd-\\"]);
@@ -497,6 +501,54 @@ fn language_chips(
     capture(cx, window, out, "language-chips-wrapped");
 }
 
+/// A note header with view tabs: the title keeps its place on every tab, and a long title ends
+/// in an ellipsis before the tabs or actions give way, beside the docked chat and at the
+/// windows' minimum widths.
+fn header_tabs(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "header-tabs-summary");
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    capture(cx, window, out, "header-tabs-transcript");
+    pointer(cx, window, 455., 300.);
+    sql(
+        runtime,
+        "UPDATE sessions SET title = 'Vendor review with Northwind procurement, security and legal' WHERE id = 's-vendor'",
+    );
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "header-tabs-long");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::OpenRightPanel, window, cx)
+    });
+    capture(cx, window, out, "header-tabs-chat-docked");
+    // Beside the docked chat's 320 points, windows 820 and 740 wide leave the note 500 and 420;
+    // then the main window's minimum with the chat docked, and the note window's minimum.
+    for (width, docked) in [(820., true), (740., true), (500., true), (420., false)] {
+        if !docked {
+            chat(cx, window, |chat, window, cx| {
+                chat.event(ChatEvent::Close, window, cx)
+            });
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+        let name = if docked {
+            format!("header-tabs-chat-docked-{width}")
+        } else {
+            format!("header-tabs-{width}")
+        };
+        capture(cx, window, out, &name);
+    }
+}
+
 /// The transcript, its speaker picker and a live note's captions once the self contact is
 /// marked "This is me".
 fn self_label(
@@ -714,7 +766,7 @@ fn app_links_and_transcript_selection(
     capture(cx, window, out, "note-app-links");
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     // The select circles of "It does." (Speaker 2) and the Speaker 3 segment after it.
     click(cx, window, 20., 460.);
     click(cx, window, 20., 529.);
@@ -722,7 +774,7 @@ fn app_links_and_transcript_selection(
     click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
 }
 
 /// Settings › Transcription's provider and model menus, which are at least as wide as their
@@ -2172,7 +2224,7 @@ fn note_depth(
 ) {
     // The active summary tab opens the template picker.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    click(cx, window, 62., 70.);
+    click(cx, window, 703., 70.);
     capture(cx, window, out, "summary-picker");
     type_text(cx, window, &["escape"]);
     // A transcript without a summary offers to generate one.
@@ -2182,12 +2234,12 @@ fn note_depth(
     // opens the speaker picker.
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-vendor");
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     capture(cx, window, out, "transcript-edit");
     click(cx, window, 44., 115.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     // A note without a memo document: the empty editor with suggested templates.
     open(cx, window, Route::Session(SessionId("s-intro".into())));
     capture(cx, window, out, "memo-templates");
@@ -2263,7 +2315,7 @@ fn note_header(
     type_text(cx, window, &["escape"]);
     // The active summary tab's right-click menu.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    right_click(cx, window, 62., 70.);
+    right_click(cx, window, 703., 70.);
     capture(cx, window, out, "summary-tab-menu");
     click(cx, window, 700., 400.);
 }
@@ -2620,15 +2672,15 @@ fn note_title(
     set_live(cx, None);
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     capture(cx, window, out, "note-title-recorded");
-    // Typing where the title sits beside the view tabs, then Enter.
-    click(cx, window, 240., 63.);
+    // Typing in the title, which leads the header whatever its tabs, then Enter.
+    click(cx, window, 40., 63.);
     write(cx, window, "Vendor review");
     type_text(cx, window, &["enter"]);
     capture(cx, window, out, "note-title-recorded-typed");
     open(cx, window, Route::Session(SessionId("s-critique".into())));
     capture(cx, window, out, "note-title-summary");
     // The Memos tab of a summarized note.
-    click(cx, window, 150., 63.);
+    click(cx, window, 781., 63.);
     capture(cx, window, out, "note-title-summary-memos");
 }
 
@@ -2645,7 +2697,7 @@ fn transcript_files(
     std::fs::create_dir_all(&audio).unwrap();
     std::fs::write(audio.join("audio.wav"), wav(20)).unwrap();
     open(cx, window, Route::Session(SessionId("s-voice-memo".into())));
-    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-audio-empty");
     click(cx, window, 888., 70.);
     capture(cx, window, out, "note-menu-audio");
@@ -2710,18 +2762,18 @@ fn transcript_files(
 
     open(cx, window, Route::Session(SessionId("s-retro".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    right_click(cx, window, 132., 70.);
+    right_click(cx, window, 777., 70.);
     capture(cx, window, out, "transcript-tab-menu");
     right_click(cx, window, 600., 120.);
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
     // In edit mode a click selects the second segment; ⌘⇧↓ extends to the last one.
-    click(cx, window, 132., 70.);
+    click(cx, window, 777., 70.);
     click(cx, window, 230., 238.);
     type_text(cx, window, &["cmd-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 132., 70.);
+    click(cx, window, 777., 70.);
 }
 
 type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Transcription>>;
@@ -2730,10 +2782,10 @@ type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Trans
 const RETRANSCRIBE: (f32, f32) = (391., 446.);
 const STOP_TRANSCRIPTION: (f32, f32) = (455., 449.);
 
-/// The transcript tab of a finished meeting (Summary, Memos, Transcript) and of a live one
-/// (Memos, Transcript), by window position.
-const TRANSCRIPT_TAB_AFTER: (f32, f32) = (174., 70.);
-const TRANSCRIPT_TAB_LIVE: (f32, f32) = (107., 70.);
+/// The Transcript tab, by window position: the tabs end just before the header's actions, so it
+/// sits beside a finished note's share and More buttons, and beside a live meeting's Stop.
+const TRANSCRIPT_TAB_AFTER: (f32, f32) = (818., 70.);
+const TRANSCRIPT_TAB_LIVE: (f32, f32) = (768., 70.);
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
     cx.update(|cx| {
