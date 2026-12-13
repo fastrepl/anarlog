@@ -3,6 +3,8 @@ use super::language;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum PyannoteDiarizationModel {
     #[default]
+    #[serde(rename = "precision-3")]
+    Precision3,
     #[serde(rename = "precision-2")]
     Precision2,
     #[serde(rename = "community-1")]
