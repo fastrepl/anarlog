@@ -400,15 +400,6 @@ impl NativeEvents {
         });
     }
 
-    /// The tray's Quit joins every other quit instead of the native event queue.
-    fn tray_event(&self, action: TrayAction) -> Option<NativeEvent> {
-        if action == TrayAction::Quit {
-            self.quit();
-            return None;
-        }
-        Some(NativeEvent::Action(action))
-    }
-
     #[cfg(test)]
     fn take_quits(&self) -> usize {
         let mut requests = self.quit_requests.lock().unwrap();
@@ -636,11 +627,7 @@ impl NativeEvents {
             if ready && let Err(error) = tray.update(model) {
                 tracing::warn!(%error, "tray update failed");
             }
-            incoming.extend(
-                tray.poll()
-                    .into_iter()
-                    .filter_map(|action| self.tray_event(action)),
-            );
+            incoming.extend(tray.poll().into_iter().map(NativeEvent::Action));
         }
         crate::platform::tray::pump_native_events();
         for _ in 0..64 {
@@ -1042,9 +1029,6 @@ mod tests {
             id: tray_icon::menu::MenuId::new("anlg_tray_quit"),
         });
         reaches("the tray menu's Quit click", cx);
-
-        assert!(events.tray_event(TrayAction::Quit).is_none());
-        reaches("a polled tray Quit", cx);
 
         #[cfg(target_os = "macos")]
         {
