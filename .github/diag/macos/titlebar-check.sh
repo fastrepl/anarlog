@@ -93,7 +93,9 @@ shot() {
 ax_press() {
   osascript <<EOF 2>>"$out/osascript.err"
 tell application "System Events" to tell (first process whose unix id is $pid)
-  repeat with e in (entire contents of window 1)
+  set els to entire contents of window 1
+  repeat with k from 1 to count of els
+    set e to item k of els
     try
       if (description of e) contains "$1" or (name of e) contains "$1" then
         perform action "AXPress" of e
@@ -136,9 +138,10 @@ on run argv
     set {wx, wy} to position of w
     set {ww, wh} to size of w
     set end of dumpLines to "window" & tab & wx & tab & wy & tab & ww & tab & wh
-    set i to 0
-    repeat with e in (entire contents of w)
-      set i to i + 1
+    set els to entire contents of w
+    set failures to 0
+    repeat with i from 1 to count of els
+      set e to item i of els
       try
         set {ex, ey} to position of e
         set {ew, eh} to size of e
@@ -169,6 +172,9 @@ on run argv
           end if
           set end of dumpLines to (i as text) & tab & my clean(r) & tab & my clean(sr) & tab & my clean(d) & tab & my clean(n) & tab & my clean(v) & tab & ex & tab & ey & tab & ew & tab & eh & tab & my clean(f) & tab & my clean(sel)
         end if
+      on error errMsg
+        set failures to failures + 1
+        if failures < 4 then set end of dumpLines to "error" & tab & (i as text) & tab & errMsg
       end try
     end repeat
   end tell
@@ -176,7 +182,7 @@ on run argv
   return dumpLines as text
 end run
 EOF
-  note "ax dump $name ($mode): $(($(wc -l <"$out/ax-$name.tsv") - 1)) elements in $((SECONDS - started)) s"
+  note "ax dump $name ($mode): $(grep -c -v -E '^(window|error)' "$out/ax-$name.tsv") elements in $((SECONDS - started)) s $(grep -m1 '^error' "$out/ax-$name.tsv" | tr '\t' ' ')"
 }
 # Dumps the AX tree as $1 and sets gx, gy to the middle of the row's largest empty gap.
 row_point() {
