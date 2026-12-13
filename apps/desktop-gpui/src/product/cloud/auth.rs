@@ -239,11 +239,6 @@ impl fmt::Debug for AuthLease {
 }
 
 impl AuthLease {
-    pub fn authorize(&self, request: reqwest::RequestBuilder) -> Result<reqwest::RequestBuilder> {
-        self.check()?;
-        Ok(request.bearer_auth(self.token.as_str()))
-    }
-
     pub fn access_token(&self) -> Result<&str> {
         self.check()?;
         Ok(self.token.as_str())
