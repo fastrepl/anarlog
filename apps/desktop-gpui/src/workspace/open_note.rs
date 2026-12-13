@@ -411,6 +411,15 @@ fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) ->
     }
 }
 
+/// Whether a stored summary has content, which its editor shows under the note title.
+fn summary_written(document: &DocumentSnapshot) -> bool {
+    if document.body_format.as_ref() == "markdown" {
+        !document.body.trim().is_empty()
+    } else {
+        first_line_title(&document.body).is_some()
+    }
+}
+
 /// The empty body a generation creates before it writes anything.
 pub(crate) fn summary_unwritten(body_format: &str, body: &str) -> bool {
     body_format == "prosemirror_json"
@@ -2840,13 +2849,7 @@ impl NoteView {
             .iter()
             .find(|summary| &summary.id.0 == id)
             .cloned();
-        let has_content = document.as_ref().is_some_and(|document| {
-            if document.body_format.as_ref() == "markdown" {
-                !document.body.trim().is_empty()
-            } else {
-                first_line_title(&document.body).is_some()
-            }
-        });
+        let has_content = document.as_ref().is_some_and(summary_written);
         let unwritten = !has_content
             && document
                 .as_ref()
@@ -3723,9 +3726,10 @@ impl NoteView {
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
         let breadcrumb = !switcher && self.mode == SessionMode::Inactive && !self.meeting_over();
-        // Without the breadcrumb, the title stays editable here until a summary editor shows it
-        // as its heading.
-        let inline_title = !breadcrumb && !title_in_body;
+        // Without the breadcrumb, the title stays editable here until the note has a summary,
+        // whose heading is the title from then on.
+        let inline_title =
+            !breadcrumb && !title_in_body && !self.details.summaries.iter().any(summary_written);
         // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
         // `max-w-56`; the input itself draws 14px text.
         let title_width = {
