@@ -1,8 +1,7 @@
 import { Column, FieldGroup as NativeFieldGroup } from "@expo/ui";
-import { LazyColumn } from "@expo/ui/jetpack-compose";
+import { LazyColumn, Shape, Surface } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 import { Children, isValidElement, type ComponentProps } from "react";
-import { StyleSheet } from "react-native";
 
 import { Radius, Spacing, Typography } from "@/constants/theme";
 
@@ -50,20 +49,32 @@ function Section({
         </Text>
       )}
       {rows.length > 0 && (
-        <Column
-          spacing={Spacing.xs}
+        // Style borders go through integer-dp padding, so a hairline rounds to 0. A 0dp
+        // Surface border is Compose's Dp.Hairline: exactly one pixel, like the RN root menu.
+        <Surface
+          color={Colors.surface}
+          shape={Shape.RoundedCorner({
+            cornerRadii: {
+              topStart: Radius.card,
+              topEnd: Radius.card,
+              bottomStart: Radius.card,
+              bottomEnd: Radius.card,
+            },
+          })}
+          border={{ width: 0, color: Colors.border }}
           modifiers={[fillMaxWidth()]}
-          style={{
-            backgroundColor: Colors.surface,
-            borderColor: Colors.border,
-            borderWidth: StyleSheet.hairlineWidth,
-            borderRadius: Radius.card,
-            paddingHorizontal: Spacing.compact,
-            paddingVertical: Spacing.sm,
-          }}
         >
-          {rows}
-        </Column>
+          <Column
+            spacing={Spacing.xs}
+            modifiers={[fillMaxWidth()]}
+            style={{
+              paddingHorizontal: Spacing.compact,
+              paddingVertical: Spacing.sm,
+            }}
+          >
+            {rows}
+          </Column>
+        </Surface>
       )}
       {footers}
     </Column>

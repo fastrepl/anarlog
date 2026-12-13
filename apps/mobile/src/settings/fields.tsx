@@ -1,14 +1,15 @@
 import {
+  Button as NativeButton,
   FieldGroup,
   Switch as NativeSwitch,
   Text as NativeText,
 } from "@expo/ui";
-import { font } from "@expo/ui/swift-ui/modifiers";
+import { font, foregroundStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import type { ComponentProps } from "react";
 
 import { useColors } from "./theme-provider";
 
-export { Button, ListItem, Picker, TextInput } from "@expo/ui";
+export { ListItem, Picker, TextInput } from "@expo/ui";
 
 export const FieldFooter = FieldGroup.SectionFooter;
 
@@ -48,6 +49,32 @@ export function Text({
       {...props}
       textStyle={role.muted ? { color: Colors.muted, ...textStyle } : textStyle}
       modifiers={[role.font, ...(modifiers ?? [])]}
+    />
+  );
+}
+
+// The Host tint is muted in dark mode for the native toggles, which left filled buttons
+// as a light pill with a white label. Buttons use the primary fill and label instead;
+// disabled ones keep SwiftUI's own dimmed label.
+export function Button({
+  variant = "filled",
+  disabled,
+  modifiers,
+  ...props
+}: ComponentProps<typeof NativeButton>) {
+  const Colors = useColors();
+  return (
+    <NativeButton
+      {...props}
+      variant={variant}
+      disabled={disabled}
+      modifiers={[
+        tint(Colors.primary),
+        ...(variant === "filled" && !disabled
+          ? [foregroundStyle(Colors.primaryForeground)]
+          : []),
+        ...(modifiers ?? []),
+      ]}
     />
   );
 }

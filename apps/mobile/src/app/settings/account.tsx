@@ -83,6 +83,11 @@ export default function AccountSettings() {
                   : accountPlanLabel(auth.billing, workspacePlan.data)
           }
         />
+        {auth.bypass && (
+          <FieldGroup.SectionFooter>
+            <Text>Dev build. No account needed.</Text>
+          </FieldGroup.SectionFooter>
+        )}
       </FieldGroup.Section>
       {!auth.bypass && (
         <FieldGroup.Section>
@@ -172,11 +177,6 @@ export default function AccountSettings() {
           />
           <SettingsError error={signOut.error || deleteAccount.error} />
         </FieldGroup.Section>
-      )}
-      {auth.bypass && (
-        <FieldGroup.SectionFooter>
-          <Text>Dev build. No account needed.</Text>
-        </FieldGroup.SectionFooter>
       )}
     </SettingsPage>
   );
