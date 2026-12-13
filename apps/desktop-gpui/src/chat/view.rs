@@ -519,10 +519,11 @@ impl ChatView {
                 view.h(px(36.))
                     .items_start()
                     .pt(px(9.))
-                    // Its top padding is in the macOS title bar too.
+                    // Its top padding is in the macOS title bar too, apart from the panel's
+                    // resize grip along its left edge.
                     .children(
                         crate::platform::windows::title_bar_space()
-                            .map(|space| space.absolute().top_0().left_0().right_0().h(px(9.))),
+                            .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
                     )
             })
             .when(!right, |view| view.h(px(44.)).items_center())

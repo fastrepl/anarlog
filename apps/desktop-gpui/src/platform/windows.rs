@@ -529,16 +529,27 @@ pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> 
     false
 }
 
-/// The window whose macOS title-bar space the left button went down in (0 for none). Its next
-/// move with that button held moves the window; any other press or release cancels it.
-static TITLE_BAR_PRESS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The window whose macOS title-bar space the left button went down in. Its next move with that
+/// button held moves the window; any other press or release cancels it.
+#[derive(Default)]
+struct TitleBarPress(Option<gpui::WindowId>);
+
+impl gpui::Global for TitleBarPress {}
+
+fn title_bar_press(cx: &App) -> Option<gpui::WindowId> {
+    cx.try_global::<TitleBarPress>().and_then(|press| press.0)
+}
+
+fn set_title_bar_press(press: Option<gpui::WindowId>, cx: &mut App) {
+    if title_bar_press(cx) != press {
+        cx.set_global(TitleBarPress(press));
+    }
+}
 
 /// Empty space in a row that stands in for the macOS title bar. The app owns title-bar dragging
 /// there (`app_owns_titlebar_drag`): a drag that starts here moves the window, a double-click
 /// does what "Double-click a window's title bar to" says, and a click still reaches what's below.
 pub fn title_area() -> gpui::Div {
-    use std::sync::atomic::Ordering::Relaxed;
-
     use gpui::prelude::*;
     gpui::div()
         .flex_1()
@@ -549,7 +560,7 @@ pub fn title_area() -> gpui::Div {
                 // Once, however many title areas overlap here.
                 cx.stop_propagation();
             } else if cfg!(target_os = "macos") {
-                TITLE_BAR_PRESS.store(window.window_handle().window_id().as_u64(), Relaxed);
+                set_title_bar_press(Some(window.window_handle().window_id()), cx);
             }
         })
         .when(cfg!(target_os = "macos"), |area| {
@@ -567,22 +578,19 @@ pub fn title_area() -> gpui::Div {
 /// Moves the window on the first held move after a press in its title-bar space, wherever the
 /// pointer has gone by then, and drops the press on the window's next press or release.
 fn follow_title_bar_press(window: &mut Window) {
-    use std::sync::atomic::Ordering::Relaxed;
-
-    let id = window.window_handle().window_id().as_u64();
-    window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, _| {
+    let id = window.window_handle().window_id();
+    window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
         if phase.capture() {
-            TITLE_BAR_PRESS.store(0, Relaxed);
+            set_title_bar_press(None, cx);
         }
     });
-    window.on_mouse_event(|_: &gpui::MouseUpEvent, _, _, _| TITLE_BAR_PRESS.store(0, Relaxed));
-    window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, _| {
+    window.on_mouse_event(|_: &gpui::MouseUpEvent, _, _, cx| set_title_bar_press(None, cx));
+    window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
         if phase.bubble()
             && event.pressed_button == Some(gpui::MouseButton::Left)
-            && TITLE_BAR_PRESS
-                .compare_exchange(id, 0, Relaxed, Relaxed)
-                .is_ok()
+            && title_bar_press(cx) == Some(id)
         {
+            set_title_bar_press(None, cx);
             #[cfg(not(test))]
             start_window_move(window);
             #[cfg(test)]
@@ -622,7 +630,9 @@ pub fn window_controls_area(cx: &App) -> Option<gpui::Div> {
             .top_0()
             .left_0()
             .w(crate::zoom::window_controls_gutter(cx))
-            .h(crate::zoom::title_bar_height(cx))
+            // The corner grows as the content zooms out, but the 48px headers that leave it
+            // empty (Settings, the custom sidebars) don't, and their content starts below them.
+            .h(crate::zoom::title_bar_height(cx).min(px(48.)))
     })
 }
 

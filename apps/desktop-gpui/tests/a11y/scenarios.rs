@@ -512,6 +512,21 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .unwrap();
     drag(center(manage), below);
     assert_eq!(window.borrow().moves, 1);
+
+    // Zoomed out, the traffic lights' corner is taller than Settings' header, above its search.
+    let dir = tempfile::tempdir().unwrap();
+    let zoom = dir.path().join("zoom.json");
+    std::fs::write(&zoom, "0.5").unwrap();
+    app.app
+        .update(|cx| cx.set_global(desktop_gpui::zoom::Zoom::load(zoom)));
+    let search = app
+        .tree()
+        .find(Role::TextInput, "Search settings")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(search), below);
+    assert_eq!(window.borrow().moves, 1);
 }
 
 fn current_route(app: &Harness) -> Route {
