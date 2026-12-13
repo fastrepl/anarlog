@@ -92,13 +92,11 @@ fn updater(cx: &App) -> desktop_runtime::Result<Arc<NativeUpdater>> {
     NativeUpdater::new(crate::platform::updater::config(channel_run)?).map(Arc::new)
 }
 
-/// Who asked to install: the tray's dialogs, the update toast or Settings, or a quit with
-/// automatic updates on.
+/// Who asked to install: the tray's dialogs, or the update toast or Settings.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Tray,
     Toast,
-    Quit,
 }
 
 /// "Automatically install updates" once preferences have loaded, which happens right after
@@ -316,8 +314,6 @@ pub(super) struct Lifecycle {
     pending_dir: PathBuf,
     /// The last save or removal of the pending update; each waits for the one before it.
     pending_task: Option<Task<()>>,
-    /// A quit installing the downloaded update before it drains.
-    quit_install: Option<Task<()>>,
     /// The "Stop recording and quit?" alert while it is open.
     quit_confirm: Option<Task<()>>,
     /// Quit hid every window while a recording finalizes.
@@ -341,7 +337,6 @@ impl Lifecycle {
             ready: None,
             pending_dir,
             pending_task: None,
-            quit_install: None,
             quit_confirm: None,
             quit_hidden: false,
         }
@@ -527,7 +522,7 @@ impl ApplicationView {
     /// A real quit. When a draft or pending save holds it back, the main window shows why.
     pub(super) fn quit_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.request_quit(cx);
-        if !self.closing && !self.drained && self.lifecycle.quit_install.is_none() {
+        if !self.closing && !self.drained {
             self.show_main(window, cx);
         }
     }
@@ -997,19 +992,11 @@ impl ApplicationView {
     }
 
     /// Installs the downloaded update, then quits through the drain into it: the new package
-    /// relaunches, or on Windows the NSIS installer runs and relaunches it. A quit's install
-    /// relaunches nothing, and on Windows the installer runs once the app has quit. The install
+    /// relaunches, or on Windows the NSIS installer runs and relaunches it. The install
     /// resolves to whether it succeeded; `None` when it doesn't start. Nothing installs while
     /// a meeting is captured.
     fn install_update(&mut self, source: Source, cx: &mut Context<Self>) -> Option<Task<bool>> {
-        let quit = source == Source::Quit;
-        let ready = matches!(self.lifecycle.update, UpdateMenu::RestartToApply(_));
-        if self.lifecycle.installing
-            || self.closing
-            || self.drained
-            || self.shutdown_begun()
-            || (quit && !ready)
-        {
+        if self.lifecycle.installing || self.closing || self.drained || self.shutdown_begun() {
             return None;
         }
         let installer = NativeUpdater::permit_install(InstallConditions {
@@ -1024,7 +1011,6 @@ impl ApplicationView {
                 match source {
                     Source::Tray => notify("Update Failed", message, cx),
                     Source::Toast => super::toasts::error(message, cx),
-                    Source::Quit => tracing::info!(%error, "update not installed at quit"),
                 }
                 return None;
             }
@@ -1082,13 +1068,12 @@ impl ApplicationView {
                 },
                 |cx| {
                     this.update(cx, |this, cx| {
-                        this.can_install_now(quit, cx)
-                            .then(|| this.pause_writers(cx))
+                        this.can_install_now(cx).then(|| this.pause_writers(cx))
                     })
                     .map_err(|_| ServiceError::Closed)
                 },
                 |cx| {
-                    this.update(cx, |this, cx| this.can_install_now(quit, cx))
+                    this.update(cx, |this, cx| this.can_install_now(cx))
                         .map_err(|_| ServiceError::Closed)
                 },
                 |update| async move {
@@ -1104,16 +1089,7 @@ impl ApplicationView {
                 cx.notify();
                 match outcome {
                     Ok(InstallOutcome::Installed(restart)) => {
-                        let restart = match restart {
-                            Restart::Installer(installer) if quit => {
-                                Some(Restart::Install(installer))
-                            }
-                            _ if quit => None,
-                            restart => Some(restart),
-                        };
-                        if let Some(restart) = restart {
-                            crate::platform::windows::request_restart(restart);
-                        }
+                        crate::platform::windows::request_restart(restart);
                         this.request_quit_after_update(cx);
                         (true, None)
                     }
@@ -1179,55 +1155,20 @@ impl ApplicationView {
     }
 
     /// The guards every install re-checks before pausing writers and again right before it
-    /// installs. A quit's install also needs automatic updates to still be on.
-    fn can_install_now(&mut self, quit: bool, cx: &mut Context<Self>) -> bool {
+    /// installs.
+    fn can_install_now(&mut self, cx: &mut Context<Self>) -> bool {
         !(self.closing
             || self.drained
             || self.shutdown_begun()
             || self.meeting_live()
-            || (quit && self.notifications.automatic_updates() != Some(true))
             || self
                 .product
                 .as_ref()
                 .is_some_and(|view| !view.update(cx, |view, cx| view.can_close(cx))))
     }
 
-    /// A quit with automatic updates on installs the downloaded update first, through the same
-    /// guards as Restart, and never relaunches. A live meeting, an install that can't start or
-    /// one that fails leaves it to the next launch, and the quit goes on as usual. A deb update
-    /// never installs here (`installs_automatically`).
-    pub(super) fn install_at_quit(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.lifecycle.quit_install.is_some() {
-            return true;
-        }
-        // A relaunch the app asked for (Retry after a failed startup) quits as it always did.
-        if self.notifications.automatic_updates() != Some(true)
-            || !crate::platform::updater::installs_automatically()
-            || crate::platform::windows::restart_requested()
-        {
-            return false;
-        }
-        let Some(install) = self.install_update(Source::Quit, cx) else {
-            return false;
-        };
-        self.hide_windows_for_quit(cx);
-        self.lifecycle.quit_install = Some(cx.spawn(async move |this, cx| {
-            let installed = install.await;
-            let _ = this.update(cx, |this, cx| {
-                this.lifecycle.quit_install = None;
-                if !installed {
-                    this.request_quit_with(false, cx);
-                }
-                if !this.closing && !this.drained {
-                    this.show_windows_after_quit_stopped(cx);
-                }
-            });
-        }));
-        true
-    }
-
     /// Keeps the downloaded update on disk, so the next launch installs it before its window
-    /// opens if this run doesn't install it as it quits.
+    /// opens unless Restart installs it first.
     fn save_pending_update(&mut self, cx: &mut Context<Self>) {
         let Some(update) = self.lifecycle.ready.clone() else {
             return;
@@ -1977,14 +1918,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| async { panic!("update install must defer while quit drains") },
@@ -2273,14 +2213,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| {
@@ -2388,14 +2327,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| async { panic!("update install must abort on rename failure") },
@@ -2504,14 +2442,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| {
@@ -3017,14 +2954,13 @@ mod tests {
                     |cx| {
                         app_for_task
                             .update(cx, |this, cx| {
-                                this.can_install_now(false, cx)
-                                    .then(|| this.pause_writers(cx))
+                                this.can_install_now(cx).then(|| this.pause_writers(cx))
                             })
                             .map_err(|_| ServiceError::Closed)
                     },
                     |cx| {
                         app_for_task
-                            .update(cx, |this, cx| this.can_install_now(false, cx))
+                            .update(cx, |this, cx| this.can_install_now(cx))
                             .map_err(|_| ServiceError::Closed)
                     },
                     |_| async { panic!("manual install must defer when capture goes live") },
@@ -3048,7 +2984,7 @@ mod tests {
             cx.update(|cx| {
                 fixture
                     .app_entity
-                    .update(cx, |app, cx| assert!(app.can_install_now(false, cx)));
+                    .update(cx, |app, cx| assert!(app.can_install_now(cx)));
             });
 
             let mut start_rx = gated.capture.start(fixture.session_id.clone()).unwrap();
@@ -3063,11 +2999,7 @@ mod tests {
             });
             cx.update(|cx| {
                 fixture.app_entity.update(cx, |app, cx| {
-                    assert!(!app.can_install_now(false, cx));
-                    assert!(
-                        !app.can_install_now(true, cx),
-                        "a quit never installs mid-meeting"
-                    );
+                    assert!(!app.can_install_now(cx));
                 });
             });
 

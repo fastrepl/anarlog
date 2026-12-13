@@ -324,7 +324,7 @@ pub fn installs_automatically() -> bool {
     )
 }
 
-/// Installs the update an earlier run downloaded but didn't install as it quit, before this
+/// Installs the update an earlier run downloaded but didn't install, before this
 /// launch opens a window. It installs only while the feed still offers that version and policy
 /// allows automatic updates; an offline launch keeps it for later. Returns the relaunch into the
 /// new version; on `None` the app opens as usual.

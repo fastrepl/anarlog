@@ -2279,17 +2279,10 @@ impl ApplicationView {
         cx.notify();
     }
 
+    /// A downloaded update is never installed here: the next launch installs it (`install_pending`).
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
-        self.request_quit_with(true, cx);
-    }
-
-    /// `install_update`: a downloaded automatic update installs first (`install_at_quit`).
-    fn request_quit_with(&mut self, install_update: bool, cx: &mut Context<Self>) {
         if !self.closing && !self.drained && self.recording_in_progress() {
             self.confirm_quit_while_recording(cx);
-            return;
-        }
-        if install_update && self.install_at_quit(cx) {
             return;
         }
         self.request_quit_inner(false, cx);

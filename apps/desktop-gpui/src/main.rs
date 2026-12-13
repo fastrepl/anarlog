@@ -112,7 +112,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::platform::updater::cleanup_stale_installers();
     }
     let managed_settings = database.with_file_name("managed_settings.json");
-    // An update an earlier run downloaded but didn't install as it quit installs now, before the
+    // An update an earlier run downloaded but didn't install installs now, before the
     // library opens or any window shows, and the new version starts instead. A launch that
     // carries links opens them first; the next launch installs it. macOS hands links over only
     // once the app runs, so there it waits for them (below).
