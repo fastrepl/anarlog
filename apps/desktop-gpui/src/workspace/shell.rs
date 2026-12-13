@@ -656,7 +656,10 @@ impl WorkspaceView {
         match event {
             OpenNote::Current(id) => self.open_session(id.clone(), cx),
             OpenNote::Calendar => self.navigate(Navigate::Open(Route::Calendar, true), cx),
-            OpenNote::StopListening => cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop)),
+            OpenNote::StopListening(session_id) => {
+                let sessions = vec![session_id.clone()];
+                cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
+            }
             OpenNote::Event(event) => {
                 if !self.can_navigate(cx) || self.library.read(cx).opening() {
                     return;

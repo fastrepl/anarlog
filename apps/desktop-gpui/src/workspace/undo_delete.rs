@@ -22,6 +22,7 @@ use crate::{
     application::toasts,
     contracts::{MeetingIntent, WorkspaceEvent},
     editor::{holds::NoteHolds, persistence::Flush},
+    meeting::capture::Phase,
     note_window::NoteWindow,
     product::sharing::SharingCloud,
 };
@@ -304,8 +305,16 @@ impl WorkspaceView {
         if ids.is_empty() {
             return;
         }
-        if ids.iter().any(|id| self.recording.contains(id)) {
-            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop));
+        // Not the polled marker: it can be stale, and a deleted note's start can still be queued.
+        let capturing = cx
+            .try_global::<crate::meeting::MeetingServices>()
+            .is_some_and(|services| {
+                let phase = services.capture.take_update(u64::MAX).phase;
+                !matches!(phase, Phase::Idle | Phase::Failed)
+            });
+        if capturing {
+            let sessions = ids.to_vec();
+            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { sessions }));
         }
         let open = ids
             .iter()
