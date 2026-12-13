@@ -3629,7 +3629,6 @@ dependencies = [
 name = "dictation-ui-macos"
 version = "0.1.0"
 dependencies = [
- "serde",
  "swift-rs",
 ]
 
@@ -16148,14 +16147,6 @@ dependencies = [
 name = "ws-utils"
 version = "0.1.0"
 dependencies = [
- "audio-interface",
- "audio-utils",
- "axum",
- "futures-util",
- "owhisper-interface",
- "pin-project",
- "serde_json",
- "tokio",
  "tokio-util",
 ]
 
