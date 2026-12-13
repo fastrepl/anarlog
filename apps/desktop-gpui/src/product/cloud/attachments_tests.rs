@@ -7730,3 +7730,285 @@ async fn synced_backup_from_other_device_clears_recovered_retention_exemption_an
 
     runtime.shutdown().await.unwrap();
 }
+
+#[tokio::test]
+async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_after_failure() {
+    let server = MockServer::start().await;
+    let recovery_key = RecoveryKey::generate().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: dir.path().join("note-attachment-backfill.sqlite"),
+    })
+    .unwrap();
+    ready.receive().await.unwrap();
+    let cloud = fixture_cloud(&runtime, &server).await;
+    cloud
+        .set_test_workspace_key(ACCOUNT, &recovery_key)
+        .unwrap();
+
+    let session_id = seed_session_with_workspace(&runtime, "Backfill").await;
+    let vault = dir.path().join("vault");
+    let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
+    let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
+
+    // Five local-only attachments: one in the note, one in the note that was backed up and then
+    // removed from backup on this device, a meeting screen capture shown in the note, one taken
+    // out of the note whose file name another attachment still carries, and one whose node shows
+    // a shared copy instead.
+    let mut seeded = Vec::new();
+    for name in [
+        "in-note.png",
+        "opted-out.png",
+        "screen.jpg",
+        "removed.pdf",
+        "shared.pdf",
+    ] {
+        let body = format!("{name} bytes");
+        let saved = FsSyncCore::new(vault.clone())
+            .attachment_save(session_id.0.as_ref(), body.as_bytes(), name)
+            .unwrap();
+        seeded.push((
+            Uuid::new_v4().to_string(),
+            saved.attachment_id,
+            name,
+            sha256_hex(body.as_bytes()),
+            body.len() as i64,
+        ));
+    }
+    {
+        let session = session_id.clone();
+        let seeded = seeded.clone();
+        runtime
+            .submit(move |services| async move {
+                let pool = services.db.pool();
+                for (id, local_id, name, sha, size) in &seeded {
+                    let relative = format!("attachments/{local_id}");
+                    sqlx::query(
+                        "INSERT INTO session_attachments (
+                           id, workspace_id, session_id, filename, relative_path, content_type,
+                           size_bytes, sha256, storage_kind, cloud_object_key, cloud_sync_enabled,
+                           source_type, source_id
+                         ) VALUES (?, ?, ?, ?, ?, 'image/png', ?, ?, 'local_file', '', 0,
+                                   'note_upload', ?)",
+                    )
+                    .bind(id)
+                    .bind(ACCOUNT)
+                    .bind(session.0.as_ref())
+                    .bind(name)
+                    .bind(&relative)
+                    .bind(size)
+                    .bind(sha)
+                    .bind(local_id)
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                    sqlx::query(
+                        "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
+                         VALUES (?, ?, ?, 'present')",
+                    )
+                    .bind(id)
+                    .bind(session.0.as_ref())
+                    .bind(&relative)
+                    .execute(pool)
+                    .await
+                    .unwrap();
+                }
+                let note = json!({"type": "doc", "content": [
+                    {"type": "image", "attrs": {"attachmentId": seeded[0].1}},
+                    {"type": "image", "attrs": {"attachmentId": seeded[1].1}},
+                    {"type": "image", "attrs": {"attachmentId": seeded[2].1}},
+                    {"type": "fileAttachment", "attrs": {
+                        "attachmentId": "replacement.pdf", "name": seeded[3].1
+                    }},
+                    {"type": "fileAttachment", "attrs": {
+                        "attachmentId": seeded[4].1, "sharedAttachmentId": "shared-copy"
+                    }},
+                ]});
+                let updated = sqlx::query(
+                    "UPDATE session_documents SET body = ? WHERE session_id = ? AND kind = 'note'",
+                )
+                .bind(note.to_string())
+                .bind(session.0.as_ref())
+                .execute(pool)
+                .await
+                .unwrap();
+                assert_eq!(updated.rows_affected(), 1);
+                sqlx::query(
+                    "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                     VALUES (?, ?, 'meeting_screen', 'json', ?)",
+                )
+                .bind(format!("{}:meeting-screen:{}", session.0, seeded[2].1))
+                .bind(session.0.as_ref())
+                .bind(json!({"attachment_id": seeded[2].1}).to_string())
+                .execute(pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO attachment_transfer_jobs (
+                       id, attachment_id, session_id, workspace_id, direction,
+                       expected_sha256, expected_size_bytes, phase
+                     ) VALUES (?, ?, ?, ?, 'upload', ?, ?, 'completed')",
+                )
+                .bind(Uuid::new_v4().to_string())
+                .bind(&seeded[1].0)
+                .bind(session.0.as_ref())
+                .bind(ACCOUNT)
+                .bind(&seeded[1].3)
+                .bind(seeded[1].4)
+                .execute(pool)
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap();
+    }
+    let set_device_home = |here: bool| {
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES (?, json_quote(?))",
+                )
+                .bind(anlg_db_app::DEVICE_HOME_SETTING_ID)
+                .bind(if here { ACCOUNT } else { "another-home" })
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+    };
+    let set_sync = |enabled: bool| {
+        runtime
+            .submit(move |services| async move {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('cloud_sync_enabled', ?)",
+                )
+                .bind(enabled.to_string())
+                .execute(services.db.pool())
+                .await
+                .unwrap();
+                Ok(())
+            })
+            .unwrap()
+            .receive()
+    };
+    let flags = || {
+        let ids: Vec<String> = seeded.iter().map(|(id, ..)| id.clone()).collect();
+        runtime
+            .read(CancellationToken::new(), move |services| async move {
+                let mut flags = Vec::new();
+                for id in &ids {
+                    let flag: i64 = sqlx::query_scalar(
+                        "SELECT cloud_sync_enabled FROM session_attachments WHERE id = ?",
+                    )
+                    .bind(id)
+                    .fetch_one(services.db.pool())
+                    .await
+                    .unwrap();
+                    flags.push(flag);
+                }
+                Ok(flags)
+            })
+            .unwrap()
+            .receive()
+    };
+    let quota_exceeded = || {
+        Mock::given(method("POST"))
+            .and(path("/sync/attachment-backups/reserve"))
+            .respond_with(ResponseTemplate::new(507).set_body_json(json!({
+                "error": { "code": "storage_quota_exceeded" }
+            })))
+            .expect(1)
+    };
+
+    // Cloud Sync off on this device, as a managed policy sets it: nothing is enabled or sent.
+    set_sync(false).await.unwrap();
+    let forbid_reserve = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount_as_scoped(&server)
+        .await;
+    let off = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(off.queued, 0);
+    assert_eq!(flags().await.unwrap(), [0, 0, 0, 0, 0]);
+
+    // Cloud Sync on, but the note lives in the Device home: nothing leaves this computer.
+    set_sync(true).await.unwrap();
+    set_device_home(true).await.unwrap();
+    let device_home = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(device_home.queued, 0);
+    assert_eq!(flags().await.unwrap(), [0, 0, 0, 0, 0]);
+    set_device_home(false).await.unwrap();
+    drop(forbid_reserve);
+
+    // Cloud Sync on: only the attachment in the note is backed up, without anyone clicking.
+    // The pass that queues it reports that before any transfer, so open notes show it syncing;
+    // the next pass uploads it.
+    let full_quota = quota_exceeded().mount_as_scoped(&server).await;
+    let first = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!((first.queued, first.processed), (1, 0));
+    assert_eq!(flags().await.unwrap(), [1, 0, 0, 0, 0]);
+    let upload = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!((upload.queued, upload.failed), (0, 1));
+    drop(full_quota);
+
+    // Retry after a terminal failure reaches the server again; nothing else is picked up.
+    assert!(
+        set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), seeded[0].0.clone(), true)
+            .await
+            .unwrap()
+    );
+    let retry_quota = quota_exceeded().mount_as_scoped(&server).await;
+    let retried = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!(retried.queued, 0);
+    assert_eq!(retried.failed, 1);
+    assert_eq!(flags().await.unwrap(), [1, 0, 0, 0, 0]);
+    drop(retry_quota);
+
+    // Turning Cloud Sync off while a batch of two uploads runs stops it after the one in flight.
+    for (id, ..) in [&seeded[0], &seeded[3]] {
+        assert!(
+            set_attachment_cloud_sync_enabled(&runtime, session_id.clone(), id.clone(), true)
+                .await
+                .unwrap()
+        );
+    }
+    let (reserve_hit_tx, reserve_hit_rx) = tokio::sync::oneshot::channel::<()>();
+    let reserve_hit_tx = Arc::new(std::sync::Mutex::new(Some(reserve_hit_tx)));
+    let slow_quota = Mock::given(method("POST"))
+        .and(path("/sync/attachment-backups/reserve"))
+        .respond_with(move |_: &WireRequest| {
+            if let Some(tx) = reserve_hit_tx.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            ResponseTemplate::new(507)
+                .set_delay(Duration::from_millis(300))
+                .set_body_json(json!({ "error": { "code": "storage_quota_exceeded" } }))
+        })
+        .expect(1)
+        .mount_as_scoped(&server)
+        .await;
+    let batch = tokio::spawn({
+        let runner = runner.clone();
+        async move { runner.run_pass(&CancellationToken::new()).await }
+    });
+    tokio::time::timeout(Duration::from_secs(5), reserve_hit_rx)
+        .await
+        .unwrap()
+        .unwrap();
+    set_sync(false).await.unwrap();
+    let stopped = tokio::time::timeout(Duration::from_secs(5), batch)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(stopped.processed, 1);
+    drop(slow_quota);
+
+    runtime.shutdown().await.unwrap();
+}

@@ -1553,7 +1553,9 @@ impl EditorPane {
         for preview in &previews {
             self.cache_attachment_preview(preview.id.clone(), generation, Ok(preview.clone()));
         }
-        if result.is_err() && !self.is_remotely_deleted() {
+        if result.is_ok() {
+            self.back_up_new_attachments(&previews, cx);
+        } else if !self.is_remotely_deleted() {
             self.retain_pending_attachments(self.attachment_epoch, previews);
         }
         self.edited(before, result, cx);
@@ -3654,11 +3656,43 @@ impl EditorPane {
             || (self.can_disable_cloud_backup(cx) && (backup.enabled || backup.backed_up))
     }
 
+    /// With Cloud Sync on, an attachment inserted into the note starts backing up right away.
+    /// The toggle's checks keep it local when sync is off, signed out, or on the free plan, and
+    /// the database keeps Device home notes and meeting screen captures local.
+    fn back_up_new_attachments(
+        &mut self,
+        previews: &[super::AttachmentPreview],
+        cx: &mut Context<Self>,
+    ) {
+        for preview in previews {
+            if let Some(backup) = preview.backup.as_ref().filter(|backup| !backup.enabled) {
+                self.set_attachment_cloud_backup(
+                    preview.id.clone(),
+                    backup.catalog_id.clone(),
+                    true,
+                    true,
+                    cx,
+                );
+            }
+        }
+    }
+
     pub(crate) fn toggle_attachment_cloud_backup(
         &mut self,
         doc_id: String,
         catalog_id: String,
         enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_attachment_cloud_backup(doc_id, catalog_id, enabled, false, cx);
+    }
+
+    fn set_attachment_cloud_backup(
+        &mut self,
+        doc_id: String,
+        catalog_id: String,
+        enabled: bool,
+        automatic: bool,
         cx: &mut Context<Self>,
     ) {
         let allowed = if enabled {
@@ -3682,13 +3716,19 @@ impl EditorPane {
             if enabled && matches!(read_cloud_sync_enabled(&runtime).await, Ok(false)) {
                 return Ok(None);
             }
+            if automatic {
+                return service
+                    .back_up_new_attachment(session, catalog_id)
+                    .await
+                    .map(Some);
+            }
             let updated = service
                 .set_cloud_sync_enabled(session, catalog_id, enabled)
                 .await?;
             if !updated {
                 return Err("Attachment is unavailable".to_string());
             }
-            Ok(Some(()))
+            Ok(Some(true))
         });
         #[cfg(test)]
         {
@@ -3696,7 +3736,7 @@ impl EditorPane {
         }
         cx.spawn(async move |entity, cx| {
             let result = job.await;
-            let synced = matches!(result, Ok(Some(()))).then(|| {
+            let synced = matches!(result, Ok(Some(true))).then(|| {
                 cx.update(crate::product::cloud::attachments::notify_attachment_sync_changed)
             });
             let _ = entity.update(cx, |this, cx| {
@@ -3707,7 +3747,8 @@ impl EditorPane {
                             this.device_cloud_sync_enabled = Some(false);
                             crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
                         }
-                        Ok(Some(())) => {
+                        Ok(Some(false)) => {}
+                        Ok(Some(true)) => {
                             if let Some(synced) = synced
                                 && let Some(service) = this.attachment_service.take()
                             {
@@ -3922,6 +3963,7 @@ impl EditorPane {
         });
         if result.is_ok() {
             self.attachment_import.pending_insert = None;
+            self.back_up_new_attachments(&previews, cx);
         }
         self.edited(before, result, cx);
     }
@@ -3954,11 +3996,20 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let pending = self.attachment_backup_pending.contains(&doc_id);
-        let status = backup.status();
+        let status = match backup.status() {
+            super::AttachmentBackupStatus::LocalOnly if pending => {
+                super::AttachmentBackupStatus::Syncing
+            }
+            status => status,
+        };
+        let retry_upload = backup.enabled
+            && status == super::AttachmentBackupStatus::Failed
+            && self.can_enable_cloud_backup(cx);
+        let show_label = status != super::AttachmentBackupStatus::BackedUp;
         let (icon_path, icon_color, status_label) = match status {
             super::AttachmentBackupStatus::BackedUp => (
                 "catalog/CloudIcon.svg",
-                gpui::Hsla::from(gpui::rgb(0x10b981)),
+                colors.muted_foreground,
                 crate::i18n::t("Synced", cx),
             ),
             super::AttachmentBackupStatus::Syncing => (
@@ -3994,7 +4045,7 @@ impl EditorPane {
                 .flex_shrink_0()
                 .items_center()
                 .gap_1()
-                .px(px(10.))
+                .px(px(if show_label { 10. } else { 6. }))
                 .py(px(3.))
                 .rounded(crate::ui::theme::radius::FULL)
                 .border_1()
@@ -4014,7 +4065,7 @@ impl EditorPane {
                         .flex_shrink_0()
                         .text_color(icon_color),
                 )
-                .child(status_label)
+                .when(show_label, |view| view.child(status_label))
                 .into_any_element();
         }
         let focus = self.attachment_backup_focus(node_id, cx);
@@ -4023,12 +4074,14 @@ impl EditorPane {
             .insert(node_id);
         let focused = focus.is_focused(window);
         let retrying_removal = backup.removal_failed();
-        let action_label = if backup.enabled || retrying_removal {
+        let action_label = if retry_upload {
+            crate::i18n::t("Retry", cx)
+        } else if backup.enabled || retrying_removal {
             crate::i18n::t("Remove attachment from cloud backup", cx)
         } else {
             crate::i18n::t("Back up attachment to cloud", cx)
         };
-        let next_enabled = !(backup.enabled || retrying_removal);
+        let next_enabled = retry_upload || !(backup.enabled || retrying_removal);
         let catalog_id = backup.catalog_id.clone();
         let doc_id_press = doc_id.clone();
         let catalog_id_press = catalog_id.clone();
@@ -4041,7 +4094,7 @@ impl EditorPane {
             .id(("attachment-cloud-backup", node_id))
             .track_focus(&focus)
             .when_else(
-                retrying_removal,
+                retrying_removal || retry_upload,
                 |view| view.a11y_button(action_label),
                 |view| view.a11y_switch(action_label, backup.enabled),
             )
@@ -4050,7 +4103,7 @@ impl EditorPane {
             .flex_shrink_0()
             .items_center()
             .gap_1()
-            .px(px(10.))
+            .px(px(if show_label { 10. } else { 6. }))
             .py(px(3.))
             .rounded(crate::ui::theme::radius::FULL)
             .border_1()
@@ -4155,7 +4208,7 @@ impl EditorPane {
                     .flex_shrink_0()
                     .text_color(icon_color),
             )
-            .child(status_label)
+            .when(show_label, |view| view.child(status_label))
             .into_any_element()
     }
 

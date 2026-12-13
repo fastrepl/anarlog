@@ -365,6 +365,28 @@ pub async fn complete_failed_attachment_delete_jobs(
     Ok(result.rows_affected())
 }
 
+// A failed upload holds the live-version slot, so enabling again completes it and lets
+// `enqueue_attachment_upload_by_id` queue a fresh attempt.
+async fn complete_failed_attachment_upload_jobs(
+    conn: &mut SqliteConnection,
+    now: &str,
+    attachment_id: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE attachment_transfer_jobs
+        SET phase = 'completed', cache_id = '', completed_at = ?, updated_at = ?, last_error = ''
+        WHERE attachment_id = ?
+          AND direction = 'upload'
+          AND phase = 'failed'",
+    )
+    .bind(now)
+    .bind(now)
+    .bind(attachment_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 async fn requeue_failed_orphan_delete_jobs(
     conn: &mut SqliteConnection,
     now: &str,
@@ -683,6 +705,7 @@ async fn set_attachment_cloud_sync_enabled_in_tx(
     if enabled {
         complete_attachment_delete_jobs(conn, now, attachment_id).await?;
         requeue_failed_orphan_delete_jobs(conn, now, attachment_id).await?;
+        complete_failed_attachment_upload_jobs(conn, now, attachment_id).await?;
         enqueue_attachment_upload_by_id(
             conn,
             &uuid::Uuid::new_v4().to_string(),
