@@ -84,8 +84,14 @@ INFO = {
 }
 
 
+# On main the tabs lead the header, so the title moves with the open tab's width there.
+CONTROL_INFO = {"tabs-title-place", "tabs-standalone-title-place"}
+
+
 def expected(target, name):
-    return "INFO" if name in INFO else "PASS"
+    if name in INFO or (target == "control" and name in CONTROL_INFO):
+        return "INFO"
+    return "PASS"
 
 
 def matches(target, name, status):
