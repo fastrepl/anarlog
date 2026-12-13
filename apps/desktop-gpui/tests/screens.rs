@@ -2870,7 +2870,8 @@ fn wav(seconds: u32) -> Vec<u8> {
     bytes
 }
 
-/// A fresh profile opens first-run onboarding; the library captures start past it.
+/// A fresh profile opens first-run onboarding; the library captures start past it, with Home's
+/// GitHub star card already answered. The workspace reads that answer once, when it opens.
 fn finish_onboarding(runtime: &RuntimeHandle) {
     let mut state = runtime.state();
     while !matches!(
@@ -2888,6 +2889,12 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
                 .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
             sqlx::query(
                 "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('ai_language', '\"en\"')",
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            sqlx::query(
+                "INSERT INTO app_settings (id, value_json) VALUES ('github_star_prompt_answered', 'true')",
             )
             .execute(services.db.pool())
             .await

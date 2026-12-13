@@ -31,6 +31,7 @@ mod search;
 pub(crate) mod series_template_picker;
 mod shell;
 mod sidebar;
+mod star_prompt;
 pub mod task;
 pub mod templates;
 pub mod templates_view;

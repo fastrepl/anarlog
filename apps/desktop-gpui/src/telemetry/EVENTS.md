@@ -135,6 +135,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `trial_payment_reminder_shown` | `days_remaining`, `reminder_threshold` | Trial reminder shown |
 | `trial_payment_method_clicked` | `days_remaining`, `reminder_threshold`, `source` (`settings` from the account view) | Add payment method clicked |
 | `referral_page_viewed`, `referral_link_copied` | `surface` | Referrals |
+| `github_star_prompt_shown`, `github_star_prompt_clicked`, `github_star_prompt_dismissed` | | Home's GitHub star card: shown (once per launch), Star on GitHub clicked, or dismissed |
 | `referral_nudge_shown`, `referral_nudge_clicked` | `surface`, `reminder_threshold` | Referrals |
 | `update_failed` | failure properties | Update download or install failed |
 

@@ -516,7 +516,8 @@ impl Harness {
     }
 }
 
-/// Onboarding done and the screens library seeded, before any window exists.
+/// Onboarding done, Home's GitHub star card answered and the screens library seeded, before any
+/// window exists.
 fn prepare(runtime: &RuntimeHandle) {
     let mut state = runtime.state();
     while !matches!(
@@ -544,6 +545,12 @@ fn prepare(runtime: &RuntimeHandle) {
                 .execute(services.db.pool())
                 .await
                 .map_err(failed)?;
+            sqlx::query(
+                "INSERT INTO app_settings (id, value_json) VALUES ('github_star_prompt_answered', 'true')",
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(failed)?;
             for script in scripts {
                 sqlx::raw_sql(sqlx::AssertSqlSafe(script))
                     .execute(services.db.pool())
