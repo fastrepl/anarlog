@@ -744,8 +744,8 @@ mod shutdown_tests {
             .await
             .expect("shutdown must not hang on an unresponsive service job");
         assert!(
-            shutdown_result.is_err(),
-            "aborted hung service job must surface a drain timeout error"
+            shutdown_result.is_ok(),
+            "an abandoned service job must not fail the drain: {shutdown_result:?}"
         );
         note_reply
             .receive()
@@ -766,6 +766,52 @@ mod shutdown_tests {
             "Must persist past hung service"
         );
         reopened.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_queued_service_job_dropped_at_the_cutoff_closes_without_failing_the_drain() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start_with_limits(
+            Profile {
+                database: dir.path().join("library.sqlite"),
+            },
+            Startup::default(),
+            queue::ShutdownLimits {
+                service_grace: Duration::from_millis(80),
+                service_finalize_grace: Duration::from_millis(40),
+                abort_drain_timeout: Duration::from_millis(50),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let mut stalled = Vec::new();
+        for _ in 0..4 {
+            let (started_tx, started_rx) = oneshot::channel();
+            stalled.push(
+                runtime
+                    .service(move |_| async move {
+                        let _ = started_tx.send(());
+                        futures::future::pending::<Result<()>>().await
+                    })
+                    .unwrap(),
+            );
+            started_rx.await.unwrap();
+        }
+        let queued = runtime.service(|_| async { Ok(()) }).unwrap();
+
+        let shutdown_result = tokio::time::timeout(Duration::from_secs(3), runtime.shutdown())
+            .await
+            .expect("shutdown must not hang on stalled service jobs");
+        assert!(
+            shutdown_result.is_ok(),
+            "dropping a queued service job must not fail the drain: {shutdown_result:?}"
+        );
+        assert!(matches!(queued.receive().await, Err(ServiceError::Closed)));
+        for reply in stalled {
+            assert!(reply.receive().await.is_err());
+        }
     }
 
     #[tokio::test]

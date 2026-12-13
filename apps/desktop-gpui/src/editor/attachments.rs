@@ -64,19 +64,15 @@ impl ImportGate {
         }
     }
 
-    fn admit(self: &Arc<Self>) -> Option<(ImportGuard, CancellationToken)> {
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+    fn admit(self: &Arc<Self>) -> Option<ImportReservation> {
+        let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         if state.paused {
             return None;
         }
-        state.active += 1;
-        let cancel = state.cancel.clone();
-        Some((
-            ImportGuard {
-                gate: Arc::clone(self),
-            },
-            cancel,
-        ))
+        Some(ImportReservation {
+            gate: Arc::clone(self),
+            cancel: state.cancel.clone(),
+        })
     }
 
     fn pause(&self) {
@@ -107,6 +103,29 @@ impl ImportGate {
             }
             notified.await;
         }
+    }
+}
+
+/// An import waiting for a service slot. It counts as active only once it starts, so a pause never
+/// waits on queued imports, and one queued before a pause never starts, even after a resume.
+struct ImportReservation {
+    gate: Arc<ImportGate>,
+    cancel: CancellationToken,
+}
+
+impl ImportReservation {
+    fn start(self) -> Option<(ImportGuard, CancellationToken)> {
+        let mut state = self
+            .gate
+            .state
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if state.paused || self.cancel.is_cancelled() {
+            return None;
+        }
+        state.active += 1;
+        drop(state);
+        Some((ImportGuard { gate: self.gate }, self.cancel))
     }
 }
 
@@ -739,7 +758,7 @@ impl AttachmentService {
         max_bytes: u64,
         #[cfg(test)] stage_barrier: Option<StageBarrier>,
     ) -> Result<AttachmentPreview, String> {
-        let Some((import_guard, pause_cancel)) = self.import_gate.admit() else {
+        let Some(reservation) = self.import_gate.admit() else {
             return Err(ServiceError::Busy.to_string());
         };
         let vault = self.vault.clone();
@@ -747,7 +766,9 @@ impl AttachmentService {
         // database queue so large imports never stall unrelated note reads or saves.
         self.runtime
             .service(move |services| async move {
-                let _import_guard = import_guard;
+                let Some((_import_guard, pause_cancel)) = reservation.start() else {
+                    return Err(ServiceError::Cancelled);
+                };
                 let cancel = CombinedCancel {
                     primary: services.shutdown_requested.clone(),
                     secondary: pause_cancel,

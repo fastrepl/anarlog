@@ -27,8 +27,6 @@ use crate::platform::{
 /// The flags shipping's updater runs the NSIS installer with (`installMode` "passive"): a
 /// progress-only install that relaunches the app, followed by the app's own arguments.
 pub const NSIS_UPDATE_ARGS: [&str; 4] = ["/P", "/R", "/UPDATE", "/ARGS"];
-/// The same passive install for an update installed as the app quits, which doesn't relaunch it.
-pub const NSIS_INSTALL_ARGS: [&str; 2] = ["/P", "/UPDATE"];
 /// How long a launch waits for the feed before it opens without installing a pending update.
 const LAUNCH_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const WINDOWS_INSTALLER_PREFIX: &str = "anarlog-updater-";
@@ -324,7 +322,7 @@ pub fn installs_automatically() -> bool {
     )
 }
 
-/// Installs the update an earlier run downloaded but didn't install as it quit, before this
+/// Installs the update an earlier run downloaded but didn't install, before this
 /// launch opens a window. It installs only while the feed still offers that version and policy
 /// allows automatic updates; an offline launch keeps it for later. Returns the relaunch into the
 /// new version; on `None` the app opens as usual.

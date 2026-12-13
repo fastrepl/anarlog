@@ -112,7 +112,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::platform::updater::cleanup_stale_installers();
     }
     let managed_settings = database.with_file_name("managed_settings.json");
-    // An update an earlier run downloaded but didn't install as it quit installs now, before the
+    // An update an earlier run downloaded installs now, before the
     // library opens or any window shows, and the new version starts instead. A launch that
     // carries links opens them first; the next launch installs it. macOS hands links over only
     // once the app runs, so there it waits for them (below).
@@ -230,6 +230,15 @@ fn main() -> anyhow::Result<()> {
         match result {
             Ok(main) => {
                 desktop_gpui::startup_timing::mark("window_opened");
+                events.route_quits(cx, move |cx| {
+                    let _ = main.update(cx, |view, window, cx| {
+                        view.native_event(
+                            desktop_gpui::native_events::NativeEvent::Quit,
+                            window,
+                            cx,
+                        )
+                    });
+                });
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
                 // The tray also follows the app lock at once instead of on the next tick.
                 let (lock_changed, mut lock_changes) = futures::channel::mpsc::unbounded();
