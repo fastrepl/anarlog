@@ -101,6 +101,8 @@ pub struct TranscriptView {
     uploads: Entity<Uploads>,
     /// The Transcript tab's right-click menu, at its window position.
     tab_menu: Option<Point<Pixels>>,
+    /// The right-click menu over the transcript's text, at its window position.
+    text_menu: Option<Point<Pixels>>,
     /// Shipping's segment multi-selection: selected row ids and the last one clicked.
     selected: HashSet<String>,
     anchor: Option<String>,
@@ -432,6 +434,7 @@ impl TranscriptView {
             focus: cx.focus_handle(),
             uploads,
             tab_menu: None,
+            text_menu: None,
             selected: HashSet::new(),
             anchor: None,
             order: Vec::new(),
@@ -2834,6 +2837,18 @@ impl Render for TranscriptView {
                                 MouseButton::Left,
                                 cx.listener(Self::transcript_mouse_down),
                             )
+                            .when(!self.edit_mode, |view| {
+                                view.on_mouse_down(
+                                    MouseButton::Right,
+                                    cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                                        this.focus.focus(window, cx);
+                                        this.tab_menu = None;
+                                        this.text_menu = Some(event.position);
+                                        cx.stop_propagation();
+                                        cx.notify();
+                                    }),
+                                )
+                            })
                             .on_scroll(cx.listener(|this, event: &ScrollEvent, window, cx| {
                                 let delta_y = BottomAnchor::vertical_delta(event, window);
                                 let changed = this.scroll.on_scroll(event, window);
@@ -3095,7 +3110,10 @@ impl Render for TranscriptView {
         let menu = self
             .tab_menu
             .map(|position| self.tab_menu_view(position, colors, cx));
-        frame.children(menu)
+        let text_menu = self
+            .text_menu
+            .map(|position| self.text_menu_view(position, colors, cx));
+        frame.children(menu).children(text_menu)
     }
 }
 
@@ -3451,7 +3469,9 @@ impl TranscriptView {
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
-        if keystroke.key == "escape" && self.tab_menu.take().is_some() {
+        if keystroke.key == "escape" && (self.tab_menu.is_some() || self.text_menu.is_some()) {
+            self.tab_menu = None;
+            self.text_menu = None;
             cx.stop_propagation();
             cx.notify();
             return;
@@ -3628,6 +3648,59 @@ impl TranscriptView {
                                 .child(resolved.text),
                         )
                     })),
+            ),
+        )
+        .with_priority(2)
+        .into_any_element()
+    }
+
+    /// Copy for a selection, and Select All.
+    fn text_menu_view(
+        &self,
+        position: Point<Pixels>,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let copy = self.text_selection.has_selection().then(|| {
+            resource_list::context_item("transcript-text-copy", crate::i18n::t("Copy", cx), colors)
+                .debug_selector(|| "transcript-text-copy".into())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.text_menu = None;
+                    if let Some(text) = this.text_selection.selected_text() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                    cx.notify();
+                }))
+        });
+        let select_all = resource_list::context_item(
+            "transcript-text-select-all",
+            crate::i18n::t("Select All", cx),
+            colors,
+        )
+        .debug_selector(|| "transcript-text-select-all".into())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.text_menu = None;
+            this.text_selection.select_all();
+            cx.notify();
+        }));
+        gpui::deferred(
+            gpui::anchored().position(position).snap_to_window().child(
+                resource_list::context_menu(colors)
+                    .id("transcript-text-menu")
+                    .role(gpui::Role::Menu)
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                        this.text_menu = None;
+                        // Like a native menu, a click outside only dismisses it, so the
+                        // selection is kept; a right-click still reopens it there.
+                        if event.button == MouseButton::Left {
+                            cx.stop_propagation();
+                        }
+                        cx.notify();
+                    }))
+                    .children(copy)
+                    .child(select_all),
             ),
         )
         .with_priority(2)
@@ -4714,6 +4787,101 @@ mod tests {
         assert_eq!(
             cx.read_from_clipboard().and_then(|item| item.text()),
             Some("sentinel".into())
+        );
+
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Right-clicking the transcript's text opened no menu, so its text could only be copied or
+    /// selected with the keyboard.
+    #[gpui::test]
+    fn right_click_on_the_transcript_text_offers_copy_for_a_selection_and_select_all(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        );
+        sql(
+            &runtime,
+            r#"INSERT INTO transcripts (id, session_id, started_at_ms, ended_at_ms, words_json)
+            VALUES ('t', 's', 0, 4000, '[
+              {"id":"a","text":"Hello","start_ms":0,"end_ms":200,"channel":0},
+              {"id":"b","text":" there.","start_ms":200,"end_ms":400,"channel":0},
+              {"id":"c","text":"General","start_ms":3000,"end_ms":3300,"channel":1},
+              {"id":"d","text":" Kenobi.","start_ms":3300,"end_ms":3600,"channel":1}
+            ]')"#,
+        );
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        cx.simulate_resize(gpui::size(px(640.), px(480.)));
+        settle(cx, &|cx| {
+            view.read_with(cx, |view, _| view.segments.len() == 2)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let painted = view.read_with(cx, |view, _| {
+            view.text_selection.current_painted().borrow().clone()
+        });
+        let hello =
+            selectable_text::layout_byte_rects(&painted[0].layout, 0.."Hello".len(), false)[0];
+        let word = hello.center();
+        let right_click = |cx: &mut gpui::VisualTestContext| {
+            cx.simulate_mouse_down(word, MouseButton::Right, gpui::Modifiers::none());
+            cx.simulate_mouse_up(word, MouseButton::Right, gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+
+        right_click(cx);
+        assert!(cx.debug_bounds("transcript-text-copy").is_none());
+        let select_all = cx.debug_bounds("transcript-text-select-all").unwrap();
+        cx.simulate_click(select_all.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("transcript-text-select-all").is_none());
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("Hello there.\n\nGeneral Kenobi.".into())
+        );
+
+        cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into())));
+        right_click(cx);
+        let copy = cx.debug_bounds("transcript-text-copy").unwrap();
+        cx.simulate_click(copy.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("Hello there.\n\nGeneral Kenobi.".into())
+        );
+        assert!(cx.debug_bounds("transcript-text-copy").is_none());
+
+        right_click(cx);
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("transcript-text-select-all").is_none());
+
+        // A click on the text outside the menu (which opens rightward from the pointer) only
+        // dismisses it, so the selection is still there to copy.
+        right_click(cx);
+        cx.simulate_click(
+            gpui::point(hello.left() + px(1.), word.y),
+            gpui::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("transcript-text-select-all").is_none());
+        cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("sentinel".into())));
+        cx.simulate_keystrokes("secondary-c");
+        assert_eq!(
+            cx.read_from_clipboard().and_then(|item| item.text()),
+            Some("Hello there.\n\nGeneral Kenobi.".into())
         );
 
         futures::executor::block_on(runtime.shutdown()).unwrap();
