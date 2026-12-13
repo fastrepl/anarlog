@@ -10,12 +10,12 @@ permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # ANAR-106: f0afa0760 is the head of feat/local-models-under-advanced (#8827, the top of the
+  # ANAR-106: ea9abb0f8 is the head of feat/local-models-under-advanced (#8827, the top of the
   # Settings stack on the reland), pinned so build_sha.py checks it.
-  CANDIDATE_REF: f0afa07608f48a700dec420fa2bdc948689603fe
-  # The control build: 5a5188319, the head of feat/settings-toolbar-titles (#8818, the aligned
+  CANDIDATE_REF: ea9abb0f85885afd13c2e3b44dca43ae1b7b6bc1
+  # The control build: 5b5b457c8, the head of feat/settings-toolbar-titles (#8818, the aligned
   # Settings header on the reland), which should pass the same checks.
-  CONTROL_REF: 5a518831939054722aa7c6fe3397f8f633ce52e7
+  CONTROL_REF: 5b5b457c8271b27cee9f4240fcdb10b6cd76e696
 jobs:
   check:
     strategy:
