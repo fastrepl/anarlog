@@ -185,6 +185,7 @@ fn main() -> anyhow::Result<()> {
             cx.quit();
             return;
         }
+        desktop_gpui::telemetry::start_hang_detection(cx);
         let ids = AppIds::current();
         cx.set_app_identity(ids.app_user_model_id, ids.name);
         cx.set_global(zoom);
