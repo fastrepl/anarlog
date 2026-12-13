@@ -160,13 +160,15 @@ impl Detection {
     }
 }
 
-/// A stored JSON list of app ids such as `ignored_platforms`.
+/// A stored JSON list of app ids such as `ignored_platforms`, as the ids detection reports: an
+/// id saved for a helper process before helpers counted as their app names that app.
 pub fn parse_ids(text: &str) -> Vec<String> {
-    serde_json::from_str::<Vec<serde_json::Value>>(text)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|item| item.as_str().map(str::to_owned))
-        .collect()
+    super::apps::canonical_ids(
+        serde_json::from_str::<Vec<serde_json::Value>>(text)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|item| item.as_str().map(str::to_owned)),
+    )
 }
 
 fn excluded(id: &str, ignored: &[String], included: &[String]) -> bool {

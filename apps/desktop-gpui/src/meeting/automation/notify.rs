@@ -443,6 +443,24 @@ mod tests {
     }
 
     #[test]
+    fn a_teams_helper_excluded_before_helpers_merged_keeps_teams_excluded() {
+        use serde_json::json;
+        let saved =
+            json!(json!(["com.microsoft.teams2.modulehost", "com.example.recorder"]).to_string());
+        let stored = snapshot(&[("ignored_platforms", saved, "Device")]);
+        let prefs = Prefs(Some(&stored));
+        let policy = prefs.detection();
+        assert!(!policy.tracks("com.microsoft.teams2"));
+        assert!(!policy.tracks("com.example.recorder"));
+        // Settings show and toggle the same id detection now reports, so the user can undo it.
+        let ignored = prefs.ignored_apps();
+        assert_eq!(ignored, ["com.microsoft.teams2", "com.example.recorder"]);
+        let (ignored, _) =
+            super::super::detect::toggle_excluded("com.microsoft.teams2", &ignored, &[]);
+        assert_eq!(ignored, ["com.example.recorder"]);
+    }
+
+    #[test]
     fn event_reminders_fire_once_inside_five_minutes_and_rearm_for_a_moved_start() {
         let now = Utc::now();
         let event = ReminderEvent {
