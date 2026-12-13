@@ -11,7 +11,11 @@ mod platform;
 mod scenarios;
 mod tree;
 
-use std::{rc::Rc, sync::Arc, time::Duration};
+use std::{
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use desktop_gpui::{application::ApplicationView, workspace::navigation::Route};
 use desktop_runtime::{Profile, Reply, RuntimeHandle, RuntimeState, ServiceError, Startup};
@@ -223,15 +227,39 @@ impl Harness {
             self.platform
                 .dispatcher
                 .advance_clock(Duration::from_millis(50));
-            self.platform.dispatcher.run_until_parked();
-            std::thread::sleep(Duration::from_millis(10));
-            self.app.update(|cx| {
-                self.window
-                    .update(cx, |view, _, cx| view.native_tick(cx))
-                    .unwrap()
-            });
-            self.draw();
+            self.tick();
         }
+        // The runtime answers on its own threads, so on a busy machine its replies can outlast
+        // the rounds above. Keep ticking, with the clock still, until the work admitted so far
+        // has answered. A job a test holds on purpose ends the wait once nothing has answered
+        // for a second, and the wait never runs past ten.
+        let started = Instant::now();
+        let mut answered = self.runtime.metrics().completed;
+        let mut last_answer = started;
+        while started.elapsed() < Duration::from_secs(10)
+            && last_answer.elapsed() < Duration::from_secs(1)
+        {
+            let metrics = self.runtime.metrics();
+            if metrics.completed >= metrics.accepted {
+                break;
+            }
+            if metrics.completed != answered {
+                answered = metrics.completed;
+                last_answer = Instant::now();
+            }
+            self.tick();
+        }
+    }
+
+    fn tick(&self) {
+        self.platform.dispatcher.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+        self.app.update(|cx| {
+            self.window
+                .update(cx, |view, _, cx| view.native_tick(cx))
+                .unwrap()
+        });
+        self.draw();
     }
 
     fn draw(&self) {
