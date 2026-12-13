@@ -90,7 +90,17 @@ jobs:
       - run: cargo fmt --check
       - working-directory: .
         run: python3 -m unittest discover -s apps/desktop-gpui/packaging
-      - run: cargo test --locked --workspace
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest@0.9.152
+      # The ci profile in .config/nextest.toml sets per-test timeouts and writes JUnit.
+      - run: cargo nextest run --locked --workspace --no-fail-fast --profile ci
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpui-macos-junit
+          path: apps/desktop-gpui/target/nextest/ci/junit.xml
+          retention-days: 14
       # The transcription engine contract and its conformance checks live in the root workspace.
       - working-directory: .
         run: |
@@ -100,9 +110,9 @@ jobs:
       - working-directory: .
         run: cargo test --locked -p detect --lib --features mic,list
       - run: cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
-      # cargo test already links the real app binary, which the package's integration tests need,
-      # but with dev-dependency features on (gpui test-support, hyper full). Check the shipping
-      # feature set without compiling the app a second time.
+      # The nextest run already links the real app binary, which the package's integration tests
+      # need, but with dev-dependency features on (gpui test-support, hyper full). Check the
+      # shipping feature set without compiling the app a second time.
       - run: cargo check --locked
       - working-directory: .
         run: python3 .github/scripts/check_swift_bridge_modules.py --archives apps/desktop-gpui/target/debug
@@ -141,7 +151,17 @@ jobs:
       - run: cargo fmt --check
       - working-directory: .
         run: python3 -m unittest discover -s apps/desktop-gpui/packaging
-      - run: cargo test --locked --workspace
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        with:
+          tool: cargo-nextest@0.9.152
+      # The ci profile in .config/nextest.toml sets per-test timeouts and writes JUnit.
+      - run: cargo nextest run --locked --workspace --no-fail-fast --profile ci
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gpui-linux-junit
+          path: apps/desktop-gpui/target/nextest/ci/junit.xml
+          retention-days: 14
       - working-directory: .
         run: |
           rustup show
