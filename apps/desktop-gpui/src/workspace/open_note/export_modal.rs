@@ -201,7 +201,6 @@ impl ExportModal {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn new_inner(
         runtime: RuntimeHandle,
         session: SessionId,

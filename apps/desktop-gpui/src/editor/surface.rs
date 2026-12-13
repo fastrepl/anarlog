@@ -722,7 +722,6 @@ pub enum RowPlace {
     Title,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn render_row(
     row: Arc<Row>,
     block_start: usize,
@@ -1311,7 +1310,6 @@ fn paint_misspellings(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn paint_selection(
     layout: &VisibleLayout,
     selection: Selection,
