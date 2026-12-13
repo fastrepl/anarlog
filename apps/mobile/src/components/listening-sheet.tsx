@@ -11,7 +11,13 @@ import type {
   RecorderPhase,
 } from "@/audio/use-session-recorder";
 import { DancingSticks } from "@/components/dancing-sticks";
-import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
+import {
+  ControlSize,
+  CornerCurve,
+  Radius,
+  Spacing,
+  Typography,
+} from "@/constants/theme";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
 
 function formatDuration(ms: number): string {
@@ -21,18 +27,18 @@ function formatDuration(ms: number): string {
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-function statusLabel(phase: RecorderPhase, durationMs: number): string {
+function statusLabel(phase: RecorderPhase): string {
   switch (phase) {
     case "recording":
-      return `Listening · ${formatDuration(durationMs)}`;
+      return "Listening";
     case "stalled":
-      return `Microphone interrupted · ${formatDuration(durationMs)}`;
+      return "Mic interrupted";
     case "saving":
-      return "Saving recording…";
+      return "Saving…";
     case "unavailable":
       return "Microphone access needed";
     case "save_error":
-      return "Recording needs to be saved";
+      return "Not saved yet";
     case "error":
       return "Recorder unavailable";
     case "saved":
@@ -71,7 +77,11 @@ export function ListeningSheet({
     : recoverable
       ? onRetry
       : onStop;
-  const label = statusLabel(phase, durationMs);
+  const label = statusLabel(phase);
+  const elapsed =
+    phase === "recording" || phase === "stalled"
+      ? formatDuration(durationMs)
+      : null;
   const actionLabel = permissionDenied
     ? "Settings"
     : recoverable
@@ -94,6 +104,7 @@ export function ListeningSheet({
           <ActivityIndicator color={Colors.muted} size="small" />
         ) : null}
         <Text style={styles.statusText}>{label}</Text>
+        {elapsed && <Text style={styles.elapsed}>{elapsed}</Text>}
       </View>
       <Pressable
         accessibilityRole="button"
@@ -137,18 +148,24 @@ const useStyles = createStyleHook((Colors) => ({
     flexShrink: 1,
     ...Typography.caption,
     color: Colors.muted,
+  },
+  elapsed: {
+    ...Typography.meta,
+    color: Colors.ink,
     fontVariant: ["tabular-nums"],
   },
   control: {
-    minHeight: 44,
+    minHeight: ControlSize.default,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
     gap: Spacing.sm,
     paddingHorizontal: Spacing.md,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: Colors.input,
     borderRadius: Radius.pill,
     borderCurve: CornerCurve.squircle,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.background,
   },
   pressed: { backgroundColor: Colors.accentSurface },
   controlText: { ...Typography.bodyStrong, color: Colors.ink },

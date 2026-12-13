@@ -69,9 +69,9 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
     : "declined";
   const secondaryLabel = isRecording
     ? hasStt
-      ? "Record Locally Only"
-      : "Record Without Summaries"
-    : "Not Now";
+      ? "Record locally only"
+      : "Record without summaries"
+    : "Not now";
   const hasManagedRecipient = prompt.recipients.some(
     (recipient) => recipient.isAnarlogManaged,
   );
@@ -80,10 +80,10 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
   );
   const protectionNote =
     hasManagedRecipient && hasExternalRecipient
-      ? "Anarlog Cloud does not use your recordings, transcripts, or notes to train AI models and requires equivalent data protection from its AI providers. Data sent directly to your own configured provider is governed by your agreement with that provider. You can change or revoke permission anytime in Settings → Privacy."
+      ? "Anarlog Cloud doesn’t train AI on your recordings, transcripts, or notes, and requires equivalent protection from its AI providers. Your own provider’s terms cover what you send it. Change this anytime in Settings → Privacy."
       : hasManagedRecipient
-        ? "Anarlog Cloud does not use your recordings, transcripts, or notes to train AI models and requires equivalent data protection from its AI providers. You can change or revoke permission anytime in Settings → Privacy."
-        : "Your data is sent directly to the third-party provider you configured under their terms and privacy policy. You can change or revoke permission anytime in Settings → Privacy.";
+        ? "Anarlog Cloud doesn’t train AI on your recordings, transcripts, or notes, and requires equivalent protection from its AI providers. Change this anytime in Settings → Privacy."
+        : "Sent straight to your provider, under its terms and privacy policy. Change this anytime in Settings → Privacy.";
 
   const handleDismiss = () => {
     if (!busy) respond.mutate("declined");
@@ -128,8 +128,8 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
             </Text>
             <Text style={styles.subtitle}>
               {isRecording && hasStt
-                ? "Before Anarlog sends any content off your device, review what is shared and who receives it. You can also record locally without AI."
-                : "Before Anarlog sends any content off your device, review what is shared and who receives it."}
+                ? "Review what leaves your device and who gets it. You can also record locally."
+                : "Review what leaves your device and who gets it."}
             </Text>
           </View>
 
@@ -178,20 +178,20 @@ function AiConsentSheet({ prompt }: { prompt: AiConsentPromptRequest }) {
                 pressed && styles.policyLinkPressed,
               ]}
             >
-              <Text style={styles.policyLinkText}>Read Privacy Policy</Text>
+              <Text style={styles.policyLinkText}>Privacy policy</Text>
               <Ionicons name="open-outline" size={14} color={Colors.ink} />
             </Pressable>
           </ScrollView>
 
           {(respond.error || openPrivacyPolicy.error) && (
             <Text accessibilityRole="alert" style={styles.error}>
-              Could not save your choice. Please try again.
+              Couldn’t save your choice
             </Text>
           )}
 
           <View style={styles.actions}>
             <Button
-              label="Allow & Continue"
+              label="Allow"
               loading={respond.isPending && respond.variables === "allowed"}
               disabled={busy}
               onPress={() => respond.mutate("allowed")}
