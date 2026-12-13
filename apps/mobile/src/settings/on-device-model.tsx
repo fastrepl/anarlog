@@ -25,9 +25,9 @@ function describeModel(
 ) {
   switch (assets.status) {
     case "unsupported":
-      return `Apple's on-device model can't transcribe ${language}. ${hasPro ? "Choose Anarlog Pro" : "Set up your own provider below"} to transcribe ${language} recordings, or change the main language in Transcription & summaries.`;
+      return `Apple can’t transcribe ${language} on device. ${hasPro ? "Choose Anarlog Pro" : "Set up a provider below"} or change the main language.`;
     case "installed":
-      return `Apple's ${language} speech model is on this iPhone. Recordings are transcribed here after you stop.`;
+      return `${language} model installed`;
     case "downloading": {
       const percent =
         typeof assets.progress === "number"
@@ -37,10 +37,10 @@ function describeModel(
         assets.totalBytes && typeof assets.completedBytes === "number"
           ? ` (${megabytes(assets.completedBytes)} of ${megabytes(assets.totalBytes)})`
           : "";
-      return `Downloading Apple's ${language} speech model…${percent}${bytes}`;
+      return `Downloading ${language} model…${percent}${bytes}`;
     }
     case "not_installed":
-      return `Transcribing ${language} on this iPhone needs Apple's speech model. ${assets.totalBytes ? `The download is ${megabytes(assets.totalBytes)}.` : "Apple doesn't report its size until the download starts."} Nothing downloads until you tap Download.`;
+      return `Needs Apple’s ${language} speech model. Nothing downloads until you tap Download.`;
   }
 }
 
@@ -73,7 +73,7 @@ export function OnDeviceModel() {
         <Text variant="detail">Apple speech</Text>
       </Row>
       {assets.isPending ? (
-        <Text variant="detail">Checking the speech model…</Text>
+        <Text variant="detail">Checking…</Text>
       ) : assets.error ? (
         <Button label="Try again" onPress={() => void assets.refetch()} />
       ) : (

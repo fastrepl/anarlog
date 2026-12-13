@@ -29,8 +29,7 @@ export function RecoveryKeyEntry() {
   return (
     <>
       <Text variant="detail">
-        Enter your saved recovery key when another approved device is
-        unavailable.
+        Use the recovery key you saved if no other device can approve.
       </Text>
       <TextInput
         value={input}

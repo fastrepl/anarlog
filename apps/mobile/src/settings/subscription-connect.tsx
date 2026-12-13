@@ -241,7 +241,7 @@ export function SubscriptionConnect({
   const done = poll.data === true || complete.isSuccess;
   return (
     <Column spacing={12}>
-      <Text variant="detail">{`Use your ${name} subscription for summaries. Sign in once on this device.`}</Text>
+      <Text variant="detail">{`Use your ${name} subscription for summaries.`}</Text>
       {session && !done && !poll.error ? (
         <>
           {session.kind === "device" ? (
@@ -251,14 +251,13 @@ export function SubscriptionConnect({
             </>
           ) : (
             <Text variant="detail">
-              Approve access in your browser, then paste the authorization code
-              here.
+              Approve in your browser, then paste the code here.
             </Text>
           )}
           {provider === "chatgpt" && (
             <Text variant="detail">
-              Enable device code login in ChatGPT Settings → Security if
-              prompted.
+              If asked, turn on device code login in ChatGPT Settings →
+              Security.
             </Text>
           )}
           <Button
@@ -288,10 +287,7 @@ export function SubscriptionConnect({
               />
             </>
           ) : (
-            <Text variant="detail">
-              Waiting for approval… After approving, return here to finish
-              connecting.
-            </Text>
+            <Text variant="detail">Waiting for approval…</Text>
           )}
           <Button
             label="Cancel"
@@ -309,7 +305,7 @@ export function SubscriptionConnect({
         <Button
           label={
             start.isPending
-              ? "Starting sign-in…"
+              ? "Starting…"
               : connected
                 ? `Reconnect ${name}`
                 : `Connect ${name}`
@@ -326,7 +322,7 @@ export function SubscriptionConnect({
         />
       )}
       {done && (
-        <Text variant="detail">{`${name} connected. Choose it as your summary provider above.`}</Text>
+        <Text variant="detail">{`${name} connected. Choose it above.`}</Text>
       )}
       {connected && (
         <Row>

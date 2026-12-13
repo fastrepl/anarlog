@@ -61,7 +61,7 @@ export default function SyncSettings() {
           testID="sync-status"
           title={
             !auth.billing.isPro
-              ? "Saved on this device"
+              ? "Local only"
               : optedOut
                 ? "Cloud sync is off"
                 : presentation.healthy
@@ -71,10 +71,10 @@ export default function SyncSettings() {
           description={
             !auth.billing.isPro
               ? iosCompanion
-                ? "Cloud sync requires Anarlog Pro. Notes on this device are still available."
-                : "Cloud sync is available during your Pro trial and with a Pro subscription. Your local notes and recordings are still available."
+                ? "Cloud sync needs Pro."
+                : "Cloud sync needs a Pro trial or subscription."
               : optedOut
-                ? "Your notes stay on this device. Turn on cloud sync to keep them end-to-end encrypted across your devices."
+                ? "Turn on to sync end-to-end encrypted across your devices."
                 : presentation.description
           }
         />
@@ -124,10 +124,10 @@ export default function SyncSettings() {
         )}
         {showOptIn && cloudSyncEnabled && (
           <SettingsRow
-            title="Last successful sync"
+            title="Last synced"
             value={
               snapshot.lastSyncAtMs === null
-                ? "No completed sync in this session"
+                ? "Not yet this session"
                 : new Date(snapshot.lastSyncAtMs).toLocaleString()
             }
             mono={snapshot.lastSyncAtMs !== null}
@@ -182,7 +182,7 @@ export default function SyncSettings() {
         <FieldGroup.Section title="Sync health">
           {health.conflictedNotes > 0 && (
             <SettingsRow
-              title="Notes with a version from another device"
+              title="Version conflicts"
               value={String(health.conflictedNotes)}
               mono
             />
@@ -203,10 +203,7 @@ export default function SyncSettings() {
           )}
           {health.conflictedNotes > 0 && (
             <FieldGroup.SectionFooter>
-              <Text>
-                Open the note to keep the version on this device or use the
-                other one.
-              </Text>
+              <Text>Open a note to choose which version to keep.</Text>
             </FieldGroup.SectionFooter>
           )}
         </FieldGroup.Section>
@@ -232,8 +229,8 @@ export default function SyncSettings() {
         />
         <FieldGroup.SectionFooter>
           <Text>
-            Audio downloads stay on this device. Cloud recordings can be
-            downloaded from each note.
+            Download cloud recordings from each note. Downloads stay on this
+            device.
           </Text>
         </FieldGroup.SectionFooter>
         <SettingsError error={storage.error} />
@@ -241,10 +238,10 @@ export default function SyncSettings() {
       {!auth.bypass && auth.billing.isPro && (
         <FieldGroup.Section title="Connected devices">
           {devices.data && (
-            <Text variant="meta">{`${devices.data.devices.length} ${devices.data.devices.length === 1 ? "device" : "devices"} connected`}</Text>
+            <Text variant="meta">{`${devices.data.devices.length} ${devices.data.devices.length === 1 ? "device" : "devices"}`}</Text>
           )}
           {devices.isPending ? (
-            <Text variant="detail">Loading devices…</Text>
+            <Text variant="detail">Loading…</Text>
           ) : devices.error ? (
             <Button label="Try again" onPress={() => void devices.refetch()} />
           ) : (

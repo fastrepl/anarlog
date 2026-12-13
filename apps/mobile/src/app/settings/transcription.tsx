@@ -45,7 +45,7 @@ export default function TranscriptionSettings() {
           </Picker>
         </Row>
         <SettingsRow
-          title="Additional spoken languages"
+          title="Other languages"
           value={
             preferences.spoken_languages
               .filter((code) => code !== preferences.ai_language)
@@ -58,16 +58,14 @@ export default function TranscriptionSettings() {
           title="Dictionary"
           value={
             preferences.personalization_dictionary_terms.length > 0
-              ? `${preferences.personalization_dictionary_terms.length} terms`
+              ? `${preferences.personalization_dictionary_terms.length} ${preferences.personalization_dictionary_terms.length === 1 ? "term" : "terms"}`
               : undefined
           }
           mono
           onPress={() => router.push("/settings/dictionary")}
         />
         <FieldGroup.SectionFooter>
-          <Text>
-            The main language guides transcription and is used for summaries.
-          </Text>
+          <Text>Used for transcription and summaries.</Text>
         </FieldGroup.SectionFooter>
         <SettingsError error={language.error} />
       </FieldGroup.Section>

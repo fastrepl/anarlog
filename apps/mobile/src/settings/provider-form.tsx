@@ -189,9 +189,7 @@ function ProviderForm({
           />
         </Row>
         {!visibleProvider ? (
-          <Text variant="detail">
-            Choose a configured provider to select a model.
-          </Text>
+          <Text variant="detail">Choose a configured provider.</Text>
         ) : selectedProvider === ON_DEVICE_TRANSCRIPTION_PROVIDER ? (
           <OnDeviceModel />
         ) : selectedProvider === "anarlog" ? (
@@ -238,15 +236,15 @@ function ProviderForm({
             (select.error instanceof ProRequiredError ||
               selectedProvider === "anarlog")
               ? onDeviceAvailable
-                ? "Requires Anarlog Pro. Choose On device, or set up your own provider below."
-                : "Requires Anarlog Pro. Set up your own provider below."
+                ? "Needs Pro. Choose On device or set up a provider below."
+                : "Needs Pro. Set up a provider below."
               : select.error instanceof Error
                 ? select.error.message
                 : selectedProvider === ON_DEVICE_TRANSCRIPTION_PROVIDER
-                  ? "Transcribes on this iPhone after you stop recording. Audio stays on the device, and there's no live transcript while you record."
+                  ? "Transcribes on this iPhone after recording. Audio stays on the device, with no live transcript."
                   : selectedProvider === "anarlog"
-                    ? "Included with your Pro trial or subscription. No API key needed."
-                    : "Choose your model here. Configure connections below."}
+                    ? "Included with Pro. No API key needed."
+                    : "Set up connections below."}
           </Text>
         </FieldGroup.SectionFooter>
       </FieldGroup.Section>
@@ -339,9 +337,7 @@ function ProviderForm({
           );
         })}
         <FieldGroup.SectionFooter>
-          <Text>
-            Valid settings save automatically. Credentials stay on this device.
-          </Text>
+          <Text>Saves automatically. Credentials stay on this device.</Text>
         </FieldGroup.SectionFooter>
       </FieldGroup.Section>
     </>
@@ -435,7 +431,7 @@ function ProviderFields({
       {config.provider === "kimi_code" && (
         <Column spacing={Spacing.sm}>
           <Text variant="detail">
-            Use the API key from your Kimi Code membership settings.
+            Use the API key from your Kimi Code membership.
           </Text>
           <Button
             label="Open Kimi Code"
@@ -457,7 +453,7 @@ function ProviderFields({
         />
         <TextInput
           value={key}
-          placeholder={hasKey ? "API key saved · enter to replace" : "API key"}
+          placeholder={hasKey ? "Key saved · type to replace" : "API key"}
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
@@ -513,7 +509,7 @@ function ProviderFields({
           />
         </Row>
       )}
-      {save.isPending && <Text variant="detail">Verifying key…</Text>}
+      {save.isPending && <Text variant="detail">Verifying…</Text>}
       {(save.error || remove.error || browser.error) && (
         <Text variant="detail" textStyle={{ color: Colors.alertForeground }}>
           {(save.error || remove.error || browser.error)?.message}

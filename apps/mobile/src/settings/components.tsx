@@ -138,7 +138,7 @@ export function SettingsError({ error }: { error: unknown }) {
         variant="detail"
         textStyle={{ color: Colors.alertForeground }}
       >
-        Could not complete this change. Please try again.
+        Couldn’t complete that. Try again.
       </NativeText>
     </FieldGroup.SectionFooter>
   );

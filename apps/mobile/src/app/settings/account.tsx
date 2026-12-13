@@ -79,7 +79,7 @@ export default function AccountSettings() {
               : workspacePlan.isPending
                 ? "Checking…"
                 : workspacePlan.data === undefined
-                  ? "Could not verify plan"
+                  ? "Couldn’t verify"
                   : accountPlanLabel(auth.billing, workspacePlan.data)
           }
         />
@@ -98,20 +98,20 @@ export default function AccountSettings() {
             <Text>
               {iosCompanion
                 ? auth.billing.isPro
-                  ? "Your plan includes cloud sync and Anarlog models."
-                  : "Notes and recording are free. Cloud sync and Anarlog models require Anarlog Pro. You can also use your own API keys."
+                  ? "Includes cloud sync and Anarlog models."
+                  : "Notes and recording are free. Cloud sync and Anarlog models need Pro. Your own API keys work on any plan."
                 : auth.billing.isTrialing
-                  ? "Your Pro trial includes cloud sync and Anarlog models. After it ends, you can keep using your notes, recording, and your own API keys."
+                  ? "Your trial includes cloud sync and Anarlog models. Afterwards, notes, recording and your own API keys keep working."
                   : auth.billing.isPro
-                    ? "Cloud sync and Anarlog models are included in your subscription."
+                    ? "Includes cloud sync and Anarlog models."
                     : trial.isFetching
-                      ? "Checking your free Pro trial. You can start taking notes and recording now."
-                      : "Notes and recording are free. Cloud sync and Anarlog models require an active Pro trial or subscription. You can also use your own API keys."}
+                      ? "Checking your Pro trial. Notes and recording work now."
+                      : "Notes and recording are free. Cloud sync and Anarlog models need a Pro trial or subscription. Your own API keys work on any plan."}
             </Text>
           </FieldGroup.SectionFooter>
           {!auth.billing.isPro && trial.error && (
             <SettingsRow
-              title="Retry trial activation"
+              title="Retry trial"
               onPress={() => void trial.refetch()}
             />
           )}
@@ -124,9 +124,7 @@ export default function AccountSettings() {
           />
           <SettingsRow
             title={
-              connectedAccounts.isPending
-                ? "Opening connected accounts…"
-                : "Connected accounts"
+              connectedAccounts.isPending ? "Opening…" : "Connected accounts"
             }
             onPress={() => {
               if (!connectedAccounts.isPending) connectedAccounts.mutate();
@@ -152,12 +150,12 @@ export default function AccountSettings() {
             title={signOut.isPending ? "Signing out…" : "Sign out"}
             onPress={() =>
               Alert.alert(
-                "Sign out of Anarlog?",
-                "You'll need to sign in again to use cloud sync and account features. If you remove this device's recovery key, you'll need it, or another signed-in device, to sync again.",
+                "Sign out?",
+                "If you remove this device’s recovery key, you’ll need it or another signed-in device to sync again.",
                 [
                   { text: "Cancel", style: "cancel" },
                   {
-                    text: "Sign out and remove recovery key",
+                    text: "Sign out and remove key",
                     style: "destructive",
                     onPress: () => signOut.mutate({ removeRecoveryKey: true }),
                   },
@@ -177,7 +175,7 @@ export default function AccountSettings() {
       )}
       {auth.bypass && (
         <FieldGroup.SectionFooter>
-          <Text>This development build works locally without an account.</Text>
+          <Text>Dev build. No account needed.</Text>
         </FieldGroup.SectionFooter>
       )}
     </SettingsPage>

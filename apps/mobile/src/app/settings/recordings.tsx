@@ -55,7 +55,7 @@ export default function RecordingStorageScreen() {
         ListEmptyComponent={
           <Text style={[styles.copy, styles.empty]}>
             {recordings.error
-              ? "Could not load recordings."
+              ? "Couldn’t load recordings"
               : recordings.data
                 ? "No saved recordings"
                 : "Loading…"}

@@ -138,8 +138,8 @@ export function ProviderModelPicker({
             model ? (
               <Text variant="detail">
                 {supportsLiveTranscription(config.provider, model)
-                  ? "Transcribes live while recording."
-                  : "Transcribes after recording."}
+                  ? "Live transcript while recording"
+                  : "Transcribes after recording"}
               </Text>
             ) : null
           }
@@ -160,7 +160,7 @@ export function ProviderModelPicker({
       {!presets &&
         (!hasKey || !config.baseUrl ? (
           <Text variant="detail">
-            Configure this provider below to load models.
+            Set up this provider below to load models.
           </Text>
         ) : models.isFetching ? (
           <Text variant="detail">Loading models…</Text>
@@ -168,8 +168,8 @@ export function ProviderModelPicker({
           <Column spacing={Spacing.sm}>
             <Text variant="detail">
               {models.error
-                ? "Couldn’t load models. You can still enter a model ID."
-                : "No models found. You can enter a model ID."}
+                ? "Couldn’t load models. Enter an ID instead."
+                : "No models found. Enter an ID instead."}
             </Text>
             <Button label="Retry" onPress={() => void models.refetch()} />
           </Column>
