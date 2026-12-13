@@ -737,7 +737,10 @@ impl TranscriptView {
             rows.push(header(title).into_any_element());
             for person in people.iter() {
                 let name = if self.self_identity.human_id.as_deref() == Some(person.id.as_str()) {
-                    crate::meeting::speaker::self_display_label(Some(&person.name), cx)
+                    crate::meeting::speaker::self_display_label(
+                        self.self_identity.name.as_deref(),
+                        cx,
+                    )
                 } else {
                     person.name.clone()
                 };

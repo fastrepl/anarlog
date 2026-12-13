@@ -329,7 +329,11 @@ pub fn bubbles_for_locale(
     speakers: Option<&NoteSpeakers>,
 ) -> Vec<Bubble> {
     let start = segments.len().saturating_sub(BUBBLE_LIMIT);
-    let self_label = crate::i18n::t_static(locale, "You");
+    let self_label = super::speaker::self_display_label_for(
+        locale,
+        speakers.and_then(|speakers| speakers.self_name.as_deref()),
+    );
+    let shared_microphone = speakers.is_some_and(|speakers| speakers.shared_microphone);
     let mut bubbles: Vec<Bubble> = segments[start..]
         .iter()
         .filter_map(|segment| {
@@ -344,7 +348,7 @@ pub fn bubbles_for_locale(
             // A bubble takes a hand-assigned name only when the note gives it to all of its
             // words, a partial word following the word before it; a bubble the note splits
             // between speakers names no one.
-            let assigned: Vec<Option<&SharedString>> = speakers
+            let assigned: Vec<Option<&(SharedString, bool)>> = speakers
                 .map(|speakers| {
                     let mut previous = None;
                     segment
@@ -367,12 +371,16 @@ pub fn bubbles_for_locale(
                 .filter(|first| assigned.iter().all(|label| *label == Some(*first)));
             let split = shared.is_none() && assigned.iter().any(Option::is_some);
             let remote = speakers.and_then(|speakers| speakers.remote.as_ref());
-            let speaker = if let Some(shared) = shared {
-                shared.to_string()
+            let speaker = if let Some((label, assigned_self)) = shared {
+                if *assigned_self {
+                    self_label.clone()
+                } else {
+                    label.to_string()
+                }
             } else if split {
                 format!("Speaker {number}")
-            } else if is_self {
-                self_label.to_owned()
+            } else if is_self && !shared_microphone {
+                self_label.clone()
             } else if segment.key.channel == ChannelProfile::RemoteParty
                 && segment.key.speaker_human_id.is_none()
                 && let Some(remote) = remote
@@ -1287,6 +1295,21 @@ mod tests {
                 "Speaker 2",
             ],
         );
+
+        // Marked "This is me", the microphone and the bubble assigned to them read as the user.
+        sql(r#"INSERT INTO app_settings (id, value_json) VALUES ('self_human_id', '"h-ben"')"#);
+        settle(
+            cx,
+            [
+                "Ben Ortiz (you)",
+                "Ben Ortiz (you)",
+                "Speaker 3",
+                "Ana Lima",
+                "Speaker 2",
+                "Speaker 2",
+            ],
+        );
+        sql("DELETE FROM app_settings WHERE id = 'self_human_id'");
 
         sql(
             "UPDATE transcripts SET speaker_hints_json = '[]', content_revision = content_revision + 1 WHERE id = 't'",

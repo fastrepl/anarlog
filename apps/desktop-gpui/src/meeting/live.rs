@@ -30,20 +30,26 @@ const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
 pub struct NoteSpeakers {
     /// The note's only other participant, whom unassigned remote voices show as.
     pub remote: Option<SharedString>,
-    /// Hand-assigned words and the speaker the note shows for them, by word id.
-    pub assigned: HashMap<String, SharedString>,
+    /// Hand-assigned words and the speaker the note shows for them, by word id, with whether
+    /// that speaker is the user.
+    pub assigned: HashMap<String, (SharedString, bool)>,
+    /// The "This is me" contact's name.
+    pub self_name: Option<SharedString>,
+    /// A capture shared its microphone, so microphone voices are not taken to be the user's.
+    pub shared_microphone: bool,
 }
 
 impl NoteSpeakers {
     fn from_transcript(transcript: SessionTranscript) -> Self {
         let mut assigned = HashMap::new();
         for segment in &transcript.segments {
-            if segment.key.speaker_human_id.is_none() {
+            let Some(human_id) = segment.key.speaker_human_id.as_deref() else {
                 continue;
-            }
+            };
             let label = SharedString::from(segment.speaker_label.clone());
+            let is_self = transcript.self_identity.human_id.as_deref() == Some(human_id);
             for id in segment.words.iter().filter_map(|word| word.id.as_ref()) {
-                assigned.insert(id.clone(), label.clone());
+                assigned.insert(id.clone(), (label.clone(), is_self));
             }
         }
         Self {
@@ -51,6 +57,8 @@ impl NoteSpeakers {
                 .sole_remote
                 .map(|remote| SharedString::from(remote.name)),
             assigned,
+            self_name: transcript.self_identity.name.map(SharedString::from),
+            shared_microphone: transcript.shared_microphone,
         }
     }
 }

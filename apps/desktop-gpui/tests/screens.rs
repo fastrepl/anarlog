@@ -489,7 +489,8 @@ fn language_chips(
     capture(cx, window, out, "language-chips-wrapped");
 }
 
-/// The transcript and its speaker picker once the self contact is marked "This is me".
+/// The transcript, its speaker picker and a live note's captions once the self contact is
+/// marked "This is me".
 fn self_label(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -505,6 +506,16 @@ fn self_label(
     capture(cx, window, out, "self-label-transcript");
     click(cx, window, 44., 115.);
     capture(cx, window, out, "self-label-speaker");
+    type_text(cx, window, &["escape"]);
+    // A live note's transcript and its floating captions.
+    let standup = SessionId("s-standup".into());
+    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    live.segments = live_segments().into();
+    set_live(cx, Some(live));
+    open(cx, window, Route::Session(standup));
+    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    capture(cx, window, out, "self-label-live-transcript");
+    floating(cx, out, "self-label-floating", true, false);
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,
