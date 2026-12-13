@@ -302,6 +302,9 @@ fn main() -> anyhow::Result<()> {
             }
             Err(error) => {
                 tracing::error!(%error, "native window could not open");
+                std::thread::spawn(|| {
+                    desktop_gpui::telemetry::close_sentry(std::time::Duration::from_secs(2))
+                });
                 cx.quit();
             }
         }
