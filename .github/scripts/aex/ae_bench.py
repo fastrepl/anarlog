@@ -29,24 +29,19 @@ DUMP = '''on run argv
 end run'''
 
 CLICK = '''on run argv
-  set pid to (item 1 of argv) as integer
   set label to item 2 of argv
   tell application "System Events"
-    set p to first process whose unix id is pid
-    repeat with w in windows of p
-      if exists button label of w then
-        click button label of w
-        return "clicked"
-      end if
-      repeat with s in sheets of w
-        if exists button label of s then
-          click button label of s
-          return "clicked sheet"
+    if not (exists process "UserNotificationCenter") then return "none: no UserNotificationCenter"
+    tell process "UserNotificationCenter"
+      repeat with w in windows
+        if exists button label of w then
+          click button label of w
+          return "clicked"
         end if
       end repeat
-    end repeat
+      return "none: windows=" & (count windows)
+    end tell
   end tell
-  return "none"
 end run'''
 
 
@@ -114,10 +109,11 @@ def prompted(i, label):
         return {"scenario": label, "run": i, "error": err}
     t0 = ms()
     quit = subprocess.Popen(QUIT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    clicked, t_click = "none", None
+    clicked, t_click, last_click = "none", None, ""
     end = time.time() + 30
     while time.time() < end and quit.poll() is None:
-        r = subprocess.run(["/tmp/aeclick", str(proc.pid), "keep" if label == "Keep Recording" else "stop"], capture_output=True, text=True, timeout=20)
+        r = subprocess.run(["osascript", "-e", CLICK, str(proc.pid), label], capture_output=True, text=True, timeout=20)
+        last_click = (r.stdout.strip() + " " + r.stderr.strip()).strip()
         if DIAG:
             d = subprocess.run(["osascript", "-e", DUMP, str(proc.pid)], capture_output=True, text=True, timeout=20)
             print(f"DIAG t+{round(ms() - t0)} click=[{r.stdout.strip()}|{r.stderr.strip()}] dump=[{d.stdout.strip()}|{d.stderr.strip()}]", flush=True)
@@ -141,7 +137,7 @@ def prompted(i, label):
         print("STDERR tail:\n" + "".join(open(os.path.join(proc.work, "stderr.log")).readlines()[-25:]), flush=True)
     return {"scenario": label, "run": i, "rc": quit.returncode, "out": (output or "").strip(), "click": clicked,
             "osascript_ms": round(t1 - t0), "after_click_ms": None if t_click is None else round(t1 - t_click),
-            "returned_before_click": returned_before_click, "app": app}
+            "returned_before_click": returned_before_click, "app": app, "last_click": last_click}
 
 
 rows = []
