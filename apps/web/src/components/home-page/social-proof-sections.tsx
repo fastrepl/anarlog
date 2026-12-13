@@ -4,6 +4,7 @@ import { type CSSProperties, useId, useState } from "react";
 import { ArrowRight, XLogo } from "@anlg/ui/components/icons";
 import { cn } from "@anlg/utils";
 
+import { useMountEffect } from "@/hooks/useMountEffect";
 import { assetUrl } from "@/lib/asset-url";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
 
@@ -203,32 +204,61 @@ function renderPullQuote(quote: string) {
 
 function TestimonialName({ name }: { name: string }) {
   const tooltipId = useId();
-  const [align, setAlign] = useState<"left" | "right" | null>(null);
+  const [tooltip, setTooltip] = useState({
+    hovered: false,
+    focused: false,
+    dismissed: false,
+    align: "left" as "left" | "right",
+  });
+  const open = (tooltip.hovered || tooltip.focused) && !tooltip.dismissed;
 
-  const show = (element: HTMLElement) => {
+  useMountEffect(() => {
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setTooltip((current) =>
+        (current.hovered || current.focused) && !current.dismissed
+          ? { ...current, dismissed: true }
+          : current,
+      );
+    };
+    document.addEventListener("keydown", dismiss);
+    return () => document.removeEventListener("keydown", dismiss);
+  });
+
+  const show = (
+    element: HTMLElement,
+    trigger: { hovered: true } | { focused: true },
+  ) => {
     const card = element.closest("article")?.getBoundingClientRect();
     const word = element.getBoundingClientRect();
-    setAlign(
+    const align =
       card && word.left + word.width / 2 > card.left + card.width / 2
         ? "right"
-        : "left",
-    );
+        : "left";
+    setTooltip((current) => ({
+      ...current,
+      ...trigger,
+      dismissed: false,
+      align,
+    }));
   };
-  const hide = () => setAlign(null);
 
   return (
     <span
       className="relative inline-block"
       onPointerEnter={(event) => {
-        if (event.pointerType === "mouse") show(event.currentTarget);
+        if (event.pointerType === "mouse") {
+          show(event.currentTarget, { hovered: true });
+        }
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType === "mouse") hide();
+        if (event.pointerType === "mouse") {
+          setTooltip((current) => ({ ...current, hovered: false }));
+        }
       }}
       onClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
-        if (event.key === "Escape") hide();
-        if (["Enter", " ", "Escape"].includes(event.key)) {
+        if (event.key === "Enter" || event.key === " ") {
           event.stopPropagation();
         }
       }}
@@ -236,11 +266,11 @@ function TestimonialName({ name }: { name: string }) {
       <button
         type="button"
         aria-describedby={tooltipId}
-        onFocus={(event) => show(event.currentTarget)}
-        onBlur={hide}
+        onFocus={(event) => show(event.currentTarget, { focused: true })}
+        onBlur={() => setTooltip((current) => ({ ...current, focused: false }))}
         onClick={(event) => {
           event.currentTarget.focus();
-          show(event.currentTarget);
+          show(event.currentTarget, { focused: true });
         }}
         className="focus-visible:outline-fg cursor-help rounded-xs [font-family:inherit] focus-visible:outline-2 focus-visible:outline-offset-2"
       >
@@ -251,10 +281,10 @@ function TestimonialName({ name }: { name: string }) {
       <span
         role="tooltip"
         id={tooltipId}
-        hidden={align === null}
+        hidden={!open}
         className={cn([
           "absolute bottom-full z-10 w-max max-w-52 pb-2",
-          align === "right" ? "right-0" : "left-0",
+          tooltip.align === "right" ? "right-0" : "left-0",
         ])}
       >
         <span className="bg-fg text-surface block rounded-lg px-3 py-2 text-xs leading-5 font-medium shadow-lg">
