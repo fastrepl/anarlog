@@ -197,10 +197,8 @@ meeting (it waits for the meeting to end). It always names the latest downloaded
 newer download replaces it. Once it has shown (Later, Restart, or its timeout), it stays hidden
 for that version, also after a relaunch, until a newer version downloads. Quitting never
 installs it, so quit never waits on the feed. The download is kept in the channel's cache folder
-(`pending-update`, the profile in a sandbox), and quit waits for that save to finish. The next
-launch installs it before the library opens or any window shows, and the new version starts
-instead. Turning automatic updates off drops the kept download, also when quit follows the
-change at once. That launch waits at most
+(`pending-update`, the profile in a sandbox), and the next launch installs it before the library
+opens or any window shows, and the new version starts instead. That launch waits at most
 5 seconds for the feed and otherwise opens as usual; a launch that carries links and a managed
 `automatic_updates: false` skip it. macOS hands over the links that start the app only once it
 runs, so there the install waits for them, after the library has started but before any window
