@@ -6,34 +6,44 @@ import {
   DesignTypography,
 } from "@anlg/design-system";
 
-function palette(light: (typeof DesignColors)[keyof typeof DesignColors]) {
+// Desktop draws content on `card` and raised groups on `card` (light) or `muted` (dark);
+// filled buttons use `foreground`. Mobile screens are all content, so they follow that.
+function palette(mode: keyof typeof DesignColors) {
+  const tokens = DesignColors[mode];
+  const dark = mode === "dark";
   return {
-    background: light.background,
+    background: tokens.card,
     brandBackgroundTop: "#F7E7B0",
     brandBackgroundBottom: "#FFE08C",
-    paper: light.background,
-    surface: light.card,
-    ink: light.foreground,
-    inkInverse: light.primaryForeground,
-    primary: light.primary,
-    primaryForeground: light.primaryForeground,
-    secondary: light.secondary,
-    mutedSurface: light.muted,
-    muted: light.mutedForeground,
-    accentSurface: light.accent,
-    border: light.border,
-    accent: light.destructive,
-    destructive: light.destructive,
-    destructiveForeground: light.destructiveForeground,
-    alert: light.alert,
-    alertForeground: light.alertForeground,
-    alertBorder: light.alertBorder,
-    scrim: light.scrim,
+    brandInk: "#272321",
+    paper: tokens.card,
+    surface: dark ? tokens.muted : tokens.card,
+    popover: tokens.popover,
+    ink: tokens.foreground,
+    inkInverse: tokens.background,
+    primary: tokens.foreground,
+    primaryForeground: tokens.background,
+    secondary: tokens.secondary,
+    mutedSurface: tokens.muted,
+    muted: tokens.mutedForeground,
+    accentSurface: tokens.accent,
+    border: tokens.border,
+    input: tokens.input,
+    ring: tokens.ring,
+    accent: "#EF4444",
+    destructive: tokens.destructive,
+    destructiveForeground: tokens.destructiveForeground,
+    alert: tokens.alert,
+    alertForeground: tokens.alertForeground,
+    alertBorder: tokens.alertBorder,
+    warning: "#E17100",
+    shadow: dark ? "rgba(0, 0, 0, 0.32)" : "rgba(0, 0, 0, 0.1)",
+    scrim: tokens.scrim,
   } as const;
 }
 
-export const Colors = palette(DesignColors.light);
-export const DarkColors = palette(DesignColors.dark);
+export const Colors = palette("light");
+export const DarkColors = palette("dark");
 export type ColorPalette = { [K in keyof typeof Colors]: string };
 
 export const Gradients = {
@@ -52,6 +62,7 @@ export const Spacing = {
 
 export const Radius = {
   card: DesignRadius.xl,
+  row: DesignRadius.lg,
   control: DesignRadius.pill,
   panel: DesignRadius.panel,
   sheet: DesignRadius.sheet,
