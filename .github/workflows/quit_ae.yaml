@@ -1,0 +1,18 @@
+# Throwaway: quit Apple Event reply experiments and bench. Never merged.
+name: quit_ae
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  experiment:
+    if: ${{ github.head_ref == 'test/quit-ae-throwaway' }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - working-directory: .github/scripts/aex
+        run: bash run.sh
