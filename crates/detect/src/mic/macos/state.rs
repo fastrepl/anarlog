@@ -244,12 +244,13 @@ impl SharedContext {
         let before = watch.mode;
         watch.apply(event);
         let after = watch.mode;
-        drop(watch);
         if after == WatchMode::Off {
             self.listener_callbacks_active
                 .store(false, Ordering::SeqCst);
             self.polling_active.store(false, Ordering::SeqCst);
-        } else if after != before {
+        }
+        drop(watch);
+        if after != before && after != WatchMode::Off {
             self.wake_worker();
         }
     }
