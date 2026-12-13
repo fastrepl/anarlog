@@ -5087,16 +5087,16 @@ mod tests {
             !picker.intersects(&menu),
             "the folder picker {picker:?} covers the menu {menu:?}"
         );
-        // The picker's search has focus; let its folder list load before choosing from it.
-        for _ in 0..20 {
-            cx.run_until_parked();
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        // The picker's search has focus; its folder list loads before Clients is chosen from it.
+        settle(cx, |cx| cx.debug_bounds("folder-picker:Clients").is_some());
         cx.simulate_input("Clients");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         let (ids, folder, create) = moves.borrow_mut().pop().expect("picking a folder moves");
-        assert_eq!((&*ids, &*folder), (&[id.clone()][..], "Clients"));
+        assert_eq!(
+            (&*ids, &*folder, create),
+            (&[id.clone()][..], "Clients", false)
+        );
         assert!(note.read_with(cx, |note, _| !note.menu && !note.folder_open));
         // The workspace files the note with this request.
         futures::executor::block_on(super::super::folder_picker::move_notes(

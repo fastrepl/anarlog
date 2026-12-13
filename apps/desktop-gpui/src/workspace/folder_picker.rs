@@ -329,7 +329,8 @@ impl FolderPicker {
         let hovered = row.clone();
         let chosen = row.clone();
         div()
-            .id(id)
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
             .flex()
             .items_center()
             .gap_2()
