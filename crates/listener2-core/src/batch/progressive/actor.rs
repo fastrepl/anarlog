@@ -140,7 +140,7 @@ fn provider_error_from_event(event: &BatchStreamEvent) -> Option<(&str, &str, Op
 }
 
 pub(super) enum BatchMsg {
-    Started,
+    Started(RpcReplyPort<()>),
     StreamResponse {
         event: Box<BatchStreamEvent>,
         reply: RpcReplyPort<()>,
@@ -173,8 +173,9 @@ struct BatchRun {
 impl BatchRun {
     fn on(&mut self, message: BatchMsg) {
         self.run = match (std::mem::replace(&mut self.run, Run::Finished), message) {
-            (Run::Starting { start, done }, BatchMsg::Started) => {
+            (Run::Starting { start, done }, BatchMsg::Started(reply)) => {
                 let _ = start.send(Ok(()));
+                let _ = reply.send(());
                 Run::Streaming {
                     done,
                     accumulator: StreamBatchAccumulator::new(),
@@ -559,7 +560,7 @@ async fn process_stream_loop<S, Item, E, F>(
     tracing::info!("{context}: processing loop exited");
 }
 
-pub(super) fn send_actor_message(
+fn send_actor_message(
     myself: &ActorRef<BatchMsg>,
     message: BatchMsg,
     context: &str,
@@ -696,7 +697,7 @@ mod test {
 
     fn message(name: &str) -> BatchMsg {
         match name {
-            "started" => BatchMsg::Started,
+            "started" => BatchMsg::Started(ractor::concurrency::oneshot().0.into()),
             "response" => BatchMsg::StreamResponse {
                 event: Box::new(BatchStreamEvent::Progress {
                     percentage: 0.5,
@@ -804,7 +805,7 @@ mod test {
             Box::new(|_, _| async { panic!("provider task panicked") }.boxed());
         let after_start: ProviderTask = Box::new(|myself, _| {
             async move {
-                send_actor_message(&myself, BatchMsg::Started, "test", "stream started");
+                let _ = myself.call(BatchMsg::Started, None).await;
                 panic!("provider task panicked");
             }
             .boxed()

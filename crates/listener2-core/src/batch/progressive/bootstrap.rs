@@ -1,11 +1,10 @@
 use owhisper_client::{ArgmaxAdapter, OpenAIAdapter, WhisperCppAdapter};
-use ractor::ActorRef;
+use ractor::{ActorRef, rpc::CallResult};
 use tracing::Instrument;
 
 use super::ProgressiveProvider;
 use super::actor::{
     BatchMsg, process_provider_stream, report_start_failure, report_stream_start_failure,
-    send_actor_message,
 };
 use super::segmented::{open_segmented_stream, plan_openai_segments};
 
@@ -20,7 +19,7 @@ pub(super) struct ProviderJob {
 pub(super) async fn run_provider_task(
     job: ProviderJob,
     myself: ActorRef<BatchMsg>,
-    shutdown_rx: tokio::sync::oneshot::Receiver<()>,
+    mut shutdown_rx: tokio::sync::oneshot::Receiver<()>,
 ) {
     let (span, context, start_context) = match job.provider {
         ProgressiveProvider::Argmax => (
@@ -89,8 +88,14 @@ pub(super) async fn run_provider_task(
 
         match opened {
             Ok(stream) => {
-                send_actor_message(&myself, BatchMsg::Started, context, "stream started");
-                process_provider_stream(stream, myself, shutdown_rx, provider, context).await;
+                let started = myself.call(BatchMsg::Started, None);
+                let accepted = tokio::select! {
+                    _ = &mut shutdown_rx => false,
+                    result = started => matches!(result, Ok(CallResult::Success(()))),
+                };
+                if accepted {
+                    process_provider_stream(stream, myself, shutdown_rx, provider, context).await;
+                }
             }
             Err(err) => report_stream_start_failure(&myself, provider, &err, start_context),
         }
