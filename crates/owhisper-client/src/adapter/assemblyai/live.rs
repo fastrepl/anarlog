@@ -540,8 +540,12 @@ mod tests {
             )
             .is_supported()
         );
-        assert!(AssemblyAIAdapter::language_support_batch(&[ISO639::Th.into()]).is_supported());
-        assert!(AssemblyAIAdapter::language_support_batch(&[ISO639::Ko.into()]).is_supported());
+        assert!(
+            AssemblyAIAdapter::language_support_batch(&[ISO639::Th.into()], None).is_supported()
+        );
+        assert!(
+            AssemblyAIAdapter::language_support_batch(&[ISO639::Ko.into()], None).is_supported()
+        );
     }
 
     #[test]

@@ -24,11 +24,8 @@ pub(super) fn streaming_languages(model: Option<&str>) -> &'static [&'static str
 }
 
 // https://www.assemblyai.com/docs/pre-recorded-audio/supported-languages
-// Universal-2's languages, plus the four that only AssemblyAI-STT-3.7 (first in the default
-// recorded stack) hears: Nynorsk, Xhosa, Cantonese and Zulu.
 pub(super) const BATCH_LANGUAGES: &[&str] = &[
-    // AssemblyAI-STT-3.7 only
-    "nn", "xh", "yue", "zu", // High
+    // High
     "en", "es", "fr", "de", "id", "it", "ja", "nl", "pl", "pt", "ru", "tr", "uk", "ca",
     // Good
     "ar", "az", "bg", "bs", "zh", "cs", "da", "el", "et", "fi", "gl", "hi", "hr", "hu", "ko", "mk",
@@ -52,9 +49,19 @@ pub(super) fn single_language_support_live(
     }
 }
 
-pub(super) fn single_language_support_batch(language: &anlg_language::Language) -> LanguageSupport {
+// AssemblyAI-STT-3.7 also hears these, which the rest of the recorded stack does not.
+const STT_3_7_ONLY_BATCH_LANGUAGES: &[&str] = &["nn", "xh", "yue", "zu"];
+
+pub(super) fn single_language_support_batch(
+    language: &anlg_language::Language,
+    model: Option<&str>,
+) -> LanguageSupport {
     let code = language.iso639().code();
-    if BATCH_LANGUAGES.contains(&code) {
+    let stt_3_7 = super::AssemblyAIAdapter::resolve_batch_speech_models(model)
+        .iter()
+        .any(|model| model == "assemblyai-stt-3-7");
+    if BATCH_LANGUAGES.contains(&code) || (stt_3_7 && STT_3_7_ONLY_BATCH_LANGUAGES.contains(&code))
+    {
         LanguageSupport::Supported {
             quality: LanguageQuality::NoData,
         }

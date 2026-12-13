@@ -21,11 +21,14 @@ impl AssemblyAIAdapter {
         )
     }
 
-    pub fn language_support_batch(languages: &[anlg_language::Language]) -> LanguageSupport {
+    pub fn language_support_batch(
+        languages: &[anlg_language::Language],
+        model: Option<&str>,
+    ) -> LanguageSupport {
         LanguageSupport::min(
             languages
                 .iter()
-                .map(language::single_language_support_batch),
+                .map(|language| language::single_language_support_batch(language, model)),
         )
     }
 
@@ -36,8 +39,11 @@ impl AssemblyAIAdapter {
         Self::language_support_live(languages, model).is_supported()
     }
 
-    pub fn is_supported_languages_batch(languages: &[anlg_language::Language]) -> bool {
-        Self::language_support_batch(languages).is_supported()
+    pub fn is_supported_languages_batch(
+        languages: &[anlg_language::Language],
+        model: Option<&str>,
+    ) -> bool {
+        Self::language_support_batch(languages, model).is_supported()
     }
 }
 

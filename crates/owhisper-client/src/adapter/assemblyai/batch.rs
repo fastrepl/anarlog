@@ -10,7 +10,7 @@ use owhisper_interface::batch::{
 use serde::{Deserialize, Serialize};
 
 use super::AssemblyAIAdapter;
-use super::language::BATCH_LANGUAGES;
+use super::language;
 use crate::adapter::http::ensure_success;
 use crate::adapter::{
     BatchFuture, BatchSttAdapter, ClientWithMiddleware, MIXED_CAPTURE_CHANNEL,
@@ -32,10 +32,11 @@ impl BatchSttAdapter for AssemblyAIAdapter {
     fn is_supported_languages(
         &self,
         languages: &[anlg_language::Language],
-        _model: Option<&str>,
+        model: Option<&str>,
     ) -> bool {
-        let primary_lang = languages.first().map(|l| l.iso639().code()).unwrap_or("en");
-        BATCH_LANGUAGES.contains(&primary_lang)
+        languages.first().is_none_or(|primary| {
+            language::single_language_support_batch(primary, model).is_supported()
+        })
     }
 
     fn transcribe_file<'a, P: AsRef<Path> + Send + 'a>(
@@ -138,9 +139,9 @@ struct Utterance {
 }
 
 impl AssemblyAIAdapter {
-    fn resolve_batch_speech_models(params: &ListenParams) -> Vec<String> {
+    pub(super) fn resolve_batch_speech_models(model: Option<&str>) -> Vec<String> {
         let current = || vec!["assemblyai-stt-3-7".to_string(), "universal-2".to_string()];
-        match params.model.as_deref() {
+        match model {
             // Universal-3.5 Pro and Universal-3 Pro are deprecated for recorded audio but still
             // served; only a saved choice of one still asks for it.
             Some("universal-3-5-pro" | "universal-3-5-pro-realtime") => {
@@ -236,7 +237,7 @@ impl AssemblyAIAdapter {
             None
         };
 
-        let speech_models = Self::resolve_batch_speech_models(params);
+        let speech_models = Self::resolve_batch_speech_models(params.model.as_deref());
         let speaker_options = match (
             Self::assemblyai_speaker_range_option(
                 params,
@@ -464,7 +465,13 @@ mod tests {
             .mount(&server)
             .await;
         let languages = vec![anlg_language::ISO639::Zu.into()];
-        assert!(AssemblyAIAdapter::is_supported_languages_batch(&languages));
+        assert!(AssemblyAIAdapter::is_supported_languages_batch(
+            &languages, None
+        ));
+        assert!(!AssemblyAIAdapter::is_supported_languages_batch(
+            &languages,
+            Some("universal-2")
+        ));
         let params = ListenParams {
             languages,
             ..Default::default()
@@ -533,13 +540,8 @@ mod tests {
         ];
 
         for (model, expected) in cases {
-            let params = ListenParams {
-                model: model.map(str::to_string),
-                ..Default::default()
-            };
-
             assert_eq!(
-                AssemblyAIAdapter::resolve_batch_speech_models(&params),
+                AssemblyAIAdapter::resolve_batch_speech_models(model),
                 expected.into_iter().map(str::to_string).collect::<Vec<_>>(),
                 "model: {model:?}"
             );
