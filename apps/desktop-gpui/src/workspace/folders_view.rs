@@ -181,6 +181,11 @@ impl FoldersView {
         self.title_bar = Some(leading);
     }
 
+    /// Whether `Route::Folder` draws its header as the title bar: only while it shows a folder.
+    pub(super) fn in_title_bar(&self) -> bool {
+        self.title_bar.is_some() && self.route.is_some()
+    }
+
     pub fn set_signed_in(&mut self, signed_in: bool, cx: &mut Context<Self>) {
         self.signed_in = signed_in;
         cx.notify();
