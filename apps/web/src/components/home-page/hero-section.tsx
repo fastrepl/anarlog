@@ -26,17 +26,15 @@ import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
 import { useAnalytics } from "@/providers/posthog";
 
+import { CredibilityLogoMarquee } from "./social-proof-sections";
+
 export function HeroSection({
   formattedGithubStars,
 }: {
-  formattedGithubStars: string;
+  formattedGithubStars: string | null;
 }) {
   return (
-    <section
-      data-shell-hero
-      id="hero"
-      className="isolate pt-6 text-left md:pt-10"
-    >
+    <section id="hero" className="isolate pt-6 text-left md:pt-10">
       <div className="border-fg flex min-h-[80vh] flex-col rounded-lg border md:flex-row">
         <div className="flex flex-col gap-2 px-4 pt-8 pb-8 md:w-1/2 md:px-6 md:pt-12 md:pr-8 md:pb-12 md:pl-12">
           <h1
@@ -64,7 +62,11 @@ export function HeroSection({
                 className="shrink-0"
                 aria-hidden="true"
               />
-              <span>{formattedGithubStars} stars</span>
+              <span>
+                {formattedGithubStars
+                  ? `${formattedGithubStars} stars`
+                  : "GitHub"}
+              </span>
             </a>
           </div>
         </div>
@@ -76,6 +78,7 @@ export function HeroSection({
           </div>
         </div>
       </div>
+      <CredibilityLogoMarquee />
     </section>
   );
 }
@@ -181,7 +184,7 @@ function HeroWorkflowDemo() {
 
   return (
     <div className="relative w-full max-w-[420px] self-end pb-6">
-      <div className="surface border-color-brand relative overflow-hidden rounded-xl border shadow-xl">
+      <div className="surface border-color-brand relative overflow-hidden rounded-[28px] border shadow-xl not-supports-[corner-shape:squircle]:rounded-2xl">
         <div className="flex items-center gap-2 px-4 py-3">
           <div className="flex gap-2 [&>*]:[corner-shape:round]">
             <div className="h-3 w-3 rounded-full bg-red-400"></div>

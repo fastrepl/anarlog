@@ -10,6 +10,26 @@
   isolation: isolate;
 }
 
+#dictation .speech-flow-fade {
+  position: absolute;
+  inset: -64px 0;
+  pointer-events: none;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 8%,
+    black 92%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 8%,
+    black 92%,
+    transparent
+  );
+}
+
 #dictation .speech-flow-svg {
   position: absolute;
   left: 50%;
