@@ -304,11 +304,13 @@ impl WorkspaceView {
         if ids.is_empty() {
             return;
         }
-        // The polled marker can name one deleted note while another of them is the one recording.
-        if ids.iter().any(|id| self.recording.contains(id)) {
-            for session_id in ids.iter().cloned() {
-                cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { session_id }));
-            }
+        // The capture's own note, since the polled marker can still name another deleted note.
+        let recording = cx
+            .try_global::<crate::meeting::MeetingServices>()
+            .and_then(|services| services.capture.take_update(u64::MAX).session)
+            .filter(|session| ids.contains(session));
+        if let Some(session_id) = recording {
+            cx.emit(WorkspaceEvent::Meeting(MeetingIntent::Stop { session_id }));
         }
         let open = ids
             .iter()
