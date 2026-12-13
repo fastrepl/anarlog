@@ -4,13 +4,10 @@ mod test_fixtures;
 pub mod audio;
 pub mod error;
 pub mod folder;
-pub mod frontmatter;
 pub mod json;
 pub mod path;
 pub mod runtime;
-pub mod scan;
 pub mod session;
-pub mod session_content;
 pub mod types;
 
 pub use runtime::*;
@@ -135,54 +132,6 @@ impl FsSyncCore {
         updates.sort_by(|a, b| a.session_id.cmp(&b.session_id));
 
         Ok(RenameFolderResult { updates })
-    }
-
-    pub fn delete_folder(&self, folder_path: &str) -> Result<()> {
-        let folder_path = normalize_folder_path(folder_path)?;
-        if folder_path.is_empty() {
-            return Err(Error::Path("folder_delete_root_not_allowed".into()));
-        }
-        let folder = self.sessions_dir.join(folder_path);
-
-        if !folder.exists() {
-            return Ok(());
-        }
-
-        if self.folder_contains_sessions(&folder)? {
-            return Err(Error::Path(
-                "Cannot delete folder containing sessions. Move or delete sessions first."
-                    .to_string(),
-            ));
-        }
-
-        std::fs::remove_dir_all(&folder)?;
-        tracing::info!("Deleted folder: {:?}", folder);
-        Ok(())
-    }
-
-    fn folder_contains_sessions(&self, folder: &PathBuf) -> Result<bool> {
-        let entries = std::fs::read_dir(folder)?;
-
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-
-            if is_uuid(name) && path.join("_meta.json").exists() {
-                return Ok(true);
-            }
-
-            if !is_uuid(name) && self.folder_contains_sessions(&path)? {
-                return Ok(true);
-            }
-        }
-
-        Ok(false)
     }
 
     pub fn attachment_save(
@@ -613,30 +562,6 @@ mod tests {
     }
 
     #[test]
-    fn delete_folder_with_sessions_errors() {
-        let temp = TempDir::new().unwrap();
-        temp.child("sessions")
-            .child("work")
-            .child(UUID_1)
-            .create_dir_all()
-            .unwrap();
-        temp.child("sessions")
-            .child("work")
-            .child(UUID_1)
-            .child("_meta.json")
-            .write_str("{}")
-            .unwrap();
-
-        let core = FsSyncCore::new(temp.path().to_path_buf());
-        let result = core.delete_folder("work");
-
-        assert!(result.is_err());
-        temp.child("sessions")
-            .child("work")
-            .assert(predicates::path::exists());
-    }
-
-    #[test]
     fn create_folder_rejects_traversal() {
         let temp = TempDir::new().unwrap();
         temp.child("sessions").create_dir_all().unwrap();
@@ -648,35 +573,6 @@ mod tests {
             matches!(result, Err(Error::Path(message)) if message == "folder_path_traversal_not_allowed")
         );
         temp.child("outside").assert(predicates::path::missing());
-    }
-
-    #[test]
-    fn delete_folder_rejects_traversal() {
-        let temp = TempDir::new().unwrap();
-        temp.child("sessions").create_dir_all().unwrap();
-        temp.child("outside").create_dir_all().unwrap();
-        let core = FsSyncCore::new(temp.path().to_path_buf());
-
-        let result = core.delete_folder("../outside");
-
-        assert!(
-            matches!(result, Err(Error::Path(message)) if message == "folder_path_traversal_not_allowed")
-        );
-        temp.child("outside").assert(predicates::path::exists());
-    }
-
-    #[test]
-    fn delete_folder_rejects_root() {
-        let temp = TempDir::new().unwrap();
-        temp.child("sessions").create_dir_all().unwrap();
-        let core = FsSyncCore::new(temp.path().to_path_buf());
-
-        let result = core.delete_folder("");
-
-        assert!(
-            matches!(result, Err(Error::Path(message)) if message == "folder_delete_root_not_allowed")
-        );
-        temp.child("sessions").assert(predicates::path::exists());
     }
 
     #[test]

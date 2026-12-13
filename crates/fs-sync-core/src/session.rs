@@ -53,34 +53,10 @@ pub fn delete_session_dir(session_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn list_uuid_files(dir: &Path, ext: &str) -> Vec<(String, PathBuf)> {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-
-    entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            if !path.is_file() {
-                return None;
-            }
-            if path.extension().and_then(|e| e.to_str()) != Some(ext) {
-                return None;
-            }
-            let stem = path.file_stem()?.to_str()?;
-            if !is_uuid(stem) {
-                return None;
-            }
-            Some((stem.to_string(), path))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_fixtures::{TestEnv, UUID_1, UUID_2};
+    use crate::test_fixtures::{TestEnv, UUID_1};
     use assert_fs::TempDir;
     use assert_fs::prelude::*;
     use predicates::prelude::*;
@@ -154,34 +130,5 @@ mod tests {
 
         let result = delete_session_dir(&missing);
         assert!(result.is_ok());
-    }
-
-    #[test]
-    fn list_uuid_files_nonexistent_dir_returns_empty() {
-        let temp = TempDir::new().unwrap();
-        let nonexistent = temp.path().join("does_not_exist");
-
-        let result = list_uuid_files(&nonexistent, "md");
-
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn list_uuid_files_returns_only_uuid_files_with_extension() {
-        let env = TestEnv::new()
-            .file(&format!("{UUID_1}.md"), "content1")
-            .file(&format!("{UUID_2}.md"), "content2")
-            .file("not-a-uuid.md", "skip")
-            .file(&format!("{UUID_1}.txt"), "skip")
-            .folder(UUID_1)
-            .done()
-            .build();
-
-        let result = list_uuid_files(env.path(), "md");
-
-        assert_eq!(result.len(), 2);
-        let ids: Vec<_> = result.iter().map(|(id, _)| id.as_str()).collect();
-        assert!(ids.contains(&UUID_1));
-        assert!(ids.contains(&UUID_2));
     }
 }
