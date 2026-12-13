@@ -7751,11 +7751,18 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     let paths = TransferPaths::new(dir.path().join("cache"), dir.path().join("data"));
     let runner = AttachmentSyncRunner::with_paths(cloud.clone(), vault.clone(), paths);
 
-    // Four local-only attachments: one in the note, one in the note that was backed up and then
-    // removed from backup on this device, a meeting screen capture shown in the note, and one
-    // taken out of the note whose file name another attachment still carries.
+    // Five local-only attachments: one in the note, one in the note that was backed up and then
+    // removed from backup on this device, a meeting screen capture shown in the note, one taken
+    // out of the note whose file name another attachment still carries, and one whose node shows
+    // a shared copy instead.
     let mut seeded = Vec::new();
-    for name in ["in-note.png", "opted-out.png", "screen.jpg", "removed.pdf"] {
+    for name in [
+        "in-note.png",
+        "opted-out.png",
+        "screen.jpg",
+        "removed.pdf",
+        "shared.pdf",
+    ] {
         let body = format!("{name} bytes");
         let saved = FsSyncCore::new(vault.clone())
             .attachment_save(session_id.0.as_ref(), body.as_bytes(), name)
@@ -7812,6 +7819,9 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
                     {"type": "image", "attrs": {"attachmentId": seeded[2].1}},
                     {"type": "fileAttachment", "attrs": {
                         "attachmentId": "replacement.pdf", "name": seeded[3].1
+                    }},
+                    {"type": "fileAttachment", "attrs": {
+                        "attachmentId": seeded[4].1, "sharedAttachmentId": "shared-copy"
                     }},
                 ]});
                 let updated = sqlx::query(
@@ -7925,14 +7935,14 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
         .await;
     let off = runner.run_pass(&CancellationToken::new()).await.unwrap();
     assert_eq!(off.queued, 0);
-    assert_eq!(flags().await.unwrap(), [0, 0, 0, 0]);
+    assert_eq!(flags().await.unwrap(), [0, 0, 0, 0, 0]);
 
     // Cloud Sync on, but the note lives in the Device home: nothing leaves this computer.
     set_sync(true).await.unwrap();
     set_device_home(true).await.unwrap();
     let device_home = runner.run_pass(&CancellationToken::new()).await.unwrap();
     assert_eq!(device_home.queued, 0);
-    assert_eq!(flags().await.unwrap(), [0, 0, 0, 0]);
+    assert_eq!(flags().await.unwrap(), [0, 0, 0, 0, 0]);
     set_device_home(false).await.unwrap();
     drop(forbid_reserve);
 
@@ -7941,7 +7951,7 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     let first = runner.run_pass(&CancellationToken::new()).await.unwrap();
     assert_eq!(first.queued, 1);
     assert_eq!(first.failed, 1);
-    assert_eq!(flags().await.unwrap(), [1, 0, 0, 0]);
+    assert_eq!(flags().await.unwrap(), [1, 0, 0, 0, 0]);
     drop(full_quota);
 
     // Retry after a terminal failure reaches the server again; nothing else is picked up.
@@ -7954,7 +7964,7 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     let retried = runner.run_pass(&CancellationToken::new()).await.unwrap();
     assert_eq!(retried.queued, 0);
     assert_eq!(retried.failed, 1);
-    assert_eq!(flags().await.unwrap(), [1, 0, 0, 0]);
+    assert_eq!(flags().await.unwrap(), [1, 0, 0, 0, 0]);
     drop(retry_quota);
 
     // Turning Cloud Sync off while a batch of two uploads runs stops it after the one in flight.

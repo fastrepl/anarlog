@@ -364,7 +364,8 @@ pub async fn start_note_attachment_backup(
 /// Note attachments that back up without a click while Cloud Sync is on. Only files this device
 /// never queued for backup qualify, so one someone removed from backup stays local; meeting
 /// screen captures and notes in the Device home never leave the computer on their own.
-/// `referenced` also requires a live note, summary, or template output to show the attachment.
+/// `referenced` also requires an image or file node in a live note, summary, or template output
+/// to show the local attachment rather than a shared copy.
 fn automatic_backup_sql(referenced: bool) -> String {
     let referenced = if referenced {
         "AND EXISTS (
@@ -375,9 +376,11 @@ fn automatic_backup_sql(referenced: bool) -> String {
            WHERE document.session_id = attachment.session_id
              AND document.kind IN ('note', 'summary', 'template_output')
              AND document.deleted_at IS NULL
-             AND node.key = 'attachmentId'
-             AND node.type = 'text'
-             AND node.atom IN (attachment.id, substr(attachment.relative_path, 13))
+             AND node.type = 'object'
+             AND json_extract(node.value, '$.type') IN ('image', 'fileAttachment')
+             AND json_extract(node.value, '$.attrs.attachmentId')
+               IN (attachment.id, substr(attachment.relative_path, 13))
+             AND COALESCE(json_extract(node.value, '$.attrs.sharedAttachmentId'), '') = ''
          )"
     } else {
         ""

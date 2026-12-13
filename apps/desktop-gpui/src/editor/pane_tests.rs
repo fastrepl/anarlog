@@ -4720,7 +4720,9 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
     cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
     set_device_home(true);
     paste(cx);
-    cx.run_until_parked();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| !e.has_pending_attachment_tasks())
+    });
     set_device_home(false);
     assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0)]);
 

@@ -3716,8 +3716,10 @@ impl EditorPane {
                 return Ok(None);
             }
             if automatic {
-                service.back_up_new_attachment(session, catalog_id).await?;
-                return Ok(Some(()));
+                return service
+                    .back_up_new_attachment(session, catalog_id)
+                    .await
+                    .map(Some);
             }
             let updated = service
                 .set_cloud_sync_enabled(session, catalog_id, enabled)
@@ -3725,7 +3727,7 @@ impl EditorPane {
             if !updated {
                 return Err("Attachment is unavailable".to_string());
             }
-            Ok(Some(()))
+            Ok(Some(true))
         });
         #[cfg(test)]
         {
@@ -3733,7 +3735,7 @@ impl EditorPane {
         }
         cx.spawn(async move |entity, cx| {
             let result = job.await;
-            let synced = matches!(result, Ok(Some(()))).then(|| {
+            let synced = matches!(result, Ok(Some(true))).then(|| {
                 cx.update(crate::product::cloud::attachments::notify_attachment_sync_changed)
             });
             let _ = entity.update(cx, |this, cx| {
@@ -3744,7 +3746,8 @@ impl EditorPane {
                             this.device_cloud_sync_enabled = Some(false);
                             crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
                         }
-                        Ok(Some(())) => {
+                        Ok(Some(false)) => {}
+                        Ok(Some(true)) => {
                             if let Some(synced) = synced
                                 && let Some(service) = this.attachment_service.take()
                             {
