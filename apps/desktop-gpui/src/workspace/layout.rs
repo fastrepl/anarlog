@@ -331,15 +331,7 @@ impl Render for WorkspaceView {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
         };
-        let header_in_title_bar = self.route_content.is_none()
-            && match &route {
-                Route::Session(_) | Route::Changelog => true,
-                Route::Folder(_) => self.folders.read(cx).in_title_bar(),
-                _ => false,
-            };
-        let top_row = self
-            .top_row(!self.sidebar.expanded, window, cx)
-            .filter(|_| !header_in_title_bar);
+        let top_row = self.top_row(!self.sidebar.expanded, window, cx);
         let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
         let surface = div()
             .flex_1()
