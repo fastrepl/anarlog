@@ -270,9 +270,9 @@ impl DetectMeetingApps {
 fn mic_apps() -> Result<Vec<MicApp>, String> {
     anlg_detect::list_mic_using_apps()
         .map(|apps| {
-            apps.into_iter()
-                .map(|app| MicApp::new(app.id, app.name))
-                .collect()
+            crate::meeting::automation::apps::canonical_apps(
+                apps.into_iter().map(|app| MicApp::new(app.id, app.name)),
+            )
         })
         .map_err(|error| error.to_string())
 }
@@ -285,7 +285,12 @@ impl MeetingApps for DetectMeetingApps {
     fn calls(&self) -> Reply<Vec<String>> {
         ready(
             anlg_detect::list_apps_holding_power_assertion(TEAMS_CALL_ASSERTION)
-                .map(|apps| apps.into_iter().map(|app| app.id).collect())
+                // The assertion's owner may be a helper process; triggers carry its app's id.
+                .map(|apps| {
+                    crate::meeting::automation::apps::canonical_ids(
+                        apps.into_iter().map(|app| app.id),
+                    )
+                })
                 .map_err(|error| error.to_string()),
         )
         .boxed()

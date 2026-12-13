@@ -261,6 +261,70 @@ fn find_override(app: &MicApp) -> Option<&'static Override> {
         })
 }
 
+/// The app a helper process belongs to, when `id` is one: the longest known app id that
+/// `id` extends with a `.` component (`com.microsoft.teams2.modulehost` carries the new Teams'
+/// audio).
+fn parent_id(id: &str) -> Option<&'static str> {
+    let parents = OVERRIDES
+        .iter()
+        .flat_map(|entry| entry.ids.iter().copied())
+        .chain(BROWSER_APP_IDS.iter().copied())
+        .filter(|id| !id.starts_with('/') && id.contains('.'));
+    let mut parent: Option<&'static str> = None;
+    for candidate in parents {
+        if candidate == id {
+            return None;
+        }
+        if id
+            .strip_prefix(candidate)
+            .is_some_and(|rest| rest.starts_with('.'))
+            && parent.is_none_or(|parent| candidate.len() > parent.len())
+        {
+            parent = Some(candidate);
+        }
+    }
+    parent
+}
+
+/// The id a helper process counts as; any other id is returned unchanged.
+pub fn canonical_id(id: &str) -> &str {
+    parent_id(id).unwrap_or(id)
+}
+
+/// Helper processes report their own bundle id; they count as the app they belong to, so
+/// detection, triggers, auto-stop and the session's sources agree on one id.
+pub fn canonical(app: MicApp) -> MicApp {
+    let Some(parent) = parent_id(&app.id) else {
+        return app;
+    };
+    let name =
+        find_override(&MicApp::new(parent, "")).map_or(app.name, |entry| entry.name.to_owned());
+    MicApp::new(parent, name)
+}
+
+/// Detection reports each process; helpers merge into their app, listed once.
+pub fn canonical_apps(apps: impl IntoIterator<Item = MicApp>) -> Vec<MicApp> {
+    let mut merged: Vec<MicApp> = Vec::new();
+    for app in apps.into_iter().map(canonical) {
+        if !merged.iter().any(|known| known.id == app.id) {
+            merged.push(app);
+        }
+    }
+    merged
+}
+
+/// App ids as detection reports them, listed once: a helper's id names the app it belongs to.
+pub fn canonical_ids(ids: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut merged: Vec<String> = Vec::new();
+    for id in ids {
+        let id = canonical_id(&id).to_owned();
+        if !merged.contains(&id) {
+            merged.push(id);
+        }
+    }
+    merged
+}
+
 pub fn display_name(app: &MicApp) -> String {
     find_override(app).map_or_else(|| app.name.clone(), |entry| entry.name.into())
 }
@@ -700,6 +764,28 @@ mod tests {
             Some(CAL_VIDEO)
         );
         assert_eq!(browser_platform(&[chrome], None), None);
+    }
+
+    #[test]
+    fn teams_helper_processes_count_as_teams() {
+        let teams = MicApp::new("com.microsoft.teams2", "Microsoft Teams");
+        let merged = canonical_apps([
+            MicApp::new(
+                "com.microsoft.teams2.modulehost",
+                "Microsoft Teams ModuleHost",
+            ),
+            teams.clone(),
+            MicApp::new("com.microsoft.teamsfoo", "Other"),
+            MicApp::new("com.apple.TelephonyUtilities.callservicesd", "x"),
+        ]);
+        assert_eq!(
+            merged,
+            vec![
+                teams,
+                MicApp::new("com.microsoft.teamsfoo", "Other"),
+                MicApp::new("com.apple.TelephonyUtilities.callservicesd", "x"),
+            ]
+        );
     }
 
     #[test]
