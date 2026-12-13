@@ -953,7 +953,7 @@ impl FoldersView {
                                     .child(editor.name.clone()),
                             )
                             .when(title_bar.is_some(), |group| {
-                                group.child(crate::platform::windows::title_area())
+                                group.h_full().child(crate::platform::windows::title_area())
                             }),
                     )
                     .child(
