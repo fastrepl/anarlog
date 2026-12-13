@@ -7947,11 +7947,14 @@ async fn full_pass_backs_up_note_attachments_only_while_sync_is_on_and_retries_a
     drop(forbid_reserve);
 
     // Cloud Sync on: only the attachment in the note is backed up, without anyone clicking.
+    // The pass that queues it reports that before any transfer, so open notes show it syncing;
+    // the next pass uploads it.
     let full_quota = quota_exceeded().mount_as_scoped(&server).await;
     let first = runner.run_pass(&CancellationToken::new()).await.unwrap();
-    assert_eq!(first.queued, 1);
-    assert_eq!(first.failed, 1);
+    assert_eq!((first.queued, first.processed), (1, 0));
     assert_eq!(flags().await.unwrap(), [1, 0, 0, 0, 0]);
+    let upload = runner.run_pass(&CancellationToken::new()).await.unwrap();
+    assert_eq!((upload.queued, upload.failed), (0, 1));
     drop(full_quota);
 
     // Retry after a terminal failure reaches the server again; nothing else is picked up.

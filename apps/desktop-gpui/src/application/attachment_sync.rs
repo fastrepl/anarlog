@@ -99,8 +99,8 @@ pub(super) fn watch(
 }
 
 /// Installs `AttachmentSyncTrigger` and runs attachment sync passes whenever woken by the trigger
-/// or `interval`, bumping `AttachmentsSynced` whenever uploads, downloads, deletes, or terminal
-/// failures complete.
+/// or `interval`, bumping `AttachmentsSynced` whenever backups are queued or uploads, downloads,
+/// deletes, or terminal failures complete.
 pub(crate) fn watch_passes<V: 'static>(
     interval: Duration,
     cx: &mut Context<V>,
@@ -141,7 +141,7 @@ pub(crate) fn watch_passes<V: 'static>(
                                     bump_attachments_synced(cx);
                                 });
                             }
-                            if report.processed < MAX_JOBS_PER_PASS {
+                            if report.processed < MAX_JOBS_PER_PASS && report.queued == 0 {
                                 break;
                             }
                         }

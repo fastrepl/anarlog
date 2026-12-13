@@ -559,7 +559,6 @@ impl AttachmentSyncRunner {
                 recover_interrupted_transfers(pool, &active, &stale_before)
                     .await
                     .map_err(map_core_error)?;
-                let mut queued = 0;
                 let required_remote_workspaces = if delete_only {
                     reconcile_delete_transfer_jobs(pool)
                         .await
@@ -582,10 +581,18 @@ impl AttachmentSyncRunner {
                     }
                     remote_workspaces
                 } else {
-                    queued = enable_note_attachment_backups(pool).await?;
+                    let queued = enable_note_attachment_backups(pool).await?;
                     reconcile_transfer_jobs(pool)
                         .await
                         .map_err(map_core_error)?;
+                    if queued > 0 {
+                        // Report new backups before any transfer so open notes show them syncing
+                        // right away; the next pass starts their uploads.
+                        return Ok(AttachmentSyncPassReport {
+                            queued,
+                            ..Default::default()
+                        });
+                    }
                     Vec::new()
                 };
 
@@ -616,10 +623,7 @@ impl AttachmentSyncRunner {
                     AttachmentBackupClient::new(runner.cloud.api_url().as_str(), access_token)
                         .map_err(|error| failure(&error.to_string()))?;
 
-                let mut report = AttachmentSyncPassReport {
-                    queued,
-                    ..Default::default()
-                };
+                let mut report = AttachmentSyncPassReport::default();
                 while report.processed < MAX_JOBS_PER_PASS && !cancel.is_cancelled() {
                     // Turning Cloud Sync off ends the batch; only the transfer in flight finishes.
                     if !delete_only && !runner.cloud.core.sync.enabled(&services).await? {
