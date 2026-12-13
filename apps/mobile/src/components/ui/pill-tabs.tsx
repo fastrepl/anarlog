@@ -1,4 +1,4 @@
-import { Pressable, Text, View } from "react-native";
+import { Platform, Pressable, Text, View } from "react-native";
 
 import { ControlSize, Radius, Spacing, Typography } from "@/constants/theme";
 import { createStyleHook } from "@/settings/theme-provider";
@@ -22,7 +22,11 @@ export function PillTabs({
             key={label}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            onPress={() => onChange(index)}
+            hitSlop={Spacing.xxs}
+            onPress={() => {
+              // The native controls this replaces reported reselects on Android only.
+              if (!selected || Platform.OS === "android") onChange(index);
+            }}
             style={[styles.tab, selected && styles.selected]}
           >
             <Text numberOfLines={1} style={styles.label}>
@@ -50,9 +54,12 @@ const useStyles = createStyleHook((Colors) => ({
     justifyContent: "center",
     paddingHorizontal: Spacing.sm,
     paddingVertical: Spacing.xs,
+    borderWidth: 1,
+    borderColor: "transparent",
     borderRadius: Radius.pill,
   },
   selected: {
+    borderColor: Colors.muted,
     backgroundColor: Colors.segmentSelected,
     shadowColor: Colors.shadow,
     shadowOffset: { width: 0, height: 1 },
