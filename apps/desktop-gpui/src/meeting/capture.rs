@@ -804,6 +804,7 @@ struct State {
     reported: usize,
     revision: u64,
     events: Option<futures::channel::mpsc::UnboundedSender<CaptureEvent>>,
+    reports: Option<futures::channel::mpsc::UnboundedReceiver<CaptureEvent>>,
     persistence_group: Option<PersistenceGroup>,
     pending_prepared_cleanups: Vec<PendingPreparedCleanup>,
     prepared_cleanup_task_running: bool,
@@ -926,9 +927,7 @@ impl State {
         self.changed(Default::default());
         self.report(CaptureEvent::Ended {
             session: session.clone(),
-            setup: aborted
-                .as_ref()
-                .and_then(|active| active.transcription.setup()),
+            setup: aborted.as_ref().and_then(|a| a.transcription.setup()),
             background: false,
             outcome: Err(("start", error)),
         });
@@ -1099,8 +1098,6 @@ impl State {
     /// The status now, with `changes` to the live segments.
     fn update(&self, changes: SegmentChanges) -> CaptureUpdate {
         let stalled = self.lifecycle.is_stalled();
-        let phase = self.lifecycle.phase();
-        let revision = self.revision;
         let (session, status, error, audio_stopped_at_ms) = match &self.lifecycle {
             Lifecycle::Idle(IdleState::Ready { error }) => {
                 (None, "Ready".into(), error.clone(), None)
@@ -1124,7 +1121,7 @@ impl State {
                 let persistence_error = active.persistence.error.borrow().clone();
                 return CaptureUpdate {
                     session: Some(active.session.clone()),
-                    phase,
+                    phase: self.lifecycle.phase(),
                     status: active.status.clone(),
                     error: persistence_error
                         .or_else(|| active.error.clone())
@@ -1135,7 +1132,7 @@ impl State {
                         }),
                     amplitude: active.amplitude,
                     changes,
-                    revision,
+                    revision: self.revision,
                     health: active.health,
                     audio_interrupted: active.audio_interrupted,
                     transcription: active.transcription.clone(),
@@ -1151,12 +1148,12 @@ impl State {
         };
         CaptureUpdate {
             session,
-            phase,
+            phase: self.lifecycle.phase(),
             status,
             error,
             amplitude: (0, 0),
             changes,
-            revision,
+            revision: self.revision,
             health: Health::default(),
             audio_interrupted: false,
             transcription: Transcription::AwaitingListener,
@@ -6579,7 +6576,11 @@ impl CaptureService {
     ) -> Result<Self> {
         let (sender, mut commands) = mpsc::channel(8);
         let (urgent_stops, mut urgent_stop_rx) = mpsc::unbounded_channel();
-        let state = Arc::new(Mutex::new(State::default()));
+        let (events, reports) = futures::channel::mpsc::unbounded();
+        let mut state = State::default();
+        (state.events, state.reports) = (Some(events), Some(reports));
+        state.report_status(Default::default());
+        let state = Arc::new(Mutex::new(state));
         let shared = state.clone();
         let selected_microphone = Arc::new(Mutex::new(None));
         let worker_microphone = selected_microphone.clone();
@@ -7067,15 +7068,13 @@ impl CaptureService {
         saved
     }
 
-    /// What the worker reports from now on, in order. A later call takes the reports over.
-    pub fn events(&self) -> futures::channel::mpsc::UnboundedReceiver<CaptureEvent> {
-        let (sender, receiver) = futures::channel::mpsc::unbounded();
-        let mut state = self
-            .state
+    /// What the worker reports from its start, its status first; only the first caller gets it.
+    pub fn events(&self) -> Option<futures::channel::mpsc::UnboundedReceiver<CaptureEvent>> {
+        self.state
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        state.events = Some(sender);
-        receiver
+            .unwrap_or_else(|poison| poison.into_inner())
+            .reports
+            .take()
     }
 
     /// The status now. Live segment changes reach the app only through [`Self::events`].

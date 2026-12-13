@@ -182,12 +182,13 @@ impl LiveState {
         state
     }
 
-    /// Takes over the reports of the meeting services' capture, applying the last one's first.
+    /// Follows a capture the meeting services newly hold, once the last one's reports so far apply.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        let Some(services) = cx.try_global::<MeetingServices>() else {
+        let services = cx.try_global::<MeetingServices>();
+        let Some(events) = services.and_then(|services| services.capture.events()) else {
             return;
         };
-        let events = Rc::new(RefCell::new(services.capture.events()));
+        let events = Rc::new(RefCell::new(events));
         self.catch_up(cx);
         let reports = events.clone();
         let task = cx.spawn(async move |this, cx| {
@@ -684,6 +685,83 @@ mod tests {
         capture.hear("c");
         assert!(capture.poll(&mut state, "t", Phase::Loading).is_empty());
         assert_eq!(capture.poll(&mut state, "t", Phase::Listening), ["c"]);
+    }
+
+    /// The app's capture replaced while the mirror still shows the last one's recording: the
+    /// mirror follows the new capture from its own status, while a nudge of the same services
+    /// keeps what it shows.
+    #[gpui::test]
+    fn a_replaced_capture_clears_the_last_ones_recording_from_the_mirror(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::super::capture::{CaptureService, StartResolver};
+        use super::super::playback::Playback;
+        use futures::executor::block_on;
+        use gpui::BorrowAppContext as _;
+
+        struct Vault(std::path::PathBuf);
+        impl anlg_storage::StorageRuntime for Vault {
+            fn global_base(&self) -> std::result::Result<std::path::PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+            fn vault_base(&self) -> std::result::Result<std::path::PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let resolver: StartResolver =
+            Arc::new(|_| Box::pin(async { Err(desktop_runtime::ServiceError::Closed) }));
+        let spawn = || {
+            CaptureService::spawn(
+                runtime.clone(),
+                Arc::new(anlg_audio_mock::MockAudio::new(1)),
+                Arc::new(Vault(directory.path().to_path_buf())),
+                resolver.clone(),
+            )
+            .unwrap()
+        };
+        let first = spawn();
+        cx.update(|cx| {
+            cx.set_global(MeetingServices {
+                capture: first,
+                playback: Playback::spawn().unwrap(),
+                vault: directory.path().to_path_buf(),
+            })
+        });
+        let live = cx.update(LiveState::install);
+        cx.run_until_parked();
+        let saving = SessionId("saving".into());
+        live.update(cx, |live, cx| {
+            live.set(
+                Some(LiveMeeting::new(saving.clone(), SessionMode::Finalizing)),
+                cx,
+            )
+        });
+
+        cx.update(|cx| cx.update_global::<MeetingServices, _>(|_, _| {}));
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| LiveState::mode(cx, &saving)),
+            SessionMode::Finalizing
+        );
+
+        let replacement = spawn();
+        cx.update(|cx| cx.global_mut::<MeetingServices>().capture = replacement);
+        cx.run_until_parked();
+        assert_eq!(
+            cx.read(|cx| LiveState::mode(cx, &saving)),
+            SessionMode::Inactive
+        );
+        assert!(live.read_with(cx, |live, _| live.current().is_none()));
+
+        block_on(runtime.shutdown()).unwrap();
     }
 
     #[test]

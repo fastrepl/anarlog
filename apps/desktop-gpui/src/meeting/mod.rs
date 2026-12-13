@@ -172,8 +172,7 @@ impl MeetingPane {
             _poll: poll,
         };
         pane.reload(cx);
-        if let Some(services) = pane.services.clone() {
-            let update = services.capture.take_update(0);
+        if let Some(update) = pane.services.as_ref().map(|s| s.capture.take_update(0)) {
             pane.capture_changed(&CaptureEvent::Changed(update, Vec::new()), cx);
         }
         match intent {
