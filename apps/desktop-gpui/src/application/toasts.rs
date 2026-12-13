@@ -512,11 +512,11 @@ fn tone_color(tone: Tone, colors: &crate::ui::theme::Theme) -> Hsla {
     }
 }
 
-/// A `fill` makes it the primary button.
+/// The primary button leaves its fill to the caller.
 fn button(
     id: SharedString,
     label: SharedString,
-    fill: Option<Background>,
+    primary: bool,
     colors: &crate::ui::theme::Theme,
 ) -> gpui::Stateful<gpui::Div> {
     let button = div()
@@ -535,11 +535,8 @@ fn button(
         .cursor_pointer()
         .a11y_button(label.clone())
         .child(label);
-    if let Some(fill) = fill {
-        button
-            .bg(fill)
-            .text_color(colors.background)
-            .hover(move |style| style.bg(fill.opacity(0.9)))
+    if primary {
+        button.text_color(colors.background)
     } else {
         // Muted foreground falls below 4.5:1 on the dark card; 60% foreground clears it in both
         // themes.
@@ -617,26 +614,31 @@ impl Toasts {
             if let Some(action) = toast.action.clone() {
                 // The dark theme's primary is the popover color, so a primary fill would vanish
                 // into the card. Like the meeting notification's action button, the fill drains
-                // as the timer runs and holds with it.
-                let fill = remaining.zip(toast.duration).map_or(
-                    colors.foreground.into(),
-                    |(left, total)| {
-                        let left = (left.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON))
-                            .clamp(0., 1.);
-                        linear_gradient(
+                // as the timer runs and holds with it. Hover dims only the part still to run, so
+                // the label keeps its contrast over the part that ran out.
+                let left = remaining.zip(toast.duration).map(|(left, total)| {
+                    (left.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON)).clamp(0., 1.)
+                });
+                let fill = move |opacity: f32| -> Background {
+                    let fill = colors.foreground.opacity(opacity);
+                    match left {
+                        Some(left) => linear_gradient(
                             90.,
-                            linear_color_stop(colors.foreground, left),
+                            linear_color_stop(fill, left),
                             linear_color_stop(colors.muted_foreground, left),
-                        )
-                    },
-                );
+                        ),
+                        None => fill.into(),
+                    }
+                };
                 actions.push(
                     button(
                         format!("toast-action-{id}").into(),
                         action.label,
-                        Some(fill),
+                        true,
                         &colors,
                     )
+                    .bg(fill(1.))
+                    .hover(move |style| style.bg(fill(0.9)))
                     .when_some(action.locale, |button, locale| button.a11y_language(locale))
                     .on_click(run(
                         id.clone(),
@@ -653,7 +655,7 @@ impl Toasts {
                     button(
                         format!("toast-dismiss-{id}").into(),
                         dismiss.text.into(),
-                        None,
+                        false,
                         &colors,
                     )
                     .a11y_language(dismiss.locale)
@@ -797,7 +799,9 @@ impl Render for Toasts {
         let start = self.items.len().saturating_sub(VISIBLE);
         let count = self.items.len() - start;
         let stacked = count > 1 && !self.hovered;
-        if self.items[start..]
+        // A collapsed stack shows only its front card's action and countdown.
+        let shown = if stacked { self.items.len() - 1 } else { start };
+        if self.items[shown..]
             .iter()
             .any(|item| item.deadline.is_some() && item.toast.action.is_some())
         {
