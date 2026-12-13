@@ -1052,9 +1052,10 @@ impl State {
                     status: active.status.clone(),
                     error: error.clone(),
                 });
-                let at = match stage {
-                    Stage::Starting => "start",
-                    Stage::Listening => "recording",
+                // Finalizing that nobody asked for means the recorder ended where it was.
+                let at = match (stage, active.live_at, active.stopped_at) {
+                    (Stage::Starting, ..) | (Stage::Finalizing, None, None) => "start",
+                    (Stage::Listening, ..) | (Stage::Finalizing, _, None) => "recording",
                     _ => "finalize",
                 };
                 self.report_end(&active, false, Err((at, error)));
@@ -1770,6 +1771,34 @@ mod callback_tests {
             }
         };
         state
+    }
+
+    /// A recorder that ends on its own fails the recording; one that was stopped fails its save.
+    #[test]
+    fn a_recorder_that_fails_while_listening_reports_the_recording_stage() {
+        let failed_at = |stopped: bool| {
+            let activities = Activities::default();
+            let mut state = sync_listening_state(SessionId("note".into()), "cap", &activities);
+            let (events, mut reports) = futures::channel::mpsc::unbounded();
+            state.events = Some(events);
+            if let Some(active) = state.lifecycle.active_mut() {
+                active.live_at = Some(Instant::now());
+            }
+            if stopped {
+                state.on("cap", Event::Finalizing);
+            }
+            state.on("cap", Event::Inactive);
+            state.on("cap", Event::Finished(Err(failure("audio_stream_failed"))));
+            std::iter::from_fn(|| reports.try_recv().ok()).find_map(|event| match event {
+                CaptureEvent::Ended {
+                    outcome: Err((stage, _)),
+                    ..
+                } => Some(stage),
+                _ => None,
+            })
+        };
+        assert_eq!(failed_at(false), Some("recording"));
+        assert_eq!(failed_at(true), Some("finalize"));
     }
 
     /// Every stage against every event, including the pairs a stage ignores: where the capture
