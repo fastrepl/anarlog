@@ -1781,10 +1781,15 @@ impl EditorModel {
         }
         let before = self.checkpoint();
         // From the start of a paragraph the atom goes above it, as ProseMirror places a block,
-        // instead of leaving an empty line above the atom. A list item keeps its leading
-        // paragraph, which carries the item's marker.
-        let leads_item = index == 0 && matches!(parent.kind(), "listItem" | "taskItem");
-        let inserted = if left.len() == 0 && resolved.node.kind() == "paragraph" && !leads_item {
+        // instead of leaving an empty line above the atom. List items and table cells keep their
+        // leading paragraph, which carries the item's marker and the cell's caret.
+        let leads_container = index == 0
+            && matches!(
+                parent.kind(),
+                "listItem" | "taskItem" | "tableCell" | "tableHeader"
+            );
+        let inserted = if left.len() == 0 && resolved.node.kind() == "paragraph" && !leads_container
+        {
             Sequence::from_items([node.with_fields(fields), resolved.node.with_children(right)])
         } else {
             Sequence::from_items([
