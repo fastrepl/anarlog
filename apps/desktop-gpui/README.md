@@ -121,7 +121,10 @@ flushes all note windows, stops/finalizes capture and awaits runtime drain.
 Quitting during a recording asks first (on Linux, only when zenity can show the
 question); once confirmed, the windows hide while capture finalizes for up to
 30 s, and the next launch recovers anything still unfinalized. Failed saves
-retain drafts and keep (or bring back) windows.
+retain drafts and keep (or bring back) windows. On macOS, the quit Apple Event (the Dock's
+Quit, logout, restart or shutdown) gets its reply once the quit's outcome is known: success as
+the app quits, or "User canceled" when the quit stops, so a logout or shutdown is cancelled
+instead of waiting out its timeout.
 OS-forced termination remains outside this guarantee; GPUI's generic shutdown
 callback has a 100 ms timeout.
 

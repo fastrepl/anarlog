@@ -492,6 +492,7 @@ impl ApplicationView {
                 if confirmed {
                     this.request_quit_inner(false, cx);
                 }
+                this.answer_stopped_quit();
             });
         }));
     }
@@ -536,8 +537,16 @@ impl ApplicationView {
         #[cfg(debug_assertions)]
         mark_quit_requested();
         self.request_quit(cx);
+        self.answer_stopped_quit();
         if !self.closing && !self.drained {
             self.show_main(window, cx);
+        }
+    }
+
+    /// A quit that stopped without a question still open cancels the quit Apple Events it held.
+    fn answer_stopped_quit(&self) {
+        if !self.closing && self.lifecycle.quit_confirm.is_none() {
+            crate::native_events::answer_quit_events(false);
         }
     }
 
