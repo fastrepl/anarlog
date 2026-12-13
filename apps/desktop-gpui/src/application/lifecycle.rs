@@ -5824,28 +5824,36 @@ mod tests {
             is_fullscreen(fixture.main_window, cx),
             "F11 must toggle fullscreen after clicking the title-bar drag area"
         );
-        assert!(
-            !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
-            "Alt+F must reach chrome_key after clicking the title-bar drag area"
-        );
-        assert!(
-            has_file_menu(fixture.main_window, cx),
-            "Alt+F must visibly open the File menu"
-        );
-        assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
-        assert!(
-            !has_file_menu(fixture.main_window, cx),
-            "Escape must dismiss the File menu"
-        );
-        cx.update(|cx| {
-            cx.update_window(fixture.main_window, |_, window, _| {
-                assert!(
-                    main_summary_focus.is_focused(window),
-                    "closing the File menu must keep editor focus"
-                );
-            })
-            .unwrap();
-        });
+        if crate::application::chrome::DRAWS_MENUS {
+            assert!(
+                !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
+                "Alt+F must reach chrome_key after clicking the title-bar drag area"
+            );
+            assert!(
+                has_file_menu(fixture.main_window, cx),
+                "Alt+F must visibly open the File menu"
+            );
+            assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
+            assert!(
+                !has_file_menu(fixture.main_window, cx),
+                "Escape must dismiss the File menu"
+            );
+            cx.update(|cx| {
+                cx.update_window(fixture.main_window, |_, window, _| {
+                    assert!(
+                        main_summary_focus.is_focused(window),
+                        "closing the File menu must keep editor focus"
+                    );
+                })
+                .unwrap();
+            });
+        } else {
+            dispatch_key(fixture.main_window, "alt-f", false, cx);
+            assert!(
+                !has_file_menu(fixture.main_window, cx),
+                "Linux has no File menu for Alt+F to open"
+            );
+        }
 
         // While paused (input-blocked), chrome shortcuts stay blocked even after clicking the drag
         // area; resuming writers must restore prior content focus so shortcuts work immediately.
@@ -5878,16 +5886,26 @@ mod tests {
         });
         // Dispatch immediately after resuming (before any extra draw) to prove unblocking restores
         // content focus on the synchronous pre-dispatch render.
-        assert!(
-            !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
-            "Alt+F must work immediately after resuming writers"
-        );
-        assert!(
-            has_file_menu(fixture.main_window, cx),
-            "File menu must visibly open immediately after resuming writers"
-        );
-        assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
-        assert!(!has_file_menu(fixture.main_window, cx));
+        if crate::application::chrome::DRAWS_MENUS {
+            assert!(
+                !dispatch_key(fixture.main_window, "alt-f", false, cx).propagate,
+                "Alt+F must work immediately after resuming writers"
+            );
+            assert!(
+                has_file_menu(fixture.main_window, cx),
+                "File menu must visibly open immediately after resuming writers"
+            );
+            assert!(!dispatch_key(fixture.main_window, "escape", false, cx).propagate);
+            assert!(!has_file_menu(fixture.main_window, cx));
+        } else {
+            assert!(
+                !dispatch_key(fixture.main_window, "f11", false, cx).propagate,
+                "F11 must work immediately after resuming writers"
+            );
+            assert!(!is_fullscreen(fixture.main_window, cx));
+            assert!(!dispatch_key(fixture.main_window, "f11", false, cx).propagate);
+            assert!(is_fullscreen(fixture.main_window, cx));
+        }
         draw_window(fixture.detached_window, cx);
         cx.update(|cx| {
             cx.update_window(fixture.main_window, |_, window, _| {
