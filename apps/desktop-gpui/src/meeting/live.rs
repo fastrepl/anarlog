@@ -218,7 +218,8 @@ impl LiveState {
             };
             loop {
                 watch.snapshots.borrow_and_update();
-                let speakers = match store.load(followed.clone(), reads.clone()) {
+                // Live words still in the journal stay out, as they do from the note's labels.
+                let speakers = match store.load_folded(followed.clone(), reads.clone()) {
                     Ok(reply) => reply.receive().await.ok(),
                     Err(_) => None,
                 }

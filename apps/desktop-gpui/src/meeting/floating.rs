@@ -1428,6 +1428,48 @@ mod tests {
         );
         assert_eq!(selves(cx), [false; 6]);
 
+        // Words still in the journal stay out of the note's labels until they are folded, so a
+        // reload for another reason must not let them make the guest the dominant voice.
+        let guest_words = (0..36)
+            .map(|index| anlg_transcript::FinalizedWord {
+                id: format!("wg{index}"),
+                text: "guest".into(),
+                start_ms: 7000 + index * 50,
+                end_ms: 7040 + index * 50,
+                channel: 0,
+                state: anlg_transcript::WordState::Final,
+                speaker_index: Some(1),
+            })
+            .collect();
+        futures::executor::block_on(
+            super::super::store::TranscriptStore(runtime.clone())
+                .journal(
+                    "t".into(),
+                    "guest-journal".into(),
+                    anlg_listener_core::LiveTranscriptDelta {
+                        new_words: guest_words,
+                        replaced_ids: Vec::new(),
+                        partials: Vec::new(),
+                    },
+                )
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        sql("UPDATE session_participants SET source = 'excluded' WHERE id = 'p-ben'");
+        settle(
+            cx,
+            [
+                "Speaker 1",
+                "Ana Lima",
+                "Speaker 3",
+                "Ana Lima",
+                "Ana Lima",
+                "Ana Lima",
+            ],
+        );
+        assert_eq!(selves(cx), [false; 6]);
+
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
