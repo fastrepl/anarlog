@@ -173,6 +173,10 @@ fn main() {
         note_title(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("settings") {
+        settings_pages(&mut cx, window, &runtime, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
         language_chips(&mut cx, window, &runtime, &out);
         return;
@@ -299,30 +303,7 @@ fn main() {
             automations(&mut cx, window, &out);
         }
     }
-    for page in [
-        "account",
-        "billing",
-        "referrals",
-        "insights",
-        "team",
-        "sync",
-        "appearance",
-        "notifications",
-        "ai",
-        "dictation",
-        "meetings",
-        "imports",
-        "crm",
-        "privacy",
-        "permissions",
-        "developers",
-    ] {
-        open(&mut cx, window, Route::Settings(page.into()));
-        capture(&mut cx, window, &out, &format!("settings-{page}"));
-        if page == "ai" {
-            provider_menus(&mut cx, window, &runtime, &out);
-        }
-    }
+    settings_pages(&mut cx, window, &runtime, &out);
     developers(&mut cx, window, &runtime, &out);
     chat_edits(&mut cx, window, &runtime, &out);
     account_states(&mut cx, window, &out);
@@ -651,6 +632,39 @@ fn app_links_and_transcript_selection(
     capture(cx, window, out, "transcript-selection-speaker");
     type_text(cx, window, &["escape"]);
     click(cx, window, 122., 70.);
+}
+
+/// Every settings page, then AI's provider and model menus.
+fn settings_pages(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    for page in [
+        "account",
+        "billing",
+        "referrals",
+        "insights",
+        "team",
+        "sync",
+        "appearance",
+        "notifications",
+        "ai",
+        "dictation",
+        "meetings",
+        "imports",
+        "crm",
+        "privacy",
+        "permissions",
+        "developers",
+    ] {
+        open(cx, window, Route::Settings(page.into()));
+        capture(cx, window, out, &format!("settings-{page}"));
+        if page == "ai" {
+            provider_menus(cx, window, runtime, out);
+        }
+    }
 }
 
 /// Settings › Transcription's provider and model menus, which are at least as wide as their

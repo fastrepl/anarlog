@@ -596,6 +596,7 @@ impl ProductPane {
             .child(
                 div()
                     .id("settings-back")
+                    .debug_selector(|| "settings-back".into())
                     .a11y_button(go_home.text)
                     .a11y_language(go_home.locale)
                     .group("settings-back")
@@ -789,6 +790,77 @@ impl ProductPane {
             )
     }
 
+    /// The open page's title, which the header shows.
+    fn title(&self, cx: &gpui::App) -> &'static str {
+        match self.service.as_ref().map(|view| view.read(cx).surface) {
+            Some(surface) => surface.title(),
+            None => match self.active.id {
+                "insights" => "Your insights",
+                "todo" => "Ticket",
+                _ => self.active.label,
+            },
+        }
+    }
+
+    /// The content pane's header: the open page's title and its action, on the line of the
+    /// sidebar's back arrow. Its empty space is `title_area`, so on macOS it drags the window.
+    fn header(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
+        let title = crate::i18n::t_resolved(self.title(cx), cx);
+        let surface = self.service.as_ref().map(|view| view.read(cx).surface);
+        let link = if self.active.id == "ai" && self.service.is_none() {
+            Some(("local-models", "Manage local models", Some(Surface::Models)))
+        } else if surface == Some(Surface::Models) {
+            Some(("local-models-back", "Back", None))
+        } else {
+            None
+        };
+        let action = link
+            .map(|(id, label, target)| {
+                let label = crate::i18n::t_resolved(label, cx);
+                crate::i18n::locale_scope(
+                    SharedString::from(format!("locale:{id}")),
+                    label.locale,
+                    controls::outline_button(
+                        id,
+                        label.text,
+                        true,
+                        colors,
+                        Some(Box::new(cx.listener(move |this, _, _, cx| {
+                            this.show_surface(target, cx)
+                        }))),
+                    )
+                    .h(px(28.))
+                    .px_3()
+                    .debug_selector(move || id.into()),
+                )
+                .into_any_element()
+            })
+            .or_else(|| {
+                (self.active.id == "imports" && self.service.is_none()).then(|| {
+                    local::imports_view::documentation_button(colors, cx).into_any_element()
+                })
+            });
+        // The sidebar's header: 48px, its 28px controls `window_controls_top` down.
+        let inset = crate::zoom::window_controls_top(cx);
+        div()
+            .h(px(48.))
+            .flex_shrink_0()
+            .flex()
+            .child(
+                crate::platform::windows::title_area()
+                    .pt(inset)
+                    .pl_6()
+                    .child(
+                        div().h(px(28.)).flex().items_center().child(
+                            controls::page_title(title.text)
+                                .debug_selector(|| "settings-title".into())
+                                .a11y_language(title.locale),
+                        ),
+                    ),
+            )
+            .children(action.map(|action| div().pt(inset).pr_6().child(action)))
+    }
+
     fn notice(&self, colors: &Theme) -> Option<gpui::Stateful<Div>> {
         (!self.notice.is_empty()).then(|| {
             div()
@@ -824,63 +896,10 @@ impl ProductPane {
         {
             return page;
         }
-        let title = crate::i18n::t_resolved(
-            self.service
-                .as_ref()
-                .map(|view| view.read(cx).surface.title())
-                .unwrap_or(self.active.label),
-            cx,
-        );
-        // These surfaces lay out their own title row, like shipping's pages.
-        let titled = self
-            .service
-            .as_ref()
-            .is_some_and(|view| view.read(cx).titled());
         div()
             .flex()
             .flex_col()
             .gap_6()
-            .when(!titled, |view| {
-                let action = if self.active.id == "ai" && self.service.is_none() {
-                    Some(("local-models", "Manage local models", Some(Surface::Models)))
-                } else if surface == Some(Surface::Models) {
-                    Some(("local-models-back", "Back", None))
-                } else {
-                    None
-                };
-                if let Some((id, label, target)) = action {
-                    let action_label = crate::i18n::t_resolved(label, cx);
-                    view.child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap_4()
-                            .child(controls::page_title(title.text).a11y_language(title.locale))
-                            .children(crate::platform::windows::title_bar_space())
-                            .child(crate::i18n::locale_scope(
-                                SharedString::from(format!("locale:{id}")),
-                                action_label.locale,
-                                controls::outline_button(
-                                    id,
-                                    action_label.text,
-                                    true,
-                                    colors,
-                                    Some(Box::new(cx.listener(move |this, _, _, cx| {
-                                        this.show_surface(target, cx)
-                                    }))),
-                                ),
-                            )),
-                    )
-                } else {
-                    view.child(
-                        div()
-                            .flex()
-                            .child(controls::page_title(title.text).a11y_language(title.locale))
-                            .children(crate::platform::windows::title_bar_space()),
-                    )
-                }
-            })
             .children(self.notice(colors))
             .when_some(self.service.clone(), |view, service| view.child(service))
             .when(self.active.id == "ai" && self.service.is_none(), |view| {
@@ -928,6 +947,7 @@ impl Render for ProductPane {
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
         let sidebar = self.sidebar(&colors, window, cx);
+        let header = self.header(&colors, cx);
         let page = self.page(&colors, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
         div()
@@ -952,27 +972,22 @@ impl Render for ProductPane {
                     .min_w_0()
                     .h_full()
                     .overflow_hidden()
+                    .flex()
+                    .flex_col()
                     .bg(if dark { colors.accent } else { colors.card })
                     .border_l_1()
                     .border_color(colors.border)
+                    .child(header)
                     .child(
                         div()
                             .id("product-content")
-                            .size_full()
+                            .flex_1()
+                            .min_h_0()
                             .overflow_y_scroll()
+                            .px_6()
+                            .pt_6()
                             .pb_10()
-                            // The page starts in the macOS title bar: its top padding and the
-                            // space beside its title are title-bar space.
-                            .children(
-                                crate::platform::windows::title_bar_space()
-                                    .map(|space| space.h_6()),
-                            )
-                            .child(
-                                div()
-                                    .px_6()
-                                    .when(!cfg!(target_os = "macos"), |page| page.pt_6())
-                                    .child(page),
-                            ),
+                            .child(page),
                     ),
             )
             .children(dialog)
@@ -1033,6 +1048,59 @@ mod tests {
         cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
+
+        drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_header_titles_the_open_page_on_the_back_arrows_line(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::new(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Models,
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let home = cx.debug_bounds("settings-back").expect("the back arrow");
+        let title = cx
+            .debug_bounds("settings-title")
+            .expect("the header's title");
+        assert_eq!(
+            title.center().y,
+            home.center().y,
+            "{title:?} beside {home:?}"
+        );
+        assert!(title.left() > home.right());
+        assert_eq!(
+            pane.read_with(cx, |pane, cx| pane.title(cx)),
+            "Local models"
+        );
+
+        let back = cx
+            .debug_bounds("local-models-back")
+            .expect("Local models' Back in the header");
+        assert_eq!(back.center().y, home.center().y, "{back:?} beside {home:?}");
+        cx.simulate_click(back.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(pane.read_with(cx, |pane, cx| pane.title(cx)), "AI");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("local-models").is_some());
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();

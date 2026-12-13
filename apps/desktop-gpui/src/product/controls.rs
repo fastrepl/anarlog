@@ -18,13 +18,16 @@ pub const CONTROL_WIDTH: f32 = 192.;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// A settings page's title, as the settings header shows it.
 pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
     let title = title.into();
     div()
         .id(SharedString::from(format!("page-title:{title}")))
         .a11y_heading(title.clone(), 1)
-        .text_size(px(28.))
-        .line_height(px(34.))
+        .min_w_0()
+        .truncate()
+        .text_base()
+        .line_height(px(24.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title)
 }
