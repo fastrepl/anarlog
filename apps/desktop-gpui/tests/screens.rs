@@ -185,6 +185,10 @@ fn main() {
         self_label(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("meeting-info-self") {
+        meeting_info_self(&mut cx, window, &runtime, &out);
+        return;
+    }
 
     capture(&mut cx, window, &out, "main");
     // The open-note dialog before any note was opened: fresh, filtered, and without a match.
@@ -520,6 +524,37 @@ fn self_label(
     click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
     capture(cx, window, out, "self-label-live-transcript");
     floating(cx, out, "self-label-floating", true, false);
+}
+
+/// Meeting info for a note from a calendar event the "This is me" contact attended.
+fn meeting_info_self(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    script(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('self_human_id', '"00000000-0000-0000-0000-000000000000"');
+        INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider, participants_json)
+        VALUES ('evt-ops-sync', 'cal-work', 'Ops sync',
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', 'start of day', '+15 hours'),
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', 'start of day', '+15 hours', '+30 minutes'),
+          'apple',
+          '[{"name":"Maya Chen","email":"maya@northwind.example"},{"name":"Alex Rivera","email":"alex@lumen.example","is_current_user":true}]');
+        INSERT INTO sessions (id, title, created_at, event_id, event_json, folder_path)
+        VALUES ('s-ops-sync', 'Ops sync', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'), 'evt-ops-sync',
+          json_object('title', 'Ops sync',
+            'started_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', 'start of day', '+15 hours'),
+            'ended_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', 'start of day', '+15 hours', '+30 minutes')),
+          '');
+        INSERT INTO session_participants (id, session_id, human_id, display_name, email, source)
+        VALUES ('sp-ops-maya', 's-ops-sync', 'h-maya', 'Maya Chen', 'maya@northwind.example', 'auto');"#,
+    );
+    open(cx, window, Route::Session(SessionId("s-ops-sync".into())));
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 113.);
+    capture(cx, window, out, "meeting-info-self");
 }
 
 /// Settings after native services failed to start: the error and Retry beside the navigation,

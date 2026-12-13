@@ -24,7 +24,10 @@ use super::super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     application::toasts,
-    meeting::widgets::spinner,
+    meeting::{
+        speaker::{SelfIdentity, self_display_label},
+        widgets::spinner,
+    },
     ui::{
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, radius, theme},
@@ -245,6 +248,10 @@ pub struct MeetingInfo {
     picking_template: bool,
     saving_template: bool,
     participants: Vec<Participant>,
+    /// The "This is me" contact, shown as the first participant when the user attended.
+    me: SelfIdentity,
+    /// The note's calendar event lists the user as an attendee.
+    attended: bool,
     humans: Vec<Candidate>,
     input: Entity<TextInput>,
     dropdown: bool,
@@ -305,6 +312,8 @@ impl MeetingInfo {
             picking_template: false,
             saving_template: false,
             participants: Vec::new(),
+            me: SelfIdentity::default(),
+            attended: false,
             humans: Vec::new(),
             input,
             dropdown: false,
@@ -343,9 +352,30 @@ impl MeetingInfo {
                       LEFT JOIN humans AS human
                         ON human.id = participant.human_id AND human.deleted_at IS NULL
                       WHERE participant.session_id = s.id AND participant.deleted_at IS NULL
-                      ORDER BY name, email, participant.id) p) AS participants
+                      ORDER BY name, email, participant.id) p) AS participants,
+               me.id AS self_human_id, me.name AS self_name,
+               EXISTS(SELECT 1 FROM events AS event, json_each(CASE
+                   WHEN json_valid(event.participants_json)
+                     AND json_type(event.participants_json) = 'array'
+                   THEN event.participants_json ELSE '[]' END) AS attendee
+                 WHERE event.deleted_at IS NULL AND attendee.type = 'object'
+                   AND (event.id = s.event_id OR (event.tracking_id_event <> ''
+                     AND event.tracking_id_event = CASE WHEN json_valid(s.event_json)
+                       THEN json_extract(s.event_json, '$.tracking_id') ELSE '' END
+                     AND event.calendar_id = CASE WHEN json_valid(s.event_json)
+                       THEN json_extract(s.event_json, '$.calendar_id') ELSE '' END))
+                   AND (json_extract(attendee.value, '$.is_current_user') = 1
+                     OR lower(trim(json_extract(attendee.value, '$.email'))) IN (
+                       SELECT lower(trim(human.email)) FROM humans AS human
+                       WHERE human.deleted_at IS NULL AND trim(human.email) <> ''
+                         AND (human.id = s.owner_user_id OR human.id = me.id)))) AS attended
              FROM sessions s
              LEFT JOIN events e ON e.id = s.event_id AND e.deleted_at IS NULL
+             LEFT JOIN (SELECT human.id, human.name FROM app_settings AS setting
+                 JOIN humans AS human ON human.deleted_at IS NULL AND human.id = CASE
+                   WHEN json_valid(setting.value_json) THEN json_extract(setting.value_json, '$')
+                   ELSE trim(setting.value_json) END
+                 WHERE setting.id = 'self_human_id') AS me ON 1
              WHERE s.id = ? AND s.deleted_at IS NULL"
                 .into(),
             vec![json!(self.session)],
@@ -421,6 +451,11 @@ impl MeetingInfo {
                 })
             })
             .collect();
+        self.me = SelfIdentity::from_human(
+            row["self_human_id"].as_str().map(str::to_owned),
+            row["self_name"].as_str(),
+        );
+        self.attended = row["attended"].as_i64() == Some(1);
         let added: Vec<Arc<str>> = self.participants.iter().map(|p| p.human.clone()).collect();
         self.pending.retain(|pending| {
             pending
@@ -1131,6 +1166,52 @@ impl MeetingInfo {
             .child(self.template_picker.clone())
     }
 
+    /// The user, first among the participants of an event they attended. Calendar imports keep
+    /// them out of the note's participants, so the chip has no row to remove.
+    fn self_chip(
+        &self,
+        chip_bg: Hsla,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let listed = self
+            .participants
+            .iter()
+            .any(|participant| self.me.human_id.as_deref() == Some(participant.human.as_ref()));
+        if !self.attended || listed {
+            return None;
+        }
+        let label = SharedString::from(self_display_label(self.me.name.as_deref(), cx));
+        let open = self.me.human_id.clone();
+        let chip = div()
+            .id("participant-self")
+            .flex()
+            .items_center()
+            .px_2()
+            .py(px(2.))
+            .rounded(radius::FULL)
+            .bg(chip_bg)
+            .text_xs()
+            .line_height(px(16.))
+            .font_weight(gpui::FontWeight::SEMIBOLD)
+            .text_color(colors.secondary_foreground);
+        Some(match open {
+            Some(human) => chip
+                .a11y_button(label.clone())
+                .hover(move |style| style.bg(colors.foreground.opacity(0.15)))
+                .cursor_pointer()
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.emit(MeetingInfoEvent::OpenContact(human.as_str().into()))
+                }))
+                .child(label)
+                .into_any_element(),
+            None => chip
+                .a11y_text(label.clone())
+                .child(label)
+                .into_any_element(),
+        })
+    }
+
     fn participants_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let options = self.options(cx);
         let typed = !self.input.read(cx).buffer.text.trim().is_empty();
@@ -1163,18 +1244,26 @@ impl MeetingInfo {
                                 cx.focus_view(&this.input, window);
                                 this.dropdown = true;
                             }))
+                            .children(self.self_chip(chip_bg, colors, cx))
                             .children(self.participants.iter().filter(|p| !p.name.is_empty()).map(
                                 |participant| {
                                     let open = participant.human.clone();
                                     let removed = participant.clone();
                                     let enhancing =
                                         self.enhancing.as_ref() == Some(&participant.human);
+                                    let name: SharedString = if self.me.human_id.as_deref()
+                                        == Some(participant.human.as_ref())
+                                    {
+                                        self_display_label(Some(&participant.name), cx).into()
+                                    } else {
+                                        participant.name.clone().into()
+                                    };
                                     div()
                                         .id(SharedString::from(format!(
                                             "participant:{}",
                                             participant.id
                                         )))
-                                        .a11y_button(participant.name.clone())
+                                        .a11y_button(name.clone())
                                         .flex()
                                         .items_center()
                                         .gap_1()
@@ -1204,7 +1293,7 @@ impl MeetingInfo {
                                                 cx.emit(MeetingInfoEvent::OpenContact(open.clone()))
                                             }
                                         }))
-                                        .child(SharedString::from(participant.name.clone()))
+                                        .child(name)
                                         .when(
                                             enhanceable && !participant.human.is_empty(),
                                             |chip| {
@@ -1864,6 +1953,104 @@ mod tests {
             );
             runtime.shutdown().await.unwrap();
         });
+    }
+
+    /// Calendar imports keep the user out of a note's participants, so Meeting info listed only
+    /// the other attendees of an event the user attended.
+    #[test]
+    fn meeting_info_shows_the_user_first_among_attendees_without_writing_a_participant() {
+        use gpui::Role;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("meeting_info_self.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let sql = |query: &'static str| {
+            let runtime = runtime.clone();
+            futures::executor::block_on(
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(query.into(), vec![])
+                            .await
+                            .map_err(failure)
+                    })
+                    .unwrap()
+                    .receive(),
+            )
+            .unwrap()
+        };
+        sql("INSERT INTO humans (id,name,email) VALUES
+             ('h-alex','Alex Rivera','alex@lumen.example'),
+             ('h-maya','Maya Chen','maya@northwind.example')");
+        sql(r#"INSERT INTO app_settings (id,value_json) VALUES ('self_human_id','"h-alex"')"#);
+        sql(
+            r#"INSERT INTO events (id,title,participants_json) VALUES ('e','Pricing sync',
+             '[{"name":"Maya Chen","email":"maya@northwind.example"},{"name":"Alex Rivera","email":"alex@lumen.example","is_current_user":true}]')"#,
+        );
+        sql(
+            r#"INSERT INTO sessions (id,title,event_id,event_json) VALUES
+             ('s','Pricing sync','e','{"title":"Pricing sync"}')"#,
+        );
+        sql(
+            "INSERT INTO session_participants (id,session_id,human_id,display_name,source) VALUES
+             ('p-maya','s','h-maya','Maya Chen','auto')",
+        );
+        let participants = || sql("SELECT id, human_id, source FROM session_participants");
+        let before = participants();
+
+        let view_runtime = runtime.clone();
+        let window = crate::ui::a11y::TestA11yWindow::open(
+            gpui::size(px(320.), px(500.)),
+            |cx| cx.set_global(crate::i18n::LocaleState::new("en")),
+            move |_, cx| {
+                MeetingInfo::new(
+                    view_runtime,
+                    SessionId("s".into()),
+                    Clock {
+                        use_24_hour_time: false,
+                        timezone: Some(chrono_tz::UTC),
+                    },
+                    cx,
+                )
+            },
+        );
+        for _ in 0..400 {
+            window.platform.dispatcher.run_until_parked();
+            if window.update_view(|view, _, _| view.attended && !view.participants.is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let tree = window.draw_tree();
+        let chips: Vec<String> = tree
+            .all()
+            .iter()
+            .filter(|node| node.role() == Role::Button)
+            .map(|node| node.label().to_owned())
+            .filter(|label| label == "Maya Chen" || label.starts_with("Alex Rivera"))
+            .collect();
+        assert_eq!(
+            chips,
+            ["Alex Rivera (you)", "Maya Chen"],
+            "{}",
+            tree.outline()
+        );
+        assert!(tree.try_find(Role::Button, "Remove Alex Rivera").is_none());
+        assert!(
+            tree.try_find(Role::Button, "Remove Alex Rivera (you)")
+                .is_none()
+        );
+        assert_eq!(participants(), before);
+
+        window.update_view(|view, _, _| {
+            view._watch = None;
+            view.cancel.cancel();
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
     /// Changing the note's date once left the header holding the session's old revision, so
