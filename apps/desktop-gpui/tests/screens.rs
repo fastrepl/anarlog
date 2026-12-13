@@ -969,7 +969,6 @@ fn toasts(
                 .id("undo")
                 .duration(Duration::from_secs(5))
                 .dismissible(false)
-                .gauge()
                 .action("Undo", |_, _| {}),
         ),
         (

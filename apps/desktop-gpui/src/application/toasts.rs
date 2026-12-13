@@ -9,10 +9,10 @@ use std::{
 };
 
 use gpui::{
-    Animation, AnimationExt, App, AppContext, Context, ElementId, Entity, FontWeight, Global,
-    HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Task, Window, div, prelude::FluentBuilder, px, relative,
-    rgb,
+    Animation, AnimationExt, App, AppContext, Background, Context, ElementId, Entity, FontWeight,
+    Global, HoverListenerMode, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, linear_color_stop,
+    linear_gradient, prelude::FluentBuilder, px, relative, rgb,
 };
 
 use crate::ui::a11y::Accessible;
@@ -61,7 +61,6 @@ pub struct Toast {
     dismissible: bool,
     dismiss_label: Option<crate::i18n::LocalizedText>,
     action_dismisses: bool,
-    gauge: bool,
     on_dismiss: Option<Handler>,
     on_timeout: Option<TimeoutHandler>,
 }
@@ -81,7 +80,6 @@ impl Toast {
             dismissible: true,
             dismiss_label: None,
             action_dismisses: true,
-            gauge: false,
             on_dismiss: None,
             on_timeout: None,
         }
@@ -191,12 +189,6 @@ impl Toast {
         self
     }
 
-    /// Shows the timer as Undo's draining bar along the bottom edge instead of the footer.
-    pub fn gauge(mut self) -> Self {
-        self.gauge = true;
-        self
-    }
-
     /// Runs when the user dismisses the toast with its Dismiss button.
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
@@ -219,8 +211,6 @@ struct Item {
     /// Time left while the timer is stopped, or the full duration before it starts.
     remaining: Option<Duration>,
     deadline: Option<Instant>,
-    /// Paused from its footer, so the timer stays stopped after the pointer leaves.
-    paused: bool,
     expanded: bool,
     leaving: Option<Instant>,
 }
@@ -234,7 +224,7 @@ impl Item {
     }
 
     fn has_details(&self) -> bool {
-        self.toast.duration.is_some() || self.toast.description.is_some() || self.toast.gauge
+        self.toast.description.is_some()
     }
 }
 
@@ -306,7 +296,6 @@ impl Toasts {
         let mut item = Item {
             remaining: toast.duration,
             deadline: None,
-            paused: false,
             expanded: true,
             leaving: None,
             toast,
@@ -321,7 +310,6 @@ impl Toasts {
                 if existing.toast.loading && item.toast.loading && existing.leaving.is_none() {
                     item.remaining = existing.remaining;
                     item.deadline = existing.deadline;
-                    item.paused = existing.paused;
                 }
                 item.expanded = existing.expanded;
                 *existing = item;
@@ -332,11 +320,11 @@ impl Toasts {
     }
 
     /// Runs every timer except while the pointer is over the stack or the stack is hidden, and
-    /// those paused from their footer or already leaving.
+    /// those already leaving.
     fn run_timers(&mut self, now: Instant) {
         let held = self.hovered || self.hidden;
         for item in &mut self.items {
-            let run = !held && !item.paused && item.leaving.is_none();
+            let run = !held && item.leaving.is_none();
             match item.deadline {
                 Some(deadline) if !run => {
                     item.remaining = Some(deadline.saturating_duration_since(now));
@@ -407,17 +395,6 @@ impl Toasts {
             self.hovered = false;
         }
         timed_out
-    }
-
-    fn toggle_timer(&mut self, id: &str, now: Instant) {
-        if let Some(item) = self
-            .items
-            .iter_mut()
-            .find(|item| item.toast.id.as_ref() == id && item.leaving.is_none())
-        {
-            item.paused = !item.paused;
-            self.run_timers(now);
-        }
     }
 
     fn busy(&self) -> bool {
@@ -535,27 +512,11 @@ fn tone_color(tone: Tone, colors: &crate::ui::theme::Theme) -> Hsla {
     }
 }
 
-/// A rounded progress pill inset from the toast card's edges so it stays clear of the rounded
-/// corners (GPUI's `overflow_hidden()` clips to a rectangle, not the corner arc).
-fn progress_track(fraction: f32, height: f32, track: Hsla, color: Hsla) -> gpui::Div {
-    div()
-        .w_full()
-        .h(px(height))
-        .rounded(radius::FULL)
-        .bg(track)
-        .child(
-            div()
-                .h_full()
-                .w(relative(fraction.clamp(0., 1.)))
-                .rounded(radius::FULL)
-                .bg(color),
-        )
-}
-
+/// A `fill` makes it the primary button.
 fn button(
     id: SharedString,
     label: SharedString,
-    primary: bool,
+    fill: Option<Background>,
     colors: &crate::ui::theme::Theme,
 ) -> gpui::Stateful<gpui::Div> {
     let button = div()
@@ -574,13 +535,11 @@ fn button(
         .cursor_pointer()
         .a11y_button(label.clone())
         .child(label);
-    if primary {
-        // The dark theme's primary is the popover color, so a primary fill would vanish into
-        // the card.
+    if let Some(fill) = fill {
         button
-            .bg(colors.foreground)
+            .bg(fill)
             .text_color(colors.background)
-            .hover(|style| style.bg(colors.foreground.opacity(0.9)))
+            .hover(move |style| style.bg(fill.opacity(0.9)))
     } else {
         // Muted foreground falls below 4.5:1 on the dark card; 60% foreground clears it in both
         // themes.
@@ -656,11 +615,26 @@ impl Toasts {
         let mut actions = Vec::new();
         if !behind {
             if let Some(action) = toast.action.clone() {
+                // The dark theme's primary is the popover color, so a primary fill would vanish
+                // into the card. Like the meeting notification's action button, the fill drains
+                // as the timer runs and holds with it.
+                let fill = remaining.zip(toast.duration).map_or(
+                    colors.foreground.into(),
+                    |(left, total)| {
+                        let left = (left.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON))
+                            .clamp(0., 1.);
+                        linear_gradient(
+                            90.,
+                            linear_color_stop(colors.foreground, left),
+                            linear_color_stop(colors.muted_foreground, left),
+                        )
+                    },
+                );
                 actions.push(
                     button(
                         format!("toast-action-{id}").into(),
                         action.label,
-                        true,
+                        Some(fill),
                         &colors,
                     )
                     .when_some(action.locale, |button, locale| button.a11y_language(locale))
@@ -679,7 +653,7 @@ impl Toasts {
                     button(
                         format!("toast-dismiss-{id}").into(),
                         dismiss.text.into(),
-                        false,
+                        None,
                         &colors,
                     )
                     .a11y_language(dismiss.locale)
@@ -687,84 +661,6 @@ impl Toasts {
                 );
             }
         }
-        let gauge = remaining
-            .zip(toast.duration)
-            .filter(|_| toast.gauge && expanded)
-            .map(|(left, total)| left.as_secs_f32() / total.as_secs_f32().max(f32::EPSILON));
-        let footer = remaining
-            .filter(|_| expanded && !toast.gauge)
-            .map(|remaining| {
-                let total = toast.duration.unwrap_or(remaining).as_secs_f32();
-                let progress = (remaining.as_secs_f32() / total.max(f32::EPSILON)).clamp(0., 1.);
-                let seconds = remaining.as_millis().div_ceil(1_000);
-                let paused = item.paused;
-                let id = id.clone();
-                div()
-                    .id(SharedString::from(format!("toast-timer-{id}")))
-                    .w_full()
-                    .min_h(px(32.))
-                    .px(px(10.))
-                    .py(px(6.))
-                    .when(gauge.is_none(), |view| view.rounded_b(radius::XL - px(1.)))
-                    .flex()
-                    .flex_col()
-                    .gap(px(5.))
-                    .border_t_1()
-                    .border_color(colors.border.opacity(0.6))
-                    .bg(colors.muted.opacity(0.5))
-                    .text_color(colors.muted_foreground)
-                    .text_size(px(11.))
-                    .line_height(px(16.5))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(colors.muted))
-                    .a11y_button(if paused {
-                        "Resume timer"
-                    } else {
-                        "Pause timer"
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.toggle_timer(&id, Instant::now());
-                        this.watch(cx);
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .w_full()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(12.))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(3.))
-                                    .child(if paused { "Timer paused" } else { "Closing in" })
-                                    .child(
-                                        div()
-                                            .text_color(colors.foreground)
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(seconds.to_string()),
-                                    )
-                                    .child(if seconds == 1 { "second" } else { "seconds" }),
-                            )
-                            .child(
-                                div()
-                                    .text_color(colors.foreground)
-                                    .font_weight(MEDIUM)
-                                    .child(crate::i18n::t(
-                                        if paused { "Resume" } else { "Pause" },
-                                        cx,
-                                    )),
-                            ),
-                    )
-                    .child(progress_track(
-                        progress,
-                        2.,
-                        colors.border.opacity(0.4),
-                        color,
-                    ))
-            });
         let scale = (1. - depth as f32 * STACK_SCALE_STEP).max(0.88);
         let width = (window.viewport_size().width - px(32.)).min(px(WIDTH));
         let card = div()
@@ -841,8 +737,6 @@ impl Toasts {
                             ),
                     ),
             )
-            // The undo gauge sits in the description slot, whose padding remains.
-            .when(gauge.is_some(), |card| card.child(div().h(px(10.))))
             .when(!actions.is_empty(), |card| {
                 card.child(
                     div()
@@ -853,15 +747,6 @@ impl Toasts {
                         .pb(px(10.))
                         .children(actions),
                 )
-            })
-            .children(footer)
-            .when_some(gauge, |card, progress| {
-                card.child(div().px(px(10.)).pb(px(8.)).child(progress_track(
-                    progress,
-                    4.,
-                    colors.muted,
-                    colors.foreground,
-                )))
             });
         let leaving = item.leaving.map(|left| now.saturating_duration_since(left));
         let wrapper = div()
@@ -914,7 +799,7 @@ impl Render for Toasts {
         let stacked = count > 1 && !self.hovered;
         if self.items[start..]
             .iter()
-            .any(|item| item.deadline.is_some())
+            .any(|item| item.deadline.is_some() && item.toast.action.is_some())
         {
             window.request_animation_frame();
         }
@@ -967,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn toasts_expire_by_tone_pause_on_request_and_replace_by_id() {
+    fn toasts_expire_by_tone_and_replace_by_id() {
         let start = Instant::now();
         let mut toasts = store();
         toasts.insert(Toast::success("Saved").id("a"), start);
@@ -979,7 +864,6 @@ mod tests {
         );
         toasts.insert(Toast::info("Loading").id("c").sticky(), start);
         toasts.insert(Toast::warning("Careful").id("d"), start);
-        toasts.toggle_timer("d", start + Duration::from_secs(1));
 
         // Errors are capped at five seconds; success lasts three.
         let leaving = |toasts: &Toasts, id: &str| {
@@ -998,23 +882,22 @@ mod tests {
         assert!(!leaving(&toasts, "b"));
         toasts.expire(start + Duration::from_secs(5));
         assert!(leaving(&toasts, "b"));
+        assert!(!leaving(&toasts, "d"), "a warning lasts six seconds");
+        toasts.expire(start + Duration::from_secs(6));
+        assert!(leaving(&toasts, "d"));
         toasts.expire(start + Duration::from_secs(10));
         let ids = toasts
             .items
             .iter()
             .map(|item| item.toast.id.as_ref())
             .collect::<Vec<_>>();
-        assert_eq!(ids, ["c", "d"], "sticky and paused toasts stay");
-        assert_eq!(
-            toasts.items[1].remaining(start + Duration::from_secs(60)),
-            Some(Duration::from_secs(5))
-        );
+        assert_eq!(ids, ["c"], "a sticky toast stays");
 
         toasts.insert(
             Toast::info("Replaced").id("c"),
             start + Duration::from_secs(10),
         );
-        assert_eq!(toasts.items.len(), 2);
+        assert_eq!(toasts.items.len(), 1);
         assert_eq!(toasts.items[0].toast.message.as_ref(), "Replaced");
         assert!(toasts.dismiss("c", start + Duration::from_secs(10)));
         assert!(!toasts.dismiss("c", start + Duration::from_secs(10)));
@@ -1142,7 +1025,12 @@ mod tests {
             "recovery toast must not offer a Dismiss action"
         );
         assert!(
-            tree.try_find(Role::Button, "Pause timer").is_none(),
+            window.update_view(|host, _, cx| host
+                .toasts
+                .read(cx)
+                .items
+                .iter()
+                .all(|item| item.remaining(Instant::now()).is_none())),
             "recovery toast must stay sticky without an auto-dismiss timer"
         );
         let discard = tree.find(Role::Button, "Discard");

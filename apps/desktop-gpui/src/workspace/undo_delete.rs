@@ -460,7 +460,6 @@ impl WorkspaceView {
                 .id(toast_id)
                 .duration(UNDO_TIMEOUT)
                 .dismissible(false)
-                .gauge()
                 .action(crate::i18n::t("Undo", cx), move |_, cx| {
                     let _ = view.update(cx, |this, cx| this.undo_deletion(&key, cx));
                 }),
