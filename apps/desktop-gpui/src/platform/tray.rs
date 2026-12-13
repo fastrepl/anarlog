@@ -27,6 +27,35 @@ pub fn set_visible(visible: bool) {
     VISIBLE.store(visible, Ordering::Relaxed);
 }
 
+type Quit = Box<dyn Fn() + Send>;
+type MenuEvents = (
+    std::sync::mpsc::Sender<tray_icon::menu::MenuEvent>,
+    std::sync::Mutex<std::sync::mpsc::Receiver<tray_icon::menu::MenuEvent>>,
+);
+
+static QUIT: std::sync::Mutex<Option<Quit>> = std::sync::Mutex::new(None);
+static MENU_EVENTS: std::sync::LazyLock<MenuEvents> = std::sync::LazyLock::new(|| {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    (sender, std::sync::Mutex::new(receiver))
+});
+
+/// The tray menu's Quit runs `quit` as the click arrives, not on the next poll.
+pub fn on_quit(quit: impl Fn() + Send + 'static) {
+    *QUIT.lock().unwrap_or_else(|error| error.into_inner()) = Some(Box::new(quit));
+}
+
+pub(crate) fn menu_event(event: tray_icon::menu::MenuEvent) {
+    if event.id.0 == QUIT_ID
+        && let Some(quit) = &*QUIT.lock().unwrap_or_else(|error| error.into_inner())
+    {
+        quit();
+        return;
+    }
+    let _ = MENU_EVENTS.0.send(event);
+}
+
+const QUIT_ID: &str = "anlg_tray_quit";
+
 const AGENDA_PREFIX: &str = "anlg_tray_agenda_";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,7 +256,7 @@ pub fn action_for(model: &TrayModel, id: &str) -> Option<TrayAction> {
         "anlg_tray_settings" => TrayAction::Settings,
         "anlg_tray_check_update" => TrayAction::CheckUpdate,
         "anlg_tray_hide" => TrayAction::Hide,
-        "anlg_tray_quit" => TrayAction::Quit,
+        QUIT_ID => TrayAction::Quit,
         _ => return None,
     })
 }
@@ -396,6 +425,7 @@ impl NativeTray {
         // AppIndicator may not render an icon until a menu is attached.
         let builder = builder.with_menu(Box::new(tray_icon::menu::Menu::new()));
         let icon = builder.build().map_err(failure)?;
+        tray_icon::menu::MenuEvent::set_event_handler(Some(menu_event));
         #[cfg(target_os = "macos")]
         restore_position(&icon);
         #[cfg(target_os = "macos")]
@@ -439,7 +469,10 @@ impl NativeTray {
             return actions;
         };
         actions.extend(
-            tray_icon::menu::MenuEvent::receiver()
+            MENU_EVENTS
+                .1
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
                 .try_iter()
                 .take(64)
                 .filter_map(|event| action_for(model, &event.id.0)),

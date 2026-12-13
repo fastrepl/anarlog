@@ -392,6 +392,14 @@ impl NativeEvents {
         let _ = self.quits.unbounded_send(());
     }
 
+    /// The tray menu's Quit click joins every other quit as it arrives.
+    fn route_tray_quits(&self) {
+        let quits = self.quits.clone();
+        crate::platform::tray::on_quit(move || {
+            let _ = quits.unbounded_send(());
+        });
+    }
+
     /// The tray's Quit joins every other quit instead of the native event queue.
     fn tray_event(&self, action: TrayAction) -> Option<NativeEvent> {
         if action == TrayAction::Quit {
@@ -425,6 +433,7 @@ impl NativeEvents {
 
     pub fn attach(&self, cx: &mut App) -> (NativeHandles, Vec<String>) {
         let mut errors = Vec::new();
+        self.route_tray_quits();
         let tray = match NativeTray::new() {
             Ok(tray) => Some(tray),
             Err(error) => {
@@ -1028,8 +1037,14 @@ mod tests {
         cx.update(|cx| cx.dispatch_action(&Quit));
         reaches("the Quit action", cx);
 
+        events.route_tray_quits();
+        crate::platform::tray::menu_event(tray_icon::menu::MenuEvent {
+            id: tray_icon::menu::MenuId::new("anlg_tray_quit"),
+        });
+        reaches("the tray menu's Quit click", cx);
+
         assert!(events.tray_event(TrayAction::Quit).is_none());
-        reaches("the tray's Quit", cx);
+        reaches("a polled tray Quit", cx);
 
         #[cfg(target_os = "macos")]
         {
