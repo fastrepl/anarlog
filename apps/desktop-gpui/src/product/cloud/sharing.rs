@@ -2539,7 +2539,7 @@ impl Core {
                 }
                 .await;
                 if linked.is_err() {
-                    let _ = self.rpc(lease, "set_session_share_scope", json!({"p_share_id": share, "p_general_scope": "restricted", "p_general_workspace_id": null})).await;
+                    crate::log_err!(self.rpc(lease, "set_session_share_scope", json!({"p_share_id": share, "p_general_scope": "restricted", "p_general_workspace_id": null})).await);
                 }
                 return linked;
             }

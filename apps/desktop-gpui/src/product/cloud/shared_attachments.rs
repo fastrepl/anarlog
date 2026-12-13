@@ -418,7 +418,9 @@ impl SharedAttachmentCacheRunner {
                                             }
                                         )
                                     {
-                                        let _ = mark_shared_job_delete_pending(&pool, &job).await;
+                                        crate::log_err!(
+                                            mark_shared_job_delete_pending(&pool, &job).await
+                                        );
                                     } else {
                                         let next = shared_retry_at_iso8601(
                                             job.attempt_count,
@@ -531,8 +533,10 @@ impl SharedAttachmentCacheRunner {
         )
         .await?;
         if cancel.is_cancelled() {
-            let _ = remove_shared_attachment(&self.paths, &job.viewer_user_id, &job.attachment_id)
-                .await;
+            crate::log_err!(
+                remove_shared_attachment(&self.paths, &job.viewer_user_id, &job.attachment_id)
+                    .await
+            );
             return Err(SharedJobError::Core(CoreError::Cancelled));
         }
         if cached.sha256 != job.sha256 || cached.size_bytes != job.size_bytes {
@@ -544,8 +548,10 @@ impl SharedAttachmentCacheRunner {
             .await
             .map_err(|error| SharedJobError::Transient(error.to_string()))?;
         if !accepted {
-            let _ = remove_shared_attachment(&self.paths, &job.viewer_user_id, &job.attachment_id)
-                .await;
+            crate::log_err!(
+                remove_shared_attachment(&self.paths, &job.viewer_user_id, &job.attachment_id)
+                    .await
+            );
             return Ok(false);
         }
         Ok(true)
