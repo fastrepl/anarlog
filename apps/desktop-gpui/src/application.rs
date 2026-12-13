@@ -4309,6 +4309,17 @@ mod attachment_pause_tests {
         futures::executor::block_on(capture.stop().unwrap())
             .unwrap()
             .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !matches!(
+            capture.take_update(u64::MAX).phase,
+            Phase::Idle | Phase::Failed
+        ) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the recording never finished saving"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 
