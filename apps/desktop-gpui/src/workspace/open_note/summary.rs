@@ -49,7 +49,7 @@ pub(super) struct ActiveSummaryJob {
     pub(super) reasoning: bool,
     cancellation: CancellationToken,
     reservation: InFlightReservation,
-    /// The `if_empty` of automatic claims that landed while it ran, re-checked once it ends.
+    /// The `if_empty` of automatic claims that landed while it ran, re-checked unless it fails.
     recheck: Option<bool>,
 }
 
@@ -817,31 +817,30 @@ impl SummaryJobs {
                 vec![Effect::Run(session, template)]
             }
             Event::Claim(session, runtime, if_empty) => {
-                match (self.mode, self.slots.get_mut(&session)) {
-                    (Mode::Paused, slot) => {
-                        let if_empty = match slot {
-                            Some(Slot::Deferred { if_empty: kept, .. }) => *kept && if_empty,
-                            _ => if_empty,
-                        };
-                        self.slots
-                            .insert(session, Slot::Deferred { runtime, if_empty });
-                        Vec::new()
-                    }
-                    (Mode::Active, Some(Slot::Running(job))) => {
+                let if_empty = match self.slots.get_mut(&session) {
+                    Some(Slot::Running(job)) => {
                         job.recheck = Some(job.recheck.unwrap_or(true) && if_empty);
-                        Vec::new()
+                        return Vec::new();
                     }
-                    (Mode::Active, _) => {
-                        let generation = self.next();
-                        let claim = Slot::Claiming {
-                            generation,
-                            runtime,
-                            if_empty,
-                        };
-                        self.slots.insert(session.clone(), claim);
-                        vec![Effect::Claim(session)]
-                    }
+                    Some(
+                        Slot::Claiming { if_empty: kept, .. }
+                        | Slot::Deferred { if_empty: kept, .. },
+                    ) => *kept && if_empty,
+                    None | Some(Slot::Failed(_)) => if_empty,
+                };
+                if self.mode == Mode::Paused {
+                    self.slots
+                        .insert(session, Slot::Deferred { runtime, if_empty });
+                    return Vec::new();
                 }
+                let generation = self.next();
+                let claim = Slot::Claiming {
+                    generation,
+                    runtime,
+                    if_empty,
+                };
+                self.slots.insert(session.clone(), claim);
+                vec![Effect::Claim(session)]
             }
             Event::Decided(session, generation, decision) => {
                 let Some(Slot::Claiming {
@@ -876,7 +875,6 @@ impl SummaryJobs {
                         })),
                         Ok(SummaryOutcome::Skipped)
                         | Err(desktop_runtime::ServiceError::Cancelled) => {}
-                        Err(_) if recheck.is_some() => {}
                         Err(error) => {
                             let failure = FailedSummary {
                                 document: job.document.clone(),
@@ -884,7 +882,7 @@ impl SummaryJobs {
                                 error: error.to_string(),
                                 order: self.next(),
                             };
-                            self.slots.insert(session.clone(), Slot::Failed(failure));
+                            self.slots.insert(session, Slot::Failed(failure));
                             let failed: Vec<(u64, SessionId)> = self
                                 .slots
                                 .iter()
@@ -899,6 +897,7 @@ impl SummaryJobs {
                             {
                                 self.slots.remove(&oldest);
                             }
+                            return Vec::new();
                         }
                     }
                     if let Some(if_empty) = recheck {
@@ -935,6 +934,7 @@ impl SummaryJobs {
                         Err(desktop_runtime::ServiceError::Cancelled),
                         SummaryTrigger::Auto { if_empty },
                     ) => match self.slots.get(&session) {
+                        Some(Slot::Running(_)) => Vec::new(),
                         Some(Slot::Claiming {
                             if_empty: claimed, ..
                         }) if !claimed || if_empty => Vec::new(),
@@ -4944,6 +4944,41 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_transcript_during_an_import_check_keeps_the_import(cx: &mut gpui::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: dir.path().join("claims.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let session = SessionId("s".into());
+        let claim = |if_empty| Event::Claim(session.clone(), runtime.clone(), if_empty);
+        cx.update(|cx| {
+            let mut jobs = SummaryJobs::default();
+            let generate = Event::Generate {
+                session: session.clone(),
+                runtime: runtime.clone(),
+                target: None,
+                template: None,
+                trigger: SummaryTrigger::Manual,
+            };
+            jobs.apply(generate, cx);
+            jobs.apply(claim(false), cx);
+            let skipped = Ok(SummaryOutcome::Skipped);
+            jobs.apply(Event::Finished(session.clone(), 1, skipped), cx);
+            jobs.apply(claim(true), cx);
+            assert!(matches!(
+                jobs.slots.get(&session),
+                Some(Slot::Claiming {
+                    if_empty: false,
+                    ..
+                })
+            ));
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn summary_slot_transitions(cx: &mut gpui::TestAppContext) {
         enum Step {
             Generate(SummaryTrigger),
@@ -5348,12 +5383,12 @@ mod tests {
                 vec!["claim"],
             ),
             (
-                "a failed job re-checks a carried claim instead of failing",
+                "a failed job keeps its error over a carried claim",
                 vec![Generate(auto), Claim],
                 Finish(failed()),
-                "claiming",
+                "failed",
                 vec![],
-                vec!["claim"],
+                vec![],
             ),
             (
                 "a stale completion keeps a carried claim",
@@ -5398,6 +5433,23 @@ mod tests {
             (
                 "cancel all drops a carried claim",
                 vec![Generate(manual), Claim, CancelAll, Generate(manual)],
+                Finish(completed()),
+                "idle",
+                vec![],
+                vec!["emit"],
+            ),
+            (
+                "a paused job's replay leaves a newer job alone",
+                after(
+                    vec![
+                        Generate(auto),
+                        WorkerStarts,
+                        Pause,
+                        Resume,
+                        Generate(manual),
+                    ],
+                    vec![FinishPaused(cancelled())],
+                ),
                 Finish(completed()),
                 "idle",
                 vec![],
