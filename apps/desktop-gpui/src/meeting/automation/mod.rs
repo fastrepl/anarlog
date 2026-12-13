@@ -171,10 +171,7 @@ impl MeetingAutomation {
                     this.triggers.clear();
                     this.triggers_for = None;
                 }
-                if live.is_some() && this.triggers_for.is_some() && this.triggers_for != live {
-                    this.triggers.clear();
-                }
-                this.triggers_for = live.clone().or(this.triggers_for.take());
+                this.own_triggers(live.clone());
                 this.live = live;
             }));
         }
@@ -372,16 +369,26 @@ impl MeetingAutomation {
         )
     }
 
+    /// Hands the triggers to `session`'s recording, dropping another note's first.
+    fn own_triggers(&mut self, session: Option<SessionId>) {
+        if session.is_some() && self.triggers_for.is_some() && self.triggers_for != session {
+            self.triggers.clear();
+        }
+        self.triggers_for = session.or(self.triggers_for.take());
+    }
+
     fn capture_triggers(&mut self, apps: &[MicApp], cx: &App) {
         if apps.is_empty() {
             return;
         }
+        let session = Self::capture(cx).and_then(|(_, session)| session);
+        self.own_triggers(session.clone());
         for app in apps {
             if !self.triggers.contains(&app.id) {
                 self.triggers.push(app.id.clone());
             }
         }
-        if let Some((_, Some(session))) = Self::capture(cx)
+        if let Some(session) = session
             && let Err(error) = apps::record_source_apps(&self.runtime, session, apps.to_vec())
         {
             tracing::warn!(%error, "detected meeting apps not recorded");
@@ -578,11 +585,11 @@ impl MeetingAutomation {
         join: bool,
         cx: &mut Context<Self>,
     ) {
-        if !triggers.is_empty() {
-            self.triggers = triggers;
-            self.triggers_for = None;
-        }
         let Some(event) = event else {
+            if !triggers.is_empty() {
+                self.triggers = triggers;
+                self.triggers_for = None;
+            }
             cx.emit(Request::NewMeeting);
             return;
         };
@@ -606,8 +613,10 @@ impl MeetingAutomation {
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
+                    // The apps go to the note this opens, and nowhere when it fails to open.
                     Ok((session, listen)) => {
-                        if listen && this.triggers_for.is_none() {
+                        if !triggers.is_empty() {
+                            this.triggers = triggers;
                             this.triggers_for = Some(session.clone());
                         }
                         cx.emit(Request::OpenSession { session, listen })
@@ -1167,8 +1176,9 @@ mod tests {
         set("s-last", None, cx);
         assert_eq!(triggers(cx), ["us.zoom.xos"]);
 
-        // That recording's triggers still end with it.
+        // The next recording takes them, and they still end with it.
         set("s-next", Some(SessionMode::Active), cx);
+        assert_eq!(triggers(cx), ["us.zoom.xos"]);
         set("s-next", Some(SessionMode::Finalizing), cx);
         set("s-next", None, cx);
         assert!(triggers(cx).is_empty());
@@ -1177,9 +1187,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn triggers_for_the_note_still_saving_never_reach_the_next_manual_recording(
-        cx: &mut gpui::TestAppContext,
-    ) {
+    fn a_notifications_triggers_never_reach_an_unrelated_recording(cx: &mut gpui::TestAppContext) {
         use crate::meeting::live::{LiveMeeting, SessionMode};
         use futures::executor::block_on;
 
@@ -1255,12 +1263,129 @@ mod tests {
 
         // A later recording of another note never inherits them, so a mic release can't stop it
         // without asking.
-        set(&SessionId("s-manual".into()), Some(SessionMode::Active), cx);
+        let manual = SessionId("s-manual".into());
+        set(&manual, Some(SessionMode::Active), cx);
         assert!(
             automation.read_with(cx, |automation, _| automation.trigger_apps().is_empty()),
             "an unrelated recording starts without the saving note's triggers"
         );
 
+        // A notification whose meeting fails to open hands its apps to no recording either.
+        set(&manual, Some(SessionMode::Finalizing), cx);
+        automation.update(cx, |automation, cx| {
+            automation.listen(
+                Some("ev-deleted".into()),
+                vec!["com.microsoft.teams2".into()],
+                Some(true),
+                false,
+                cx,
+            )
+        });
+        let answered = runtime.submit(|_| async { Ok(()) }).unwrap();
+        block_on(answered.receive()).unwrap();
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        set(&manual, None, cx);
+        set(&SessionId("s-later".into()), Some(SessionMode::Active), cx);
+        assert!(
+            automation.read_with(cx, |automation, _| automation.trigger_apps().is_empty()),
+            "a recording starts without the apps of a notification that never opened its note"
+        );
+
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn apps_detected_while_the_next_recording_loads_stay_with_it(cx: &mut gpui::TestAppContext) {
+        use crate::meeting::{
+            capture::{CaptureConfig, CaptureService, StartResolver},
+            live::{LiveMeeting, SessionMode},
+            playback::Playback,
+        };
+        use futures::{FutureExt as _, executor::block_on};
+
+        struct Vault(PathBuf);
+        impl anlg_storage::StorageRuntime for Vault {
+            fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+            fn vault_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
+                Ok(self.0.clone())
+            }
+        }
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        // The next recording's start is held, so capture keeps loading it.
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        let held = held.shared();
+        let resolver: StartResolver = Arc::new(move |_| {
+            let held = held.clone();
+            Box::pin(async move {
+                let _ = held.await;
+                Err::<CaptureConfig, _>(ServiceError::Closed)
+            })
+        });
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(Vault(directory.path().to_path_buf())),
+            resolver,
+        )
+        .unwrap();
+        let settled = |done: fn(Phase) -> bool| {
+            for _ in 0..500 {
+                if done(capture.take_update(u64::MAX).phase) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("timed out waiting for the capture");
+        };
+        let next = SessionId("s-next".into());
+        let _start = capture.start(next.clone()).unwrap();
+        settled(|phase| phase == Phase::Loading);
+        cx.update(|cx| {
+            cx.set_global(MeetingServices {
+                capture: capture.clone(),
+                playback: Playback::spawn().unwrap(),
+                vault: directory.path().to_path_buf(),
+            })
+        });
+        let live = cx.update(LiveState::install);
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let automation = cx.update(|window, cx| {
+            cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
+        });
+        let set = |session: &str, mode: SessionMode, cx: &mut gpui::VisualTestContext| {
+            let meeting = LiveMeeting::new(SessionId(session.into()), mode);
+            live.update(cx, |live, cx| live.set(Some(meeting), cx));
+            cx.run_until_parked();
+        };
+
+        // The last recording is still the live one when the next one's Zoom call is detected, and
+        // the next poll already sees the next recording listening.
+        set("s-last", SessionMode::Finalizing, cx);
+        automation.update(cx, |automation, cx| {
+            automation.mic_detected("k".into(), vec![MicApp::new("us.zoom.xos", "Zoom")], cx)
+        });
+        set("s-next", SessionMode::Active, cx);
+        assert_eq!(
+            automation.read_with(cx, |automation, _| automation.trigger_apps().to_vec()),
+            ["us.zoom.xos"]
+        );
+
+        release.send(()).unwrap();
+        settled(|phase| matches!(phase, Phase::Idle | Phase::Failed));
+        drop(cx.update(|_, cx| cx.remove_global::<MeetingServices>()));
+        drop(capture);
         block_on(runtime.shutdown()).unwrap();
     }
 }
