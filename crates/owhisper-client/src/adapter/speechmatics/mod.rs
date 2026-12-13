@@ -8,7 +8,7 @@ use reqwest::multipart::Form;
 use crate::adapter::http::{ensure_success, streaming_file_part};
 use crate::adapter::{
     BatchFuture, BatchSttAdapter, ClientWithMiddleware, LanguageQuality, LanguageSupport,
-    append_path_if_missing,
+    MIXED_CAPTURE_CHANNEL, append_path_if_missing,
 };
 use crate::error::Error;
 
@@ -314,6 +314,17 @@ fn convert_response(transcript: SpeechmaticsTranscript) -> Response {
         }
     }
 
+    // Channel 0 (DirectMic) renders as exactly one speaker, the local user. Speechmatics
+    // diarizes the mixed upload, so several voices move to the mixed-capture channel to keep
+    // their labels, unlabeled words included, as the AssemblyAI adapter does.
+    let speakers: std::collections::HashSet<usize> =
+        words.iter().filter_map(|word| word.speaker).collect();
+    if speakers.len() > 1 {
+        for word in &mut words {
+            word.channel = MIXED_CAPTURE_CHANNEL;
+        }
+    }
+
     Response {
         metadata: serde_json::json!({ "provider": "speechmatics" }),
         results: Results {
@@ -367,6 +378,40 @@ mod tests {
                 "diarization": "speaker",
                 "additional_vocab": [{ "content": "Anarlog" }],
             })
+        );
+    }
+
+    #[test]
+    fn several_voices_keep_their_labels_on_the_mixed_capture_channel() {
+        let word = |content: &str, speaker: &str| {
+            serde_json::json!({
+                "type": "word",
+                "start_time": 0.1,
+                "end_time": 0.4,
+                "alternatives": [{ "content": content, "speaker": speaker }]
+            })
+        };
+        let words = |results: Vec<serde_json::Value>| {
+            let transcript: SpeechmaticsTranscript =
+                serde_json::from_value(serde_json::json!({ "results": results })).unwrap();
+            convert_response(transcript).results.channels[0].alternatives[0]
+                .words
+                .iter()
+                .map(|word| (word.channel, word.speaker))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            words(vec![word("Hi", "S1"), word("Hey", "S2"), word("um", "UU")]),
+            vec![
+                (MIXED_CAPTURE_CHANNEL, Some(1)),
+                (MIXED_CAPTURE_CHANNEL, Some(2)),
+                (MIXED_CAPTURE_CHANNEL, None),
+            ]
+        );
+        assert_eq!(
+            words(vec![word("Hi", "S1"), word("there", "S1")]),
+            vec![(0, Some(1)), (0, Some(1))]
         );
     }
 
