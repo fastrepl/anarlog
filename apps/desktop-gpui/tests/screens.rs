@@ -676,6 +676,9 @@ fn settings_pages(
             // AI's Summaries and chat tab, below the toolbar beside Transcription.
             click(cx, window, 400., chrome + 85.);
             capture(cx, window, out, "settings-ai-summaries");
+            // Advanced, the on-device models list, after Summaries and chat.
+            click(cx, window, 560., chrome + 85.);
+            capture(cx, window, out, "settings-ai-advanced");
             click(cx, window, 290., chrome + 85.);
         }
     }

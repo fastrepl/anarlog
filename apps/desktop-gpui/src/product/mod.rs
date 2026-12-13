@@ -77,6 +77,8 @@ pub struct ProductPane {
     service: Option<Entity<SurfaceView>>,
     /// The Permissions surface shown at the end of Privacy and data.
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
+    /// The on-device models list on AI's Advanced tab.
+    local_models: Option<(Entity<SurfaceView>, Subscription)>,
     active: navigation::Page,
     ai_tab: navigation::AiTab,
     account_ui: account_view::AccountUi,
@@ -92,6 +94,7 @@ pub struct ProductPane {
     referral_copied: bool,
     last_pro_notice: Option<std::time::Instant>,
     _search_subscription: Subscription,
+    _download_subscriptions: Vec<Subscription>,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
     plan_subscription: Option<Subscription>,
@@ -149,7 +152,7 @@ impl ProductPane {
                 cx.notify();
             }),
         ];
-        let providers = cx
+        let providers: Vec<_> = cx
             .try_global::<crate::meeting::config::ProviderServices>()
             .cloned()
             .map(|services| {
@@ -158,6 +161,17 @@ impl ProductPane {
                     .collect()
             })
             .unwrap_or_default();
+        let download_subscriptions = providers
+            .iter()
+            .map(|view| {
+                cx.subscribe(
+                    view,
+                    |this, view, providers::DownloadModel(model): &providers::DownloadModel, cx| {
+                        this.download_model(view, model.clone(), cx)
+                    },
+                )
+            })
+            .collect();
         let mut this = Self {
             context,
             route: route.clone(),
@@ -170,6 +184,7 @@ impl ProductPane {
             providers,
             service: None,
             permissions: None,
+            local_models: None,
             active: navigation::page("app"),
             ai_tab: navigation::AiTab::default(),
             account_ui: Default::default(),
@@ -184,6 +199,7 @@ impl ProductPane {
             referral_copied: false,
             last_pro_notice: None,
             _search_subscription: subscription,
+            _download_subscriptions: download_subscriptions,
             service_subscription: None,
             settings_subscription: None,
             plan_subscription: None,
@@ -262,7 +278,10 @@ impl ProductPane {
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
-            ProductRoute::Models => ("ai", Some(Surface::Models)),
+            ProductRoute::Models => {
+                self.ai_tab = navigation::AiTab::Advanced;
+                ("ai", None)
+            }
             ProductRoute::Integrations => ("developers", Some(Surface::Developers)),
             ProductRoute::Calendar => ("calendar", Some(Surface::Calendar)),
             ProductRoute::Onboarding => {
@@ -442,8 +461,78 @@ impl ProductPane {
                 self.permissions = Some((view, subscription));
             }
         }
+        self.show_local_models(cx);
         self.notice.clear();
         cx.notify();
+    }
+
+    fn set_ai_tab(&mut self, tab: navigation::AiTab, cx: &mut Context<Self>) {
+        self.ai_tab = tab;
+        self.show_local_models(cx);
+        cx.notify();
+    }
+
+    /// Mounts the on-device models list while AI's Advanced tab is open, and suspends it
+    /// otherwise so it stops checking on downloads.
+    fn show_local_models(&mut self, cx: &mut Context<Self>) {
+        let shown = self.active.id == "ai"
+            && self.service.is_none()
+            && self.ai_tab == navigation::AiTab::Advanced;
+        if shown == self.local_models.is_some() {
+            return;
+        }
+        if let Some((view, _)) = self.local_models.take() {
+            view.update(cx, |view, cx| view.suspend(cx));
+            return;
+        }
+        let view = cx.new(|cx| {
+            SurfaceView::new(
+                self.services.clone(),
+                self.cloud.clone(),
+                Surface::Models,
+                self.scope.clone(),
+                cx,
+            )
+        });
+        let subscription = cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
+            cx.emit(event.clone())
+        });
+        self.local_models = Some((view, subscription));
+    }
+
+    /// Downloads the on-device model picked in a transcription model menu, as the Advanced
+    /// tab's Download does.
+    fn download_model(
+        &mut self,
+        view: Entity<providers::ProviderView>,
+        model: String,
+        cx: &mut Context<Self>,
+    ) {
+        let reply = self.services.perform(
+            Surface::Models,
+            services::Request {
+                scope: self.scope.clone(),
+                generation: 0,
+                cancel: Default::default(),
+            },
+            services::Mutation {
+                operation: local::operation(
+                    "download",
+                    "Download",
+                    services::Action::DownloadModel,
+                    Some(&model),
+                ),
+                fields: Arc::from([]),
+            },
+        );
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = reply.await {
+                view.update(cx, |view, cx| {
+                    view.download_failed(&model, error.to_string(), cx)
+                });
+            }
+        })
+        .detach();
     }
 
     /// Whether the open surface, or the Permissions section of Privacy and data, has edits or
@@ -452,6 +541,7 @@ impl ProductPane {
         self.service
             .iter()
             .chain(self.permissions.as_ref().map(|(view, _)| view))
+            .chain(self.local_models.as_ref().map(|(view, _)| view))
             .any(|view| view.read(cx).has_unsaved(cx))
     }
 
@@ -465,7 +555,7 @@ impl ProductPane {
             return false;
         };
         if self.active.id == "ai" {
-            self.ai_tab = navigation::AiTab::ALL[index];
+            self.set_ai_tab(navigation::AiTab::ALL[index], cx);
         }
         true
     }
@@ -525,7 +615,7 @@ impl ProductPane {
             && navigation::matches(page, &query, locale)
             && let Some(tab) = navigation::ai_tab(&query, locale)
         {
-            self.ai_tab = tab;
+            self.set_ai_tab(tab, cx);
         }
         if !navigation::opens_advanced(page, &query, locale) {
             return;
@@ -804,40 +894,8 @@ impl ProductPane {
     /// sidebar's back arrow. Its empty space is `title_area`, so on macOS it drags the window.
     fn header(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let title = crate::i18n::t_resolved(self.title(cx), cx);
-        let surface = self.service.as_ref().map(|view| view.read(cx).surface);
-        let link = if self.active.id == "ai" && self.service.is_none() {
-            Some(("local-models", "Manage local models", Some(Surface::Models)))
-        } else if surface == Some(Surface::Models) {
-            Some(("local-models-back", "Back", None))
-        } else {
-            None
-        };
-        let action = link
-            .map(|(id, label, target)| {
-                let label = crate::i18n::t_resolved(label, cx);
-                crate::i18n::locale_scope(
-                    SharedString::from(format!("locale:{id}")),
-                    label.locale,
-                    controls::outline_button(
-                        id,
-                        label.text,
-                        true,
-                        colors,
-                        Some(Box::new(cx.listener(move |this, _, _, cx| {
-                            this.show_surface(target, cx)
-                        }))),
-                    )
-                    .h(px(28.))
-                    .px_3()
-                    .debug_selector(move || id.into()),
-                )
-                .into_any_element()
-            })
-            .or_else(|| {
-                (self.active.id == "imports" && self.service.is_none()).then(|| {
-                    local::imports_view::documentation_button(colors, cx).into_any_element()
-                })
-            });
+        let action = (self.active.id == "imports" && self.service.is_none())
+            .then(|| local::imports_view::documentation_button(colors, cx));
         // The sidebar's header: 48px, its 28px controls `window_controls_top` down.
         let inset = crate::zoom::window_controls_top(cx);
         div()
@@ -913,10 +971,7 @@ impl ProductPane {
                     )
                     .a11y_language(tab_label.locale)
                     .debug_selector(move || tab.id().into())
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ai_tab = tab;
-                        cx.notify();
-                    }))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_ai_tab(tab, cx)))
                 });
                 let content = match self.ai_tab {
                     navigation::AiTab::Transcription => {
@@ -935,6 +990,9 @@ impl ProductPane {
                             .children(vocabulary)
                     }
                     navigation::AiTab::Summaries => div().children(self.providers.get(1).cloned()),
+                    navigation::AiTab::Advanced => {
+                        div().children(self.local_models.as_ref().map(|(view, _)| view.clone()))
+                    }
                 };
                 view.child(div().flex().child(
                     controls::tabs("ai-tabs", label.text, tabs, colors).a11y_language(label.locale),
@@ -1066,7 +1124,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_header_titles_the_open_page_on_the_back_arrows_line(cx: &mut TestAppContext) {
+    fn the_header_titles_the_open_page_on_the_back_arrows_line_and_local_models_open_on_ai_advanced(
+        cx: &mut TestAppContext,
+    ) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
         let directory = tempfile::tempdir().unwrap();
@@ -1099,20 +1159,18 @@ mod tests {
             "{title:?} beside {home:?}"
         );
         assert!(title.left() > home.right());
-        assert_eq!(
-            pane.read_with(cx, |pane, cx| pane.title(cx)),
-            "Local models"
-        );
-
-        let back = cx
-            .debug_bounds("local-models-back")
-            .expect("Local models' Back in the header");
-        assert_eq!(back.center().y, home.center().y, "{back:?} beside {home:?}");
-        cx.simulate_click(back.center(), Modifiers::none());
-        cx.run_until_parked();
         assert_eq!(pane.read_with(cx, |pane, cx| pane.title(cx)), "AI");
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("local-models").is_some());
+        let open = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
+            pane.read_with(cx, |pane, _| (pane.ai_tab, pane.local_models.is_some()))
+        };
+        assert_eq!(open(&pane, cx), (navigation::AiTab::Advanced, true));
+
+        let transcription = cx
+            .debug_bounds("ai-tab-transcription")
+            .expect("AI's Transcription tab");
+        cx.simulate_click(transcription.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(open(&pane, cx), (navigation::AiTab::Transcription, false));
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
@@ -1157,6 +1215,7 @@ mod tests {
         for (query, expected) in [
             ("reasoning effort", navigation::AiTab::Summaries),
             ("vocabulary", navigation::AiTab::Transcription),
+            ("local models", navigation::AiTab::Advanced),
         ] {
             pane.update(cx, |pane, cx| {
                 pane.search

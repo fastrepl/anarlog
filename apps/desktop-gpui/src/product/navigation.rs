@@ -129,6 +129,10 @@ pub const PAGES: &[Page] = &[
             "Vocabulary",
             "Dictionary",
             "Add names, jargon, or product terms to prefer",
+            "Advanced",
+            "Local models",
+            "Manage local models",
+            "On-device models",
         ],
         false,
     ),
@@ -399,15 +403,18 @@ pub enum AiTab {
     #[default]
     Transcription,
     Summaries,
+    /// On-device models, to download, start or delete them.
+    Advanced,
 }
 
 impl AiTab {
-    pub const ALL: [Self; 2] = [Self::Transcription, Self::Summaries];
+    pub const ALL: [Self; 3] = [Self::Transcription, Self::Summaries, Self::Advanced];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Transcription => "ai-tab-transcription",
             Self::Summaries => "ai-tab-summaries",
+            Self::Advanced => "ai-tab-advanced",
         }
     }
 
@@ -415,6 +422,7 @@ impl AiTab {
         match self {
             Self::Transcription => "Transcription",
             Self::Summaries => "Summaries and chat",
+            Self::Advanced => "Advanced",
         }
     }
 
@@ -422,6 +430,7 @@ impl AiTab {
         match self {
             Self::Transcription => "editor/TranscriptAudioIcon.svg",
             Self::Summaries => "editor/SparkleIcon.svg",
+            Self::Advanced => "product/Download01Icon.svg",
         }
     }
 
@@ -435,6 +444,12 @@ impl AiTab {
                 "Add names, jargon, or product terms to prefer",
             ],
             Self::Summaries => &["Summaries and chat", "Intelligence", "Reasoning effort"],
+            Self::Advanced => &[
+                "Advanced",
+                "Local models",
+                "Manage local models",
+                "On-device models",
+            ],
         }
     }
 }

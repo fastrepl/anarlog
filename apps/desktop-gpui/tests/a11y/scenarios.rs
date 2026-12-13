@@ -507,13 +507,13 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
     assert_eq!(window.borrow().moves, 1);
 
     app.open(Route::Settings("ai".into()));
-    let manage = app
+    let home = app
         .tree()
-        .find(Role::Button, "Manage local models")
+        .find(Role::Button, "Go home")
         .raw()
         .bounds()
         .unwrap();
-    drag(center(manage), below);
+    drag(center(home), below);
     assert_eq!(window.borrow().moves, 1);
 
     // Zoomed out, the traffic lights' corner is taller than Settings' header, above its search.

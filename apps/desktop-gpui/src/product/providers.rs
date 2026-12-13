@@ -32,6 +32,11 @@ mod antigravity;
 
 impl gpui::Global for ProviderServices {}
 
+/// Asks for the on-device model with this id to be downloaded.
+pub struct DownloadModel(pub String);
+
+impl gpui::EventEmitter<DownloadModel> for ProviderView {}
+
 /// Shipping's `BillingProvider` runs `configurePaidSettings` each time the account turns paid,
 /// including when the plan loads at launch: a missing transcription provider becomes Anarlog's
 /// hosted model and a missing or unusable language model becomes Anarlog's "Auto". The
@@ -409,7 +414,7 @@ impl Snapshot {
             return Err(failure("Enter a provider ID and model name."));
         }
         if provider == "local" {
-            return Err(failure("Start local models using Manage local models."));
+            return Err(failure("Start local models in Settings > AI > Advanced."));
         }
         if provider == "local_file" && model == "local-file" {
             return Err(failure("Choose a .bin model"));
@@ -737,6 +742,8 @@ pub struct ProviderView {
     snapshot: Option<Snapshot>,
     on_device: Option<crate::meeting::config::OnDeviceStatus>,
     on_device_loading: bool,
+    /// An on-device model picked in the menu that is downloading, used once it is on disk.
+    downloading: Option<String>,
     /// A provider picked in the menu until its choice is saved, or until a language model
     /// is entered for it. It is not an unsaved edit: leaving drops it, as in shipping.
     draft: Option<&'static str>,
@@ -923,6 +930,7 @@ impl ProviderView {
             snapshot: None,
             on_device: None,
             on_device_loading: false,
+            downloading: None,
             draft: None,
             remembered: Default::default(),
             saved_from_catalog: std::collections::HashMap::new(),
@@ -1364,6 +1372,119 @@ impl ProviderView {
             .is_some_and(|status| status.installed_stt_models.contains(model_id))
     }
 
+    /// Whether picking `model` downloads it first: an on-device transcription model not on disk.
+    fn downloads_on_pick(&self, provider: &str, model: &str) -> bool {
+        is_local_stt_provider(self.kind, provider)
+            && model != "local-file"
+            && !self.is_local_model_installed(model)
+    }
+
+    fn download_percent(&self, model: &str) -> Option<u8> {
+        match self.on_device.as_ref()?.stt_downloads.get(model)? {
+            anlg_model_downloader::DownloadStatus::Downloading(percent) => Some(*percent),
+            _ => None,
+        }
+    }
+
+    /// A model picked in the menu: an on-device model that isn't on disk downloads first, and
+    /// the rest are saved right away.
+    fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
+        let provider = self.provider();
+        self.model_menu = false;
+        if self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file" {
+            self.choose_model_file(cx);
+        } else if self.downloads_on_pick(&provider, &model) {
+            self.download_model(provider, model, cx);
+        } else {
+            self.use_model(provider, model, cx);
+        }
+        cx.notify();
+    }
+
+    fn use_model(&mut self, provider: String, model: String, cx: &mut Context<Self>) {
+        self.manual_model = false;
+        self.saved_from_catalog.insert((self.kind, provider), true);
+        self.model.update(cx, |input, cx| input.set_text(model, cx));
+        self.save_choice(cx);
+    }
+
+    /// Starts downloading `model` and checks on it each second. Once it is on disk it becomes
+    /// the transcription model, unless another provider was chosen meanwhile.
+    fn download_model(&mut self, provider: String, model: String, cx: &mut Context<Self>) {
+        if self.downloading.as_ref() == Some(&model) {
+            return;
+        }
+        let label = provider_catalog::stt_model_label(&model).to_owned();
+        self.downloading = Some(model.clone());
+        self.status.clear();
+        cx.emit(DownloadModel(model.clone()));
+        cx.spawn(async move |this, cx| {
+            // Checks without progress before giving up on a download that never started.
+            let mut idle = 0;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                let Ok(Some(on_device)) = this.update(cx, |this, _| {
+                    (this.downloading.as_ref() == Some(&model)).then(|| (this.services.on_device)())
+                }) else {
+                    return;
+                };
+                let status = on_device.await;
+                let finished = this.update(cx, |this, cx| {
+                    if this.downloading.as_ref() != Some(&model) {
+                        return true;
+                    }
+                    let installed = status.installed_stt_models.contains(&model);
+                    let progress = status.stt_downloads.get(&model).cloned();
+                    this.on_device = Some(status);
+                    cx.notify();
+                    if installed {
+                        this.downloading = None;
+                        this.status.clear();
+                        if this.provider() == provider {
+                            this.use_model(provider.clone(), model.clone(), cx);
+                        }
+                        return true;
+                    }
+                    match progress {
+                        Some(anlg_model_downloader::DownloadStatus::Failed(error)) => {
+                            this.downloading = None;
+                            this.status = format!("Couldn't download {label}: {error}");
+                            true
+                        }
+                        Some(anlg_model_downloader::DownloadStatus::Downloading(_)) => {
+                            idle = 0;
+                            false
+                        }
+                        _ => {
+                            idle += 1;
+                            if idle < 10 {
+                                return false;
+                            }
+                            this.downloading = None;
+                            this.status = format!("{label} didn't start downloading. Try again.");
+                            true
+                        }
+                    }
+                });
+                if !matches!(finished, Ok(false)) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The download `model`'s pick asked for couldn't start.
+    pub fn download_failed(&mut self, model: &str, error: String, cx: &mut Context<Self>) {
+        if self.downloading.as_deref() == Some(model) {
+            self.downloading = None;
+            self.status = error;
+            cx.notify();
+        }
+    }
+
     fn subscription_state(&self, provider: &str) -> SubscriptionStatus {
         if provider == crate::meeting::antigravity::PROVIDER {
             return self.antigravity.status();
@@ -1447,17 +1568,24 @@ impl ProviderView {
         }
         let model = self.next_model(provider, cx);
         // Without a downloaded model, Whisper uses the user's own file, as 1.4's BYO-model did.
-        if self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file" {
-            match self.model_file_path() {
-                path if path.is_empty() => self.choose_model_file(cx),
-                path => self.use_model_file(path.into(), cx),
-            }
+        let own_file =
+            self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file";
+        let path = self.model_file_path();
+        if own_file && !path.is_empty() {
+            self.use_model_file(path.into(), cx);
             cx.notify();
             return;
         }
-        if is_local_stt_provider(self.kind, provider) && model.is_empty() {
-            self.status =
-                "Download a model in Manage local models before selecting this provider.".into();
+        // With nothing on disk, the provider is saved once a model picked here downloads, or
+        // once Whisper's own file is chosen.
+        if is_local_stt_provider(self.kind, provider) && (model.is_empty() || own_file) {
+            self.draft = Some(provider);
+            self.dirty_choice = false;
+            self.manual_model = false;
+            self.model
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            self.model_menu = true;
+            self.status = "Pick a model to download.".into();
             cx.notify();
             return;
         }
@@ -1868,11 +1996,13 @@ impl ProviderView {
                         let disabled_reason = if entry.id == "cloud" && !super::account::is_paid(cx)
                         {
                             Some(SharedString::from(crate::i18n::t("Upgrade to use", cx)))
-                        } else if is_local_stt_provider(self.kind, provider)
-                            && entry.id != "local-file"
-                            && !self.is_local_model_installed(&entry.id)
-                        {
-                            Some(SharedString::from("Download in Manage local models"))
+                        } else if self.downloads_on_pick(provider, &entry.id) {
+                            Some(SharedString::from(match self.download_percent(&entry.id) {
+                                Some(percent) => {
+                                    format!("{} {percent}%", crate::i18n::t("Downloading", cx))
+                                }
+                                None => crate::i18n::t("Download", cx).to_owned(),
+                            }))
                         } else {
                             None
                         };
@@ -1949,7 +2079,7 @@ impl ProviderView {
         if is_local_stt_provider(self.kind, &provider)
             && !self.is_local_model_installed(model.trim())
         {
-            self.status = "Download this model in Manage local models before selecting it.".into();
+            self.status = "Download this model before selecting it.".into();
             self.restore_choice(cx);
             cx.notify();
             return;
@@ -3829,7 +3959,7 @@ impl ProviderView {
                                 && !provider_catalog::stt_models(info.id)
                                     .iter()
                                     .any(|model| self.is_local_model_installed(model));
-                            let enabled = !locked && unavailable.is_none() && !needs_download;
+                            let enabled = !locked && unavailable.is_none();
                             let id = info.id;
                             let note: Option<String> = if locked {
                                 Some(
@@ -3839,7 +3969,7 @@ impl ProviderView {
                             } else if let Some(reason) = unavailable {
                                 Some(reason)
                             } else if needs_download {
-                                Some("Download a model in Manage local models to use.".into())
+                                Some(crate::i18n::t("Pick a model to download.", cx).into())
                             } else if self.kind == ProviderKind::Stt {
                                 provider_catalog::stt_description(id).map(str::to_owned)
                             } else {
@@ -4396,7 +4526,18 @@ impl ProviderView {
                         .map(|name| name.to_string_lossy().into_owned())
                 })
                 .flatten();
-        let display = own_file
+        // The model downloading for this provider shows in the picker with its progress.
+        let downloading = self
+            .downloading
+            .as_deref()
+            .filter(|_| is_local_stt_provider(self.kind, provider));
+        let progress = downloading.map(|model| match self.download_percent(model) {
+            Some(percent) => format!("{} {percent}%", crate::i18n::t("Downloading", cx)),
+            None => crate::i18n::t("Downloading", cx).to_owned(),
+        });
+        let display = downloading
+            .map(|model| provider_catalog::stt_model_label(model).to_owned())
+            .or(own_file)
             .or_else(|| selected.as_ref().map(|(_, label)| label.clone()))
             .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
             .or_else(|| {
@@ -4429,7 +4570,8 @@ impl ProviderView {
                         )
                     })
                     .children(models.into_iter().map(|(model, label, disabled_reason)| {
-                        let offered = disabled_reason.is_none();
+                        let offered =
+                            disabled_reason.is_none() || self.downloads_on_pick(provider, &model);
                         let is_selected =
                             selected.as_ref().map(|(id, _)| id.as_str()) == Some(model.as_str());
                         let click_model = model.clone();
@@ -4444,23 +4586,7 @@ impl ProviderView {
                         .when(!offered, |view| view.text_color(muted).cursor_default())
                         .when(offered, |view| {
                             view.on_click(cx.listener(move |this, _, _, cx| {
-                                let provider = this.provider();
-                                this.model_menu = false;
-                                if this.kind == ProviderKind::Stt
-                                    && provider == "local_file"
-                                    && click_model == "local-file"
-                                {
-                                    this.choose_model_file(cx);
-                                    cx.notify();
-                                    return;
-                                }
-                                this.manual_model = false;
-                                this.saved_from_catalog.insert((this.kind, provider), true);
-                                this.model.update(cx, |input, cx| {
-                                    input.set_text(click_model.clone(), cx)
-                                });
-                                this.save_choice(cx);
-                                cx.notify();
+                                this.pick_model(click_model.clone(), cx)
                             }))
                         })
                     }))
@@ -4503,11 +4629,25 @@ impl ProviderView {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
-                            .when(display.is_none(), |view| {
-                                view.text_color(colors.muted_foreground)
-                            })
-                            .child(display.unwrap_or_else(|| select_model.into())),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(display.is_none(), |view| {
+                                        view.text_color(colors.muted_foreground)
+                                    })
+                                    .child(display.unwrap_or_else(|| select_model.into())),
+                            )
+                            .children(progress.map(|progress| {
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(progress)
+                            })),
                     )
                     .child(controls::icon(
                         "ArrowDown01Icon.svg",
@@ -4864,7 +5004,7 @@ impl Render for ProviderView {
                             && matches!(provider.as_str(), "soniqo" | "apple_speech" | "local_file"),
                         |view| {
                             view.child(controls::description(
-                                "Download or remove on-device transcription models in Manage local models.",
+                                "Picking a model downloads it. Remove downloaded models in the Advanced tab.",
                                 &colors,
                             ))
                         },
@@ -4980,6 +5120,7 @@ mod tests {
                 soniqo_available: true,
                 apple_speech_available: true,
                 installed_stt_models: Default::default(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: None,
             },
         ));
@@ -5149,6 +5290,7 @@ mod tests {
                     soniqo_available: true,
                     apple_speech_available: true,
                     installed_stt_models: ["whisper-small".to_owned()].into_iter().collect(),
+                    stt_downloads: Default::default(),
                     apple_foundation_unavailable: None,
                 },
                 cx,
@@ -5241,6 +5383,7 @@ mod tests {
                 soniqo_available: true,
                 apple_speech_available: true,
                 installed_stt_models: Default::default(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: Some(
                     "Enable Apple Intelligence in System Settings.".into(),
                 ),
@@ -5970,7 +6113,7 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
         fixture.view.read_with(cx, |view, _| {
             assert!(
-                view.status.contains("Manage local models"),
+                view.status.contains("Pick a model to download"),
                 "{}",
                 view.status
             );
@@ -5982,6 +6125,7 @@ mod tests {
                 soniqo_available: true,
                 apple_speech_available: true,
                 installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into_iter().collect(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: Some(
                     "Enable Apple Intelligence in System Settings.".into(),
                 ),
@@ -6028,6 +6172,7 @@ mod tests {
             soniqo_available: true,
             apple_speech_available: true,
             installed_stt_models: Default::default(),
+            stt_downloads: Default::default(),
             apple_foundation_unavailable: None,
         };
         fixture.view.update(cx, |view, cx| view.refresh(cx));
@@ -6040,6 +6185,76 @@ mod tests {
         assert_eq!(
             fixture.setting("current_llm_model").unwrap(),
             provider_catalog::APPLE_FOUNDATION_MODEL
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn picking_an_undownloaded_model_downloads_it_then_uses_it(cx: &mut TestAppContext) {
+        use anlg_model_downloader::DownloadStatus;
+
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = requested.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&fixture.view, move |_, DownloadModel(model), _| {
+                recorded.lock().unwrap().push(model.clone())
+            })
+        });
+
+        // Whisper with neither a downloaded model nor its own file waits for a pick too, rather
+        // than asking for a file straight away.
+        if crate::product::local::whisper::unavailable().is_none() {
+            fixture.pick("local_file", cx);
+            fixture.view.read_with(cx, |view, _| {
+                assert_eq!(view.provider(), "local_file");
+                assert!(view.model_menu);
+            });
+            assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
+        }
+
+        // With nothing on disk, Soniqo waits as a draft that offers its models for download.
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            assert_eq!(view.provider(), "soniqo");
+            assert!(view.models("soniqo", cx).iter().any(|(id, _, detail)| {
+                id == "soniqo-parakeet-batch" && detail.as_deref() == Some("Download")
+            }));
+            view.pick_model("soniqo-parakeet-batch".into(), cx);
+        });
+        assert_eq!(*requested.lock().unwrap(), ["soniqo-parakeet-batch"]);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
+
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status.stt_downloads.insert(
+            "soniqo-parakeet-batch".into(),
+            DownloadStatus::Downloading(42),
+        );
+        *fixture.on_device.lock().unwrap() = status.clone();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(view.downloading.as_deref(), Some("soniqo-parakeet-batch"));
+            assert_eq!(view.download_percent("soniqo-parakeet-batch"), Some(42));
+        });
+
+        // Once it's on disk, it becomes the transcription model.
+        status
+            .stt_downloads
+            .insert("soniqo-parakeet-batch".into(), DownloadStatus::Completed);
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        *fixture.on_device.lock().unwrap() = status;
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
         );
         fixture.shutdown();
     }
@@ -6403,6 +6618,7 @@ mod tests {
                 ]
                 .into_iter()
                 .collect(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: None,
             },
             cx,
@@ -6439,6 +6655,7 @@ mod tests {
                 soniqo_available: true,
                 apple_speech_available: true,
                 installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into_iter().collect(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: None,
             },
             cx,
@@ -7774,6 +7991,7 @@ mod tests {
                         soniqo_available: true,
                         apple_speech_available: true,
                         installed_stt_models: Default::default(),
+                        stt_downloads: Default::default(),
                         apple_foundation_unavailable: None,
                     }
                 })
@@ -8040,6 +8258,7 @@ mod tests {
                         soniqo_available: true,
                         apple_speech_available: true,
                         installed_stt_models: Default::default(),
+                        stt_downloads: Default::default(),
                         apple_foundation_unavailable: None,
                     }
                 })
@@ -8166,6 +8385,7 @@ mod tests {
                         soniqo_available: true,
                         apple_speech_available: true,
                         installed_stt_models: Default::default(),
+                        stt_downloads: Default::default(),
                         apple_foundation_unavailable: None,
                     }
                 })
