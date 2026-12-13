@@ -16,7 +16,7 @@ for errn: Int32? in [-128, nil] {
     let reply = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEAnswer), targetDescriptor: target, returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
     var ev = event.aeDesc!.pointee
     var rp = reply.aeDesc!.pointee
-    let status = m.dispatchRawAppleEvent(&ev, withRawReply: &rp, handlerRefCon: 0)
+    let status = m.dispatchRawAppleEvent(&ev, withRawReply: &rp, handlerRefCon: UnsafeMutableRawPointer(bitPattern: 1)!)
     print("dispatch status:", status)
     guard let id = suspended else { print("nothing suspended"); continue }
     let r = m.replyAppleEvent(forSuspensionID: id)

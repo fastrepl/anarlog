@@ -27,9 +27,15 @@ final class H: NSObject {
         }
     }
 }
+final class D: NSObject, NSApplicationDelegate {
+    let h = H()
+    func applicationDidFinishLaunching(_ note: Notification) {
+        NSAppleEventManager.shared().setEventHandler(h, andSelector: #selector(H.quit(_:withReplyEvent:)), forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
+        print("ready"); fflush(stdout)
+    }
+}
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
-let h = H()
-NSAppleEventManager.shared().setEventHandler(h, andSelector: #selector(H.quit(_:withReplyEvent:)), forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
-print("ready"); fflush(stdout)
+let d = D()
+app.delegate = d
 app.run()
