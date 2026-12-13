@@ -2931,7 +2931,7 @@ impl CloudServices {
         Box::pin(async move {
             uuid(&share_id)?;
             runtime
-                .service(move |_| async move {
+                .abandonable_service(move |_| async move {
                     let lease = this.core.lease(&this.scope()).await?;
                     let rows = this.core.share_comments(&lease, &share_id).await?;
                     let rows = rows

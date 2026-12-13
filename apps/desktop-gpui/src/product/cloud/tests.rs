@@ -5348,6 +5348,53 @@ mod shipping_session {
         assert_eq!(lease.access_token().unwrap(), "cli-token");
         assert!(server.received_requests().await.unwrap().is_empty());
     }
+
+    #[tokio::test]
+    async fn a_quit_that_lands_mid_refresh_still_saves_the_rotated_token() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/auth/v1/token"))
+            .and(query_param("grant_type", "refresh_token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(std::time::Duration::from_millis(300))
+                    .set_body_json({
+                        let mut renewed = session(now() + 3600, "renewed-token");
+                        renewed["refresh_token"] = json!("rotated-refresh");
+                        renewed
+                    }),
+            )
+            .mount(&server)
+            .await;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("auth.json");
+        let key = "sb-127-auth-token";
+        let map = HashMap::from([(key.to_string(), session(1, "expired-token").to_string())]);
+        std::fs::write(&path, serde_json::to_string(&map).unwrap()).unwrap();
+        let auth = auth(&server, SessionStore::file(path.clone())).await;
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: root.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+
+        let job = runtime
+            .abandonable_service(move |_| async move { auth.lease(ACCOUNT, false).await.map(drop) })
+            .unwrap();
+        while server.received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        runtime.shutdown().await.unwrap();
+        let _ = job.receive().await;
+
+        let stored: HashMap<String, String> =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(
+            shipping_reads(&stored[key])["refresh_token"],
+            "rotated-refresh",
+            "the token the server rotated must be saved even though quit abandoned the job"
+        );
+    }
 }
 
 fn session_for_account(account_id: &str, expiry: u64, token: &str) -> Value {

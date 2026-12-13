@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod abandon;
 pub mod deeplink;
 mod library;
 mod metrics;
@@ -27,6 +28,7 @@ use serde_json::Value;
 use tokio::sync::{Semaphore, mpsc, oneshot, watch as state};
 pub use tokio_util::sync::CancellationToken;
 
+pub use abandon::shielded;
 pub use anlg_db_core::report_cloudsync_initialization_failures;
 pub use anlg_search_core::{
     CreatedAtFilter, HighlightRange, SearchDocument, SearchFilters, SearchHit, SearchOptions,
@@ -582,6 +584,19 @@ impl RuntimeHandle {
         Ok(reply)
     }
 
+    /// A network job with nothing local to finish: quit drops it at once instead of granting it
+    /// the shutdown grace, except while it is inside `shielded`.
+    pub fn abandonable_service<T, F, Fut>(&self, work: F) -> Result<Reply<T>>
+    where
+        T: Send + 'static,
+        F: FnOnce(Services) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T>> + Send + 'static,
+    {
+        self.service(move |services| {
+            abandon::abandon_on_shutdown(services.shutdown_requested.clone(), work(services))
+        })
+    }
+
     pub fn read<T, F, Fut>(&self, cancellation: CancellationToken, work: F) -> Result<Reply<T>>
     where
         T: Send + 'static,
@@ -707,6 +722,32 @@ mod shutdown_tests {
     use std::sync::atomic::AtomicBool;
 
     use super::*;
+
+    #[tokio::test]
+    async fn an_abandonable_job_that_ignores_shutdown_does_not_hold_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: dir.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let (started_tx, started_rx) = oneshot::channel();
+        let job = runtime
+            .abandonable_service(move |_| async move {
+                let _ = started_tx.send(());
+                futures::future::pending::<Result<()>>().await
+            })
+            .unwrap();
+        started_rx.await.unwrap();
+
+        let started = Instant::now();
+        runtime.shutdown().await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "quit must not grant an abandonable job the shutdown grace"
+        );
+        assert!(matches!(job.receive().await, Err(ServiceError::Cancelled)));
+    }
 
     #[tokio::test]
     async fn hung_service_job_aborts_after_grace_while_accepted_db_writes_persist() {
