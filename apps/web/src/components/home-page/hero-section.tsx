@@ -26,6 +26,8 @@ import { runWhenIdle } from "@/lib/run-when-idle";
 import { createTrackedTimers } from "@/lib/tracked-timers";
 import { useAnalytics } from "@/providers/posthog";
 
+import { CredibilityLogoMarquee } from "./social-proof-sections";
+
 export function HeroSection({
   formattedGithubStars,
 }: {
@@ -76,6 +78,7 @@ export function HeroSection({
           </div>
         </div>
       </div>
+      <CredibilityLogoMarquee />
     </section>
   );
 }

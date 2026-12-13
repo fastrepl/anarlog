@@ -12,6 +12,7 @@ import { DictationSection } from "./dictation-section";
 import { HeroSection } from "./hero-section";
 import { PricingSection } from "./pricing-section";
 import { PrivacySection } from "./privacy-section";
+import { TestimonialsSection } from "./social-proof-sections";
 
 const manifestoLetter = [
   "To the people who still take notes,",
@@ -37,6 +38,8 @@ export function HomePage({
           <PrivacySection />
 
           <DictationSection />
+
+          <TestimonialsSection />
 
           <OpenSourceSection formattedGithubStars={formattedGithubStars} />
 
