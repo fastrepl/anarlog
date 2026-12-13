@@ -716,6 +716,26 @@ impl TextInput {
         }
     }
 
+    /// Replaces `range` (the selection when `None`) with `text`; whether the field took it.
+    fn replace_text(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let accepted = (!self.secret || text.is_ascii())
+            && if self.multiline {
+                self.buffer.replace_mode(range, text, None, true)
+            } else {
+                self.buffer.replace(range, text, None)
+            };
+        self.changed(accepted, cx);
+        accepted
+    }
+
     fn changed(&mut self, accepted: bool, cx: &mut Context<Self>) {
         self.wrap_end = false;
         self.preferred_x = None;
@@ -1202,19 +1222,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only {
-            return;
-        }
-        if self.secret && !text.is_ascii() {
-            self.changed(false, cx);
-            return;
-        }
-        let accepted = if self.multiline {
-            self.buffer.replace_mode(range, text, None, true)
-        } else {
-            self.buffer.replace(range, text, None)
-        };
-        self.changed(accepted, cx);
+        self.replace_text(range, text, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -1344,8 +1352,10 @@ impl Render for TextInput {
                 if this.secret || this.read_only || !TypeDictation::takes(&this.focus, window, cx) {
                     return;
                 }
-                if let Some(text) = &action.text {
-                    this.replace_text_in_range(None, text, window, cx);
+                if let Some(text) = &action.text
+                    && !this.replace_text(None, text, cx)
+                {
+                    return;
                 }
                 action.taken.store(true, Ordering::SeqCst);
             }))

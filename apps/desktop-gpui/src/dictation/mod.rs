@@ -3141,6 +3141,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_field_that_rejects_the_transcript_reports_it_was_not_typed(cx: &mut gpui::TestAppContext) {
+        let full = "x".repeat(4096);
+        let (typed, error, _) = dictate_into_anarlog_field(
+            cx,
+            {
+                let full = full.clone();
+                move |cx| {
+                    let mut input = crate::ui::input::TextInput::new("", cx);
+                    input.set_text(full, cx);
+                    input
+                }
+            },
+            |_, _, _, _| {},
+        );
+        assert_eq!(typed, full);
+        assert!(error.is_some_and(|error| error.contains("can't take dictation")));
+    }
+
+    #[gpui::test]
     fn a_field_whose_window_stops_taking_input_during_dictation_is_not_typed_into(
         cx: &mut gpui::TestAppContext,
     ) {

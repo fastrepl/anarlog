@@ -6608,7 +6608,7 @@ impl Render for EditorPane {
             .track_focus(&self.focus)
             .on_action(cx.listener(
                 |this, action: &crate::ui::input::TypeDictation, window, cx| {
-                    if this.read_only
+                    if !this.can_mutate_document()
                         || !crate::ui::input::TypeDictation::takes(&this.focus, window, cx)
                     {
                         return;
