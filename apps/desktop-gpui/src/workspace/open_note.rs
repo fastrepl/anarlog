@@ -326,6 +326,8 @@ struct Details {
     event_ended: bool,
     has_transcript: bool,
     summaries: Vec<DocumentSnapshot>,
+    /// Whether a visible summary has content, whose heading is then the note's title.
+    summary_written: bool,
     /// Each visible summary's stored title and template, for its tab.
     summary_meta: HashMap<Arc<str>, (Arc<str>, Arc<str>)>,
     /// The calendar event's title and description, and its participant count, which pick
@@ -1804,6 +1806,15 @@ impl NoteView {
             .and_then(|memo| serde_json::from_str::<Value>(memo).ok())
             .unwrap_or_default();
         let folder_path: Arc<str> = row["folder_path"].as_str().unwrap_or_default().into();
+        let summaries: Vec<DocumentSnapshot> = summaries
+            .into_iter()
+            .filter(|row| {
+                row["id"]
+                    .as_str()
+                    .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
+            })
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect();
         self.details = Details {
             folder_icon: (!folder_path.is_empty()).then(|| {
                 row["folder_icon"]
@@ -1834,15 +1845,8 @@ impl NoteView {
                 .is_some_and(|ended| ended <= chrono::Utc::now()),
             has_transcript: row["has_transcript"].as_i64().unwrap_or(0) != 0
                 || row["has_transcript"].as_bool().unwrap_or(false),
-            summaries: summaries
-                .into_iter()
-                .filter(|row| {
-                    row["id"]
-                        .as_str()
-                        .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
-                })
-                .filter_map(|row| serde_json::from_value(row).ok())
-                .collect(),
+            summary_written: summaries.iter().any(summary_written),
+            summaries,
         };
     }
 
@@ -3726,10 +3730,13 @@ impl NoteView {
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
         let breadcrumb = !switcher && self.mode == SessionMode::Inactive && !self.meeting_over();
-        // Without the breadcrumb, the title stays editable here until the note has a summary,
-        // whose heading is the title from then on.
-        let inline_title =
-            !breadcrumb && !title_in_body && !self.details.summaries.iter().any(summary_written);
+        // Without the breadcrumb, the title is edited here unless a summary's heading carries
+        // it: on the Summary tab whenever its editor isn't shown, and on the other tabs until a
+        // summary has been written or opened.
+        let inline_title = !breadcrumb
+            && !title_in_body
+            && (matches!(current, NoteTab::Summary(_))
+                || (!self.details.summary_written && self.summary_editors.is_empty()));
         // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
         // `max-w-56`; the input itself draws 14px text.
         let title_width = {
