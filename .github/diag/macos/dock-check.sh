@@ -60,16 +60,23 @@ for service in kTCCServiceMicrophone kTCCServiceAudioCapture; do
 done
 sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "INSERT OR REPLACE INTO access VALUES('kTCCServiceScreenCapture','$identifier',0,2,3,1,NULL,NULL,0,'UNUSED',NULL,0,$now,NULL,NULL,'UNUSED',$now)" 2>>"$log" &&
   note "granted kTCCServiceScreenCapture to $identifier" || note "could not grant kTCCServiceScreenCapture"
-# The microphone for hold-mic.swift, whichever process TCC holds responsible for it.
+# The microphone for hold-mic.swift, and system audio for the app, whichever process TCC holds
+# responsible: the runner's agent otherwise asks for system audio over the recording shots.
 listener=$(ps -axo command= | awk '/Runner.Listener/ && !/awk/ {print $1; exit}')
-for client in "$listener" /bin/bash "$(xcrun --find swift-frontend 2>/dev/null)" "$(xcrun --find swift 2>/dev/null)"; do
+agent=$(ps -axo command= | awk '/hosted-compute-agent/ && !/awk/ {print $1; exit}')
+note "runner agent: ${agent:-none}"
+for client in "$listener" "$agent" /bin/bash "$(xcrun --find swift-frontend 2>/dev/null)" "$(xcrun --find swift 2>/dev/null)"; do
   [[ -n "$client" ]] || continue
-  sudo sqlite3 "$user_tcc" "INSERT OR REPLACE INTO access VALUES('kTCCServiceMicrophone','$client',1,2,3,1,NULL,NULL,0,'UNUSED',NULL,0,$now,NULL,NULL,'UNUSED',$now)" 2>>"$log" &&
-    note "granted kTCCServiceMicrophone to $client" || note "could not grant kTCCServiceMicrophone to $client"
+  for service in kTCCServiceMicrophone kTCCServiceAudioCapture; do
+    sudo sqlite3 "$user_tcc" "INSERT OR REPLACE INTO access VALUES('$service','$client',1,2,3,1,NULL,NULL,0,'UNUSED',NULL,0,$now,NULL,NULL,'UNUSED',$now)" 2>>"$log" &&
+      note "granted $service to $client" || note "could not grant $service to $client"
+  done
 done
 
 pid=
-win="window 1"
+# The main window: the app's own floating notices (such as "Are you in a meeting?") become window 1
+# while they show.
+win='(first window whose value of attribute "AXMain" is true)'
 se() { osascript -e "tell application \"System Events\" to tell (first process whose unix id is $pid) to $1" 2>>"$out/osascript.err"; }
 launch() {
   ANARLOG_DISABLE_SENTRY=1 "$exe" >>"$out/app-$1.log" 2>&1 &
