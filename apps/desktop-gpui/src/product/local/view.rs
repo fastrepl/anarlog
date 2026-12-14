@@ -142,7 +142,7 @@ impl LocalSettingsView {
     }
 
     /// Lists only one AI tab's on-device models, Intelligence's when `language`. Changing tabs
-    /// drops a model picked in Add model.
+    /// drops a model picked in Add model and a confirmation for a model no longer listed.
     pub fn show_models(&mut self, language: bool, cx: &mut Context<Self>) {
         if self
             .model_tab
@@ -155,6 +155,7 @@ impl LocalSettingsView {
             language,
             draft: None,
         });
+        self.confirmation = None;
         cx.notify();
     }
 
@@ -1020,6 +1021,38 @@ mod tests {
         let cleared_tree = window.draw_tree();
         assert!(cleared_tree.try_find(Role::Status, "Loading…").is_none());
         assert!(tree_has_text(&cleared_tree, "Downloading 42%"));
+
+        window.update_view(|view, _, _| view.suspend());
+    }
+
+    #[test]
+    fn switching_model_tabs_drops_a_delete_waiting_for_confirmation() {
+        let mut panel = sample_panel("Downloaded");
+        panel.operations = Arc::from([crate::product::local::operation(
+            "model-1:delete",
+            "Delete",
+            crate::product::services::Action::DeleteModel,
+            Some("model-1"),
+        )]);
+        let services = Arc::new(StubProductServices::new(panel));
+        let (window, _) = open_observed_view(services, Surface::Models);
+        window.update_view(|view, _, cx| view.show_models(false, cx));
+        let tree = window.draw_tree();
+        window.press(tree.find(Role::Button, "Delete").id);
+        assert!(
+            window
+                .draw_tree()
+                .try_find(Role::Button, "Confirm")
+                .is_some()
+        );
+
+        window.update_view(|view, _, cx| view.show_models(true, cx));
+        assert!(
+            window
+                .draw_tree()
+                .try_find(Role::Button, "Confirm")
+                .is_none()
+        );
 
         window.update_view(|view, _, _| view.suspend());
     }
