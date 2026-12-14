@@ -1152,7 +1152,7 @@ impl NoticeCoordinator {
         if let Ok(reply) = submitted
             && let Err(error) = reply.receive().await
         {
-            tracing::warn!(%error, "meeting_notice_delivery_record_failed");
+            tracing::error!(%error, "meeting_notice_delivery_record_failed");
         }
     }
 }

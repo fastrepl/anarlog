@@ -252,7 +252,7 @@ impl MeetingHost {
                             cx.background_executor()
                                 .spawn(async move {
                                     if let Err(error) = acknowledged(reply).await {
-                                        tracing::warn!(%error, "floating bar stop failed");
+                                        tracing::error!(%error, "floating bar stop failed");
                                     }
                                 })
                                 .detach();
