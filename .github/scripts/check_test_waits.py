@@ -17,7 +17,8 @@ WAITS = r"thread::sleep|tokio::time::sleep|Instant::now|timeout\("
 TEST_FILES = [f"{DESKTOP}/tests/*.rs", f"{DESKTOP}/src/*tests.rs"]
 SOURCE_FILES = [f"{DESKTOP}/src/*.rs", f":!{DESKTOP}/src/*tests.rs"]
 TEST_MODULE = re.compile(
-    r"^(?P<indent> *)#\[cfg\(test\)\]\n(?:(?P=indent)#\[.*\]\n)*(?P=indent)(pub(\(\w+\))? )?mod \w+ \{$",
+    r"^(?P<indent> *)#\[cfg\(test\)\]\n(?:(?P=indent)(?:#\[.*\]|//.*)\n)*"
+    r"(?P=indent)(pub(\(\w+\))? )?mod \w+ \{$",
     re.M,
 )
 
@@ -47,9 +48,9 @@ def inline_test_counts(rev, pattern, paths):
         count = 0
         for module in TEST_MODULE.finditer(source):
             # rustfmt closes the module at the indentation it opened with.
-            close = "\n" + module["indent"] + "}\n"
-            end = source.find(close, module.end())
-            body = source[module.end() : end if end != -1 else len(source)]
+            close = re.compile(rf"^{module['indent']}\}}[ \t]*(//.*)?$", re.M)
+            end = close.search(source, module.end())
+            body = source[module.end() : end.start() if end else len(source)]
             count += sum(
                 1 for test_line in body.splitlines() if re.search(pattern, test_line)
             )
