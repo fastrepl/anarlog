@@ -15,6 +15,7 @@ use tokio_util::sync::DropGuard;
 
 use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     contracts::{ProductRoute, WorkspaceEvent},
     editor::holds::{EditorRevisions, NoteHolds},
@@ -462,52 +463,6 @@ fn pulse(element: impl IntoElement + 'static, id: &'static str) -> impl IntoElem
         Animation::new(Duration::from_secs(2)).repeat(),
         |view, delta| view.opacity(0.5 + 0.5 * (delta * std::f32::consts::TAU).cos().abs()),
     )
-}
-
-/// A shadcn `Button`.
-fn button(
-    id: &'static str,
-    label: &'static str,
-    primary: bool,
-    small: bool,
-    colors: Theme,
-) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .rounded(radius::FULL)
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .font_weight(crate::ui::theme::MEDIUM)
-        .cursor_pointer()
-        .a11y_button(label)
-        .map(|button| {
-            if small {
-                button.h_7().px_3().text_xs().line_height(px(16.))
-            } else {
-                button.h_9().px_4().text_sm().line_height(px(20.))
-            }
-        })
-        .map(|button| {
-            if primary {
-                button
-                    .bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-                    .shadow_xs()
-                    .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-            } else {
-                button
-                    .border_1()
-                    .border_color(colors.input)
-                    .bg(colors.background)
-                    .text_color(colors.foreground)
-                    .shadow_xs()
-                    .hover(move |style| style.bg(colors.accent))
-            }
-        })
-        .child(label)
 }
 
 struct SummaryJobsGlobal(gpui::Entity<SummaryJobs>);
@@ -1744,7 +1699,9 @@ impl NoteView {
             .gap_4()
             .px_6()
             .child(
-                button("generate-summary", label.text, true, false, colors)
+                Button::new("generate-summary", ButtonVariant::Primary, &colors)
+                    .large()
+                    .label(label.text)
                     .debug_selector(|| "generate-summary".into())
                     .a11y_language(label.locale)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1824,7 +1781,9 @@ impl NoteView {
                     .items_center()
                     .gap_2()
                     .child(
-                        button("summary-get-pro", get_pro.text, true, false, colors)
+                        Button::new("summary-get-pro", ButtonVariant::Primary, &colors)
+                            .large()
+                            .label(get_pro.text)
                             .a11y_language(get_pro.locale)
                             .shadow_none()
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -1832,7 +1791,10 @@ impl NoteView {
                             })),
                     )
                     .child(
-                        button("summary-api-key", add_key.text, false, false, colors)
+                        Button::new("summary-api-key", ButtonVariant::Outline, &colors)
+                            .text_color(colors.foreground)
+                            .large()
+                            .label(add_key.text)
                             .a11y_language(add_key.locale)
                             .shadow_none()
                             .on_click(cx.listener(|_, _, _, cx| {
@@ -1890,7 +1852,8 @@ impl NoteView {
                     ),
             )
             .child(
-                button("summary-retry", retry.text, true, true, colors)
+                Button::new("summary-retry", ButtonVariant::Primary, &colors)
+                    .label(retry.text)
                     .a11y_language(retry.locale)
                     .child(icon(
                         "editor/RefreshIcon.svg",
