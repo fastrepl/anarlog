@@ -81,23 +81,9 @@ place() {
   done
   note "could not place the window at $1,$2 $3x$4: it is at $(frame)"
 }
-# The first element of the window whose description or name is $1, as "x y w h".
-ax_rect() {
-  osascript <<OSA 2>>"$out/osascript.err"
-tell application "System Events" to tell (first process whose unix id is $pid)
-  repeat with e in (entire contents of window 1)
-    try
-      if (description of e) is "$1" or (name of e) is "$1" or (title of e) is "$1" then
-        set {ex, ey} to position of e
-        set {ew, eh} to size of e
-        return (ex as text) & " " & (ey as text) & " " & (ew as text) & " " & (eh as text)
-      end if
-    end try
-  end repeat
-end tell
-return ""
-OSA
-}
+# Where the element $1 (an AppleScript specifier inside window 1) sits, as "x y w h".
+ax_rect() { se "get {position, size} of $1 of window 1" | tr -d ' ' | tr ',' ' ' | awk 'NF == 4 {printf "%d %d %d %d\n", $1, $2, $3, $4}'; }
+card='group "Enjoying Anarlog?" of group 1'
 appearance() {
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1" 2>>"$out/osascript.err"
   sleep 3
@@ -123,10 +109,11 @@ home() {
   frontmost
   place $((vx + 40)) $((vy + 40)) 1000 680
   sleep 2
-  read -r cx cy cw ch < <(ax_rect "Enjoying Anarlog?")
-  read -r sx sy sw sh < <(ax_rect "Star on GitHub")
+  read -r cx cy cw ch < <(ax_rect "$card")
+  read -r sx sy sw sh < <(ax_rect "button \"Star on GitHub\" of $card")
   note "$1: window $(frame); card $cx,$cy ${cw}x$ch; star $sx,$sy ${sw}x$sh" | tee -a "$out/rects.txt"
   if [[ -z "${sw:-}" ]]; then
+    se "get {class, name, description} of every UI element of $card of window 1" >>"$out/rects.txt"
     note "::error::no Star on GitHub element"
     quit
     exit 1
