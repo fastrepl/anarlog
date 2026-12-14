@@ -123,9 +123,10 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
 
     use_local_providers(&app, &stt, &exports);
 
+    // Home's New makes a note and starts recording it.
     app.press(tree.find(Role::Button, "Go home").id);
-    app.press(app.tree().find(Role::Button, "New note").id);
-    record_until_transcribed(&app);
+    app.press(app.tree().find(Role::Button, "New").id);
+    until_transcribed(&app);
 
     // Stopping finishes the note, and the fake model's summary arrives as its own tab.
     app.press(app.tree().find(Role::Button, "Stop").id);
@@ -209,7 +210,11 @@ fn new_note_saves_a_pending_title_and_opens_while_the_stopped_note_is_summarized
     use_model(&app, model);
     use_local_providers(&app, &stt, &exports);
 
-    app.press(app.tree().find(Role::Button, "New note").id);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
     let Route::Session(stopped) = route(&app) else {
         panic!("New note opened no note");
     };
@@ -307,6 +312,11 @@ fn use_local_providers(app: &Harness, stt: &FakeStt, exports: &tempfile::TempDir
 /// on its Transcript tab.
 fn record_until_transcribed(app: &Harness) {
     app.press(app.tree().find(Role::Button, "Record").id);
+    until_transcribed(app);
+}
+
+/// Waits for the recording note's live transcript, leaving it on its Transcript tab.
+fn until_transcribed(app: &Harness) {
     let transcript_tab = app.until("the recording note's Transcript tab", |tree| {
         tree.try_find(Role::Button, "Stop")?;
         let views = tree.try_find(Role::TabList, "Session note views")?;

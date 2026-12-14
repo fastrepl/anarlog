@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, ClickEvent, Context, Div, Entity,
-    FontWeight, Hsla, KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg,
-    Transformation, Window, WindowAppearance, anchored, canvas, deferred, div, percentage, point,
-    prelude::*, px, rgb, rgba, svg,
+    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FontWeight, Hsla,
+    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg, Transformation, Window,
+    WindowAppearance, anchored, canvas, deferred, div, linear_color_stop, linear_gradient,
+    percentage, point, prelude::*, px, rgb, rgba, svg,
 };
 
 use super::{
@@ -22,9 +22,7 @@ use crate::{
 
 const FLOATING_MAX_WIDTH: f32 = 650.;
 const CTA_MAX_WIDTH: f32 = 640.;
-/// The chat input's one-line height. Its corners stay at half of it as a draft grows, so the
-/// input is the same pill collapsed, open and docked, and a multi-line draft keeps clear of its
-/// corners.
+/// The chat input's one-line height, which the dock's button shares.
 const FIELD_HEIGHT: f32 = 40.;
 /// The floating panel's border and padding around its composer, keeping their corners concentric.
 const PANEL_INSET: f32 = 5.;
@@ -59,7 +57,7 @@ fn field(window: &Window) -> Div {
     let colors = theme(window);
     div()
         .min_h(px(FIELD_HEIGHT))
-        .rounded(px(FIELD_HEIGHT / 2.))
+        .rounded(radius::LG)
         .pl_4()
         .border_1()
         .border_color(colors.border.opacity(0.7))
@@ -68,6 +66,113 @@ fn field(window: &Window) -> Div {
         } else {
             gpui::white()
         })
+}
+
+/// The dock's button before Ask anything, as tall as it: our yellow, raised by a gradient, or
+/// recording red while `live`. A disabled one is dimmed and takes no hover or press.
+pub fn dock_button(
+    id: &'static str,
+    label: crate::i18n::LocalizedText,
+    live: bool,
+    enabled: bool,
+    window: &Window,
+) -> Stateful<Div> {
+    let dark = dark(window);
+    let gradient = |top: u32, bottom: u32| {
+        linear_gradient(
+            180.,
+            linear_color_stop(rgb(top), 0.),
+            linear_color_stop(rgb(bottom), 1.),
+        )
+    };
+    // Rest, hover and pressed fills, the edge's hue and the text. The yellow runs either side of
+    // the web's `--brand-yellow` (#ffedbb), deeper in dark appearance; dark text on it keeps 10:1
+    // or more, and white on the red 4.8:1 or more.
+    let (rest, hover, pressed, edge, text) = match (live, dark) {
+        (false, false) => (
+            gradient(0xfff3c6, 0xfcda86),
+            gradient(0xfff6cd, 0xffe196),
+            gradient(0xf9d783, 0xfce39f),
+            rgb(0xb45309),
+            Theme::light().foreground,
+        ),
+        (false, true) => (
+            gradient(0xf5dc98, 0xe8be62),
+            gradient(0xf8e3a6, 0xedc671),
+            gradient(0xe3b95a, 0xf0d28a),
+            rgb(0x78350f),
+            Theme::light().foreground,
+        ),
+        (true, _) => (
+            gradient(0xdc2626, 0xb91c1c),
+            gradient(0xdc2626, 0xc52121),
+            gradient(0xb91c1c, 0xa51818),
+            rgb(0x7f1d1d),
+            gpui::white(),
+        ),
+    };
+    let edge = Hsla::from(edge);
+    let inset = |y: f32, color: Hsla| BoxShadow {
+        color,
+        offset: point(px(0.), px(y)),
+        blur_radius: px(0.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    let raised = vec![
+        inset(1., gpui::white().opacity(if live { 0.25 } else { 0.7 })),
+        inset(-1., edge.opacity(0.2)),
+        BoxShadow {
+            color: edge.opacity(if dark { 0.5 } else { 0.25 }),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(1.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        shadow(6., 20., if dark { 0.32 } else { 0.1 }),
+    ];
+    let sunk = vec![
+        inset(1., edge.opacity(0.25)),
+        shadow(1., 2., if dark { 0.3 } else { 0.08 }),
+    ];
+    let (glyph, size) = if live {
+        ("chat/SquareIcon.svg", 12.)
+    } else {
+        ("chat/Mic01Icon.svg", 16.)
+    };
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .a11y_button(label.text)
+        .a11y_disabled_language(!enabled, label.locale)
+        .flex_shrink_0()
+        .min_h(px(FIELD_HEIGHT))
+        .pl(px(14.))
+        .pr_4()
+        .rounded(radius::LG)
+        .border_1()
+        .border_color(edge.opacity(if dark { 0.6 } else { 0.35 }))
+        .bg(rest)
+        .shadow(raised)
+        .flex()
+        .items_center()
+        .gap_2()
+        .text_sm()
+        .line_height(px(20.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(text)
+        .map(|button| {
+            if enabled {
+                button
+                    .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(pressed).shadow(sunk))
+            } else {
+                button.opacity(0.5)
+            }
+        })
+        .child(icon(glyph, size, text))
+        .child(label.text)
 }
 
 pub(super) fn icon(path: &'static str, size: f32, color: Hsla) -> Svg {
@@ -154,15 +259,12 @@ pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
     }
 }
 
-/// The floating button or floating chat drawn over the main surface.
-type Click = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
-
-/// The chat bar over a page, or the open floating panel. `new_note` puts a New note button at
-/// the bar's start that runs it.
+/// The chat bar over a page, or the open floating panel. `button` leads the bar, before Ask
+/// anything.
 pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
-    new_note: Option<Click>,
+    button: Option<AnyElement>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -199,50 +301,9 @@ pub fn overlay(
                             .pt_2()
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
-                            .gap_2()
+                            .gap_1()
                             .block_mouse_except_scroll()
-                            .when_some(new_note, |bar, new_note| {
-                                let label = crate::i18n::t_resolved("New Note", cx);
-                                let text = if label.locale == crate::i18n::SOURCE_LOCALE {
-                                    "New note"
-                                } else {
-                                    label.text
-                                };
-                                bar.child(
-                                    field(window)
-                                        .id("chat-new-note")
-                                        .group("chat-new-note")
-                                        .a11y_button(text)
-                                        .a11y_language(label.locale)
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .pr_4()
-                                        .shadow(vec![shadow(
-                                            6.,
-                                            20.,
-                                            if dark(window) { 0.32 } else { 0.1 },
-                                        )])
-                                        .cursor_pointer()
-                                        .text_sm()
-                                        .line_height(px(20.))
-                                        .text_color(colors.muted_foreground)
-                                        .hover(|style| style.text_color(colors.foreground))
-                                        .on_click(new_note)
-                                        .child(
-                                            icon(
-                                                "PencilEdit01Icon.svg",
-                                                16.,
-                                                colors.muted_foreground,
-                                            )
-                                            .group_hover("chat-new-note", |style| {
-                                                style.text_color(colors.foreground)
-                                            }),
-                                        )
-                                        .child(text),
-                                )
-                            })
+                            .children(button)
                             .child(
                                 field(window)
                                     .id("chat-cta")
@@ -294,7 +355,7 @@ pub fn overlay(
                 .flex_col()
                 .min_h_0()
                 .overflow_hidden()
-                .rounded(px(FIELD_HEIGHT / 2. + PANEL_INSET))
+                .rounded(radius::LG + px(PANEL_INSET))
                 .border_1()
                 .border_color(colors.border.opacity(0.7))
                 .border_t_1()
