@@ -340,13 +340,12 @@ skip_all() {
 dx=150
 dy=90
 steps=24
-# A window move may start on the first drag event after the press, as Zed's title bar does, and
-# then follows the pointer from there, so it can trail the pointer by one step: 4 points plus
-# ceil(|d| / steps) per axis.
-tol_x=$((4 + (dx + steps - 1) / steps))
-tol_y=$((4 + (dy + steps - 1) / steps))
+# The window must keep up with the pointer from the press: within 4 points per axis. A move that
+# starts from the first drag event instead trails it by one step, ceil(|d| / steps) per axis.
+tol_x=4
+tol_y=4
 # drag_check <name> <point-finder>: presses where the finder points and drags by (dx, dy) in
-# $steps events; passes when the window moved with the pointer to within one step and kept its
+# $steps events; passes when the window moved with the pointer to within 4 points and kept its
 # size. Puts the window back afterwards.
 drag_check() {
   local name=$1 finder=$2 x0 y0 w0 h0 x1 y1 w1 h1 mx my lag detail

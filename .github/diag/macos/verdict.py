@@ -4,10 +4,11 @@
   verdict.py ab <control-dir> <candidate-dir>                  a Markdown A/B table of both runs' checks.txt
                                                                and build.txt; exit 1 unless both are as expected
 
-ANAR-96 run: both builds carry the title-bar reland and the note header's folder link. The control
-is main a4eb71bad, and the candidate moves a note's view tabs from the left of its header to the
-right-side actions (fix/note-header-tabs-right). Both are expected to pass everything except the
-Settings stack's checks (ANAR-106), which need that stack and are reported without judging.
+ANAR-96 drag-anchor run: the control is main cbdc65eb0 (desktop 2.0.16), whose title-bar move
+starts from the first drag event and trails the pointer by one step, so its window drags are
+expected to miss the 4-point tolerance. The candidate (fix/titlebar-drag-anchor) starts the move
+from the press and is expected to pass everything. The Settings stack's checks (ANAR-106) are
+reported without judging.
 """
 
 import pathlib
@@ -84,13 +85,31 @@ INFO = {
 }
 
 
-# On main the tabs lead the header, so the title moves with the open tab's width there.
-CONTROL_INFO = {"tabs-title-place", "tabs-standalone-title-place"}
+CONTROL_INFO = set()
+# Window drags from title-bar space, which main's move trails by one step.
+DRAGS = {
+    "drag",
+    "gutter-drag",
+    "sidebar-note-drag",
+    "sidebar-top-row-drag",
+    "sidebar-gutter-drag",
+    "standalone-drag",
+    "folder-drag",
+    "whatsnew-drag",
+    "settings-top-drag",
+    "contacts-top-drag",
+    "automations-top-drag",
+    "contacts-empty-top-drag",
+    "tabs-drag",
+    "tabs-standalone-drag",
+}
 
 
 def expected(target, name):
     if name in INFO or (target == "control" and name in CONTROL_INFO):
         return "INFO"
+    if target == "control" and name in DRAGS:
+        return "FAIL"
     return "PASS"
 
 
@@ -116,11 +135,11 @@ def judge(target, results):
         for name in CHECKS
         if not matches(target, name, results.get(name, "MISSING"))
     ]
-    judged = [name for name in CHECKS if expected(target, name) == "PASS"]
+    judged = [name for name in CHECKS if expected(target, name) != "INFO"]
     headline = (
-        f"{target}: ALL PASS ({len(judged)} judged checks)"
+        f"{target}: as expected ({len(judged)} judged checks)"
         if not deviations
-        else f"{target}: NOT all pass ({len(deviations)} of {len(judged)} judged checks)"
+        else f"{target}: NOT as expected ({len(deviations)} of {len(judged)} judged checks)"
     )
     return headline, deviations
 

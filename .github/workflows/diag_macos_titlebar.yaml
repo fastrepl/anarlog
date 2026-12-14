@@ -1,19 +1,19 @@
-# Diagnostic only (diag/note-header-tabs-verify, from diag/titlebar-spacing-verify): builds the macOS desktop app from a control and a
+# Diagnostic only (diag/titlebar-drag-anchor-verify, from diag/note-header-tabs-verify): builds the macOS desktop app from a control and a
 # candidate ref on the runner, with no secrets and no signing identity, installs each build and
 # drives its title-bar row (fastrepl/anarlog#8785 and its reland). Uploads only the diag artifacts.
 name: diag_macos_titlebar
 on:
   push:
-    branches: [diag/note-header-tabs-verify]
+    branches: [diag/titlebar-drag-anchor-verify]
     paths: [.github/workflows/diag_macos_titlebar.yaml, .github/diag/macos/**]
 permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # ANAR-96: fix/note-header-tabs-right (fastrepl/anarlog#8841), the note tabs beside the header actions.
-  CANDIDATE_REF: c4860f4eefc4f34b6d5b366739b6a261b36642b6
-  # The control build: main a4eb71bad, with the title-bar reland and the header's folder link.
-  CONTROL_REF: a4eb71bad209152115f7d1e76c706d64bcb7fecd
+  # ANAR-96: fix/titlebar-drag-anchor (fastrepl/anarlog#8878), the window move from the press.
+  CANDIDATE_REF: 0a9de3aecec7d2decfbfd068fd087e40f2be7c79
+  # The control build: main cbdc65eb0 (desktop 2.0.16), whose move starts on the first drag event.
+  CONTROL_REF: cbdc65eb0c2699c17080976ca6536203b03e41ed
 jobs:
   check:
     strategy:
