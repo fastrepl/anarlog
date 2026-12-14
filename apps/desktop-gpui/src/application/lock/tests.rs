@@ -1889,3 +1889,32 @@ fn lock_transition_table() {
         "an approved reveal opens its note"
     );
 }
+
+/// A reveal still waiting for its answer when the main window hid must not open the note: the
+/// relock makes that answer worthless, and unlocking the app afterwards leaves the note locked.
+#[gpui::test]
+fn a_reveal_answered_after_the_app_relocked_leaves_the_note_locked(cx: &mut TestAppContext) {
+    let auth = install_fake(true, &["s-locked"], cx);
+    let note = SessionId("s-locked".into());
+    auth.answer(true, cx);
+    let reveal = cx.update(|cx| reveal_note(note.clone(), cx));
+    assert_eq!(auth.prompts(), 1);
+
+    cx.update(main_hidden);
+    cx.update(main_shown);
+    assert_eq!(auth.prompts(), 1, "the reveal's prompt is still open");
+    auth.answer(true, cx);
+    assert!(!futures::executor::block_on(reveal));
+    cx.read(|cx| {
+        assert!(app_locked(cx));
+        assert_eq!(note_access(&note, cx), NoteAccess::Locked);
+    });
+
+    // The app's own prompt opens once the stale one settles.
+    assert_eq!(auth.prompts(), 1);
+    auth.answer(true, cx);
+    cx.read(|cx| {
+        assert!(!app_locked(cx));
+        assert_eq!(note_access(&note, cx), NoteAccess::Locked);
+    });
+}
