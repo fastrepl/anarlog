@@ -11,7 +11,7 @@ permissions:
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
   # ANAR-96: feat/dock-record-button's head with the will-record mark (option b), pinned so build_sha.py checks it.
-  CANDIDATE_REF: 511bcd7c17ebdd7fa1e108204123901807b722ba
+  CANDIDATE_REF: 7d3bfb4522b416551a87f2a4ed424c71cbb66213
   # ANAR-96: the dock change alone, New unmarked while the microphone is held (option a).
   VARIANT_A_REF: 37dd88cbade2ce30a6628f2c9b482fd76f0ca82a
   # The control build: main 06442d5f9.
