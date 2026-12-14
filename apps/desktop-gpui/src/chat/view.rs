@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use chrono::Utc;
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, BoxShadow, Context, Div, Entity, FontWeight, Hsla,
-    KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg, Transformation, Window,
-    WindowAppearance, anchored, canvas, deferred, div, linear_color_stop, linear_gradient,
-    percentage, point, prelude::*, px, rgb, rgba, svg,
+    Animation, AnimationExt, AnyElement, App, Background, BoxShadow, Context, Div, Entity,
+    FontWeight, Hsla, KeyDownEvent, MouseButton, Render, SharedString, Stateful, Svg,
+    Transformation, Window, WindowAppearance, anchored, canvas, deferred, div, linear_color_stop,
+    linear_gradient, percentage, point, prelude::*, px, rgb, rgba, svg,
 };
 
 use super::{
@@ -68,6 +68,43 @@ fn field(window: &Window) -> Div {
         })
 }
 
+fn gradient(top: u32, bottom: u32) -> Background {
+    linear_gradient(
+        180.,
+        linear_color_stop(rgb(top), 0.),
+        linear_color_stop(rgb(bottom), 1.),
+    )
+}
+
+/// The shadows of a raised dock surface and of it pressed: a top highlight, a lower edge with a
+/// tight shadow under it, and the dock's soft drop shadow.
+fn relief(edge: Hsla, highlight: Hsla, dark: bool) -> (Vec<BoxShadow>, Vec<BoxShadow>) {
+    let inset = |y: f32, color: Hsla| BoxShadow {
+        color,
+        offset: point(px(0.), px(y)),
+        blur_radius: px(0.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    let raised = vec![
+        inset(1., highlight),
+        inset(-1., edge.opacity(0.2)),
+        BoxShadow {
+            color: edge.opacity(if dark { 0.5 } else { 0.25 }),
+            offset: point(px(0.), px(1.)),
+            blur_radius: px(1.),
+            spread_radius: px(0.),
+            inset: false,
+        },
+        shadow(6., 20., if dark { 0.32 } else { 0.1 }),
+    ];
+    let sunk = vec![
+        inset(1., edge.opacity(0.25)),
+        shadow(1., 2., if dark { 0.3 } else { 0.08 }),
+    ];
+    (raised, sunk)
+}
+
 /// The dock's button before Ask anything, as tall as it: our yellow, raised by a gradient, or
 /// recording red while `live`. A disabled one is dimmed and takes no hover or press. `on_mic`
 /// names the app using the microphone when a click will record: a level then rises and falls in
@@ -82,13 +119,6 @@ pub fn dock_button(
     cx: &App,
 ) -> Stateful<Div> {
     let dark = dark(window);
-    let gradient = |top: u32, bottom: u32| {
-        linear_gradient(
-            180.,
-            linear_color_stop(rgb(top), 0.),
-            linear_color_stop(rgb(bottom), 1.),
-        )
-    };
     // Rest, hover and pressed fills, the edge's hue and the text. The yellow runs either side of
     // the web's `--brand-yellow` (#ffedbb), deeper in dark appearance; dark text on it keeps 10:1
     // or more, and white on the red 4.8:1 or more.
@@ -116,29 +146,11 @@ pub fn dock_button(
         ),
     };
     let edge = Hsla::from(edge);
-    let inset = |y: f32, color: Hsla| BoxShadow {
-        color,
-        offset: point(px(0.), px(y)),
-        blur_radius: px(0.),
-        spread_radius: px(0.),
-        inset: true,
-    };
-    let raised = vec![
-        inset(1., gpui::white().opacity(if live { 0.25 } else { 0.7 })),
-        inset(-1., edge.opacity(0.2)),
-        BoxShadow {
-            color: edge.opacity(if dark { 0.5 } else { 0.25 }),
-            offset: point(px(0.), px(1.)),
-            blur_radius: px(1.),
-            spread_radius: px(0.),
-            inset: false,
-        },
-        shadow(6., 20., if dark { 0.32 } else { 0.1 }),
-    ];
-    let sunk = vec![
-        inset(1., edge.opacity(0.25)),
-        shadow(1., 2., if dark { 0.3 } else { 0.08 }),
-    ];
+    let (raised, sunk) = relief(
+        edge,
+        gpui::white().opacity(if live { 0.25 } else { 0.7 }),
+        dark,
+    );
     let (glyph, size) = if live {
         (
             div()
@@ -383,6 +395,28 @@ pub fn overlay(
                 && (mode == ChatMode::FloatingClosed || button.is_some()) =>
         {
             let open = chat.clone();
+            let dark = dark(window);
+            // White into a light yellow, or a warm brown in dark appearance, raised like the
+            // button beside it. Mid-field, the placeholder keeps the contrast it had on the flat
+            // field: 4.6:1 in light and 4.4:1 in dark appearance.
+            let (rest, hover, pressed, edge, highlight) = if dark {
+                (
+                    gradient(0x332c22, 0x29241c),
+                    gradient(0x372f24, 0x2c261e),
+                    gradient(0x29241c, 0x30291f),
+                    Hsla::from(rgb(0x78350f)),
+                    0.08,
+                )
+            } else {
+                (
+                    gradient(0xffffff, 0xfff6d6),
+                    gradient(0xffffff, 0xfffae6),
+                    gradient(0xfff6d6, 0xfffbeb),
+                    Hsla::from(rgb(0xd97706)),
+                    0.9,
+                )
+            };
+            let (raised, sunk) = relief(edge, gpui::white().opacity(highlight), dark);
             let with_field = mode == ChatMode::FloatingClosed;
             let with_button = button.is_some();
             // The bar's outer ends are fully round, so the button and the field read as one pill
@@ -433,11 +467,11 @@ pub fn overlay(
                                         .flex()
                                         .items_center()
                                         .pr_4()
-                                        .shadow(vec![shadow(
-                                            6.,
-                                            20.,
-                                            if dark(window) { 0.32 } else { 0.1 },
-                                        )])
+                                        .border_color(edge.opacity(if dark { 0.5 } else { 0.3 }))
+                                        .bg(rest)
+                                        .shadow(raised)
+                                        .hover(move |style| style.bg(hover))
+                                        .active(move |style| style.bg(pressed).shadow(sunk))
                                         .cursor_text()
                                         .text_sm()
                                         .line_height(px(20.))
