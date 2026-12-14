@@ -128,7 +128,7 @@ export function BrandLoadingView({
           <Image
             contentFit="contain"
             source={require("../../assets/images/splash-icon.png")}
-            style={StyleSheet.absoluteFill}
+            style={styles.inkImage}
           />
         </Animated.View>
         <Animated.View style={[styles.wordmark, wordmarkStyle]}>
@@ -136,7 +136,7 @@ export function BrandLoadingView({
             <Image
               contentFit="contain"
               source={require("../../assets/images/anarlog-wordmark.png")}
-              style={StyleSheet.absoluteFill}
+              style={styles.inkImage}
             />
             <Animated.View style={[styles.wordmarkCover, coverStyle]} />
           </View>
@@ -158,7 +158,7 @@ const useStyles = createStyleHook((Colors) => ({
     flex: 1,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: Colors.brandBackgroundTop,
+    backgroundColor: Colors.background,
   },
   animationFrame: {
     width: WORDMARK_WIDTH,
@@ -181,9 +181,13 @@ const useStyles = createStyleHook((Colors) => ({
     height: WORDMARK_HEIGHT,
     overflow: "hidden",
   },
+  inkImage: {
+    ...StyleSheet.absoluteFill,
+    tintColor: Colors.ink,
+  },
   wordmarkCover: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: Colors.brandBackgroundTop,
+    backgroundColor: Colors.background,
   },
   cursor: {
     position: "absolute",

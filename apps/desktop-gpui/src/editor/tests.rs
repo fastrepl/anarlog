@@ -545,6 +545,71 @@ fn selected_attachment_insertion_in_list_and_cell_is_one_undo_step() {
 }
 
 #[test]
+fn block_atom_inserted_on_an_empty_line_leaves_no_empty_line_above_it() {
+    let paragraph = |text| json!({"type":"paragraph","content":[{"type":"text","text":text}]});
+    let mut editor = fixture(json!({"type":"doc","content":[
+        paragraph("above"),
+        {"type":"paragraph"},
+        paragraph("below")
+    ]}));
+    editor.select(Selection::caret(caret_at(&editor, &[1], 0)));
+    editor
+        .insert_block_atom(
+            "image",
+            serde_json::Map::from_iter([("attachmentId".into(), json!("attachment"))]),
+        )
+        .unwrap();
+    let content = editor.document.root.value()["content"].clone();
+    let kinds: Vec<_> = content
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| node["type"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(kinds, ["paragraph", "image", "paragraph", "paragraph"]);
+    assert_eq!(content[2].get("content"), None);
+    assert_eq!(
+        editor.selection,
+        Selection::caret(caret_at(&editor, &[2], 0))
+    );
+
+    // A list item keeps the leading paragraph that carries its bullet, and a table cell the one
+    // that table navigation puts the caret in.
+    for (container, inner) in [
+        (
+            json!({"type":"bulletList","content":[{"type":"listItem","content":[paragraph("first")]}]}),
+            vec![0, 0],
+        ),
+        (
+            json!({"type":"table","content":[{"type":"tableRow","content":[{"type":"tableCell","content":[paragraph("first")]}]}]}),
+            vec![0, 0, 0],
+        ),
+    ] {
+        let mut editor = fixture(json!({"type":"doc","content":[container]}));
+        let first = [inner.as_slice(), &[0]].concat();
+        editor.select(Selection::caret(caret_at(&editor, &first, 0)));
+        editor
+            .insert_block_atom(
+                "image",
+                serde_json::Map::from_iter([("attachmentId".into(), json!("attachment"))]),
+            )
+            .unwrap();
+        let mut node = editor.document.root.value();
+        for index in &inner {
+            node = node["content"][*index].clone();
+        }
+        let kinds: Vec<_> = node["content"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|node| node["type"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(kinds, ["paragraph", "image", "paragraph"]);
+        assert_eq!(node["content"][2]["content"][0]["text"], "first");
+    }
+}
+
+#[test]
 fn table_tab_skips_rows_covered_by_vertical_spans() {
     let cell = |text, rowspan| json!({"type":"tableCell","attrs":{"rowspan":rowspan},"content":[{"type":"paragraph","content":[{"type":"text","text":text}]}]});
     let mut editor = fixture(json!({"type":"doc","content":[{"type":"table","content":[

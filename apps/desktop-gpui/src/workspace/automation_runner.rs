@@ -1662,7 +1662,6 @@ pub fn run_pre_meeting_briefs_with_options(
 
 /// Runs pre-meeting brief automations for a scheduled calendar event without creating an
 /// orphan empty note when no usable context exists.
-#[allow(clippy::too_many_arguments)]
 pub fn run_pre_meeting_briefs_for_event(
     runtime: &RuntimeHandle,
     ai: Arc<crate::meeting::ai::AiServices>,

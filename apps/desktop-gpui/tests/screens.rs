@@ -60,6 +60,7 @@ fn main() {
     // The runtime answers from its own threads, so the dispatcher must wait for real I/O.
     cx.allow_parking();
     cx.update(UiFonts::init);
+    cx.update(|cx| cx.bind_keys(desktop_gpui::native_events::workspace_bindings(cx)));
     cx.update(|cx| {
         cx.set_global(Zoom::load(profile.path().join("zoom.json")));
         desktop_gpui::i18n::set_locale("en", cx);
@@ -169,8 +170,28 @@ fn main() {
         updates(&mut cx, window, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("note-title") {
+        note_title(&mut cx, window, &runtime, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
         language_chips(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("note-menu") {
+        note_menu(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("self-label") {
+        self_label(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("meeting-info-self") {
+        meeting_info_self(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("header-tabs") {
+        header_tabs(&mut cx, window, &runtime, &out);
         return;
     }
 
@@ -226,9 +247,9 @@ fn main() {
         Route::Session(SessionId("s-critique".into())),
     );
     capture(&mut cx, window, &out, "note-summary");
-    click(&mut cx, window, 141., 70.);
+    click(&mut cx, window, 781., 70.);
     capture(&mut cx, window, &out, "note-memos");
-    click(&mut cx, window, 154., 70.);
+    click(&mut cx, window, 818., 70.);
     capture(&mut cx, window, &out, "note-transcript");
     // Note pages hide the sidebar; its shortcut still shows it for the visit.
     type_text(&mut cx, window, &["cmd-\\"]);
@@ -481,6 +502,114 @@ fn language_chips(
     capture(cx, window, out, "language-chips-wrapped");
 }
 
+/// A note header with view tabs: the title keeps its place on every tab, and a long title ends
+/// in an ellipsis before the tabs or actions give way, beside the docked chat and at the
+/// windows' minimum widths.
+fn header_tabs(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "header-tabs-summary");
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    capture(cx, window, out, "header-tabs-transcript");
+    pointer(cx, window, 455., 300.);
+    sql(
+        runtime,
+        "UPDATE sessions SET title = 'Vendor review with Northwind procurement, security, legal and finance on the analytics renewal' WHERE id = 's-vendor'",
+    );
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "header-tabs-long");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::OpenRightPanel, window, cx)
+    });
+    capture(cx, window, out, "header-tabs-chat-docked");
+    // Beside the docked chat's 320 points, windows 820 and 740 wide leave the note 500 and 420;
+    // then the main window's minimum with the chat docked, and the note window's minimum.
+    for (width, docked) in [(820., true), (740., true), (500., true), (420., false)] {
+        if !docked {
+            chat(cx, window, |chat, window, cx| {
+                chat.event(ChatEvent::Close, window, cx)
+            });
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+        let name = if docked {
+            format!("header-tabs-chat-docked-{width}")
+        } else {
+            format!("header-tabs-{width}")
+        };
+        capture(cx, window, out, &name);
+    }
+}
+
+/// The transcript, its speaker picker and a live note's captions once the self contact is
+/// marked "This is me".
+fn self_label(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    sql(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('self_human_id', '"00000000-0000-0000-0000-000000000000"')"#,
+    );
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    capture(cx, window, out, "self-label-transcript");
+    click(cx, window, 44., 115.);
+    capture(cx, window, out, "self-label-speaker");
+    type_text(cx, window, &["escape"]);
+    // A live note's transcript and its floating captions.
+    let standup = SessionId("s-standup".into());
+    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    live.segments = live_segments().into();
+    set_live(cx, Some(live));
+    open(cx, window, Route::Session(standup));
+    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    capture(cx, window, out, "self-label-live-transcript");
+    floating(cx, out, "self-label-floating", true, false);
+}
+
+/// Meeting info for a note from a calendar event the "This is me" contact attended.
+fn meeting_info_self(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    script(
+        runtime,
+        r#"INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('self_human_id', '"00000000-0000-0000-0000-000000000000"');
+        INSERT INTO events (id, calendar_id, title, started_at, ended_at, provider, participants_json)
+        VALUES ('evt-ops-sync', 'cal-work', 'Ops sync',
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', 'start of day', '+15 hours'),
+          strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', 'start of day', '+15 hours', '+30 minutes'),
+          'apple',
+          '[{"name":"Maya Chen","email":"maya@northwind.example"},{"name":"Alex Rivera","email":"alex@lumen.example","is_current_user":true}]');
+        INSERT INTO sessions (id, title, created_at, event_id, event_json, folder_path)
+        VALUES ('s-ops-sync', 'Ops sync', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days'), 'evt-ops-sync',
+          json_object('title', 'Ops sync',
+            'started_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', 'start of day', '+15 hours'),
+            'ended_at', strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-2 days', 'start of day', '+15 hours', '+30 minutes')),
+          '');
+        INSERT INTO session_participants (id, session_id, human_id, display_name, email, source)
+        VALUES ('sp-ops-maya', 's-ops-sync', 'h-maya', 'Maya Chen', 'maya@northwind.example', 'auto');"#,
+    );
+    open(cx, window, Route::Session(SessionId("s-ops-sync".into())));
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 113.);
+    capture(cx, window, out, "meeting-info-self");
+}
+
 /// Settings after native services failed to start: the error and Retry beside the navigation,
 /// with its toast.
 #[cfg(debug_assertions)]
@@ -638,7 +767,7 @@ fn app_links_and_transcript_selection(
     capture(cx, window, out, "note-app-links");
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     // The select circles of "It does." (Speaker 2) and the Speaker 3 segment after it.
     click(cx, window, 20., 460.);
     click(cx, window, 20., 529.);
@@ -646,7 +775,7 @@ fn app_links_and_transcript_selection(
     click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
 }
 
 /// Settings › Transcription's provider and model menus, which are at least as wide as their
@@ -915,8 +1044,8 @@ fn ai_features(
 const BRIEF: (f32, f32) = (150., 150.);
 const MEETING_INFO: (f32, f32) = (790., 112.);
 const ENHANCE_SAM: (f32, f32) = (596., 246.);
-/// App toasts, stacked and expanded on hover; a timeline delete's Undo toast and its undo;
-/// and the multi-selection's delete confirmation.
+/// App toasts, stacked and expanded on hover, and one of each kind; a timeline delete's Undo
+/// toast and its undo; and the multi-selection's delete confirmation.
 fn toasts(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -956,24 +1085,52 @@ fn toasts(
         toasts::dismiss("failed", cx);
     });
     pointer(cx, window, 600., 30.);
-    // Notices as the registry shows them, each with its action and Dismiss.
+    // One toast of each kind, as the app posts them. Undo's gauge starts draining at once, so
+    // it goes first.
     for (name, toast) in [
         (
-            "toast-sign-in",
-            Toast::info("Sign in to get the most out of Anarlog")
-                .id("sign-in-benefits")
-                .image("product/AnarlogIcon.png")
-                .action("Sign in", |_, _| {}),
+            "toast-gauge",
+            Toast::info("Note deleted")
+                .id("undo")
+                .duration(Duration::from_secs(5))
+                .dismissible(false)
+                .action("Undo", |_, _| {}),
         ),
         (
-            "toast-upgrade",
-            Toast::info("Pro features available")
-                .id("upgrade-to-pro")
-                .action("Upgrade", |_, _| {}),
+            "toast-info",
+            Toast::info("Updated to Anarlog 2.0.14")
+                .id("updated:2.0.14")
+                .action("What's new", |_, _| {}),
+        ),
+        (
+            "toast-success",
+            Toast::success("Note copied to clipboard").id("copied"),
+        ),
+        (
+            "toast-warning",
+            Toast::warning("Recording saved without a transcript")
+                .id("capture-setup")
+                .description("Transcription isn't set up. Choose a provider in Settings.")
+                .action("Open Settings", |_, _| {}),
+        ),
+        (
+            "toast-error",
+            Toast::error("Could not delete this note. Please try again.").id("failed"),
+        ),
+        (
+            "toast-loading",
+            Toast::loading("Downloading Anarlog 2.0.15 (42%)").id("desktop-update:2.0.15"),
+        ),
+        (
+            "toast-sticky",
+            Toast::error("Your session has expired. Sign in again to reconnect.")
+                .id("session-expired")
+                .action("Sign in again", |_, _| {})
+                .sticky(),
         ),
     ] {
         let id = toast.id_ref().clone();
-        cx.update(|cx| toasts::show(toast.sticky(), cx));
+        cx.update(|cx| toasts::show(toast, cx));
         pointer(cx, window, 600., 30.);
         capture(cx, window, out, name);
         cx.update(|cx| toasts::dismiss(&id, cx));
@@ -2068,7 +2225,7 @@ fn note_depth(
 ) {
     // The active summary tab opens the template picker.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    click(cx, window, 62., 70.);
+    click(cx, window, 703., 70.);
     capture(cx, window, out, "summary-picker");
     type_text(cx, window, &["escape"]);
     // A transcript without a summary offers to generate one.
@@ -2078,12 +2235,12 @@ fn note_depth(
     // opens the speaker picker.
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-vendor");
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     capture(cx, window, out, "transcript-edit");
     click(cx, window, 44., 115.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     // A note without a memo document: the empty editor with suggested templates.
     open(cx, window, Route::Session(SessionId("s-intro".into())));
     capture(cx, window, out, "memo-templates");
@@ -2125,14 +2282,15 @@ fn memo_templates_narrow(
     click(cx, window, 100., 23.);
 }
 
-/// The note header's folder picker, Meeting info, Export modal and the summary tab's menu.
+/// The more menu's folder picker and Meeting info, the Export modal and the summary tab's menu.
 fn note_header(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 52., 70.);
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 145.);
     capture(cx, window, out, "folder-picker");
     type_text(cx, window, &["n", "e", "w"]);
     capture(cx, window, out, "folder-picker-create");
@@ -2153,14 +2311,70 @@ fn note_header(
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Session(SessionId("s-sync".into())));
     click(cx, window, 888., 70.);
-    click(cx, window, 800., 227.);
+    click(cx, window, 800., 259.);
     capture(cx, window, out, "export-modal");
     type_text(cx, window, &["escape"]);
     // The active summary tab's right-click menu.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    right_click(cx, window, 62., 70.);
+    right_click(cx, window, 703., 70.);
     capture(cx, window, out, "summary-tab-menu");
     click(cx, window, 700., 400.);
+}
+
+/// The note's ••• menu with its Meeting info submenu, for a note without and with a calendar
+/// event, then with chat docked on the right, and in the narrowest windows; the header of a filed
+/// note before and after a summary, and Move to's folder picker.
+fn note_menu(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    capture(cx, window, out, "note-header-filed");
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    capture(cx, window, out, "note-header-summary");
+    open(cx, window, Route::Session(SessionId("s-sync".into())));
+    click(cx, window, 888., 70.);
+    click(cx, window, 800., 145.);
+    capture(cx, window, out, "note-menu-move-to");
+    type_text(cx, window, &["escape"]);
+    for (session, name) in [
+        ("s-sync", "note-menu-meeting-info"),
+        ("s-hiring", "note-menu-meeting-info-event"),
+    ] {
+        open(cx, window, Route::Session(SessionId(session.into())));
+        click(cx, window, 888., 70.);
+        click(cx, window, 800., 113.);
+        capture(cx, window, out, name);
+        type_text(cx, window, &["escape"]);
+    }
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::OpenRightPanel, window, cx)
+    });
+    click(cx, window, 568., 70.);
+    click(cx, window, 480., 113.);
+    capture(cx, window, out, "note-menu-meeting-info-chat-docked");
+    type_text(cx, window, &["escape"]);
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::Close, window, cx)
+    });
+    // The main and note windows' minimum widths: the card narrows to the room left of the menu.
+    for width in [500., 420.] {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+        click(cx, window, width - 22., 70.);
+        click(cx, window, width - 110., 113.);
+        capture(cx, window, out, &format!("note-menu-meeting-info-{width}"));
+        type_text(cx, window, &["escape"]);
+        click(cx, window, width - 22., 70.);
+        click(cx, window, width - 110., 145.);
+        capture(cx, window, out, &format!("note-menu-move-to-{width}"));
+        type_text(cx, window, &["escape"]);
+    }
 }
 
 /// Account, plan and seat states, seeded through the same app-wide value the cloud service
@@ -2434,6 +2648,43 @@ fn meeting(
     capture(cx, window, out, "meeting-stopped");
 }
 
+/// An untitled note's title field: new, recording, recorded without a summary, and with a
+/// summary, whose heading carries the title.
+fn note_title(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    sql(
+        runtime,
+        "UPDATE sessions SET title = '' WHERE id IN ('s-standup', 's-vendor')",
+    );
+    let new =
+        futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+    open(cx, window, Route::Session(new.summary.id));
+    capture(cx, window, out, "note-title-new");
+    let standup = SessionId("s-standup".into());
+    let mut live = LiveMeeting::new(standup.clone(), SessionMode::Active);
+    live.amplitude = 0.35;
+    set_live(cx, Some(live));
+    open(cx, window, Route::Session(standup));
+    capture(cx, window, out, "note-title-live");
+    set_live(cx, None);
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "note-title-recorded");
+    // Typing in the title, which leads the header whatever its tabs, then Enter.
+    click(cx, window, 40., 63.);
+    write(cx, window, "Vendor review");
+    type_text(cx, window, &["enter"]);
+    capture(cx, window, out, "note-title-recorded-typed");
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    capture(cx, window, out, "note-title-summary");
+    // The Memos tab of a summarized note.
+    click(cx, window, 781., 63.);
+    capture(cx, window, out, "note-title-summary-memos");
+}
+
 /// Transcript and audio file flows: saved audio without a transcript, a running and a failed
 /// re-transcription (with fake providers), the note menu's recording rows, the Transcript tab
 /// and timeline menus, segment selection, and the audio drop overlay.
@@ -2447,7 +2698,7 @@ fn transcript_files(
     std::fs::create_dir_all(&audio).unwrap();
     std::fs::write(audio.join("audio.wav"), wav(20)).unwrap();
     open(cx, window, Route::Session(SessionId("s-voice-memo".into())));
-    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-audio-empty");
     click(cx, window, 888., 70.);
     capture(cx, window, out, "note-menu-audio");
@@ -2512,18 +2763,18 @@ fn transcript_files(
 
     open(cx, window, Route::Session(SessionId("s-retro".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    right_click(cx, window, 132., 70.);
+    right_click(cx, window, 777., 70.);
     capture(cx, window, out, "transcript-tab-menu");
     right_click(cx, window, 600., 120.);
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
     // In edit mode a click selects the second segment; ⌘⇧↓ extends to the last one.
-    click(cx, window, 132., 70.);
+    click(cx, window, 777., 70.);
     click(cx, window, 230., 238.);
     type_text(cx, window, &["cmd-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 132., 70.);
+    click(cx, window, 777., 70.);
 }
 
 type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Transcription>>;
@@ -2532,10 +2783,10 @@ type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Trans
 const RETRANSCRIBE: (f32, f32) = (391., 446.);
 const STOP_TRANSCRIPTION: (f32, f32) = (455., 449.);
 
-/// The transcript tab of a finished meeting (Summary, Memos, Transcript) and of a live one
-/// (Memos, Transcript), by window position.
-const TRANSCRIPT_TAB_AFTER: (f32, f32) = (174., 70.);
-const TRANSCRIPT_TAB_LIVE: (f32, f32) = (107., 70.);
+/// The Transcript tab, by window position: the tabs end just before the header's actions, so it
+/// sits beside a finished note's share and More buttons, and beside a live meeting's Stop.
+const TRANSCRIPT_TAB_AFTER: (f32, f32) = (818., 70.);
+const TRANSCRIPT_TAB_LIVE: (f32, f32) = (768., 70.);
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
     cx.update(|cx| {
@@ -2829,7 +3080,8 @@ fn wav(seconds: u32) -> Vec<u8> {
     bytes
 }
 
-/// A fresh profile opens first-run onboarding; the library captures start past it.
+/// A fresh profile opens first-run onboarding; the library captures start past it, with Home's
+/// GitHub star card already answered. The workspace reads that answer once, when it opens.
 fn finish_onboarding(runtime: &RuntimeHandle) {
     let mut state = runtime.state();
     while !matches!(
@@ -2847,6 +3099,12 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
                 .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
             sqlx::query(
                 "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('ai_language', '\"en\"')",
+            )
+            .execute(services.db.pool())
+            .await
+            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            sqlx::query(
+                "INSERT INTO app_settings (id, value_json) VALUES ('github_star_prompt_answered', 'true')",
             )
             .execute(services.db.pool())
             .await
@@ -2888,6 +3146,9 @@ fn updates(
             .update(cx, |root, _, cx| root.show_ready_update("2.0.13", cx))
             .unwrap()
     });
+    // With automatic updates on, the downloaded update's one toast takes the notice's place.
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "update-ready-toast");
     open(cx, window, Route::Settings("app".into()));
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "settings-update-ready");
@@ -3199,8 +3460,8 @@ fn chat_composer(
             StandInVoice,
         )))
     });
-    // The toast sits over the microphone; the first click dismisses it.
-    click(cx, window, 858., 561.);
+    // The toast sits over the microphone; its Dismiss clears it.
+    click(cx, window, 618., 559.);
     click(cx, window, 858., 561.);
     capture(cx, window, out, "chat-voice-recording");
     chat(cx, window, |chat, window, cx| {
@@ -3712,7 +3973,7 @@ fn note_windows(
     capture(cx, window, out, "note-conflict");
     click(cx, window, 888., 70.);
     capture(cx, window, out, "note-menu-history");
-    click(cx, window, 800., 143.);
+    click(cx, window, 800., 175.);
     capture(cx, window, out, "version-history");
     type_text(cx, window, &["escape"]);
     let open_window = |cx: &mut HeadlessAppContext, id: &str| {

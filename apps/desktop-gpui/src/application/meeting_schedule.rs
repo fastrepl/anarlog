@@ -1060,7 +1060,7 @@ impl ApplicationView {
             }
             // Both are for `live`, the session listening now.
             (Some(Effect::Prompt(pending)), _) => self.show_meeting_ended_prompt(&pending, cx),
-            (Some(Effect::Stop(_)), _) => self.stop_capture(cx),
+            (Some(Effect::Stop(session)), _) => self.stop_capture(&session, cx),
             (Some(Effect::Confirm(_) | Effect::Inspect(_)), None) | (None, _) => {}
         }
     }
@@ -1099,13 +1099,13 @@ impl ApplicationView {
         true
     }
 
-    fn stop_capture(&mut self, cx: &mut Context<Self>) {
+    fn stop_capture(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         let Some(services) = self.services.clone() else {
             return;
         };
-        let reply = host::stop(&services);
+        let stopped = host::stop_session(&services, session);
         cx.spawn(async move |this, cx| {
-            if let Err(error) = host::acknowledged(reply).await {
+            if let Err(error) = stopped.await {
                 let _ = this.update(cx, |this, cx| this.status(&error.to_string(), cx));
             }
         })
@@ -1207,8 +1207,18 @@ impl ApplicationView {
                         Ok(result) => {
                             let sample = state.observe(&result);
                             if let Some(warning) = sample.warning {
-                                let _ = this.update(cx, |_, cx| {
-                                    warn("meeting-chat-capture-warning", warning.message(), cx)
+                                let id = "meeting-chat-capture-warning";
+                                let _ = this.update(cx, |_, cx| match warning {
+                                    // Settings > Permissions shows the missing permission.
+                                    capture::Warning::AccessibilityPermission => {
+                                        super::toasts::show(
+                                            super::toasts::Toast::warning(warning.message()).id(id),
+                                            cx,
+                                        )
+                                    }
+                                    capture::Warning::AccessibilityBus => {
+                                        warn(id, warning.message(), cx)
+                                    }
                                 });
                             }
                             if !sample.entries.is_empty() {
@@ -1220,12 +1230,16 @@ impl ApplicationView {
                                         if declined {
                                             let _ = this.update(cx, |this, cx| {
                                                 if this.listening(&session) {
-                                                    warn(
-                                                        "meeting-consent-declined",
-                                                        capture::PARTICIPANT_DECLINED,
+                                                    // The note's chat keeps the decline, and
+                                                    // listening visibly stops.
+                                                    super::toasts::show(
+                                                        super::toasts::Toast::warning(
+                                                            capture::PARTICIPANT_DECLINED,
+                                                        )
+                                                        .id("meeting-consent-declined"),
                                                         cx,
                                                     );
-                                                    this.stop_capture(cx);
+                                                    this.stop_capture(&session, cx);
                                                 }
                                             });
                                         }
@@ -1639,7 +1653,9 @@ fn spawn_post_disclosure(
     })
 }
 
-/// Shipping's capture warnings: a `toast.warning` that stays until dismissed.
+/// Shipping's capture warnings: a `toast.warning` that stays until dismissed. Each is posted
+/// once, and nothing else in the app says why chat or screens weren't captured or that the
+/// participants weren't told.
 fn warn(id: &'static str, message: &'static str, cx: &mut gpui::App) {
     super::toasts::show(super::toasts::Toast::warning(message).id(id).sticky(), cx);
 }
@@ -1721,7 +1737,7 @@ async fn persist_chat(
         let statement =
             capture::consent_statement(&session.0, message.sender.as_deref(), consent, &now_iso());
         if let Err(error) = transact(runtime, vec![statement]).await {
-            tracing::warn!(%error, "failed to persist participant consent");
+            tracing::error!(%error, "failed to persist participant consent");
         }
     }
     Ok(declined)
@@ -1736,7 +1752,7 @@ async fn record_disclosure(
 ) {
     let statement = capture::disclosure_statement(&session.0, &now_iso(), target, delivery, reason);
     if let Err(error) = transact(runtime, vec![statement]).await {
-        tracing::warn!(%error, "failed to persist disclosure attempt");
+        tracing::error!(%error, "failed to persist disclosure attempt");
     }
 }
 
@@ -3331,6 +3347,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -4860,6 +4877,253 @@ mod tests {
         let _ =
             cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
         drop(server);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn an_auto_stop_applied_after_the_next_recording_started_stops_nothing(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::{Mutex, mpsc};
+
+        use anlg_audio::{
+            AudioProvider, CaptureConfig as AudioConfig, CaptureStream, Error as AudioError,
+        };
+
+        use crate::meeting::capture::{CaptureConfig, CaptureService, StartResolver};
+
+        /// Mock audio whose next microphone probe holds the capture worker until released.
+        struct HeldAudio(
+            anlg_audio_mock::MockAudio,
+            Mutex<Option<mpsc::Receiver<()>>>,
+        );
+        impl AudioProvider for HeldAudio {
+            fn open_capture(
+                &self,
+                config: AudioConfig,
+            ) -> std::result::Result<CaptureStream, AudioError> {
+                self.0.open_capture(config)
+            }
+            fn open_speaker_capture(
+                &self,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> std::result::Result<CaptureStream, AudioError> {
+                self.0.open_speaker_capture(sample_rate, chunk_size)
+            }
+            fn open_mic_capture(
+                &self,
+                device: Option<String>,
+                sample_rate: u32,
+                chunk_size: usize,
+            ) -> std::result::Result<CaptureStream, AudioError> {
+                self.0.open_mic_capture(device, sample_rate, chunk_size)
+            }
+            fn default_device_name(&self) -> String {
+                self.0.default_device_name()
+            }
+            fn list_mic_devices(&self) -> Vec<String> {
+                self.0.list_mic_devices()
+            }
+            fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+                self.0.play_silence()
+            }
+            fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+                self.0.play_bytes(bytes)
+            }
+            fn probe_mic(&self, device: Option<String>) -> std::result::Result<(), AudioError> {
+                let held = self.1.lock().unwrap().take();
+                if let Some(release) = held {
+                    let _ = release.recv();
+                }
+                self.0.probe_mic(device)
+            }
+            fn probe_speaker(&self) -> std::result::Result<(), AudioError> {
+                self.0.probe_speaker()
+            }
+        }
+
+        let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(Profile {
+            database: profile.path().join("auto-stop.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(
+            *state.borrow_and_update(),
+            desktop_runtime::RuntimeState::Starting
+        ) {
+            block_on(state.changed()).unwrap();
+        }
+        block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
+                        .bind(crate::product::onboarding::NEEDED_KEY)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(failure)
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let note = |title: &str| {
+            block_on(runtime.create_note(title.into()).unwrap().receive())
+                .unwrap()
+                .summary
+                .id
+        };
+        let (earlier, later) = (note("Earlier meeting"), note("Later meeting"));
+
+        cx.update(crate::ui::theme::UiFonts::init);
+        let rt = runtime.clone();
+        let root_path = profile.path().to_path_buf();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                rt,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root_path.clone(),
+                    database_dir: root_path.clone(),
+                    pointer: Some(root_path.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !cx.read(|cx| app.read(cx).native_ready()) {
+            assert!(Instant::now() < deadline, "native services did not start");
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        let resolver: StartResolver = Arc::new(|session| {
+            Box::pin(async move {
+                Ok(CaptureConfig {
+                    params: anlg_listener_core::actors::SessionParams {
+                        session_id: session.0.to_string(),
+                        retain_audio: Some(true),
+                        languages: Vec::new(),
+                        onboarding: false,
+                        transcription_mode: anlg_listener_core::TranscriptionMode::Batch,
+                        model: "fixture-batch".into(),
+                        base_url: "http://127.0.0.1:1".into(),
+                        api_key: String::new(),
+                        keywords: Vec::new(),
+                        mic_device: None,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: None,
+                        speaker_assignments: Vec::new(),
+                        capture_started_at_ms: None,
+                        preserve_existing_archive: false,
+                    },
+                    provider: "fixture".into(),
+                    retention: crate::meeting::model::Retention::Forever,
+                    memo: String::new(),
+                    recovery: None,
+                    setup: None,
+                    substituted: None,
+                })
+            })
+        });
+        let audio = Arc::new(HeldAudio(
+            anlg_audio_mock::MockAudio::new(1),
+            Mutex::new(None),
+        ));
+        let capture = CaptureService::spawn(
+            runtime.clone(),
+            audio.clone(),
+            Arc::new(super::super::ProfileStorage {
+                root: profile.path().to_path_buf(),
+                vault: profile.path().join("vault"),
+            }),
+            resolver,
+        )
+        .unwrap();
+        cx.update(|cx| {
+            app.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<crate::meeting::MeetingServices>().capture = capture.clone();
+        });
+        let settled = |session: &SessionId| {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                let update = capture.take_update(u64::MAX);
+                if update.phase != Phase::Loading || Instant::now() >= deadline {
+                    return (update.phase, update.session);
+                }
+                assert_eq!(update.session.as_ref(), Some(session));
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+
+        block_on(capture.start(earlier.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&earlier), (Phase::Listening, Some(earlier.clone())));
+        let countdown = cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.auto_stop(Event::PhaseChanged, cx);
+                app.schedule.prompts.key(&earlier)
+            })
+        });
+
+        // The worker is held while the countdown for the earlier recording runs out, so its stop
+        // is decided while that recording listens and reaches the worker only after the user
+        // stopped it and started the next note.
+        let (release, held) = mpsc::channel();
+        *audio.1.lock().unwrap() = Some(held);
+        let probe = capture.microphone(None).unwrap();
+        let user_stop = capture.stop().unwrap();
+        let next = capture.start(later.clone()).unwrap();
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                assert!(app.schedule_notification_action(&countdown, Action::Timeout, cx));
+            })
+        });
+        release.send(()).unwrap();
+        block_on(probe).unwrap().unwrap();
+        block_on(user_stop).unwrap().unwrap();
+        block_on(next).unwrap().unwrap();
+        block_on(capture.devices().unwrap()).unwrap().unwrap();
+        cx.run_until_parked();
+
+        assert_eq!(settled(&later), (Phase::Listening, Some(later.clone())));
+        assert_eq!(
+            capture.active_capture().map(|active| active.session_id),
+            Some(later.0.to_string())
+        );
+
+        // The later recording's own countdown still stops it.
+        let countdown = cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                app.auto_stop(Event::PhaseChanged, cx);
+                app.schedule.prompts.key(&later)
+            })
+        });
+        cx.update(|cx| {
+            app.update(cx, |app, cx| {
+                assert!(app.schedule_notification_action(&countdown, Action::Timeout, cx));
+            })
+        });
+        cx.run_until_parked();
+        block_on(capture.devices().unwrap()).unwrap().unwrap();
+        assert_ne!(settled(&later).0, Phase::Listening);
+        assert!(capture.active_capture().is_none());
+
+        drop(capture);
+        let _ = window.update(cx, |_, window, _| window.remove_window());
+        cx.run_until_parked();
         block_on(runtime.shutdown()).unwrap();
     }
 }

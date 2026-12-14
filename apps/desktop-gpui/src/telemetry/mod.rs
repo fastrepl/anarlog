@@ -1,5 +1,6 @@
 mod analytics;
 mod device;
+mod hang;
 mod reason;
 mod schema;
 mod sentry;
@@ -18,6 +19,8 @@ pub use reason::{
     coverage_properties, failure_code_properties, failure_properties, failure_properties_text,
     is_retryable, setup_reason,
 };
+#[cfg(test)]
+pub(crate) use sentry::tests::{capture_sanitized, fingerprints};
 
 static CRASH_REPORTING_ENABLED: AtomicBool = AtomicBool::new(false);
 static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(false);
@@ -300,6 +303,11 @@ pub fn capture_operational_error(
     status_code: Option<u16>,
 ) {
     sentry::capture_operational_error(operation, stage, error, provider, status_code, None);
+}
+
+/// Reports each time the main thread blocks for a second or longer, while crash reporting is on.
+pub fn start_hang_detection(cx: &mut gpui::App) {
+    hang::start(cx);
 }
 
 /// Ends the release-health session and sends queued reports, waiting up to `timeout`.

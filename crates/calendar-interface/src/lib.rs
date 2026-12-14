@@ -1,8 +1,6 @@
 use chrono::{DateTime, Utc};
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CalendarProviderType {
     Apple,
@@ -10,14 +8,14 @@ pub enum CalendarProviderType {
     Outlook,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EventFilter {
     pub from: DateTime<Utc>,
     pub to: DateTime<Utc>,
     pub calendar_tracking_id: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CalendarListItem {
     pub provider: CalendarProviderType,
     pub id: String,
@@ -29,7 +27,7 @@ pub struct CalendarListItem {
     pub raw: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CreateEventInput {
     pub calendar_tracking_id: String,
     pub title: String,
@@ -41,7 +39,7 @@ pub struct CreateEventInput {
     pub url: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CalendarEvent {
     pub provider: CalendarProviderType,
 
@@ -95,7 +93,7 @@ pub struct CalendarEvent {
     pub raw: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EventStatus {
     Confirmed,
@@ -104,7 +102,7 @@ pub enum EventStatus {
 }
 
 /// Apple: {name, email, isCurrentUser, ...}, Google: {id, email, displayName, self}.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EventPerson {
     pub name: Option<String>,
     /// Apple calendar events only provide a contact entry, which can possibly not have an email.
@@ -113,7 +111,7 @@ pub struct EventPerson {
     pub is_current_user: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EventAttendee {
     pub name: Option<String>,
     /// Apple calendar events only provide a contact entry, which can possibly not have an email.
@@ -133,9 +131,7 @@ pub struct EventAttendee {
     // Apple: EKParticipantType, Google: attendee.resource.
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AttendeeStatus {
     #[default]
@@ -145,9 +141,7 @@ pub enum AttendeeStatus {
     Declined,
 }
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AttendeeRole {
     Chair,
@@ -157,7 +151,7 @@ pub enum AttendeeRole {
     NonParticipant,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SelfAttendanceStatus {
     Organizer,
@@ -168,7 +162,7 @@ pub enum SelfAttendanceStatus {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AttendanceRosterStatus {
     Complete,
@@ -176,9 +170,7 @@ pub enum AttendanceRosterStatus {
     Unknown,
 }
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
-)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttendanceResponseCounts {
     pub accepted: u32,
     pub tentative: u32,
@@ -187,7 +179,7 @@ pub struct AttendanceResponseCounts {
     pub unknown: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EventAttendance {
     pub self_status: SelfAttendanceStatus,
     pub roster_status: AttendanceRosterStatus,

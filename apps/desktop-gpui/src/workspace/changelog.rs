@@ -74,7 +74,7 @@ pub fn url(version: &str) -> Option<String> {
 /// Fetches `url(version)` on the runtime's service executor.
 pub fn http(runtime: desktop_runtime::RuntimeHandle) -> Fetch {
     Arc::new(move |version: String| {
-        let reply = runtime.service(move |_| async move {
+        let reply = runtime.abandonable_service(move |_| async move {
             let Some(url) = url(&version) else {
                 return Ok(None);
             };
@@ -711,64 +711,86 @@ impl Render for ChangelogView {
                     cx.notify();
                 }),
             )
-            .child(
-                div().flex_shrink_0().pr_1().pl_3().child(
-                    div()
-                        .relative()
-                        .h_12()
-                        .w_full()
-                        .flex()
-                        .items_center()
-                        .child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom_0()
-                                .left_0()
-                                .right(px(70.))
-                                .flex()
-                                .items_center()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_xl()
-                                        .line_height(px(28.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(colors.foreground)
-                                        .child(crate::i18n::tf(
-                                            "What's new in {version}?",
-                                            &[("version", self.version.as_ref())],
-                                            cx,
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .id("changelog-close")
-                                .ml_auto()
-                                .size_7()
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .text_color(colors.muted_foreground)
-                                .hover(|style| style.bg(colors.accent))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.selection.cancel_pending_activation();
-                                    let _ = workspace
-                                        .update(cx, |workspace, cx| workspace.close_current(cx));
-                                }))
-                                .child(
-                                    gpui::svg()
-                                        .path("product/XIcon.svg")
-                                        .size(px(16.))
-                                        .text_color(colors.muted_foreground),
-                                ),
-                        ),
-                ),
-            )
+            .child({
+                let title_bar = workspace
+                    .upgrade()
+                    .and_then(|workspace| workspace.read(cx).title_bar());
+                let in_title_bar = title_bar.is_some();
+                let header = div()
+                    .pr_1()
+                    .when_else(
+                        in_title_bar,
+                        |header| header.flex_1().min_w_0().h_full(),
+                        |header| header.flex_shrink_0().pl_3(),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .when_else(in_title_bar, |row| row.h_full(), |row| row.h_12())
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right(px(70.))
+                                    .flex()
+                                    .items_center()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .text_xl()
+                                            .line_height(px(28.))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(colors.foreground)
+                                            .child(crate::i18n::tf(
+                                                "What's new in {version}?",
+                                                &[("version", self.version.as_ref())],
+                                                cx,
+                                            )),
+                                    ),
+                            )
+                            // Spans the heading too, so double-clicking it zooms.
+                            .when(in_title_bar, |row| {
+                                row.child(crate::platform::windows::title_area())
+                            })
+                            .child(
+                                div()
+                                    .id("changelog-close")
+                                    .ml_auto()
+                                    .size_7()
+                                    .rounded(radius::FULL)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .text_color(colors.muted_foreground)
+                                    .hover(|style| style.bg(colors.accent))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.selection.cancel_pending_activation();
+                                        let _ = workspace.update(cx, |workspace, cx| {
+                                            workspace.close_current(cx)
+                                        });
+                                    }))
+                                    .child(
+                                        gpui::svg()
+                                            .path("product/XIcon.svg")
+                                            .size(px(16.))
+                                            .text_color(colors.muted_foreground),
+                                    ),
+                            ),
+                    );
+                match &title_bar {
+                    Some(leading) => {
+                        super::sidebar::title_bar(leading, header, cx).into_any_element()
+                    }
+                    None => header.into_any_element(),
+                }
+            })
             .child(
                 div().mt_2().flex_1().min_h_0().overflow_hidden().child(
                     div()

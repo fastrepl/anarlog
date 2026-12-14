@@ -13,6 +13,7 @@ import { Linking } from "react-native";
 import { ProRequiredError } from "@/auth/billing";
 import { iosCompanion } from "@/auth/companion";
 import { useAuth } from "@/auth/context";
+import { Spacing } from "@/constants/theme";
 import { isOnDeviceTranscriptionAvailable } from "@/data/on-device-transcription";
 import { FieldGroup } from "@/settings/field-group";
 import { Button, ListItem, Text, TextInput } from "@/settings/fields";
@@ -58,7 +59,7 @@ export function ProviderSettings({ kind }: { kind: ProviderKind }) {
       title={kind === "stt" ? "Transcription provider" : "Summary provider"}
     >
       {config.isPending ? (
-        <Text>Loading…</Text>
+        <Text variant="detail">Loading…</Text>
       ) : config.error ? (
         <Button label="Try again" onPress={() => void config.refetch()} />
       ) : (
@@ -170,7 +171,7 @@ function ProviderForm({
     <>
       <FieldGroup.Section>
         <Row alignment="center">
-          <Text>Provider</Text>
+          <Text variant="label">Provider</Text>
           <Spacer flexible />
           <ProviderPicker
             providers={providerOptions}
@@ -188,14 +189,14 @@ function ProviderForm({
           />
         </Row>
         {!visibleProvider ? (
-          <Text>Choose a configured provider to select a model.</Text>
+          <Text variant="detail">Choose a configured provider.</Text>
         ) : selectedProvider === ON_DEVICE_TRANSCRIPTION_PROVIDER ? (
           <OnDeviceModel />
         ) : selectedProvider === "anarlog" ? (
           <Row alignment="center">
-            <Text>Model</Text>
+            <Text variant="label">Model</Text>
             <Spacer flexible />
-            <Text>Automatic</Text>
+            <Text variant="detail">Automatic</Text>
           </Row>
         ) : selectedSetup?.data ? (
           <ProviderModelPicker
@@ -221,13 +222,13 @@ function ProviderForm({
             onPress={() => void selectedSetup.refetch()}
           />
         ) : (
-          <Text>Loading…</Text>
+          <Text variant="detail">Loading…</Text>
         )}
         <FieldGroup.SectionFooter>
           <Text
             textStyle={
               select.error instanceof Error
-                ? { color: Colors.destructive }
+                ? { color: Colors.alertForeground }
                 : undefined
             }
           >
@@ -235,15 +236,15 @@ function ProviderForm({
             (select.error instanceof ProRequiredError ||
               selectedProvider === "anarlog")
               ? onDeviceAvailable
-                ? "Requires Anarlog Pro. Choose On device, or set up your own provider below."
-                : "Requires Anarlog Pro. Set up your own provider below."
+                ? "Needs Pro. Choose On device or set up a provider below."
+                : "Needs Pro. Set up a provider below."
               : select.error instanceof Error
                 ? select.error.message
                 : selectedProvider === ON_DEVICE_TRANSCRIPTION_PROVIDER
-                  ? "Transcribes on this iPhone after you stop recording. Audio stays on the device, and there's no live transcript while you record."
+                  ? "Transcribes on this iPhone after recording. Audio stays on the device, with no live transcript."
                   : selectedProvider === "anarlog"
-                    ? "Included with your Pro trial or subscription. No API key needed."
-                    : "Choose your model here. Configure connections below."}
+                    ? "Included with Pro. No API key needed."
+                    : "Set up connections below."}
           </Text>
         </FieldGroup.SectionFooter>
       </FieldGroup.Section>
@@ -253,11 +254,21 @@ function ProviderForm({
           const active =
             config.provider === provider.id && setup.data?.isConfigured;
           const open = expanded === provider.id;
+          const status = active
+            ? "Active"
+            : setup.data?.hasKey
+              ? isOAuthSubscriptionProvider(provider.id)
+                ? "Connected"
+                : "Key saved"
+              : null;
           return (
-            <Column key={provider.id} spacing={16}>
+            <Column key={provider.id} spacing={Spacing.md}>
               <ListItem
                 leading={<ProviderIcon provider={provider.id} />}
                 onPress={() => setExpanded(open ? null : provider.id)}
+                supportingText={
+                  status ? <Text variant="detail">{status}</Text> : undefined
+                }
                 trailing={
                   <Icon
                     name={
@@ -278,10 +289,10 @@ function ProviderForm({
                   />
                 }
               >
-                <Text>{`${provider.name}${active ? " · Active" : setup.data?.hasKey ? (isOAuthSubscriptionProvider(provider.id) ? " · Connected" : " · Key saved") : ""}`}</Text>
+                <Text variant="label">{provider.name}</Text>
               </ListItem>
               {setup.isPending ? (
-                open && <Text>Loading…</Text>
+                open && <Text variant="detail">Loading…</Text>
               ) : setup.error ? (
                 open && (
                   <Button
@@ -326,9 +337,7 @@ function ProviderForm({
           );
         })}
         <FieldGroup.SectionFooter>
-          <Text>
-            Valid settings save automatically. Credentials stay on this device.
-          </Text>
+          <Text>Saves automatically. Credentials stay on this device.</Text>
         </FieldGroup.SectionFooter>
       </FieldGroup.Section>
     </>
@@ -418,15 +427,12 @@ function ProviderFields({
   };
   if (!open) return null;
   return (
-    <Column
-      spacing={16}
-      style={{
-        paddingBottom: 8,
-      }}
-    >
+    <Column spacing={Spacing.md} style={{ paddingBottom: Spacing.sm }}>
       {config.provider === "kimi_code" && (
-        <Column spacing={8}>
-          <Text>Use the API key from your Kimi Code membership settings.</Text>
+        <Column spacing={Spacing.sm}>
+          <Text variant="detail">
+            Use the API key from your Kimi Code membership.
+          </Text>
           <Button
             label="Open Kimi Code"
             variant="text"
@@ -435,7 +441,7 @@ function ProviderFields({
           />
         </Column>
       )}
-      <Row alignment="center" spacing={8}>
+      <Row alignment="center" spacing={Spacing.sm}>
         <Icon
           name={Icon.select({
             ios: "key",
@@ -447,7 +453,7 @@ function ProviderFields({
         />
         <TextInput
           value={key}
-          placeholder={hasKey ? "API key saved · enter to replace" : "API key"}
+          placeholder={hasKey ? "Key saved · type to replace" : "API key"}
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
@@ -462,7 +468,7 @@ function ProviderFields({
         />
       </Row>
       {!defaultProviderConfig(kind, config.provider).baseUrl && (
-        <Row alignment="center" spacing={8}>
+        <Row alignment="center" spacing={Spacing.sm}>
           <Icon
             name={Icon.select({
               ios: "link",
@@ -503,15 +509,15 @@ function ProviderFields({
           />
         </Row>
       )}
-      {save.isPending && <Text>Verifying key…</Text>}
+      {save.isPending && <Text variant="detail">Verifying…</Text>}
       {(save.error || remove.error || browser.error) && (
-        <Text textStyle={{ color: Colors.destructive }}>
+        <Text variant="detail" textStyle={{ color: Colors.alertForeground }}>
           {(save.error || remove.error || browser.error)?.message}
         </Text>
       )}
       {!save.isPending && !save.error && verificationError && (
         <Row>
-          <Text textStyle={{ color: Colors.destructive }}>
+          <Text variant="detail" textStyle={{ color: Colors.alertForeground }}>
             {verificationError}
           </Text>
           <Button

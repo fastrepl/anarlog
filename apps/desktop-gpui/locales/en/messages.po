@@ -140,6 +140,10 @@ msgstr "{model} can't transcribe all selected languages together. Try another mo
 msgid "{months} months ago"
 msgstr "{months} months ago"
 
+#: src/meeting/speaker.rs
+msgid "{name} (you)"
+msgstr "{name} (you)"
+
 #: src/settings/stats/insights.tsx
 msgid "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
 msgstr "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
@@ -3875,6 +3879,10 @@ msgstr "Move down"
 msgid "Move this note"
 msgstr "Move this note"
 
+#: src/workspace/open_note.rs
+msgid "Move to"
+msgstr "Move to"
+
 #: src/templates/sections-editor.tsx
 msgid "Move up"
 msgstr "Move up"
@@ -4455,6 +4463,10 @@ msgstr "Organization"
 #: src/contacts/organization-details.tsx
 msgid "Organization name"
 msgstr "Organization name"
+
+#: src/workspace/search.rs
+msgid "Organizations"
+msgstr "Organizations"
 
 #: src/settings/referrals.tsx
 msgid "Original offer: {amount} off your subscription after your friend's first payment."
@@ -6430,6 +6442,10 @@ msgstr "This recording follows your Mac's default microphone. To select a differ
 #: src/chat/components/session-provider.tsx
 msgid "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."
 msgstr "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."
+
+#: src/meeting/live.rs
+msgid "This recording started with on-device transcription."
+msgstr "This recording started with on-device transcription."
 
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Enterprise"

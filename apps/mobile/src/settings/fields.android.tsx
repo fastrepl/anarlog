@@ -26,7 +26,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { ControlSize, Spacing, Typography } from "@/constants/theme";
+import { ControlSize, MonoFont, Spacing, Typography } from "@/constants/theme";
 
 import { useColors } from "./theme-provider";
 
@@ -38,18 +38,33 @@ export function FieldFooter({ children }: { children?: ReactNode }) {
   return <FooterContext.Provider value>{children}</FooterContext.Provider>;
 }
 
+// Typography carries the Geist family, so every Compose row shares the app's sans
+// (or mono for metadata) instead of Roboto.
+const variants = {
+  label: Typography.label,
+  detail: Typography.caption,
+  meta: Typography.meta,
+  code: { ...Typography.title, fontFamily: MonoFont },
+};
+
 export function Text({
+  variant,
   textStyle,
   ...props
-}: ComponentProps<typeof NativeText>) {
+}: ComponentProps<typeof NativeText> & { variant?: keyof typeof variants }) {
   const Colors = useColors();
   const footer = useContext(FooterContext);
+  const muted = footer || variant === "detail" || variant === "meta";
   return (
     <NativeText
       {...props}
       textStyle={{
-        ...(footer ? Typography.caption : Typography.body),
-        color: footer ? Colors.muted : Colors.ink,
+        ...(variant
+          ? variants[variant]
+          : footer
+            ? Typography.caption
+            : Typography.body),
+        color: muted ? Colors.muted : Colors.ink,
         ...textStyle,
       }}
     />
@@ -128,8 +143,19 @@ export function Switch({
 }: ComponentProps<typeof NativeSwitch>) {
   const Colors = useColors();
   return (
-    <Row alignment="center" spacing={Spacing.sm} modifiers={[fillMaxWidth()]}>
-      {label != null && <Text modifiers={[weight(1)]}>{label}</Text>}
+    <Row
+      alignment="center"
+      spacing={Spacing.sm}
+      modifiers={[
+        fillMaxWidth(),
+        defaultMinSize({ minHeight: ControlSize.row }),
+      ]}
+    >
+      {label != null && (
+        <Text variant="label" modifiers={[weight(1)]}>
+          {label}
+        </Text>
+      )}
       <ComposeSwitch
         value={value}
         onCheckedChange={onValueChange}
@@ -162,7 +188,6 @@ export function ListItem({
   onPress,
   testID,
 }: ComponentProps<typeof NativeListItem>) {
-  const Colors = useColors();
   return (
     <Row
       alignment="center"
@@ -170,7 +195,7 @@ export function ListItem({
       onPress={onPress}
       modifiers={[
         fillMaxWidth(),
-        defaultMinSize({ minHeight: ControlSize.default }),
+        defaultMinSize({ minHeight: ControlSize.row }),
         ...(testID ? [testIDModifier(testID)] : []),
       ]}
     >
@@ -179,7 +204,7 @@ export function ListItem({
         {children}
         {supportingText &&
           (typeof supportingText === "string" ? (
-            <Text textStyle={{ color: Colors.muted }}>{supportingText}</Text>
+            <Text variant="detail">{supportingText}</Text>
           ) : (
             supportingText
           ))}

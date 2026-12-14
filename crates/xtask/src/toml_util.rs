@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use std::{env, fs, path::Path};
+use std::{env, fs};
 
 type TomlTable = toml::map::Map<String, toml::Value>;
 
@@ -62,35 +62,6 @@ pub(crate) fn supabase_patch() -> Result<()> {
         toml::to_string_pretty(&config).context("serialize TOML")?,
     )
     .context("write supabase/config.toml")
-}
-
-pub(crate) fn toml_set(args: &[String]) -> Result<()> {
-    let (path_str, pairs) = args
-        .split_first()
-        .context("usage: toml-set <file> <key> <value> ...")?;
-    anyhow::ensure!(pairs.len() % 2 == 0, "key/value args must come in pairs");
-
-    let path = Path::new(path_str);
-    let mut config: toml::Table = fs::read_to_string(path)
-        .with_context(|| format!("read {path_str}"))?
-        .parse()
-        .with_context(|| format!("parse {path_str}"))?;
-
-    for chunk in pairs.chunks_exact(2) {
-        let (key, val_str) = (&chunk[0], &chunk[1]);
-        let value = format!("x={val_str}")
-            .parse::<toml::Table>()
-            .with_context(|| format!("invalid TOML value: {val_str}"))?
-            .remove("x")
-            .unwrap();
-        toml_set_key(&mut config, key, value);
-    }
-
-    fs::write(
-        path,
-        toml::to_string_pretty(&config).context("serialize TOML")?,
-    )
-    .with_context(|| format!("write {path_str}"))
 }
 
 fn toml_set_key(table: &mut TomlTable, key: &str, value: toml::Value) {

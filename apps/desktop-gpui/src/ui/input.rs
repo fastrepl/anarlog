@@ -1,4 +1,13 @@
-use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    ops::Range,
+    rc::Rc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use gpui::{
     AnyWindowHandle, App, AvailableSpace, Bounds, ClipboardItem, ContentMask, Context,
@@ -16,6 +25,44 @@ use super::{
     text::TextBuffer,
     theme::{is_dark, radius, theme},
 };
+
+/// A finished dictation for the field it was dictated into, or without text, the question
+/// whether that field takes dictation. Only the focused field itself takes it, and only while it
+/// is editable, not secret, and its window takes input.
+#[derive(Clone, gpui::Action)]
+#[action(namespace = dictation, no_json, no_register)]
+pub struct TypeDictation {
+    pub text: Option<String>,
+    pub taken: Arc<AtomicBool>,
+}
+
+impl PartialEq for TypeDictation {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text && Arc::ptr_eq(&self.taken, &other.taken)
+    }
+}
+
+impl TypeDictation {
+    /// Offers `text` (or with `None`, only asks) to the field `focus` belongs to; whether it took it.
+    pub fn send(
+        text: Option<String>,
+        focus: &FocusHandle,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let action = Self {
+            text,
+            taken: Arc::default(),
+        };
+        focus.dispatch_action(&action, window, cx);
+        action.taken.load(Ordering::SeqCst)
+    }
+
+    /// Whether the field owning `focus` may take it now.
+    pub fn takes(focus: &FocusHandle, window: &Window, cx: &App) -> bool {
+        focus.is_focused(window) && !crate::ui::a11y::is_window_input_blocked(window, cx)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub enum InputEvent {
@@ -406,6 +453,9 @@ pub struct TextInput {
     pub buffer: TextBuffer,
     focus: FocusHandle,
     layout: Option<(Bounds<Pixels>, ShapedLine)>,
+    /// An unfocused breadcrumb title too long for its room, as painted: cut with an ellipsis.
+    /// `layout` keeps the whole line, which still maps clicks and accessibility ranges.
+    ellipsized: Option<ShapedLine>,
     placeholder: String,
     /// The accessible name, shipping's `aria-label`; without it a screen reader reads the
     /// placeholder.
@@ -415,6 +465,8 @@ pub struct TextInput {
     secret: bool,
     inline: bool,
     breadcrumb: bool,
+    /// Whether a breadcrumb title hands Enter, Tab and the arrows on to the window's editor.
+    editor_keys: bool,
     muted: bool,
     /// Typing, pasting and undo leave the text unchanged; `set_text` still replaces it.
     read_only: bool,
@@ -457,6 +509,7 @@ impl TextInput {
             buffer: TextBuffer::default(),
             focus: cx.focus_handle(),
             layout: None,
+            ellipsized: None,
             placeholder: placeholder.into(),
             label: None,
             scroll: px(0.),
@@ -464,6 +517,7 @@ impl TextInput {
             secret: false,
             inline: false,
             breadcrumb: false,
+            editor_keys: false,
             muted: false,
             read_only: false,
             text_size: px(14.),
@@ -525,9 +579,16 @@ impl TextInput {
     }
 
     /// Shipping's breadcrumb title: neutral-700 text in light mode, underlined while focused.
+    /// It is always semibold, and ends in an ellipsis while unfocused and too long for its room.
     pub fn breadcrumb(mut self) -> Self {
         self.breadcrumb = true;
+        self.editor_keys = true;
         self
+    }
+
+    /// Off where the editor a breadcrumb hands keys to may be off screen.
+    pub fn set_editor_keys(&mut self, editor_keys: bool) {
+        self.editor_keys = self.breadcrumb && editor_keys;
     }
 
     /// Muted text, as for shipping's secondary fields (`text-muted-foreground`).
@@ -609,10 +670,9 @@ impl TextInput {
             line.closest_index_for_x(pixel_width.max(px(0.)))
                 .min(self.buffer.text.len())
         } else {
-            let style = window.text_style();
             let run = TextRun {
                 len: self.buffer.text.len(),
-                font: style.font(),
+                font: self.line_font(window),
                 color: gpui::black(),
                 background_color: None,
                 underline: None,
@@ -634,6 +694,15 @@ impl TextInput {
         self.focus.focus(window, cx);
         self.reset_caret(cx);
         cx.notify();
+    }
+
+    /// A single line's font: the window's, semibold for a breadcrumb title.
+    fn line_font(&self, window: &Window) -> gpui::Font {
+        let mut font = window.text_style().font();
+        if self.breadcrumb {
+            font.weight = gpui::FontWeight::SEMIBOLD;
+        }
+        font
     }
 
     pub fn cursor_pixel_x(&self) -> Pixels {
@@ -660,6 +729,26 @@ impl TextInput {
         }
     }
 
+    /// Replaces `range` (the selection when `None`) with `text`; whether the field took it.
+    fn replace_text(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.read_only {
+            return false;
+        }
+        let accepted = (!self.secret || text.is_ascii())
+            && if self.multiline {
+                self.buffer.replace_mode(range, text, None, true)
+            } else {
+                self.buffer.replace(range, text, None)
+            };
+        self.changed(accepted, cx);
+        accepted
+    }
+
     fn changed(&mut self, accepted: bool, cx: &mut Context<Self>) {
         self.wrap_end = false;
         self.preferred_x = None;
@@ -679,7 +768,7 @@ impl TextInput {
         }
         let modifiers = event.keystroke.modifiers;
         let plain = !modifiers.shift && !modifiers.control && !modifiers.alt && !modifiers.platform;
-        if self.breadcrumb && plain {
+        if self.editor_keys && plain {
             match event.keystroke.key.as_str() {
                 "tab" if dispatch_title_to_editor(window, TitleToEditorAction::FocusStart, cx) => {
                     cx.stop_propagation();
@@ -1146,19 +1235,7 @@ impl EntityInputHandler for TextInput {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.read_only {
-            return;
-        }
-        if self.secret && !text.is_ascii() {
-            self.changed(false, cx);
-            return;
-        }
-        let accepted = if self.multiline {
-            self.buffer.replace_mode(range, text, None, true)
-        } else {
-            self.buffer.replace(range, text, None)
-        };
-        self.changed(accepted, cx);
+        self.replace_text(range, text, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -1284,6 +1361,17 @@ impl Render for TextInput {
                     .bg(colors.card)
             })
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, action: &TypeDictation, window, cx| {
+                if this.secret || this.read_only || !TypeDictation::takes(&this.focus, window, cx) {
+                    return;
+                }
+                if let Some(text) = &action.text
+                    && !this.replace_text(None, text, cx)
+                {
+                    return;
+                }
+                action.taken.store(true, Ordering::SeqCst);
+            }))
             .role(if self.secret {
                 Role::PasswordInput
             } else if self.multiline {
@@ -1501,15 +1589,15 @@ impl TextInput {
         _: &mut Context<Self>,
     ) -> Point<Pixels> {
         let colors = theme(window);
-        let style = window.text_style();
         let showing_placeholder = self.buffer.text.is_empty();
-        let text = if showing_placeholder {
+        let text: SharedString = if showing_placeholder {
             self.placeholder.clone()
         } else if self.secret {
             "*".repeat(self.buffer.text.len())
         } else {
             self.buffer.text.clone()
-        };
+        }
+        .into();
         let text_color = if self.breadcrumb && !is_dark(window) {
             rgb(0x404040).into()
         } else if self.muted {
@@ -1523,9 +1611,10 @@ impl TextInput {
                 thickness: px(1.),
                 wavy: false,
             });
+        let font = self.line_font(window);
         let run = TextRun {
             len: text.len(),
-            font: style.font(),
+            font: font.clone(),
             color: if showing_placeholder {
                 colors.muted_foreground
             } else {
@@ -1547,7 +1636,7 @@ impl TextInput {
         );
         let line = window
             .text_system()
-            .shape_line(text.into(), self.text_size, &runs, None);
+            .shape_line(text.clone(), self.text_size, &runs, None);
         let cursor_x = if showing_placeholder {
             px(0.)
         } else {
@@ -1559,6 +1648,20 @@ impl TextInput {
         } else {
             px(0.)
         };
+        // Unfocused, the title has no caret to leave room for.
+        self.ellipsized = (self.breadcrumb
+            && !showing_placeholder
+            && !self.focus.is_focused(window)
+            && line.width > bounds.size.width)
+            .then(|| {
+                let (text, runs) = window
+                    .text_system()
+                    .line_wrapper(font, self.text_size)
+                    .truncate_line(text, bounds.size.width, "…", &runs, gpui::TruncateFrom::End);
+                window
+                    .text_system()
+                    .shape_line(text, self.text_size, &runs, None)
+            });
         let origin = point(bounds.left() - self.scroll, bounds.top());
         let line_bounds = Bounds::new(origin, bounds.size);
         {
@@ -1585,6 +1688,7 @@ impl TextInput {
         let Some((_, line)) = self.layout.clone() else {
             return;
         };
+        let painted = self.ellipsized.clone().unwrap_or_else(|| line.clone());
         let selected = self.buffer.selection();
         if self.focus.is_focused(window)
             && (!selected.is_empty()
@@ -1620,7 +1724,7 @@ impl TextInput {
                 },
             ));
         }
-        if let Err(error) = line.paint(
+        if let Err(error) = painted.paint(
             origin,
             bounds.size.height,
             TextAlign::Left,

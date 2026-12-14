@@ -1192,6 +1192,7 @@ mod tests {
         account::{Account, User},
         integrations::fake::FakeIntegrations,
     };
+    use crate::test_support::wait_until;
 
     struct Apps;
 
@@ -1199,17 +1200,6 @@ mod tests {
         fn list(&self) -> Result<Vec<imports::InstalledApp>> {
             Ok(Vec::new())
         }
-    }
-
-    fn settle(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("imports view did not settle");
     }
 
     #[gpui::test]
@@ -1247,7 +1237,7 @@ mod tests {
             );
         });
         let view = cx.new(|cx| ImportsView::new(runtime.clone(), cx));
-        settle(cx, |cx| {
+        wait_until(cx.executor(), "detection and connections load", || {
             view.read_with(cx, |view, _| {
                 matches!(view.detection, Detection::Ready(_)) && view.connections.is_some()
             })
@@ -1257,7 +1247,7 @@ mod tests {
             .find(|provider| provider.id == "google-meet")
             .unwrap();
         view.update(cx, |view, cx| view.connect(meet, cx));
-        settle(cx, |cx| {
+        wait_until(cx.executor(), "the Google Meet import result", || {
             view.read_with(cx, |view, _| {
                 view.rows
                     .get("google-meet")

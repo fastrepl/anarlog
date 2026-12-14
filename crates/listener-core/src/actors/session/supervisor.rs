@@ -73,9 +73,25 @@ enum RecorderSlot {
     Stopped,
 }
 
+enum SourceSlot {
+    Running(ActorCell),
+    /// Waiting out the restart backoff on a timer, so a Stop is handled meanwhile. Listener work
+    /// that needs the source waits here until capture resumes, so it cannot delay the restart.
+    Restarting {
+        _timer: ScheduledTimer,
+        deferred: Option<ListenerWork>,
+    },
+    Stopped,
+}
+
+enum ListenerWork {
+    Refresh,
+    Retry,
+}
+
 pub struct SessionState {
     ctx: SessionContext,
-    source_cell: Option<ActorCell>,
+    source: SourceSlot,
     listener: ListenerSlot,
     recorder: RecorderSlot,
     source_restarts: anlg_supervisor::RestartTracker,
@@ -97,6 +113,9 @@ impl SessionState {
         if let RecorderSlot::Retrying { .. } = self.recorder {
             self.recorder = RecorderSlot::Stopped;
         }
+        if let SourceSlot::Restarting { .. } = self.source {
+            self.source = SourceSlot::Stopped;
+        }
     }
 
     fn schedule_recorder_retry(&mut self, myself: &ActorRef<SessionMsg>) {
@@ -108,6 +127,13 @@ impl SessionState {
                 _timer: ScheduledTimer(timer),
             }
         };
+    }
+
+    fn source_cell(&self) -> Option<&ActorCell> {
+        match &self.source {
+            SourceSlot::Running(cell) => Some(cell),
+            SourceSlot::Restarting { .. } | SourceSlot::Stopped => None,
+        }
     }
 
     fn listener_cell(&self) -> Option<&ActorCell> {
@@ -159,6 +185,7 @@ pub enum SessionMsg {
     Shutdown,
     RetryListener(u64),
     RetryRecorder,
+    RestartSource,
     SourceHealthy,
     SourceRoutingChanged,
     UpdateCredentials(String),
@@ -182,7 +209,7 @@ impl Actor for SessionActor {
         async {
             let mut state = SessionState {
                 ctx,
-                source_cell: None,
+                source: SourceSlot::Stopped,
                 listener: ListenerSlot::Off,
                 recorder: RecorderSlot::Stopped,
                 source_restarts: anlg_supervisor::RestartTracker::new(),
@@ -208,7 +235,7 @@ impl Actor for SessionActor {
             )
             .await
             .map_err(|e| -> ActorProcessingErr { Box::new(e) })?;
-            state.source_cell = Some(source_ref.get_cell());
+            state.source = SourceSlot::Running(source_ref.get_cell());
             Ok(state)
         }
         .instrument(span)
@@ -242,6 +269,12 @@ impl Actor for SessionActor {
     ) -> Result<(), ActorProcessingErr> {
         match message {
             SessionMsg::SourceHealthy => state.source_restarts.reset(),
+            SessionMsg::RestartSource => {
+                if let SourceSlot::Restarting { deferred, .. } = &mut state.source {
+                    let deferred = deferred.take();
+                    restart_source(&myself, state, deferred).await;
+                }
+            }
             SessionMsg::SourceRoutingChanged => {
                 refresh_listener_on_isolation_change(&myself, state).await;
             }
@@ -320,20 +353,8 @@ impl Actor for SessionActor {
                         }
                         Some(ChildKind::Source) => {
                             tracing::info!(?reason, "source_terminated_attempting_restart");
-                            state.source_cell = None;
                             let is_device_change = reason.as_deref() == Some("device_change");
-                            if !children::try_restart_source(
-                                myself.get_cell(),
-                                state,
-                                !is_device_change,
-                            )
-                            .await
-                            {
-                                tracing::error!("source_restart_limit_exceeded_meltdown");
-                                meltdown(myself, state).await;
-                            } else {
-                                refresh_listener_on_isolation_change(&myself, state).await;
-                            }
+                            source_failed(&myself, state, !is_device_change).await;
                         }
                         Some(ChildKind::Recorder) => {
                             tracing::info!(?reason, "recorder_terminated_attempting_restart");
@@ -365,13 +386,7 @@ impl Actor for SessionActor {
                         }
                         Some(ChildKind::Source) => {
                             tracing::warn!(?error, "source_failed_attempting_restart");
-                            state.source_cell = None;
-                            if !children::try_restart_source(myself.get_cell(), state, true).await {
-                                tracing::error!("source_restart_limit_exceeded_meltdown");
-                                meltdown(myself, state).await;
-                            } else {
-                                refresh_listener_on_isolation_change(&myself, state).await;
-                            }
+                            source_failed(&myself, state, true).await;
                         }
                         Some(ChildKind::Recorder) => {
                             tracing::warn!(?error, "recorder_failed_attempting_restart");
@@ -500,6 +515,10 @@ async fn update_config(
 }
 
 async fn refresh_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
+    if let SourceSlot::Restarting { deferred, .. } = &mut state.source {
+        deferred.get_or_insert(ListenerWork::Refresh);
+        return;
+    }
     let replay = children::stop_listener(state, "config_update").await;
     if !state.is_stopping() && matches!(state.listener, ListenerSlot::Connecting) {
         connect_listener(myself, state, Some(replay), "listener_refresh_failed").await;
@@ -541,6 +560,10 @@ fn expected_speaker_count(
 }
 
 async fn retry_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionState) {
+    if let SourceSlot::Restarting { deferred, .. } = &mut state.source {
+        *deferred = Some(ListenerWork::Retry);
+        return;
+    }
     let replay = children::prepare_listener_refresh(state).await;
     connect_listener(myself, state, Some(replay), "listener_retry_failed").await;
 }
@@ -713,6 +736,38 @@ fn listener_retry_delay(
 fn uses_local_live_model(state: &SessionState) -> bool {
     state.ctx.params.uses_local_soniqo_live_model()
         || state.ctx.params.uses_local_apple_speech_live_model()
+}
+
+async fn source_failed(myself: &ActorRef<SessionMsg>, state: &mut SessionState, budgeted: bool) {
+    state.source = SourceSlot::Stopped;
+    if !budgeted {
+        return restart_source(myself, state, None).await;
+    }
+    let Some(delay) = children::source_restart_backoff(state) else {
+        tracing::error!("source_restart_limit_exceeded_meltdown");
+        return meltdown(myself.clone(), state).await;
+    };
+    let timer = myself.send_after(delay, || SessionMsg::RestartSource);
+    state.source = SourceSlot::Restarting {
+        _timer: ScheduledTimer(timer),
+        deferred: None,
+    };
+}
+
+async fn restart_source(
+    myself: &ActorRef<SessionMsg>,
+    state: &mut SessionState,
+    deferred: Option<ListenerWork>,
+) {
+    if !children::try_restart_source(myself.get_cell(), state).await {
+        tracing::error!("source_restart_limit_exceeded_meltdown");
+        return meltdown(myself.clone(), state).await;
+    }
+    match deferred {
+        Some(ListenerWork::Retry) => retry_listener(myself, state).await,
+        Some(ListenerWork::Refresh) => refresh_listener(myself, state).await,
+        None => refresh_listener_on_isolation_change(myself, state).await,
+    }
 }
 
 async fn meltdown(myself: ActorRef<SessionMsg>, state: &mut SessionState) {
@@ -934,7 +989,7 @@ mod tests {
     pub(super) fn test_state(ctx: SessionContext) -> SessionState {
         let mut state = SessionState {
             ctx,
-            source_cell: None,
+            source: SourceSlot::Stopped,
             listener: ListenerSlot::Off,
             recorder: RecorderSlot::Stopped,
             source_restarts: RestartTracker::new(),
@@ -1505,7 +1560,7 @@ mod tests {
 
         let mut state = SessionState {
             ctx: test_ctx(),
-            source_cell: Some(source_ref.get_cell()),
+            source: SourceSlot::Running(source_ref.get_cell()),
             listener: ListenerSlot::Attached {
                 cell: listener_ref.get_cell(),
                 mic_isolated: false,
@@ -1968,7 +2023,7 @@ mod tests {
                 tx,
             };
             let (source, _) = Actor::spawn(None, probe, ()).await.unwrap();
-            state.source_cell = Some(source.get_cell());
+            state.source = SourceSlot::Running(source.get_cell());
             let before = connections.load(std::sync::atomic::Ordering::SeqCst);
 
             let device_change = Some("device_change".to_string());
@@ -1979,7 +2034,7 @@ mod tests {
                 .unwrap();
 
             let spawned = connections.load(std::sync::atomic::Ordering::SeqCst) - before;
-            assert!(state.source_cell.is_some(), "{slot:?}: source restarted");
+            assert!(state.source_cell().is_some(), "{slot:?}: source restarted");
             assert_eq!(
                 (slot_label(&state.listener).as_str(), spawned),
                 (next, spawns),

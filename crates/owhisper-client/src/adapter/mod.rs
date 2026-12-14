@@ -870,7 +870,7 @@ impl AdapterKind {
                 DeepgramAdapter::language_support_batch(languages, model)
             }
             Self::Soniox => SonioxAdapter::language_support_batch(languages),
-            Self::AssemblyAI => AssemblyAIAdapter::language_support_batch(languages),
+            Self::AssemblyAI => AssemblyAIAdapter::language_support_batch(languages, model),
             Self::Gladia => GladiaAdapter::language_support_batch(languages, model),
             Self::OpenAI => OpenAIAdapter::language_support_batch(languages),
             Self::OpenRouter => OpenRouterAdapter::language_support_batch(languages),

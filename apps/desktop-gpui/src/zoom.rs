@@ -218,20 +218,24 @@ pub fn window_size(content: Size<Pixels>, cx: &App) -> Size<Pixels> {
     content.map(|length| length * factor)
 }
 
+/// The macOS traffic lights' gutter at 100%: the lights, then room before the first control.
+const WINDOW_CONTROLS_GUTTER: f32 = 84.;
+
 /// The left gutter that clears the macOS traffic lights. They stay in window points while the
-/// content zooms, so shipping divides the 76px gutter by the factor.
+/// content zooms, so the gutter divides by the factor.
 pub fn window_controls_gutter(cx: &App) -> Pixels {
     if cfg!(target_os = "macos") {
-        px(76. / factor(cx))
+        px(WINDOW_CONTROLS_GUTTER / factor(cx))
     } else {
         px(8.)
     }
 }
 
-/// Shipping's sidebar minimum on macOS, which keeps its chrome row beside the traffic lights.
+/// Shipping's 200px sidebar minimum. On macOS it grows as zooming out widens the gutter, which
+/// keeps the sidebar's chrome row beside the traffic lights.
 pub fn sidebar_min_width(cx: &App) -> Pixels {
     if cfg!(target_os = "macos") {
-        (window_controls_gutter(cx) + px(124.)).max(px(200.))
+        (window_controls_gutter(cx) + px(200. - WINDOW_CONTROLS_GUTTER)).max(px(200.))
     } else {
         px(200.)
     }
@@ -240,6 +244,12 @@ pub fn sidebar_min_width(cx: &App) -> Pixels {
 /// Top padding that centers a 28px control row on the traffic lights' 23px baseline.
 pub fn window_controls_top(cx: &App) -> Pixels {
     px((23. / factor(cx) - 14.).max(0.))
+}
+
+/// The macOS title-bar row's height, which centres its 28px controls on the traffic lights.
+pub fn title_bar_height(cx: &App) -> Pixels {
+    let inset = window_controls_top(cx);
+    inset + inset + px(28.)
 }
 
 #[cfg(test)]

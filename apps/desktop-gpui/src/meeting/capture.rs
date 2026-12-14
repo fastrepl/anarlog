@@ -45,6 +45,7 @@ pub struct CaptureConfig {
     pub recovery: Option<RecoveryResolver>,
     /// Why transcription can't run yet: the meeting is recorded without one, to transcribe later.
     pub setup: Option<super::config::Setup>,
+    pub substituted: Option<super::config::Setup>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +71,7 @@ impl Health {
     }
 }
 
+#[derive(Clone)]
 pub struct CaptureUpdate {
     pub session: Option<SessionId>,
     pub phase: Phase,
@@ -78,19 +80,40 @@ pub struct CaptureUpdate {
     pub amplitude: (u16, u16),
     pub changes: SegmentChanges,
     pub revision: u64,
-    pub resync: bool,
     pub health: Health,
     /// A non-channel audio error interrupted capture.
     pub audio_interrupted: bool,
-    pub requested_live: Option<bool>,
-    pub live_active: Option<bool>,
+    pub transcription: Transcription,
     pub degraded: Option<DegradedError>,
     pub stalled: bool,
     pub provider: Arc<str>,
-    pub setup: Option<super::config::Setup>,
     /// A saved recording whose audio stopped before the end: how far into it, in milliseconds.
     pub audio_stopped_at_ms: Option<u64>,
 }
+
+/// What the capture worker reports to the app, in the order it happened.
+pub enum CaptureEvent {
+    /// The status moved on, with its live segment changes and the recordings still saving.
+    Changed(CaptureUpdate, Vec<SessionId>),
+    /// A recording began; `setup` says why it records untranscribed, `substituted` why on-device.
+    Started {
+        session: SessionId,
+        provider: Arc<str>,
+        setup: Option<super::config::Setup>,
+        substituted: Option<super::config::Setup>,
+    },
+    /// A recording saved, with where its audio stopped, or failed at "start", "recording" or
+    /// "finalize"; `background` says a newer recording had started while it saved.
+    Ended {
+        session: SessionId,
+        setup: Option<super::config::Setup>,
+        background: bool,
+        outcome: EndOutcome,
+    },
+}
+
+/// Where a saved recording's audio stopped early, or the stage it failed at and why.
+pub type EndOutcome = std::result::Result<Option<u64>, (&'static str, ServiceError)>;
 
 #[derive(Clone)]
 struct RepairContext {
@@ -359,6 +382,44 @@ impl RepairProgress {
     }
 }
 
+/// How a capture is transcribed: audio-only from its start when transcription needs setup,
+/// otherwise as the listener's Active events say.
+#[derive(Clone, Debug)]
+pub enum Transcription {
+    AwaitingListener,
+    Live,
+    /// Chosen, or fallen back to from live, with why live degraded.
+    Batch {
+        by_choice: bool,
+        degraded: Option<DegradedError>,
+    },
+    /// `lost` is when its audio stopped and never came back, in capture milliseconds.
+    AudioOnly {
+        setup: super::config::Setup,
+        lost: Option<u64>,
+    },
+}
+
+impl Transcription {
+    fn setup(&self) -> Option<super::config::Setup> {
+        match self {
+            Self::AudioOnly { setup, .. } => Some(*setup),
+            _ => None,
+        }
+    }
+
+    fn batch(&self) -> bool {
+        matches!(self, Self::Batch { .. })
+    }
+}
+
+/// What the listener reports: the requested and current mode with why live degraded, or the
+/// capture millisecond the audio source went away (`None` once it is back).
+enum Listener {
+    Mode(TranscriptionMode, TranscriptionMode, Option<DegradedError>),
+    Source(Option<u64>),
+}
+
 struct ActiveCapture {
     session: SessionId,
     capture: CaptureIdentity,
@@ -379,15 +440,9 @@ struct ActiveCapture {
     first_final_at: Option<Instant>,
     stopped_at: Option<Instant>,
     repair_progress: RepairProgress,
-    batch: bool,
     health: Health,
     audio_interrupted: bool,
-    requested_live: Option<bool>,
-    live_active: Option<bool>,
-    degraded: Option<DegradedError>,
-    setup: Option<super::config::Setup>,
-    /// When the audio of a recording without transcription stopped and never came back.
-    audio_only_outage_since: Option<u64>,
+    transcription: Transcription,
     _app_nap: crate::platform::app_nap::Guard,
 }
 
@@ -424,14 +479,9 @@ impl ActiveCapture {
             first_final_at: None,
             stopped_at: None,
             repair_progress: RepairProgress::Complete,
-            batch: false,
             health: Health::default(),
             audio_interrupted: false,
-            requested_live: None,
-            live_active: None,
-            degraded: None,
-            setup: None,
-            audio_only_outage_since: None,
+            transcription: Transcription::AwaitingListener,
             _app_nap: crate::platform::app_nap::Guard::begin("Recording a meeting"),
         }
     }
@@ -449,9 +499,9 @@ impl ActiveCapture {
         let elapsed = self.capture_start.elapsed().as_millis() as u64;
         // A recording made without transcription has no transcript to repair, only where its
         // audio stopped.
-        if self.setup.is_some() {
+        if self.transcription.setup().is_some() {
             if kind == IncidentKind::SourceOutage {
-                self.audio_only_outage_since.get_or_insert(elapsed);
+                self.on_listener_mode(Listener::Source(Some(elapsed)));
             }
             return;
         }
@@ -474,7 +524,7 @@ impl ActiveCapture {
                 self.record_incident(kind);
             } else if !health.is_capture_unavailable() {
                 self.repair_progress.mark_source_recovered();
-                self.audio_only_outage_since = None;
+                self.on_listener_mode(Listener::Source(None));
             }
             return;
         }
@@ -494,15 +544,12 @@ impl ActiveCapture {
     fn finish_snapshot(&self) -> FinishSnapshot {
         FinishSnapshot {
             capture_id: self.capture.capture_id.clone(),
-            transcribed: self.setup.is_none(),
             retirer: self.persistence.retirer(),
             transcript: self.transcript.clone(),
             retained: self.retention != Retention::Never,
             duration_seconds: self.capture_start.elapsed().as_secs(),
             provider: self.provider.clone(),
-            batch: self.batch,
-            live_active: self.live_active == Some(true),
-            requested_live: self.requested_live == Some(true),
+            transcription: self.transcription.clone(),
             stopped_at: self.stopped_at.unwrap_or_else(Instant::now),
             first_transcript_latency: self
                 .live_at
@@ -515,39 +562,56 @@ impl ActiveCapture {
 
     fn apply_active_event(
         &mut self,
-        requested_transcription_mode: TranscriptionMode,
-        current_transcription_mode: TranscriptionMode,
+        requested: TranscriptionMode,
+        current: TranscriptionMode,
         error: Option<DegradedError>,
         update_status: bool,
     ) {
         if update_status {
             self.status = "Listening…".into();
         }
-        self.requested_live = Some(requested_transcription_mode == TranscriptionMode::Live);
-        self.live_active = Some(current_transcription_mode == TranscriptionMode::Live);
-        self.degraded = error.clone();
-        self.batch = current_transcription_mode == TranscriptionMode::Batch && self.setup.is_none();
-        if self.batch {
-            self.repair_progress.mark_batch();
-        }
+        self.on_listener_mode(Listener::Mode(requested, current, error.clone()));
         if let Some(error) = error {
             self.error = Some(failure(format!("{error:?}")));
             self.record_incident(IncidentKind::Transcription);
         }
     }
+
+    /// The one place the transcription changes. Audio-only keeps its mode, and its first audio
+    /// loss until the audio returns; a mode the listener never reports changes nothing.
+    fn on_listener_mode(&mut self, signal: Listener) {
+        use Listener::{Mode, Source};
+        use TranscriptionMode::{Batch, Live};
+        self.transcription = match (&mut self.transcription, signal) {
+            (Transcription::AudioOnly { lost, .. }, Source(at)) => {
+                *lost = at.and(*lost).or(at);
+                return;
+            }
+            (_, Source(_)) | (Transcription::AudioOnly { .. }, Mode(..)) => return,
+            (_, Mode(Live, Live, None)) => Transcription::Live,
+            (_, Mode(requested, Batch, degraded)) => {
+                self.repair_progress.mark_batch();
+                Transcription::Batch {
+                    by_choice: requested == Batch,
+                    degraded,
+                }
+            }
+            (_, Mode(requested, current, _)) => {
+                tracing::warn!(?requested, ?current, "ignored an impossible listener mode");
+                return;
+            }
+        };
+    }
 }
 
 struct FinishSnapshot {
     capture_id: String,
-    transcribed: bool,
     retirer: PersistenceRetirer,
     transcript: Arc<str>,
     retained: bool,
     duration_seconds: u64,
     provider: Arc<str>,
-    batch: bool,
-    live_active: bool,
-    requested_live: bool,
+    transcription: Transcription,
     stopped_at: Instant,
     first_transcript_latency: Option<Duration>,
     repair: RepairContext,
@@ -663,7 +727,7 @@ impl Lifecycle {
         let Self::Listening(active) = self else {
             return false;
         };
-        active.setup.is_none()
+        active.transcription.setup().is_none()
             && active.audible.elapsed() < Duration::from_secs(45)
             && (active.last_activity.elapsed() > Duration::from_secs(45)
                 || active.last_final.elapsed() > Duration::from_secs(90))
@@ -683,39 +747,12 @@ impl Lifecycle {
         };
         Some(active)
     }
-
-    fn fail_start(&mut self, session: &SessionId, error: ServiceError) -> Option<ActiveCapture> {
-        match self {
-            Self::Preparing { session: s, .. } if s == session => {
-                *self = Self::Idle(IdleState::Failed {
-                    session: Some(session.clone()),
-                    status: "Recording could not start.".into(),
-                    error,
-                });
-                None
-            }
-            Self::Starting(active) if &active.session == session => {
-                let Self::Starting(active) = std::mem::take(self) else {
-                    unreachable!();
-                };
-                *self = Self::Idle(IdleState::Failed {
-                    session: Some(session.clone()),
-                    status: "Recording could not start.".into(),
-                    error,
-                });
-                Some(active)
-            }
-            _ => None,
-        }
-    }
 }
 
 /// How a recording that was still saving when a newer one started ended.
 #[derive(Clone)]
 pub struct SavedInBackground {
     pub session: SessionId,
-    pub setup: Option<super::config::Setup>,
-    pub audio_stopped_at_ms: Option<u64>,
     pub error: Option<ServiceError>,
 }
 
@@ -762,14 +799,14 @@ struct State {
     lifecycle: Lifecycle,
     /// Earlier recordings that keep saving after a newer one started.
     finishing: Vec<ActiveCapture>,
-    /// How those ended, newest last: the app takes the ones after `reported`, and a quit that
-    /// waited on them looks up each note's last failure.
+    /// How those ended, newest last, so a quit that waited on them finds each note's last
+    /// failure. Past 16 only those failures stay.
     ended: VecDeque<SavedInBackground>,
+    #[cfg(test)]
     reported: usize,
-    changes: SegmentChanges,
-    history: VecDeque<(u64, Arc<SegmentChanges>)>,
-    dropped_through: u64,
     revision: u64,
+    events: Option<futures::channel::mpsc::UnboundedSender<CaptureEvent>>,
+    reports: Option<futures::channel::mpsc::UnboundedReceiver<CaptureEvent>>,
     persistence_group: Option<PersistenceGroup>,
     pending_prepared_cleanups: Vec<PendingPreparedCleanup>,
     prepared_cleanup_task_running: bool,
@@ -870,8 +907,62 @@ impl State {
             session: session.clone(),
             status: "Preparing recording…".into(),
         };
-        self.revision += 1;
+        self.changed(Default::default());
         Ok(())
+    }
+
+    /// Fails `session`'s start if it is still the one starting, handing back its capture.
+    fn fail_start(&mut self, session: &SessionId, error: ServiceError) -> Option<ActiveCapture> {
+        let aborted = match std::mem::take(&mut self.lifecycle) {
+            Lifecycle::Preparing { session: s, .. } if &s == session => None,
+            Lifecycle::Starting(active) if &active.session == session => Some(active),
+            lifecycle => {
+                self.lifecycle = lifecycle;
+                return None;
+            }
+        };
+        self.lifecycle = Lifecycle::Idle(IdleState::Failed {
+            session: Some(session.clone()),
+            status: "Recording could not start.".into(),
+            error: error.clone(),
+        });
+        self.changed(Default::default());
+        self.report(CaptureEvent::Ended {
+            session: session.clone(),
+            setup: aborted.as_ref().and_then(|a| a.transcription.setup()),
+            background: false,
+            outcome: Err(("start", error)),
+        });
+        aborted
+    }
+
+    /// Moves the status on and reports it with the live segments that changed.
+    fn changed(&mut self, changes: SegmentChanges) {
+        self.revision += 1;
+        self.report_status(changes);
+    }
+
+    fn report_status(&mut self, changes: SegmentChanges) {
+        let saving = self.finishing.iter().map(|active| active.session.clone());
+        let saving = saving.collect();
+        self.report(CaptureEvent::Changed(self.update(changes), saving));
+    }
+
+    fn report(&self, event: CaptureEvent) {
+        if let Some(events) = &self.events {
+            let _ = events.unbounded_send(event);
+        }
+    }
+
+    /// Moves the status on past `active`, which ended, and reports how.
+    fn report_end(&mut self, active: &ActiveCapture, background: bool, outcome: EndOutcome) {
+        self.changed(Default::default());
+        self.report(CaptureEvent::Ended {
+            session: active.session.clone(),
+            setup: active.transcription.setup(),
+            background,
+            outcome,
+        });
     }
 
     /// The one place a capture changes stage. An event for a capture that already ended, or one
@@ -901,7 +992,7 @@ impl State {
                     true,
                 );
                 self.lifecycle = Lifecycle::Listening(active);
-                self.revision += 1;
+                self.changed(Default::default());
             }
             (
                 Stage::Finalizing | Stage::SavingInBackground,
@@ -917,19 +1008,22 @@ impl State {
                     error,
                     false,
                 );
-                self.revision += u64::from(stage == Stage::Finalizing);
+                if stage == Stage::Finalizing {
+                    self.changed(Default::default());
+                }
             }
             (Stage::Starting | Stage::Listening, Event::Finalizing) => {
                 let mut active = self.take_front();
                 active.status = "Finalizing transcript…".into();
                 active.stopped_at = Some(Instant::now());
                 self.lifecycle = Lifecycle::Finalizing(active);
-                self.revision += 1;
+                self.changed(Default::default());
             }
             (Stage::Starting | Stage::Listening, Event::Inactive) => {
                 let active = self.take_front();
                 let snapshot = active.finish_snapshot();
                 self.lifecycle = Lifecycle::Finalizing(active);
+                self.report_status(Default::default());
                 return Some(Effect::Finish(snapshot));
             }
             (Stage::Finalizing | Stage::SavingInBackground, Event::Inactive) => {
@@ -946,7 +1040,7 @@ impl State {
                     status,
                     audio_stopped_at_ms,
                 });
-                self.revision += 1;
+                self.report_end(&active, false, Ok(audio_stopped_at_ms));
                 return Some(Effect::Ended(active));
             }
             (
@@ -957,9 +1051,15 @@ impl State {
                 self.lifecycle = Lifecycle::Idle(IdleState::Failed {
                     session: Some(active.session.clone()),
                     status: active.status.clone(),
-                    error,
+                    error: error.clone(),
                 });
-                self.revision += 1;
+                // Finalizing that nobody asked for means the recorder ended where it was.
+                let at = match (stage, active.live_at, active.stopped_at) {
+                    (Stage::Starting, ..) | (Stage::Finalizing, None, None) => "start",
+                    (Stage::Listening, ..) | (Stage::Finalizing, _, None) => "recording",
+                    _ => "finalize",
+                };
+                self.report_end(&active, false, Err((at, error)));
                 return Some(Effect::Ended(active));
             }
             (Stage::SavingInBackground, Event::Finished(outcome)) => {
@@ -968,24 +1068,24 @@ impl State {
                     .iter()
                     .position(|active| active.capture.capture_id == capture_id)?;
                 let active = self.finishing.remove(index);
-                let (audio_stopped_at_ms, error) = match outcome {
-                    Ok((_, audio_stopped_at_ms)) => (audio_stopped_at_ms, None),
-                    Err(error) => (None, Some(error)),
-                };
+                let outcome = outcome.map(|(_, audio_stopped_at_ms)| audio_stopped_at_ms);
                 self.ended.push_back(SavedInBackground {
                     session: active.session.clone(),
-                    setup: active.setup,
-                    audio_stopped_at_ms,
-                    error,
+                    error: outcome.as_ref().err().cloned(),
                 });
-                self.revision += 1;
+                if self.ended.len() > 16 {
+                    let failures: Vec<_> = self.failures().cloned().collect();
+                    let skip = failures.len().saturating_sub(16);
+                    self.ended = failures.into_iter().skip(skip).collect();
+                }
+                self.report_end(&active, true, outcome.map_err(|error| ("finalize", error)));
                 return Some(Effect::Ended(active));
             }
             (stage, Event::Failed(error)) => {
                 let active = self.capture_mut(capture_id)?;
                 active.error = Some(error);
                 active.record_incident(IncidentKind::Transcription);
-                self.revision += 1;
+                self.changed(Default::default());
                 return matches!(stage, Stage::Starting | Stage::Listening).then_some(Effect::Stop);
             }
             (Stage::Starting | Stage::Listening, Event::NewerStart | Event::Finished(Ok(_)))
@@ -995,6 +1095,75 @@ impl State {
             }
         }
         None
+    }
+
+    /// The status now, with `changes` to the live segments.
+    fn update(&self, changes: SegmentChanges) -> CaptureUpdate {
+        let stalled = self.lifecycle.is_stalled();
+        let (session, status, error, audio_stopped_at_ms) = match &self.lifecycle {
+            Lifecycle::Idle(IdleState::Ready { error }) => {
+                (None, "Ready".into(), error.clone(), None)
+            }
+            Lifecycle::Idle(IdleState::Saved {
+                session,
+                status,
+                audio_stopped_at_ms: stopped,
+            }) => (Some(session.clone()), status.clone(), None, *stopped),
+            Lifecycle::Idle(IdleState::Failed {
+                session,
+                status,
+                error,
+            }) => (session.clone(), status.clone(), Some(error.clone()), None),
+            Lifecycle::Preparing { session, status } => {
+                (Some(session.clone()), status.clone(), None, None)
+            }
+            Lifecycle::Starting(active)
+            | Lifecycle::Listening(active)
+            | Lifecycle::Finalizing(active) => {
+                let persistence_error = active.persistence.error.borrow().clone();
+                return CaptureUpdate {
+                    session: Some(active.session.clone()),
+                    phase: self.lifecycle.phase(),
+                    status: active.status.clone(),
+                    error: persistence_error
+                        .or_else(|| active.error.clone())
+                        .or_else(|| {
+                            stalled.then(|| {
+                                failure("Transcription has stalled; audio recovery is required.")
+                            })
+                        }),
+                    amplitude: active.amplitude,
+                    changes,
+                    revision: self.revision,
+                    health: active.health,
+                    audio_interrupted: active.audio_interrupted,
+                    transcription: active.transcription.clone(),
+                    degraded: match &active.transcription {
+                        Transcription::Batch { degraded, .. } => degraded.clone(),
+                        _ => None,
+                    },
+                    stalled,
+                    provider: active.provider.clone(),
+                    audio_stopped_at_ms: None,
+                };
+            }
+        };
+        CaptureUpdate {
+            session,
+            phase: self.lifecycle.phase(),
+            status,
+            error,
+            amplitude: (0, 0),
+            changes,
+            revision: self.revision,
+            health: Health::default(),
+            audio_interrupted: false,
+            transcription: Transcription::AwaitingListener,
+            degraded: None,
+            stalled: false,
+            provider: "".into(),
+            audio_stopped_at_ms,
+        }
     }
 
     /// Takes the capture out of the slot, where [`Self::stage`] found it.
@@ -1121,7 +1290,7 @@ impl ListenerRuntime for Adapter {
         ) && let Some(active) = state.lifecycle.active_mut()
         {
             active.status = status.into();
-            state.revision += 1;
+            state.changed(Default::default());
         }
     }
 
@@ -1141,7 +1310,7 @@ impl ListenerRuntime for Adapter {
             .unwrap_or_else(|poison| poison.into_inner());
         if let Some(active) = state.session_capture_mut(&session) {
             active.apply_listener_error(&error, audio);
-            state.revision += 1;
+            state.changed(Default::default());
             return;
         }
         if audio && update_health(&mut Health::default(), &error).is_some() {
@@ -1149,7 +1318,7 @@ impl ListenerRuntime for Adapter {
         }
         if let Lifecycle::Idle(IdleState::Ready { error: slot }) = &mut state.lifecycle {
             *slot = Some(failure(error));
-            state.revision += 1;
+            state.changed(Default::default());
         }
     }
 
@@ -1171,6 +1340,7 @@ impl ListenerRuntime for Adapter {
                     if mic > 100 || speaker > 100 {
                         active.audible = Instant::now();
                     }
+                    state.report_status(Default::default());
                 }
             }
             SessionDataEvent::TranscriptDelta { session_id, delta } => {
@@ -1207,23 +1377,10 @@ impl ListenerRuntime for Adapter {
                 {
                     return;
                 }
-                for id in delta.removed_ids {
-                    state.changes.insert(id, None);
-                }
-                for segment in delta.upserts {
-                    state
-                        .changes
-                        .insert(segment.id.clone(), Some(Arc::new(segment)));
-                }
-                if state.changes.len() > 10_000 {
-                    if let Some(active) = state.lifecycle.active_mut() {
-                        active.error = Some(failure(
-                            "Transcript display backlog full; durable data remains in the journal.",
-                        ));
-                    }
-                    state.changes.clear();
-                }
-                state.revision += 1;
+                let removed = delta.removed_ids.into_iter().map(|id| (id, None));
+                let upserts = delta.upserts.into_iter();
+                let upserts = upserts.map(|segment| (segment.id.clone(), Some(Arc::new(segment))));
+                state.changed(removed.chain(upserts).collect());
             }
             SessionDataEvent::MicDropouts { session_id, .. } => {
                 if let Some(active) = state.session_capture_mut(&session_id) {
@@ -1231,7 +1388,7 @@ impl ListenerRuntime for Adapter {
                         "Microphone dropouts detected; transcript may be incomplete.",
                     ));
                     active.record_incident(IncidentKind::Transcription);
-                    state.revision += 1;
+                    state.changed(Default::default());
                 }
             }
             SessionDataEvent::MicMuted { .. } | SessionDataEvent::MicIsolated { .. } => {}
@@ -1297,12 +1454,7 @@ impl Adapter {
             }
             Lifecycle::Preparing { session, .. } => {
                 let session = session.clone();
-                state.lifecycle = Lifecycle::Idle(IdleState::Failed {
-                    session: Some(session),
-                    status: "Recording could not start.".into(),
-                    error,
-                });
-                state.revision += 1;
+                state.fail_start(&session, error);
             }
             Lifecycle::Idle(idle) => {
                 let session = idle.session();
@@ -1312,7 +1464,7 @@ impl Adapter {
                     status,
                     error,
                 });
-                state.revision += 1;
+                state.changed(Default::default());
             }
         }
     }
@@ -1444,6 +1596,7 @@ mod callback_tests {
             memo: String::new(),
             recovery: None,
             setup: None,
+            substituted: None,
         };
         let prepared = prepare(runtime, session, transcript.clone(), &config, 0)
             .await
@@ -1620,6 +1773,34 @@ mod callback_tests {
         state
     }
 
+    /// A recorder that ends on its own fails the recording; one that was stopped fails its save.
+    #[test]
+    fn a_recorder_that_fails_while_listening_reports_the_recording_stage() {
+        let failed_at = |stopped: bool| {
+            let activities = Activities::default();
+            let mut state = sync_listening_state(SessionId("note".into()), "cap", &activities);
+            let (events, mut reports) = futures::channel::mpsc::unbounded();
+            state.events = Some(events);
+            if let Some(active) = state.lifecycle.active_mut() {
+                active.live_at = Some(Instant::now());
+            }
+            if stopped {
+                state.on("cap", Event::Finalizing);
+            }
+            state.on("cap", Event::Inactive);
+            state.on("cap", Event::Finished(Err(failure("audio_stream_failed"))));
+            std::iter::from_fn(|| reports.try_recv().ok()).find_map(|event| match event {
+                CaptureEvent::Ended {
+                    outcome: Err((stage, _)),
+                    ..
+                } => Some(stage),
+                _ => None,
+            })
+        };
+        assert_eq!(failed_at(false), Some("recording"));
+        assert_eq!(failed_at(true), Some("finalize"));
+    }
+
     /// Every stage against every event, including the pairs a stage ignores: where the capture
     /// goes, what the caller must do, and what the slot shows after.
     #[test]
@@ -1705,6 +1886,153 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
         let mut state = state_in(Stage::Listening, &activities);
         assert!(state.on("ended-capture", event("Failed")).is_none());
         assert!(state.lifecycle.active().unwrap().error.is_none());
+    }
+
+    impl Transcription {
+        /// Whether the listener last reported live, as the flag this replaced did.
+        fn live_active(&self) -> Option<bool> {
+            match self {
+                Self::AwaitingListener => None,
+                Self::Live => Some(true),
+                Self::Batch { .. } | Self::AudioOnly { .. } => Some(false),
+            }
+        }
+
+        fn degraded(&self) -> Option<&DegradedError> {
+            match self {
+                Self::Batch { degraded, .. } => degraded.as_ref(),
+                _ => None,
+            }
+        }
+    }
+
+    /// Every transcription state against every listener report, including the ones the listener
+    /// never sends: where the transcription goes, and whether batch left the repair pending.
+    #[test]
+    fn transcription_mode_follows_listener_events() {
+        use TranscriptionMode::{Batch, Live};
+        let timeout = || Some(DegradedError::ConnectionTimeout);
+        let audio_only = |lost| Transcription::AudioOnly {
+            setup: super::super::config::Setup::Provider,
+            lost,
+        };
+        let states = [
+            ("AwaitingListener", Transcription::AwaitingListener),
+            ("Live", Transcription::Live),
+            (
+                "Batch",
+                Transcription::Batch {
+                    by_choice: true,
+                    degraded: None,
+                },
+            ),
+            (
+                "Fallback",
+                Transcription::Batch {
+                    by_choice: false,
+                    degraded: timeout(),
+                },
+            ),
+            ("AudioOnly", audio_only(None)),
+            ("AudioOnlyLost", audio_only(Some(500))),
+        ];
+        let signal = |name: &str| match name {
+            "Live" => Listener::Mode(Live, Live, None),
+            "Fallback" => Listener::Mode(Live, Batch, timeout()),
+            "Batch" => Listener::Mode(Batch, Batch, None),
+            "LiveWithError" => Listener::Mode(Live, Live, timeout()),
+            "LiveAfterBatch" => Listener::Mode(Batch, Live, None),
+            "AudioLost" => Listener::Source(Some(1_000)),
+            "AudioBack" => Listener::Source(None),
+            _ => unreachable!(),
+        };
+        let mut table = Vec::new();
+        for (from, transcription) in states {
+            for name in [
+                "Live",
+                "Fallback",
+                "Batch",
+                "LiveWithError",
+                "LiveAfterBatch",
+                "AudioLost",
+                "AudioBack",
+            ] {
+                let activities = Activities::default();
+                let mut active =
+                    sync_listening_state(SessionId("note".into()), "cap", &activities).take_front();
+                active.transcription = transcription.clone();
+                active.on_listener_mode(signal(name));
+                let repair = if active.repair_progress.is_incomplete() {
+                    "pending"
+                } else {
+                    "complete"
+                };
+                table.push(format!(
+                    "{from} + {name} -> {:?}, repair {repair}",
+                    active.transcription
+                ));
+            }
+        }
+        let expected = "\
+AwaitingListener + Live -> Live, repair complete
+AwaitingListener + Fallback -> Batch { by_choice: false, degraded: Some(ConnectionTimeout) }, repair pending
+AwaitingListener + Batch -> Batch { by_choice: true, degraded: None }, repair pending
+AwaitingListener + LiveWithError -> AwaitingListener, repair complete
+AwaitingListener + LiveAfterBatch -> AwaitingListener, repair complete
+AwaitingListener + AudioLost -> AwaitingListener, repair complete
+AwaitingListener + AudioBack -> AwaitingListener, repair complete
+Live + Live -> Live, repair complete
+Live + Fallback -> Batch { by_choice: false, degraded: Some(ConnectionTimeout) }, repair pending
+Live + Batch -> Batch { by_choice: true, degraded: None }, repair pending
+Live + LiveWithError -> Live, repair complete
+Live + LiveAfterBatch -> Live, repair complete
+Live + AudioLost -> Live, repair complete
+Live + AudioBack -> Live, repair complete
+Batch + Live -> Live, repair complete
+Batch + Fallback -> Batch { by_choice: false, degraded: Some(ConnectionTimeout) }, repair pending
+Batch + Batch -> Batch { by_choice: true, degraded: None }, repair pending
+Batch + LiveWithError -> Batch { by_choice: true, degraded: None }, repair complete
+Batch + LiveAfterBatch -> Batch { by_choice: true, degraded: None }, repair complete
+Batch + AudioLost -> Batch { by_choice: true, degraded: None }, repair complete
+Batch + AudioBack -> Batch { by_choice: true, degraded: None }, repair complete
+Fallback + Live -> Live, repair complete
+Fallback + Fallback -> Batch { by_choice: false, degraded: Some(ConnectionTimeout) }, repair pending
+Fallback + Batch -> Batch { by_choice: true, degraded: None }, repair pending
+Fallback + LiveWithError -> Batch { by_choice: false, degraded: Some(ConnectionTimeout) }, repair complete
+Fallback + LiveAfterBatch -> Batch { by_choice: false, degraded: Some(ConnectionTimeout) }, repair complete
+Fallback + AudioLost -> Batch { by_choice: false, degraded: Some(ConnectionTimeout) }, repair complete
+Fallback + AudioBack -> Batch { by_choice: false, degraded: Some(ConnectionTimeout) }, repair complete
+AudioOnly + Live -> AudioOnly { setup: Provider, lost: None }, repair complete
+AudioOnly + Fallback -> AudioOnly { setup: Provider, lost: None }, repair complete
+AudioOnly + Batch -> AudioOnly { setup: Provider, lost: None }, repair complete
+AudioOnly + LiveWithError -> AudioOnly { setup: Provider, lost: None }, repair complete
+AudioOnly + LiveAfterBatch -> AudioOnly { setup: Provider, lost: None }, repair complete
+AudioOnly + AudioLost -> AudioOnly { setup: Provider, lost: Some(1000) }, repair complete
+AudioOnly + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair complete
+AudioOnlyLost + Live -> AudioOnly { setup: Provider, lost: Some(500) }, repair complete
+AudioOnlyLost + Fallback -> AudioOnly { setup: Provider, lost: Some(500) }, repair complete
+AudioOnlyLost + Batch -> AudioOnly { setup: Provider, lost: Some(500) }, repair complete
+AudioOnlyLost + LiveWithError -> AudioOnly { setup: Provider, lost: Some(500) }, repair complete
+AudioOnlyLost + LiveAfterBatch -> AudioOnly { setup: Provider, lost: Some(500) }, repair complete
+AudioOnlyLost + AudioLost -> AudioOnly { setup: Provider, lost: Some(500) }, repair complete
+AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair complete";
+        assert_eq!(table.join("\n"), expected);
+
+        // Reconnecting after a fallback goes live and keeps the repair the fallback left; a report
+        // the listener never sends keeps the mode but still records its error.
+        let activities = Activities::default();
+        let mut active =
+            sync_listening_state(SessionId("note".into()), "cap", &activities).take_front();
+        active.apply_active_event(Live, Batch, timeout(), true);
+        active.apply_active_event(Live, Live, None, true);
+        assert!(matches!(active.transcription, Transcription::Live));
+        assert!(active.repair_progress.is_incomplete());
+        let mut active =
+            sync_listening_state(SessionId("other".into()), "cap", &activities).take_front();
+        active.apply_active_event(Live, Live, None, true);
+        active.apply_active_event(Live, Live, timeout(), true);
+        assert!(matches!(active.transcription, Transcription::Live));
+        assert!(active.error.is_some() && active.repair_progress.is_incomplete());
     }
 
     /// An earlier recording that fails while it saves in the background keeps the failure to
@@ -1807,8 +2135,6 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
                 .ended
                 .push_back(SavedInBackground {
                     session: SessionId(session.into()),
-                    setup: None,
-                    audio_stopped_at_ms: None,
                     error,
                 });
             assert_eq!(capture.take_saved_in_background().len(), 1);
@@ -2034,6 +2360,102 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
         activities.acquire(session).unwrap();
         runtime.shutdown().await.unwrap();
         std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn each_failed_finish_is_reported_to_sentry_once() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        fn reports(listener_error: Option<&str>, fail_final_write: bool) -> Vec<Vec<String>> {
+            let captured = crate::telemetry::capture_sanitized(|| {
+                let _subscriber = tracing::subscriber::set_default(
+                    tracing_subscriber::registry().with(crate::telemetry::sentry_tracing_layer()),
+                );
+                let executor = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                executor.block_on(async {
+                    let directory = std::env::temp_dir()
+                        .join(format!("anarlog-capture-{}", uuid::Uuid::new_v4()));
+                    std::fs::create_dir(&directory).unwrap();
+                    let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                        database: directory.join("db.sqlite"),
+                    })
+                    .unwrap();
+                    ready.receive().await.unwrap();
+                    let state = prepare_listening_state(
+                        &runtime,
+                        &SessionId("fixture".into()),
+                        directory.clone(),
+                        "cap-fail",
+                        &Activities::default(),
+                        false,
+                        0,
+                    )
+                    .await;
+                    if fail_final_write {
+                        runtime
+                            .submit(|services| async move {
+                                services
+                                    .executor
+                                    .execute(
+                                        "CREATE TRIGGER finish_fails BEFORE UPDATE OF ended_at_ms ON transcripts BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END".into(),
+                                        Vec::new(),
+                                    )
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(failure)
+                            })
+                            .unwrap()
+                            .receive()
+                            .await
+                            .unwrap();
+                    }
+                    let (_meeting_runtime, meeting_router) = test_meeting();
+                    let storage: Arc<dyn StorageRuntime> = Arc::new(Storage);
+                    let mut finishing = tokio::task::JoinSet::new();
+                    let ended = SessionLifecycleEvent::Inactive {
+                        session_id: "fixture".into(),
+                        audio_path: None,
+                        error: listener_error.map(str::to_owned),
+                    };
+                    dispatch_lifecycle(
+                        &runtime,
+                        &state,
+                        &meeting_router,
+                        &storage,
+                        &mut finishing,
+                        ended,
+                        Some("cap-fail".into()),
+                    )
+                    .await
+                    .unwrap();
+                    while finishing.join_next().await.is_some() {}
+                    assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Failed);
+                    runtime.shutdown().await.unwrap();
+                    std::fs::remove_dir_all(directory).unwrap();
+                });
+            });
+            crate::telemetry::fingerprints(&captured)
+        }
+
+        let _consent = crate::telemetry::consent_test_guard();
+        crate::telemetry::set_crash_reporting_enabled(true);
+        let listener_failed = reports(Some("audio_stream_failed"), false);
+        let final_write_failed = reports(None, true);
+        crate::telemetry::set_crash_reporting_enabled(false);
+
+        assert_eq!(listener_failed.len(), 1, "{listener_failed:?}");
+        assert_eq!(
+            listener_failed[0][0], "transcription",
+            "{listener_failed:?}"
+        );
+        assert_eq!(final_write_failed.len(), 1, "{final_write_failed:?}");
+        assert!(
+            final_write_failed[0][0].starts_with("desktop_gpui::meeting::capture:"),
+            "{final_write_failed:?}"
+        );
     }
 
     #[tokio::test]
@@ -2337,6 +2759,7 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         })
@@ -3076,7 +3499,10 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
         {
             let mut state = state.lock().unwrap();
             let active = state.lifecycle.active_mut().unwrap();
-            active.setup = Some(super::super::config::Setup::Provider);
+            active.transcription = Transcription::AudioOnly {
+                setup: super::super::config::Setup::Provider,
+                lost: None,
+            };
             active.apply_active_event(
                 TranscriptionMode::Batch,
                 TranscriptionMode::Batch,
@@ -3172,7 +3598,10 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
             let part = {
                 let mut state = state.lock().unwrap();
                 let active = state.lifecycle.active_mut().unwrap();
-                active.setup = Some(super::super::config::Setup::Provider);
+                active.transcription = Transcription::AudioOnly {
+                    setup: super::super::config::Setup::Provider,
+                    lost: None,
+                };
                 active.apply_active_event(
                     TranscriptionMode::Batch,
                     TranscriptionMode::Batch,
@@ -3293,7 +3722,10 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
         let chunk = {
             let mut state = state.lock().unwrap();
             let active = state.lifecycle.active_mut().unwrap();
-            active.setup = Some(super::super::config::Setup::Provider);
+            active.transcription = Transcription::AudioOnly {
+                setup: super::super::config::Setup::Provider,
+                lost: None,
+            };
             active.apply_active_event(
                 TranscriptionMode::Batch,
                 TranscriptionMode::Batch,
@@ -3379,6 +3811,7 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
             memo: String::new(),
             recovery: None,
             setup: Some(super::super::config::Setup::Provider),
+            substituted: None,
         };
         let prepared = prepare(
             &runtime,
@@ -3505,6 +3938,7 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
             memo: String::new(),
             recovery: None,
             setup: Some(super::super::config::Setup::Provider),
+            substituted: None,
         };
         let transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
         prepare(&runtime, &session, transcript.clone(), &config, 0)
@@ -3583,7 +4017,10 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
             let mut state = state.lock().unwrap();
             state.exit_after_release = true;
             let active = state.lifecycle.active_mut().unwrap();
-            active.setup = Some(super::super::config::Setup::Provider);
+            active.transcription = Transcription::AudioOnly {
+                setup: super::super::config::Setup::Provider,
+                lost: None,
+            };
             active.apply_active_event(
                 TranscriptionMode::Batch,
                 TranscriptionMode::Batch,
@@ -3684,10 +4121,10 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
                 0,
             )
             .await;
-            if setup.is_some() {
+            if let Some(setup) = setup {
                 let mut state = state.lock().unwrap();
                 let active = state.lifecycle.active_mut().unwrap();
-                active.setup = setup;
+                active.transcription = Transcription::AudioOnly { setup, lost: None };
                 active.apply_active_event(
                     TranscriptionMode::Batch,
                     TranscriptionMode::Batch,
@@ -4636,6 +5073,7 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
                         memo: String::new(),
                         recovery: Some(recovery),
                         setup: None,
+                        substituted: None,
                     })
                 })
             }),
@@ -5015,10 +5453,10 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
             assert_eq!(guard.lifecycle.phase(), Phase::Finalizing);
             let active = guard.lifecycle.active().unwrap();
             assert_eq!(active.status.as_ref(), "Finalizing transcript…");
-            assert!(active.batch);
-            assert_eq!(active.live_active, Some(false));
+            assert!(active.transcription.batch());
+            assert_eq!(active.transcription.live_active(), Some(false));
             assert!(matches!(
-                active.degraded,
+                active.transcription.degraded(),
                 Some(DegradedError::ConnectionTimeout)
             ));
             assert!(active.repair_progress.is_incomplete());
@@ -5137,20 +5575,23 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
 
     type SentryReports = Arc<std::sync::Mutex<Vec<::sentry::protocol::Event<'static>>>>;
 
-    fn capture_sentry_reports() -> (SentryReports, ::sentry::ClientInitGuard) {
+    /// A hub of the test's own, bound with `SentryFutureExt::bind_hub`, so reports from other
+    /// tests running at the same time never reach this test's sink.
+    fn capture_sentry_reports() -> (SentryReports, Arc<::sentry::Hub>) {
         let reports = SentryReports::default();
         let sink = reports.clone();
-        let guard = ::sentry::init((
-            "https://public@example.ingest.sentry.io/123456",
-            ::sentry::ClientOptions {
-                before_send: Some(Arc::new(move |event| {
-                    sink.lock().unwrap().push(event);
-                    None
-                })),
-                ..Default::default()
-            },
-        ));
-        (reports, guard)
+        let client = ::sentry::Client::from(::sentry::apply_defaults(::sentry::ClientOptions {
+            dsn: "https://public@example.ingest.sentry.io/123456"
+                .parse()
+                .ok(),
+            before_send: Some(Arc::new(move |event| {
+                sink.lock().unwrap().push(event);
+                None
+            })),
+            ..Default::default()
+        }));
+        let hub = Arc::new(::sentry::Hub::new(Some(Arc::new(client)), Arc::default()));
+        (reports, hub)
     }
 
     /// A batch provider that answers every request with 503 once it has read the body.
@@ -5229,9 +5670,11 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn a_failed_finalizing_repair_sends_one_report_tagged_with_its_kind() {
+        use ::sentry::SentryFutureExt;
+
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let _consent = crate::telemetry::consent_test_guard();
-        let (reports, _sentry) = capture_sentry_reports();
+        let (reports, hub) = capture_sentry_reports();
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: dir.path().join("finalizing-failure.sqlite"),
@@ -5266,40 +5709,44 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
         write_silent_chunk(chunks.join(format!("{started}-0-1000-0.mp3")));
 
         crate::telemetry::set_crash_reporting_enabled(true);
-        for event in [
-            SessionLifecycleEvent::Finalizing {
-                session_id: session.0.to_string(),
-            },
-            SessionLifecycleEvent::Active {
-                session_id: session.0.to_string(),
-                requested_transcription_mode: TranscriptionMode::Live,
-                current_transcription_mode: TranscriptionMode::Batch,
-                error: Some(DegradedError::ConnectionTimeout),
-            },
-        ] {
+        let finished = async {
+            for event in [
+                SessionLifecycleEvent::Finalizing {
+                    session_id: session.0.to_string(),
+                },
+                SessionLifecycleEvent::Active {
+                    session_id: session.0.to_string(),
+                    requested_transcription_mode: TranscriptionMode::Live,
+                    current_transcription_mode: TranscriptionMode::Batch,
+                    error: Some(DegradedError::ConnectionTimeout),
+                },
+            ] {
+                handle_lifecycle(
+                    &runtime,
+                    &state,
+                    &meeting_router,
+                    &storage,
+                    event,
+                    Some("cap-fin-fail".into()),
+                )
+                .await
+                .unwrap();
+            }
             handle_lifecycle(
                 &runtime,
                 &state,
                 &meeting_router,
                 &storage,
-                event,
+                SessionLifecycleEvent::Inactive {
+                    session_id: session.0.to_string(),
+                    audio_path: None,
+                    error: None,
+                },
                 Some("cap-fin-fail".into()),
             )
             .await
-            .unwrap();
         }
-        let finished = handle_lifecycle(
-            &runtime,
-            &state,
-            &meeting_router,
-            &storage,
-            SessionLifecycleEvent::Inactive {
-                session_id: session.0.to_string(),
-                audio_path: None,
-                error: None,
-            },
-            Some("cap-fin-fail".into()),
-        )
+        .bind_hub(hub)
         .await;
         crate::telemetry::set_crash_reporting_enabled(false);
         server_task.abort();
@@ -5414,9 +5861,11 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
     #[tokio::test]
     #[allow(clippy::await_holding_lock)]
     async fn a_failed_inherited_repair_sends_one_report_tagged_with_its_kind() {
+        use ::sentry::SentryFutureExt;
+
         let _lock = CAPTURE_TEST_LOCK.lock().await;
         let _consent = crate::telemetry::consent_test_guard();
-        let (reports, _sentry) = capture_sentry_reports();
+        let (reports, hub) = capture_sentry_reports();
         let dir = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
             database: dir.path().join("inherited-failure.sqlite"),
@@ -5470,7 +5919,9 @@ SavingInBackground + Failed -> SavingInBackground, -, Listening";
         write_silent_chunk(chunks.join(format!("{earlier}-0-1000-0.mp3")));
 
         crate::telemetry::set_crash_reporting_enabled(true);
-        repair_inherited_once(&runtime, &session, &repair, &primary).await;
+        repair_inherited_once(&runtime, &session, &repair, &primary)
+            .bind_hub(hub)
+            .await;
         crate::telemetry::set_crash_reporting_enabled(false);
         server_task.abort();
         runtime.shutdown().await.unwrap();
@@ -6166,6 +6617,7 @@ enum Command {
     },
     Stop(oneshot::Sender<Result<()>>),
     StopCapture(CaptureIdentity, oneshot::Sender<Result<bool>>),
+    StopSessions(Vec<SessionId>, oneshot::Sender<Result<()>>),
     Devices(oneshot::Sender<Result<Devices>>),
     Microphone(Option<String>, oneshot::Sender<Result<()>>),
     AudioPath(SessionId, oneshot::Sender<Result<PathBuf>>),
@@ -6227,7 +6679,11 @@ impl CaptureService {
     ) -> Result<Self> {
         let (sender, mut commands) = mpsc::channel(8);
         let (urgent_stops, mut urgent_stop_rx) = mpsc::unbounded_channel();
-        let state = Arc::new(Mutex::new(State::default()));
+        let (events, reports) = futures::channel::mpsc::unbounded();
+        let mut state = State::default();
+        (state.events, state.reports) = (Some(events), Some(reports));
+        state.report_status(Default::default());
+        let state = Arc::new(Mutex::new(state));
         let shared = state.clone();
         let selected_microphone = Arc::new(Mutex::new(None));
         let worker_microphone = selected_microphone.clone();
@@ -6395,6 +6851,28 @@ impl CaptureService {
                                 .await;
                                 let _ = reply.send(result);
                             }
+                            Some(Command::StopSessions(sessions, reply)) => {
+                                let active = thread_runtime.active().map(|active| active.identity).filter(|capture| {
+                                    sessions.iter().any(|session| *session.0 == capture.session_id)
+                                });
+                                let result = match active {
+                                    Some(capture) => stop_capture_on_worker(
+                                        &runtime,
+                                        &root,
+                                        &shared,
+                                        &thread_runtime,
+                                        &thread_router,
+                                        &adapter,
+                                        &mut lifecycle,
+                                        &mut finishing,
+                                        capture,
+                                    )
+                                    .await
+                                    .map(drop),
+                                    None => Ok(()),
+                                };
+                                let _ = reply.send(result);
+                            }
                             Some(Command::Devices(reply)) => {
                                 let audio = thread_router.clone();
                                 let result = tokio::task::spawn_blocking(move || Devices {
@@ -6427,7 +6905,16 @@ impl CaptureService {
                                 let _ = reply.send(result);
                             }
                             None => {
-                                let _ = root.call(RootMsg::StopSession, Some(Duration::from_secs(30))).await;
+                                crate::log_err!(
+                                    root.call(RootMsg::StopSession, Some(Duration::from_secs(30)))
+                                        .await
+                                        .map_err(failure)
+                                        .and_then(|stopped| {
+                                            stopped.success_or_else(|| {
+                                                failure("The recording didn't stop before capture shut down.")
+                                            })
+                                        })
+                                );
                                 while finishing.join_next().await.is_some() {}
                                 root.stop(None);
                                 let _ = root_task.await;
@@ -6596,6 +7083,16 @@ impl CaptureService {
         Ok(receive)
     }
 
+    /// Once the worker reaches this request, after any start queued before it, stops the capture
+    /// in front if it belongs to one of these notes, and leaves any other note's capture alone.
+    pub fn stop_sessions(&self, sessions: Vec<SessionId>) -> Result<oneshot::Receiver<Result<()>>> {
+        let (reply, receive) = oneshot::channel();
+        self.sender
+            .try_send(Command::StopSessions(sessions, reply))
+            .map_err(|_| ServiceError::Busy)?;
+        Ok(receive)
+    }
+
     pub fn devices(&self) -> Result<oneshot::Receiver<Result<Devices>>> {
         let (reply, receive) = oneshot::channel();
         self.sender
@@ -6665,7 +7162,8 @@ impl CaptureService {
     }
 
     /// How earlier recordings that saved in the background ended, since the last call.
-    pub fn take_saved_in_background(&self) -> Vec<SavedInBackground> {
+    #[cfg(test)]
+    pub(crate) fn take_saved_in_background(&self) -> Vec<SavedInBackground> {
         let mut state = self
             .state
             .lock()
@@ -6675,7 +7173,6 @@ impl CaptureService {
             return Vec::new();
         }
         let saved = state.ended.range(state.reported..).cloned().collect();
-        // Once the app has them, only each note's last failure stays, for a quit that waited on it.
         let failures: Vec<_> = state.failures().cloned().collect();
         let skip = failures.len().saturating_sub(16);
         state.ended = failures.into_iter().skip(skip).collect();
@@ -6683,153 +7180,21 @@ impl CaptureService {
         saved
     }
 
-    pub fn take_update(&self, after: u64) -> CaptureUpdate {
-        let mut state = self
-            .state
+    /// What the worker reports from its start, its status first; only the first caller gets it.
+    pub fn events(&self) -> Option<futures::channel::mpsc::UnboundedReceiver<CaptureEvent>> {
+        self.state
             .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        let stalled = state.lifecycle.is_stalled();
-        if !state.changes.is_empty() {
-            let changes = Arc::new(std::mem::take(&mut state.changes));
-            let revision = state.revision;
-            state.history.push_back((revision, changes));
-            while state.history.len() > 16 {
-                if let Some((revision, _)) = state.history.pop_front() {
-                    state.dropped_through = revision;
-                }
-            }
-        }
-        let resync = after < state.dropped_through;
-        let mut changes = BTreeMap::new();
-        for (_, updates) in state
-            .history
-            .iter()
-            .filter(|(revision, _)| *revision > after)
-        {
-            changes.extend(
-                updates
-                    .iter()
-                    .map(|(id, segment)| (id.clone(), segment.clone())),
-            );
-        }
-        let phase = state.lifecycle.phase();
-        let revision = state.revision;
-        match &state.lifecycle {
-            Lifecycle::Idle(IdleState::Ready { error }) => CaptureUpdate {
-                session: None,
-                phase,
-                status: "Ready".into(),
-                error: error.clone(),
-                amplitude: (0, 0),
-                changes,
-                revision,
-                resync,
-                health: Health::default(),
-                audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
-                degraded: None,
-                stalled: false,
-                provider: "".into(),
-                setup: None,
-                audio_stopped_at_ms: None,
-            },
-            Lifecycle::Idle(IdleState::Saved {
-                session,
-                status,
-                audio_stopped_at_ms,
-            }) => CaptureUpdate {
-                session: Some(session.clone()),
-                phase,
-                status: status.clone(),
-                error: None,
-                amplitude: (0, 0),
-                changes,
-                revision,
-                resync,
-                health: Health::default(),
-                audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
-                degraded: None,
-                stalled: false,
-                provider: "".into(),
-                setup: None,
-                audio_stopped_at_ms: *audio_stopped_at_ms,
-            },
-            Lifecycle::Idle(IdleState::Failed {
-                session,
-                status,
-                error,
-            }) => CaptureUpdate {
-                session: session.clone(),
-                phase,
-                status: status.clone(),
-                error: Some(error.clone()),
-                amplitude: (0, 0),
-                changes,
-                revision,
-                resync,
-                health: Health::default(),
-                audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
-                degraded: None,
-                stalled: false,
-                provider: "".into(),
-                setup: None,
-                audio_stopped_at_ms: None,
-            },
-            Lifecycle::Preparing { session, status } => CaptureUpdate {
-                session: Some(session.clone()),
-                phase,
-                status: status.clone(),
-                error: None,
-                amplitude: (0, 0),
-                changes,
-                revision,
-                resync,
-                health: Health::default(),
-                audio_interrupted: false,
-                requested_live: None,
-                live_active: None,
-                degraded: None,
-                stalled: false,
-                provider: "".into(),
-                setup: None,
-                audio_stopped_at_ms: None,
-            },
-            Lifecycle::Starting(active)
-            | Lifecycle::Listening(active)
-            | Lifecycle::Finalizing(active) => {
-                let persistence_error = active.persistence.error.borrow().clone();
-                CaptureUpdate {
-                    session: Some(active.session.clone()),
-                    phase,
-                    status: active.status.clone(),
-                    error: persistence_error
-                        .or_else(|| active.error.clone())
-                        .or_else(|| {
-                            stalled.then(|| {
-                                failure("Transcription has stalled; audio recovery is required.")
-                            })
-                        }),
-                    amplitude: active.amplitude,
-                    changes,
-                    revision,
-                    resync,
-                    health: active.health,
-                    audio_interrupted: active.audio_interrupted,
-                    requested_live: active.requested_live,
-                    live_active: active.live_active,
-                    degraded: active.degraded.clone(),
-                    stalled,
-                    provider: active.provider.clone(),
-                    setup: active.setup,
-                    audio_stopped_at_ms: None,
-                }
-            }
-        }
+            .unwrap_or_else(|poison| poison.into_inner())
+            .reports
+            .take()
+    }
+
+    /// The status now. Live segment changes reach the app only through [`Self::events`].
+    pub fn take_update(&self, _after: u64) -> CaptureUpdate {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .update(SegmentChanges::new())
     }
 }
 
@@ -7237,10 +7602,17 @@ async fn start(
                 config.retention,
                 config.provider.as_str().into(),
             );
-            active.setup = config.setup;
+            if let Some(setup) = config.setup {
+                active.transcription = Transcription::AudioOnly { setup, lost: None };
+            }
+            state.report(CaptureEvent::Started {
+                session: session.clone(),
+                provider: active.provider.clone(),
+                setup: config.setup,
+                substituted: config.substituted,
+            });
             state.lifecycle = Lifecycle::Starting(active);
-            state.changes.clear();
-            state.history.clear();
+            state.report_status(Default::default());
         }
         #[cfg(test)]
         if let Some(hook) = shared
@@ -7278,12 +7650,19 @@ async fn start(
                 let root = root.clone();
                 let stop_id = capture_id.clone();
                 tokio::spawn(async move {
-                    let _ = root
-                        .call(
+                    crate::log_err!(
+                        root.call(
                             |reply| RootMsg::StopCaptureIfActive(stop_id, reply),
                             Some(Duration::from_secs(5)),
                         )
-                        .await;
+                        .await
+                        .map_err(failure)
+                        .and_then(|stopped| {
+                            stopped.success_or_else(|| {
+                                failure("The capture whose start timed out didn't stop.")
+                            })
+                        })
+                    );
                 });
                 report_start_failure(
                     "capture_start",
@@ -7421,12 +7800,10 @@ async fn start(
     }
     .await;
     if let Err(error) = &outcome {
-        let aborted = {
-            let mut state = shared.lock().unwrap_or_else(|poison| poison.into_inner());
-            let aborted = state.lifecycle.fail_start(&session, error.clone());
-            state.revision += 1;
-            aborted
-        };
+        let aborted = shared
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .fail_start(&session, error.clone());
         if let Some(active) = aborted {
             active.repair.inherited_recovery.cancellation.cancel();
             active.repair.recovery.cancellation.cancel();
@@ -7895,6 +8272,7 @@ async fn dispatch_lifecycle(
     Ok(())
 }
 
+/// Only a finish fails, and [`finish`] reports its failures, so callers may drop the result.
 async fn handle_lifecycle(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
@@ -7957,7 +8335,8 @@ fn emit_capture_finish_events(
     snapshot: &FinishSnapshot,
     error: Option<(&'static str, &str, Option<BatchFailureKind>)>,
 ) {
-    let transcription_requested = snapshot.live_active || snapshot.requested_live || snapshot.batch;
+    let batch = snapshot.transcription.batch();
+    let live = matches!(snapshot.transcription, Transcription::Live);
     let provider = snapshot.provider.as_ref();
     let latency_ms = json!(snapshot.stopped_at.elapsed().as_millis() as u64);
     let coverage = crate::telemetry::coverage_properties(snapshot.repair.recovery.coverage());
@@ -7965,13 +8344,13 @@ fn emit_capture_finish_events(
         "session_completed",
         &[
             ("duration_seconds", json!(snapshot.duration_seconds)),
-            ("transcription_requested", json!(transcription_requested)),
+            ("transcription_requested", json!(batch || live)),
             ("completion_reason", json!("capture_stopped")),
         ],
     );
     match error {
         None => {
-            if snapshot.batch {
+            if batch {
                 crate::telemetry::track(
                     "transcription_completed",
                     &[
@@ -7984,7 +8363,7 @@ fn emit_capture_finish_events(
                     ]
                     .concat(),
                 );
-            } else if snapshot.live_active || transcription_requested {
+            } else if live {
                 crate::telemetry::track(
                     "transcription_completed",
                     &[
@@ -8009,7 +8388,7 @@ fn emit_capture_finish_events(
         Some((stage, message, kind)) => {
             let mode = if stage == "batch_repair" {
                 "post_capture"
-            } else if snapshot.batch {
+            } else if batch {
                 "batch"
             } else {
                 "live"
@@ -8083,7 +8462,17 @@ async fn finish(
         error,
         &snapshot,
     )
-    .await;
+    .await
+    .map_err(|error| match error {
+        FinishError::Reported(error) => error,
+        FinishError::Unreported(error) => {
+            // A cancelled finish isn't a failure, and quit reports one it interrupted.
+            if !matches!(error, ServiceError::Cancelled | ServiceError::Closed) {
+                tracing::error!(%error, "capture_finish_failed");
+            }
+            error
+        }
+    });
     if let Err(ref error) = result {
         // A capture that fails to finish must not stay busy or retain its activity/persistence leases.
         let ended = shared
@@ -8098,6 +8487,18 @@ async fn finish(
     result
 }
 
+/// A failed finish, and whether `emit_capture_finish_events` already reported it.
+enum FinishError {
+    Reported(ServiceError),
+    Unreported(ServiceError),
+}
+
+impl From<ServiceError> for FinishError {
+    fn from(error: ServiceError) -> Self {
+        Self::Unreported(error)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn finish_inner(
     runtime: &RuntimeHandle,
@@ -8108,7 +8509,7 @@ async fn finish_inner(
     audio_path: Option<String>,
     error: Option<String>,
     snapshot: &FinishSnapshot,
-) -> Result<()> {
+) -> std::result::Result<(), FinishError> {
     // Cancel any in-flight background inherited repair immediately so Stop never waits on slow
     // inherited batch requests; unfinished inherited chunks stay in the marker for later recovery.
     snapshot.repair.inherited_recovery.cancellation.cancel();
@@ -8129,9 +8530,9 @@ async fn finish_inner(
         {
             Ok(validated) => Some(validated),
             Err(validation_error) => {
-                tracing::warn!(
+                tracing::error!(
                     session_id = %session.0,
-                    %validation_error,
+                    error = %validation_error,
                     "ignoring finalized audio path outside resolved session directory"
                 );
                 None
@@ -8146,21 +8547,21 @@ async fn finish_inner(
             runtime,
             validated_path,
             session.clone(),
-            !snapshot.transcribed,
+            snapshot.transcription.setup().is_some(),
         )
         .await
         {
             Ok(()) => audio_cataloged = true,
-            Err(catalog_error) => tracing::warn!(
+            Err(catalog_error) => tracing::error!(
                 session_id = %session.0,
-                %catalog_error,
+                error = %catalog_error,
                 "failed to catalog recorded audio"
             ),
         }
     }
     if let Some(error) = error {
         emit_capture_finish_events(snapshot, Some(("persist", &error, None)));
-        return Err(failure(error));
+        return Err(FinishError::Reported(failure(error)));
     }
     if let Err(TranscriptionError { error, kind }) = repair_capture_once(
         runtime,
@@ -8171,14 +8572,15 @@ async fn finish_inner(
     .await
     {
         if !matches!(error, ServiceError::Cancelled) {
-            let stage = if snapshot.batch {
+            let stage = if snapshot.transcription.batch() {
                 "provider"
             } else {
                 "batch_repair"
             };
             emit_capture_finish_events(snapshot, Some((stage, &error.to_string(), kind)));
+            return Err(FinishError::Reported(error));
         }
-        return Err(error);
+        return Err(error.into());
     }
     snapshot.repair.inherited_recovery.stop().await;
     snapshot.repair.recovery.stop().await;
@@ -8188,9 +8590,12 @@ async fn finish_inner(
         match state.capture_mut(&snapshot.capture_id) {
             Some(active) => {
                 // Unfinished parts keep an audio-only capture for recovery, as they do others.
-                let stopped_at = active.repair_progress.stopped_at().or(active
-                    .audio_only_outage_since
-                    .filter(|_| !active.repair_progress.is_incomplete()));
+                let stopped_at = match active.transcription {
+                    Transcription::AudioOnly { lost, .. } => {
+                        lost.filter(|_| !active.repair_progress.is_incomplete())
+                    }
+                    _ => active.repair_progress.stopped_at(),
+                };
                 if stopped_at.is_some() {
                     active.repair_progress = RepairProgress::Complete;
                 }
@@ -8203,13 +8608,13 @@ async fn finish_inner(
         let error =
             "Recording stopped with an incomplete transcript; its audio is kept for recovery.";
         emit_capture_finish_events(snapshot, Some(("persist", error, None)));
-        return Err(failure(error));
+        return Err(FinishError::Reported(failure(error)));
     }
     // Without a transcript, the recovery chunks are the only copy until the archive is cataloged.
-    if !snapshot.transcribed && !audio_cataloged {
+    if snapshot.transcription.setup().is_some() && !audio_cataloged {
         let error = "Recording stopped before its audio was saved; it is kept for recovery.";
         emit_capture_finish_events(snapshot, Some(("persist", error, None)));
-        return Err(failure(error));
+        return Err(FinishError::Reported(failure(error)));
     }
     release_capture_chunks(shared, &snapshot.capture_id, true).await?;
     #[cfg(test)]
@@ -8218,7 +8623,7 @@ async fn finish_inner(
         .unwrap_or_else(|poison| poison.into_inner())
         .exit_after_release
     {
-        return Err(ServiceError::Closed);
+        return Err(ServiceError::Closed.into());
     }
     let unresolved = inherited_chunks_remain(&snapshot.repair, &snapshot.transcript).await?;
     let inherited: Vec<Arc<str>> = snapshot
@@ -8258,7 +8663,7 @@ async fn finish_inner(
             let error =
                 "Don’t save audio is still waiting for transcription; it is kept for recovery.";
             emit_capture_finish_events(snapshot, Some(("persist", error, None)));
-            return Err(failure(error));
+            return Err(FinishError::Reported(failure(error)));
         }
         if let Some(expected_sha256) = eviction_sha {
             super::upload::finish_session_audio_unlink(runtime, session.clone(), expected_sha256)
@@ -8273,7 +8678,7 @@ async fn finish_inner(
     // current retained archive or settled a pending retained attempt that owned it — never merely
     // because an older (for example, discarded) archive on disk was preserved.
     // Audio recorded without transcription stays `processing`, so retention keeps it until then.
-    if snapshot.transcribed
+    if snapshot.transcription.setup().is_none()
         && (validated_audio.is_some() || settles_retained_inherited)
         && !unresolved
     {
@@ -8416,7 +8821,7 @@ async fn repair_capture_once(
         if stalled && !active.repair_progress.is_incomplete() {
             active.record_incident(IncidentKind::Transcription);
         }
-        let needs_repair = active.repair_progress.is_incomplete() || active.batch;
+        let needs_repair = active.repair_progress.is_incomplete() || active.transcription.batch();
         if !needs_repair && pass == RepairPass::DuringCapture {
             return Ok(());
         }
@@ -8439,7 +8844,7 @@ async fn repair_capture_once(
         match state.capture(capture_id) {
             Some(active) => (
                 true,
-                active.repair_progress.is_incomplete() || active.batch,
+                active.repair_progress.is_incomplete() || active.transcription.batch(),
                 active.repair.resolver.clone(),
             ),
             None => (false, false, None),
@@ -8524,11 +8929,11 @@ async fn repair_capture_once(
                 pass,
                 recovered_through,
                 repaired_any,
-                active.batch,
+                active.transcription.batch(),
                 unfinalized_parts_remain,
             ) {
                 active.error = None;
-                state.revision += 1;
+                state.changed(Default::default());
             }
         } else if pass == RepairPass::Finalizing && unfinalized_parts_remain {
             active.repair_progress.mark_unfinalized_parts();
@@ -8568,7 +8973,7 @@ async fn repair_while_capturing(
                     && active.transcript == capture
                 {
                     active.error = Some(error);
-                    state.revision += 1;
+                    state.changed(Default::default());
                 }
                 return;
             }
@@ -8694,7 +9099,7 @@ async fn release_capture_chunks(
         let Some(active) = state.capture(capture_id) else {
             return Ok(());
         };
-        if active.repair_progress.is_incomplete() || active.batch {
+        if active.repair_progress.is_incomplete() || active.transcription.batch() {
             return Ok(());
         }
         (

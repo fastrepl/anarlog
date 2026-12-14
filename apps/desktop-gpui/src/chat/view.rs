@@ -515,7 +515,17 @@ impl ChatView {
         div()
             .flex()
             .flex_shrink_0()
-            .when(right, |view| view.h(px(36.)).items_start().pt(px(9.)))
+            .when(right, |view| {
+                view.h(px(36.))
+                    .items_start()
+                    .pt(px(9.))
+                    // Its top padding is in the macOS title bar too, apart from the panel's
+                    // resize grip along its left edge.
+                    .children(
+                        crate::platform::windows::title_bar_space()
+                            .map(|space| space.absolute().top_0().left(px(4.)).right_0().h(px(9.))),
+                    )
+            })
             .when(!right, |view| view.h(px(44.)).items_center())
             .child(
                 div()
@@ -532,7 +542,11 @@ impl ChatView {
                             .flex_1()
                             .min_w_0()
                             .items_center()
-                            .child(trigger),
+                            .child(trigger)
+                            // The docked panel's top sits in the macOS title bar.
+                            .when(right, |view| {
+                                view.children(crate::platform::windows::title_bar_space())
+                            }),
                     )
                     .child(div().flex().flex_none().items_center().children(actions)),
             )
@@ -1690,68 +1704,6 @@ impl ChatView {
             .when(!busy && show_send, |view| view.child(send))
     }
 
-    /// Shipping's compact app toast, bottom right of the window.
-    fn toast_card(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (tone, message, _) = self.toast?;
-        let colors = theme(window);
-        let viewport = window.viewport_size();
-        let tint: Hsla = match tone {
-            voice::Tone::Warning => rgb(0xd97706).into(),
-            voice::Tone::Error => colors.destructive,
-        };
-        Some(
-            deferred(
-                anchored()
-                    .position(point(viewport.width - px(16.), viewport.height - px(16.)))
-                    .anchor(gpui::Anchor::BottomRight)
-                    .child(
-                        div()
-                            .id("chat-toast")
-                            .a11y_status(message, true)
-                            .occlude()
-                            .w(px(320.).min(viewport.width - px(32.)))
-                            .min_h(px(44.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .px(px(10.))
-                            .py(px(6.))
-                            .overflow_hidden()
-                            .rounded(radius::XL)
-                            .border_1()
-                            .border_color(colors.border.opacity(0.7))
-                            .bg(colors.popover)
-                            .text_color(colors.popover_foreground)
-                            .shadow_md()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toast = None;
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .size(px(32.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(icon("chat/AlertCircleIcon.svg", 16., tint)),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .text_size(px(13.))
-                                    .line_height(px(20.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(message),
-                            ),
-                    ),
-            )
-            .with_priority(3)
-            .into_any_element(),
-        )
-    }
-
     /// Streamdown's fullscreen table: the whole window, its controls and a close button.
     fn fullscreen_table(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, header, rows) = self.markdown.fullscreen.as_ref()?;
@@ -2033,6 +1985,5 @@ impl Render for ChatView {
                     .child(self.composer_surface(window, cx))
             })
             .children(self.fullscreen_table(window, cx))
-            .children(self.toast_card(window, cx))
     }
 }

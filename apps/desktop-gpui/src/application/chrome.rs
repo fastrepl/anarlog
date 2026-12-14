@@ -2,8 +2,8 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, App, Bounds, Context, Decorations, FocusHandle, Hsla, KeyDownEvent, Keystroke,
-    MouseButton, PathBuilder, Pixels, Window, WindowButton, WindowButtonLayout, anchored, canvas,
-    deferred, div, point, prelude::*, px,
+    MouseButton, PathBuilder, Pixels, Subscription, Window, WindowButton, WindowButtonLayout,
+    anchored, canvas, deferred, div, point, prelude::*, px,
 };
 
 use super::ApplicationView;
@@ -15,6 +15,10 @@ use crate::{
     workspace::navigation::Route,
 };
 
+/// Linux desktops keep app menus out of the window, so its title row carries only the workspace
+/// controls and the window buttons; Windows draws the menus as an in-window menu bar.
+pub(super) const DRAWS_MENUS: bool = !cfg!(target_os = "linux");
+
 #[derive(Default)]
 pub(super) struct Chrome {
     menu: Option<usize>,
@@ -22,6 +26,8 @@ pub(super) struct Chrome {
     return_focus: Option<FocusHandle>,
     /// Where the menu titles were drawn; the workspace controls before them vary by route.
     menu_bar: Rc<Cell<Bounds<Pixels>>>,
+    /// A bound shortcut runs before the open menu sees its key, so one that ran closes the menu.
+    shortcuts: Option<Subscription>,
 }
 
 #[derive(Clone, Copy)]
@@ -168,6 +174,14 @@ impl ApplicationView {
         if self.chrome.menu.is_none() {
             self.chrome.return_focus = window.focused(cx);
         }
+        if self.chrome.shortcuts.is_none() {
+            self.chrome.shortcuts = Some(cx.observe_keystrokes(|this, event, _, cx| {
+                if event.action.is_some() && this.chrome.menu.take().is_some() {
+                    this.chrome.return_focus = None;
+                    cx.notify();
+                }
+            }));
+        }
         self.chrome.menu = Some(index);
         self.chrome.item = 0;
         cx.notify();
@@ -228,7 +242,8 @@ impl ApplicationView {
             self.close_main(window, cx);
             return true;
         }
-        if key.modifiers.alt
+        if DRAWS_MENUS
+            && key.modifiers.alt
             && let Some(index) = ["f", "e", "v", "h"]
                 .iter()
                 .position(|letter| *letter == key.key)
@@ -283,14 +298,26 @@ impl ApplicationView {
         }))
     }
 
-    pub(super) fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// None when the row would stay empty: on Linux under a desktop-drawn title bar while a page
+    /// without the workspace's top row is open.
+    pub(super) fn title_bar(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let buttons = window_buttons(window, cx);
+        let draws_title_bar = buttons.is_some();
+        if !DRAWS_MENUS
+            && !draws_title_bar
+            && (self.product.is_some() || !self.workspace.read(cx).has_toolbar())
+        {
+            return None;
+        }
         let colors = theme(window);
         let leading = self.toolbar(window, cx);
         let menu_bar = self.chrome.menu_bar.clone();
-        let buttons = window_buttons(window, cx);
-        let draws_title_bar = buttons.is_some();
         let [start, end] = buttons.unwrap_or_default();
-        div()
+        let bar = div()
             .h(px(40.))
             .flex_shrink_0()
             .flex()
@@ -307,54 +334,58 @@ impl ApplicationView {
             .when_some(leading, |bar, leading| {
                 bar.child(div().ml_2().child(leading))
             })
-            .child(
-                div()
-                    .relative()
-                    .ml_2()
-                    .flex()
-                    .child(
-                        canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
-                            .absolute()
-                            .size_full(),
-                    )
-                    .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
-                        let label = crate::i18n::t_resolved(label, cx);
-                        div()
-                            .id(("application-menu", index))
-                            .a11y_button(label.text)
-                            .a11y_language(label.locale)
-                            .w(px(46.))
-                            .h(px(28.))
-                            .rounded(radius::FULL)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .when(self.chrome.menu == Some(index), |view| {
-                                view.bg(colors.accent).text_color(colors.foreground)
-                            })
-                            .hover(|style| style.bg(colors.accent).text_color(colors.foreground))
-                            .on_mouse_down(MouseButton::Left, |_, window, _| {
-                                window.prevent_default()
-                            })
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if this.chrome.menu == Some(index) {
-                                    this.close_menu(window, cx);
-                                } else {
-                                    this.open_menu(index, window, cx);
-                                }
-                            }))
-                            .on_hover(cx.listener(move |this, hovered, window, cx| {
-                                if *hovered
-                                    && this.chrome.menu.is_some()
-                                    && this.chrome.menu != Some(index)
-                                {
-                                    this.open_menu(index, window, cx);
-                                }
-                            }))
-                            .child(label.text)
-                    })),
-            )
+            .when(DRAWS_MENUS, |bar| {
+                bar.child(
+                    div()
+                        .relative()
+                        .ml_2()
+                        .flex()
+                        .child(
+                            canvas(move |bounds, _, _| menu_bar.set(bounds), |_, (), _, _| {})
+                                .absolute()
+                                .size_full(),
+                        )
+                        .children(MENUS.iter().enumerate().map(|(index, (label, _))| {
+                            let label = crate::i18n::t_resolved(label, cx);
+                            div()
+                                .id(("application-menu", index))
+                                .a11y_button(label.text)
+                                .a11y_language(label.locale)
+                                .w(px(46.))
+                                .h(px(28.))
+                                .rounded(radius::FULL)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .when(self.chrome.menu == Some(index), |view| {
+                                    view.bg(colors.accent).text_color(colors.foreground)
+                                })
+                                .hover(|style| {
+                                    style.bg(colors.accent).text_color(colors.foreground)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.prevent_default()
+                                })
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if this.chrome.menu == Some(index) {
+                                        this.close_menu(window, cx);
+                                    } else {
+                                        this.open_menu(index, window, cx);
+                                    }
+                                }))
+                                .on_hover(cx.listener(move |this, hovered, window, cx| {
+                                    if *hovered
+                                        && this.chrome.menu.is_some()
+                                        && this.chrome.menu != Some(index)
+                                    {
+                                        this.open_menu(index, window, cx);
+                                    }
+                                }))
+                                .child(label.text)
+                        })),
+                )
+            })
             .child(if draws_title_bar {
                 div()
                     .flex_1()
@@ -390,7 +421,8 @@ impl ApplicationView {
                 } else {
                     bar.child(self.window_button_group(end, window, cx))
                 }
-            })
+            });
+        Some(bar)
     }
 
     fn window_button_group(
@@ -645,4 +677,96 @@ fn symbolic_glyph(button: WindowButton, maximized: bool, color: Hsla) -> impl In
         },
     )
     .size(px(16.))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use desktop_runtime::{Profile, RuntimeState, ServiceError};
+    use gpui::Focusable;
+
+    use super::*;
+
+    /// Shortcuts became bound actions, which run before the open menu sees their keys. Without
+    /// closing it, the menu stayed open over the shortcut's result and swallowed the next keys.
+    #[gpui::test]
+    fn a_shortcut_pressed_with_a_menu_open_runs_and_closes_the_menu(cx: &mut gpui::TestAppContext) {
+        crate::platform::os::go_headless();
+        cx.executor().allow_parking();
+        let profile = tempfile::tempdir().unwrap();
+        let (runtime, ready) = crate::runtime_bridge::start(Profile {
+            database: profile.path().join("library.sqlite"),
+        })
+        .unwrap();
+        let mut state = runtime.state();
+        while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
+            futures::executor::block_on(state.changed()).unwrap();
+        }
+        futures::executor::block_on(
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("INSERT INTO app_settings (id, value_json) VALUES (?, 'false')")
+                        .bind(crate::product::onboarding::NEEDED_KEY)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            crate::ui::theme::UiFonts::init(cx);
+            cx.bind_keys(crate::native_events::workspace_bindings(cx));
+        });
+        let root = profile.path().to_path_buf();
+        let rt = runtime.clone();
+        let window = cx.add_window(|window, cx| {
+            ApplicationView::new(
+                rt,
+                ready,
+                crate::launch::Storage {
+                    channel: None,
+                    root: root.clone(),
+                    database_dir: root.clone(),
+                    pointer: Some(root.join("storage.json")),
+                },
+                window,
+                cx,
+            )
+        });
+        let app = window.update(cx, |_, _, cx| cx.entity()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !cx.read(|cx| app.read(cx).native_ready()) {
+            assert!(Instant::now() < deadline, "native services never started");
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let draw = |cx: &mut gpui::TestAppContext| {
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+                .unwrap()
+        };
+        window
+            .update(cx, |app, window, cx| {
+                app.workspace.focus_handle(cx).focus(window, cx)
+            })
+            .unwrap();
+        draw(cx);
+        window
+            .update(cx, |app, window, cx| app.open_menu(0, window, cx))
+            .unwrap();
+        draw(cx);
+        cx.simulate_keystrokes(window.into(), "secondary-\\");
+        cx.read(|cx| {
+            let app = app.read(cx);
+            assert!(
+                !app.workspace.read(cx).sidebar_expanded(),
+                "the shortcut ran"
+            );
+            assert_eq!(app.chrome.menu, None, "and closed the menu");
+        });
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
 }

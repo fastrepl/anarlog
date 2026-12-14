@@ -4,10 +4,22 @@ version = "0.1.0"
 edition = "2024"
 publish = false
 
+[lints]
+workspace = true
+
 # Upstream GPUI needs a newer toolchain than the repository workspace, so the native app
 # keeps its own workspace and lockfile. Shared crates are path dependencies.
 [workspace]
 members = [".", "antigravity", "runtime"]
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+declare_interior_mutable_const = "deny"
+disallowed_methods = "deny"
+# Splitting argument lists or enum variants to satisfy these rarely pays for the churn.
+too_many_arguments = "allow"
+large_enum_variant = "allow"
 
 [workspace.dependencies]
 anlg-agent-access = { path = "../../crates/agent-access", package = "agent-access" }
@@ -164,7 +176,7 @@ futures-util = { workspace = true }
 global-hotkey = "=0.8.0"
 # crates.io 0.2.2 predates upstream's AccessKit integration and platform split; pin the
 # official source instead. Bump every revision together with rust-toolchain.toml.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["profiler"] }
 # Without `font-kit` the macOS backend installs a no-op text system and draws no glyphs.
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["font-kit"] }
 hound = { workspace = true }

@@ -19,7 +19,6 @@ mod condense;
 
 const WELCOME_TRACKING_ID: &str = "anarlog-onboarding-demo-v1";
 
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Part {

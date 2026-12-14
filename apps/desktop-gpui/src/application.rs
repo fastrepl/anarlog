@@ -42,7 +42,7 @@ use crate::{
     editor::{EditorPane, menu::EditorRequest},
     meeting::{
         MeetingPane, MeetingServices,
-        capture::{CaptureService, Phase},
+        capture::{CaptureEvent, CaptureService, Phase},
         host::{self, MeetingHost},
         playback::{self, Playback},
         recovery, retention,
@@ -146,13 +146,8 @@ pub struct ApplicationView {
     lifecycle: lifecycle::Lifecycle,
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
-    capture_session: Option<SessionId>,
-    /// Why the current recording is made without transcription.
-    capture_setup: Option<crate::meeting::config::Setup>,
     /// The recording whose no-transcript notice is showing; recordings share that notice.
     capture_notice: Option<SessionId>,
-    /// The last active phase seen for `capture_session`, so a failure reports where it stopped.
-    capture_phase: Phase,
     closing: bool,
     drain_timed_out: bool,
     drained: bool,
@@ -227,6 +222,7 @@ impl ApplicationView {
         let upload_runtime = runtime.clone();
         let mut subscriptions = vec![
             cx.observe(&live, |this, _, cx| this.live_changed(cx)),
+            cx.subscribe(&live, |this, _, event, cx| this.capture_event(event, cx)),
             cx.subscribe(&uploads, move |_, _, event, cx| {
                 if let crate::meeting::upload::UploadEvent::Transcribed(session) = event {
                     let session = session.clone();
@@ -350,13 +346,13 @@ impl ApplicationView {
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
         subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
-        // The title row follows the desktop's button layout, and GPUI reports a change between
-        // client and server decorations as an appearance change.
+        // GPUI records a light/dark switch without redrawing, and views take their colors from
+        // the window's appearance while rendering. On Linux a change between client and server
+        // decorations also arrives as an appearance change, and the title row follows it and the
+        // desktop's button layout.
+        subscriptions.push(cx.observe_window_appearance(window, |_, _, cx| cx.notify()));
         #[cfg(target_os = "linux")]
-        subscriptions.extend([
-            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
-            cx.observe_window_appearance(window, |_, _, cx| cx.notify()),
-        ]);
+        subscriptions.push(cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()));
         let recording_shortcut =
             crate::recording_shortcut::RecordingShortcut::install(runtime.clone(), cx);
         let dictation = match crate::dictation::Dictation::install(runtime.clone(), cx) {
@@ -785,10 +781,7 @@ impl ApplicationView {
             background_cancel: desktop_runtime::CancellationToken::new(),
             lifecycle: lifecycle::Lifecycle::new(tray_settings, pending_update),
             toasts,
-            capture_session: None,
-            capture_setup: None,
             capture_notice: None,
-            capture_phase: Phase::Idle,
             meeting_open: false,
             closing: false,
             drain_timed_out: false,
@@ -1035,74 +1028,66 @@ impl ApplicationView {
         let Some(services) = &self.services else {
             return;
         };
-        self.meeting_host.tick(services, cx);
         let update = services.capture.take_update(u64::MAX);
-        let saved_in_background = services.capture.take_saved_in_background();
-        // A new recording can start while the last one still saves in the background; that one
-        // reports its own end.
-        if update.session.is_some()
-            && self.capture_session.is_some()
-            && self.capture_session != update.session
-        {
-            self.capture_session = None;
-            self.capture_setup = None;
-        }
-        match update.phase {
-            Phase::Loading | Phase::Listening | Phase::Finalizing => {
-                if self.capture_session.is_none() && update.session.is_some() {
-                    crate::telemetry::track(
-                        "recording_started",
-                        &[("provider", serde_json::json!(update.provider.as_ref()))],
-                    );
-                }
-                if let Some(setup) = update.setup
-                    && self.capture_setup.replace(setup).is_none()
-                {
-                    self.recording_without_transcript(setup, cx);
-                    self.capture_notice = update.session.clone();
-                }
-                self.capture_session = update.session;
-                self.capture_phase = update.phase;
-            }
-            Phase::Idle => {
-                if let Some(session) = self.capture_session.take() {
-                    let setup = self.capture_setup.take();
-                    self.capture_completed(session, setup, update.audio_stopped_at_ms, cx);
-                }
-            }
-            Phase::Failed => self.capture_phase_failed(update.error.as_ref(), cx),
-        }
-        for saved in saved_in_background {
-            // A newer recording's no-transcript notice stays.
-            let setup = saved
-                .setup
-                .filter(|_| self.capture_notice.as_ref() == Some(&saved.session));
-            match saved.error {
-                None => self.capture_completed(saved.session, setup, saved.audio_stopped_at_ms, cx),
-                Some(error) => {
-                    if setup.is_some() {
-                        self.recording_without_transcript_failed(cx);
-                        self.capture_notice = None;
-                    }
-                    recording_failed(&saved.session, "finalize", Some(&error), cx);
-                    self.status(&error.to_string(), cx);
-                }
-            }
-        }
+        let capturing = matches!(
+            update.phase,
+            Phase::Loading | Phase::Listening | Phase::Finalizing
+        ) || !services.capture.saving_in_background().is_empty();
+        self.workspace
+            .update(cx, |workspace, cx| workspace.set_capturing(capturing, cx));
         self.schedule_capture_phase(cx);
     }
 
-    fn capture_completed(
-        &mut self,
-        session: SessionId,
-        setup: Option<crate::meeting::config::Setup>,
-        audio_stopped_at_ms: Option<u64>,
-        cx: &mut Context<Self>,
-    ) {
+    /// What a recording's start and end mean for the app, in the order the capture reports them.
+    fn capture_event(&mut self, event: &CaptureEvent, cx: &mut Context<Self>) {
+        let (session, setup, background, outcome) = match event {
+            CaptureEvent::Changed(..) => return,
+            CaptureEvent::Started {
+                session,
+                provider,
+                setup,
+                substituted,
+            } => {
+                let provider = serde_json::json!(provider.as_ref());
+                crate::telemetry::track("recording_started", &[("provider", provider)]);
+                if let Some(setup) = *setup {
+                    self.recording_without_transcript(setup, cx);
+                    self.capture_notice = Some(session.clone());
+                }
+                if let Some(substituted) = *substituted {
+                    toasts::info(crate::meeting::live::on_device_notice(substituted, cx), cx);
+                }
+                return;
+            }
+            CaptureEvent::Ended {
+                session,
+                setup,
+                background,
+                outcome,
+            } => (session.clone(), setup, background, outcome),
+        };
+        lock::capture_ended(&session, cx);
+        // A newer recording's no-transcript notice stays.
+        let setup = setup.filter(|_| self.capture_notice.as_ref() == Some(&session));
+        let audio_stopped_at_ms = match outcome {
+            Ok(audio_stopped_at_ms) => *audio_stopped_at_ms,
+            Err((stage, error)) => {
+                if self.capture_notice.as_ref() == Some(&session) {
+                    self.recording_without_transcript_failed(cx);
+                    self.capture_notice = None;
+                }
+                let properties = crate::telemetry::failure_properties(error, stage);
+                crate::telemetry::track("recording_failed", &properties);
+                if *background {
+                    self.status(&error.to_string(), cx);
+                }
+                return;
+            }
+        };
         crate::telemetry::track("recording_completed", &[]);
         if let Some(setup) = setup {
             self.recorded_without_transcript(setup, cx);
-            self.capture_notice = Some(session.clone());
+            self.capture_notice = None;
         }
         if let Some(stopped_at_ms) = audio_stopped_at_ms {
             crate::telemetry::track(
@@ -1116,7 +1101,6 @@ impl ApplicationView {
             );
             self.audio_stopped(stopped_at_ms, cx);
         }
-        lock::capture_ended(&session, cx);
         crate::meeting::automation::capture_completed(cx);
         if !self.closing && !self.shutdown_begun() {
             crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {
@@ -1130,21 +1114,6 @@ impl ApplicationView {
                 cx,
             )
         });
-    }
-
-    fn capture_phase_failed(&mut self, error: Option<&ServiceError>, cx: &mut Context<Self>) {
-        if self.capture_setup.take().is_some() {
-            self.recording_without_transcript_failed(cx);
-            self.capture_notice = None;
-        }
-        if let Some(session) = self.capture_session.take() {
-            let stage = match self.capture_phase {
-                Phase::Loading => "start",
-                Phase::Listening => "recording",
-                _ => "finalize",
-            };
-            recording_failed(&session, stage, error, cx);
-        }
     }
 
     pub(super) fn has_window_chrome(&self) -> bool {
@@ -2064,7 +2033,9 @@ impl ApplicationView {
         // Shipping records inside the note itself; only an explicit open shows the meeting pane.
         let reply = match &intent {
             MeetingIntent::Start { session_id } => Some(host::start(&services, session_id.clone())),
-            MeetingIntent::Stop => Some(host::stop(&services)),
+            MeetingIntent::Stop { sessions } => {
+                Some(services.capture.stop_sessions(sessions.clone()))
+            }
             MeetingIntent::Open(_) => None,
         };
         if let Some(reply) = reply {
@@ -2273,17 +2244,10 @@ impl ApplicationView {
         cx.notify();
     }
 
+    /// A downloaded update is never installed here: the next launch installs it (`install_pending`).
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
-        self.request_quit_with(true, cx);
-    }
-
-    /// `install_update`: a downloaded automatic update installs first (`install_at_quit`).
-    fn request_quit_with(&mut self, install_update: bool, cx: &mut Context<Self>) {
         if !self.closing && !self.drained && self.recording_in_progress() {
             self.confirm_quit_while_recording(cx);
-            return;
-        }
-        if install_update && self.install_at_quit(cx) {
             return;
         }
         self.request_quit_inner(false, cx);
@@ -2363,6 +2327,9 @@ impl ApplicationView {
         let drain_chat = cx
             .try_global::<crate::meeting::ai_view::AiViewServices>()
             .map(|ai| ai.ai.pause_chat());
+        // An import writes its file in place, so it stops and cleans up before the process exits.
+        let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
+        let settle_update = self.settle_pending_update(cx);
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
         // Undo windows end at quit so deleted notes do not keep their folders.
@@ -2387,29 +2354,31 @@ impl ApplicationView {
                 // timeout) stops the quit: dropping the template save would cancel it, and its
                 // failed edits restore only from it.
                 let mut saved = Vec::new();
-                if drain_summaries.is_some() || drain_chat.is_some() {
-                    let drain = futures::future::join(
-                        async move {
-                            if let Some(drain_summaries) = drain_summaries {
-                                drain_summaries.await;
-                            }
-                        },
-                        async move {
-                            if let Some(drain_chat) = drain_chat {
-                                drain_chat.await;
-                            }
-                        },
-                    );
-                    let drain = std::pin::pin!(drain);
-                    let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
-                    if matches!(
-                        futures::future::select(drain, timeout).await,
-                        futures::future::Either::Right(_)
-                    ) {
-                        saved.push(Err(ServiceError::Failed(
-                            "Summary generation did not stop in time; retry quitting.".into(),
-                        )));
-                    }
+                // A summary saves only once it is complete, so one still generating is abandoned.
+                let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
+                let drain = futures::future::join4(
+                    drain_imports,
+                    settle_update,
+                    async move {
+                        if let Some(drain_summaries) = drain_summaries {
+                            futures::future::select(drain_summaries, summary_cap).await;
+                        }
+                    },
+                    async move {
+                        if let Some(drain_chat) = drain_chat {
+                            drain_chat.await;
+                        }
+                    },
+                );
+                let drain = std::pin::pin!(drain);
+                let timeout = std::pin::pin!(cx.background_executor().timer(Duration::from_secs(10)));
+                if matches!(
+                    futures::future::select(drain, timeout).await,
+                    futures::future::Either::Right(_)
+                ) {
+                    saved.push(Err(ServiceError::Failed(
+                        "A chat reply, attachment import or update save did not stop in time; retry quitting.".into(),
+                    )));
                 }
                 for flush in flush.into_iter().chain(summaries) { saved.push(flush.await.map_err(|_| ServiceError::Closed).and_then(|result| result)); }
                 for flush in notes { saved.push(flush.await); }
@@ -2448,11 +2417,9 @@ impl ApplicationView {
                         }
                     }
                 }
-                // The workspace marks a stopped recording only on the native loop's next tick.
+                // The workspace marks a stopped recording once the live state applies its reports.
                 this.update(cx, |this, cx| {
-                    if let Some(services) = &this.services {
-                        this.meeting_host.tick(services, cx);
-                    }
+                    this.meeting_host.live().update(cx, |live, cx| live.catch_up(cx))
                 })
                 .map_err(|_| ServiceError::Closed)?;
                 let runtime = this.update(cx, |this, cx| {
@@ -2484,12 +2451,12 @@ impl ApplicationView {
                     quit_drained(cx);
                 }
                 Err(error) if draining && !finalized => {
-                    tracing::warn!(%error, "quit before the recording finalized; the next launch recovers it");
+                    tracing::error!(%error, "quit before the recording finalized; the next launch recovers it");
                     this.drain_timed_out = true;
                     let runtime = this.runtime.clone();
                     cx.spawn(async move |this, cx| {
                         if let Err(error) = runtime.shutdown().await {
-                            tracing::warn!(%error, "shutdown drain ended with an error");
+                            tracing::error!(%error, "shutdown drain ended with an error");
                         }
                         let _ = this.update(cx, |this, cx| {
                             if !this.drained {
@@ -2507,12 +2474,15 @@ impl ApplicationView {
                     this.show_windows_after_quit_stopped(cx);
                     this.closing = false;
                     this.drain_timed_out = false;
+                    // A download that finished while quit ran wasn't kept for the next launch.
+                    this.save_pending_update(cx);
                     this.sync_input_blocked(cx);
                     // An update-triggered quit owns the pause taken by `install_update`; a storage
                     // move or still-running install keeps its pause until relaunch or abort.
                     if release_writer_pause_on_abort && this.writers_paused {
                         this.resume_writers(cx);
                     } else if !this.writers_paused {
+                        crate::editor::AttachmentService::resume_imports(&this.editor_vault);
                         this.background_cancel = desktop_runtime::CancellationToken::new();
                         if let Some(ai) = cx.try_global::<crate::meeting::ai_view::AiViewServices>()
                         {
@@ -2547,6 +2517,7 @@ impl ApplicationView {
                         }
                     }
                     toasts::dismiss("quit", cx);
+                    crate::native_events::answer_quit_events(false);
                     this.status(&format!("Quit paused: {error}"), cx);
                 }
             });
@@ -2561,6 +2532,7 @@ impl ApplicationView {
         )
     }
 
+    /// Sticky: quitting already stopped the app's work, and only this toast offers Quit Anyway.
     fn show_quit_paused_toast(&self, error: &ServiceError, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
         toasts::show(
@@ -2632,6 +2604,7 @@ impl ApplicationView {
                         quit_drained(cx);
                     }
                     Err(error) => {
+                        crate::native_events::answer_quit_events(false);
                         this.show_quit_paused_toast(&error, cx);
                     }
                 }
@@ -2724,6 +2697,8 @@ impl Render for ApplicationView {
         let instruction_active =
             !startup_active && lock_gate.is_none() && self.instruction.read(cx).is_active();
         let gate_active = startup_active || lock_gate.is_some() || instruction_active;
+        self.toasts
+            .update(cx, |toasts, cx| toasts.set_hidden(gate_active, cx));
         let was_gated = std::mem::replace(&mut self.gate_active, gate_active);
         let gate_entered = !was_gated && gate_active;
         let gate_cleared = was_gated && !gate_active;
@@ -2807,7 +2782,7 @@ impl Render for ApplicationView {
                     }
                 }))
                 .when(self.has_window_chrome(), |view| {
-                    view.child(self.title_bar(window, cx))
+                    view.children(self.title_bar(window, cx))
                 })
                 .child(
                     div()
@@ -2902,6 +2877,7 @@ impl Render for ApplicationView {
                 .into_any_element()
         };
         let root = div()
+            .relative()
             .size_full()
             .when(input_blocked, |view| view.track_focus(&self.focus))
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
@@ -2915,7 +2891,8 @@ impl Render for ApplicationView {
                     cx.stop_propagation();
                 }
             }))
-            .child(body);
+            .child(body)
+            .children(crate::platform::windows::window_controls_area(cx));
         // Untranslated workspace subtrees stay tagged as English; localized views wrap themselves
         // in `LocalizedRoot` / resolved-language scopes.
         crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, root)
@@ -3010,20 +2987,6 @@ fn interrupted_recovery_toast(
     .localized_action(discard_label, on_discard)
 }
 
-fn recording_failed(
-    session: &SessionId,
-    stage: &'static str,
-    error: Option<&ServiceError>,
-    cx: &gpui::App,
-) {
-    let properties = error.map_or(
-        crate::telemetry::failure_code_properties(stage, "unknown"),
-        |error| crate::telemetry::failure_properties(error, stage),
-    );
-    crate::telemetry::track("recording_failed", &properties);
-    lock::capture_ended(session, cx);
-}
-
 /// Quits after the drain, starting a requested restart first on macOS, where quitting ends
 /// the process before `main` regains control.
 fn quit_drained(cx: &mut gpui::App) {
@@ -3038,7 +3001,9 @@ fn quit_drained(cx: &mut gpui::App) {
         );
         tracing::error!(%error, "the app could not relaunch");
     }
-    crate::telemetry::close_sentry(Duration::from_secs(2));
+    // Telemetry never holds quit: this send only lands if it finishes before the process exits.
+    std::thread::spawn(|| crate::telemetry::close_sentry(Duration::from_secs(2)));
+    crate::native_events::answer_quit_events(true);
     cx.quit();
 }
 
@@ -3398,6 +3363,170 @@ mod attachment_pause_tests {
         assert_eq!(row_count, 0);
 
         let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn quit_waits_for_an_in_flight_import_to_clean_up_before_the_process_exits(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault);
+        let (staged_tx, staged_rx) = mpsc::channel::<PathBuf>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        cx.spawn(async move |_| {
+            let _ = service
+                .import_bytes_with_stage_barrier_for_test(
+                    session_id,
+                    "staged.bin".into(),
+                    b"written in place".to_vec(),
+                    staged_tx,
+                    release_rx,
+                )
+                .await;
+        })
+        .detach();
+        cx.run_until_parked();
+        let staged_path = staged_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        // Held past the runtime's 4 s + 1 s service grace, which would abort the import mid-file.
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.request_quit(cx)));
+        let held = std::time::Instant::now() + Duration::from_millis(5_500);
+        while std::time::Instant::now() < held {
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !cx.read(|cx| app_entity.read(cx).drained),
+            "quit must not finish while an import is still writing its file"
+        );
+
+        release_tx.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while !cx.read(|cx| app_entity.read(cx).drained) {
+            assert!(std::time::Instant::now() < deadline, "quit never drained");
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            !staged_path.exists(),
+            "the cancelled import must remove its file before quit exits"
+        );
+    }
+
+    #[gpui::test]
+    fn a_quit_refused_on_a_stalled_import_lets_imports_run_again(cx: &mut gpui::TestAppContext) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault);
+        let stalled = service.clone();
+        let stalled_session = session_id.clone();
+        let (staged_tx, staged_rx) = mpsc::channel::<PathBuf>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        cx.spawn(async move |_| {
+            let _ = stalled
+                .import_bytes_with_stage_barrier_for_test(
+                    stalled_session,
+                    "stalled.bin".into(),
+                    b"written in place".to_vec(),
+                    staged_tx,
+                    release_rx,
+                )
+                .await;
+        })
+        .detach();
+        cx.run_until_parked();
+        let staged_path = staged_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.request_quit(cx)));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(11));
+        cx.run_until_parked();
+        assert!(
+            !cx.read(|cx| app_entity.read(cx).closing),
+            "a stalled import must refuse the quit"
+        );
+        let recovered = futures::executor::block_on(service.import_bytes(
+            session_id,
+            "recovered.txt".into(),
+            b"ok".to_vec(),
+        ));
+        assert!(
+            recovered.is_ok(),
+            "imports must run again after a refused quit"
+        );
+
+        release_tx.send(()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while staged_path.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the import cancelled by the refused quit must remove its file"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn quit_does_not_wait_on_an_import_still_queued_behind_busy_service_slots(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let PauseTestApp {
+            _profile,
+            runtime,
+            session_id,
+            vault,
+            app_entity,
+        } = start_pause_test_app(cx);
+        for _ in 0..4 {
+            let _ = runtime
+                .service(|services| async move {
+                    services.shutdown_requested.cancelled().await;
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let service = crate::editor::AttachmentService::new(runtime.clone(), vault);
+        let (staged_tx, _staged_rx) = mpsc::channel::<PathBuf>();
+        let (_release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        cx.spawn(async move |_| {
+            let _ = service
+                .import_bytes_with_stage_barrier_for_test(
+                    session_id,
+                    "queued.bin".into(),
+                    b"never written".to_vec(),
+                    staged_tx,
+                    release_rx,
+                )
+                .await;
+        })
+        .detach();
+        cx.run_until_parked();
+
+        cx.update(|cx| app_entity.update(cx, |app, cx| app.request_quit(cx)));
+        let deadline = std::time::Instant::now() + Duration::from_secs(8);
+        while !cx.read(|cx| app_entity.read(cx).drained) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "quit waited on an import that never started"
+            );
+            cx.executor().advance_clock(Duration::from_millis(5));
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[gpui::test]
@@ -4055,5 +4184,662 @@ mod attachment_pause_tests {
         assert!(futures::executor::block_on(resumed_reply).unwrap().is_ok());
 
         let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    /// Swaps in a capture on mock audio; a note's start waits for `gate` when one is given, and
+    /// fails if the gate is dropped.
+    fn install_capture(
+        app: &PauseTestApp,
+        gate: Option<oneshot::Receiver<()>>,
+        cx: &mut gpui::TestAppContext,
+    ) -> CaptureService {
+        let gate = Arc::new(std::sync::Mutex::new(gate));
+        let resolver: crate::meeting::capture::StartResolver = Arc::new(move |session| {
+            let gate = gate.lock().unwrap().take();
+            Box::pin(async move {
+                if let Some(gate) = gate {
+                    gate.await
+                        .map_err(|_| desktop_runtime::ServiceError::Closed)?;
+                }
+                Ok(crate::meeting::capture::CaptureConfig {
+                    params: anlg_listener_core::actors::SessionParams {
+                        session_id: session.0.to_string(),
+                        retain_audio: Some(true),
+                        languages: Vec::new(),
+                        onboarding: false,
+                        transcription_mode: anlg_listener_core::TranscriptionMode::Batch,
+                        model: "fixture-batch".into(),
+                        base_url: "http://127.0.0.1:1".into(),
+                        api_key: String::new(),
+                        keywords: Vec::new(),
+                        mic_device: None,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: None,
+                        speaker_assignments: Vec::new(),
+                        capture_started_at_ms: None,
+                        preserve_existing_archive: false,
+                    },
+                    provider: "fixture".into(),
+                    retention: crate::meeting::model::Retention::Forever,
+                    memo: String::new(),
+                    recovery: None,
+                    setup: None,
+                    substituted: None,
+                })
+            })
+        });
+        let capture = CaptureService::spawn(
+            app.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(ProfileStorage {
+                root: app._profile.path().to_path_buf(),
+                vault: app.vault.clone(),
+            }),
+            resolver,
+        )
+        .unwrap();
+        cx.update(|cx| {
+            app.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<MeetingServices>().capture = capture.clone();
+        });
+        capture
+    }
+
+    /// The capture's phase and note once it is no longer starting.
+    fn settled(capture: &CaptureService) -> (Phase, Option<SessionId>) {
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        loop {
+            let update = capture.take_update(u64::MAX);
+            if update.phase != Phase::Loading || std::time::Instant::now() >= deadline {
+                return (update.phase, update.session);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[gpui::test]
+    fn stop_confirmation_after_recording_changed_stops_nothing(cx: &mut gpui::TestAppContext) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let capture = install_capture(&app, None, cx);
+        let earlier = app.session_id.clone();
+        let later = futures::executor::block_on(
+            app.runtime
+                .create_note("Later meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+
+        futures::executor::block_on(capture.start(earlier.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(earlier.clone())));
+
+        // The recording moves to the next note and the app polls it, while the earlier note's
+        // live row, painted before that, still offers Stop; that Stop lands now.
+        futures::executor::block_on(capture.stop().unwrap())
+            .unwrap()
+            .unwrap();
+        futures::executor::block_on(capture.start(later.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later.clone())));
+        cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
+        cx.run_until_parked();
+        let note = |event: crate::workspace::OpenNote, cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                app.app_entity.update(cx, |app, cx| {
+                    app.workspace()
+                        .update(cx, |workspace, cx| workspace.handle_note(&event, cx))
+                })
+            });
+            cx.run_until_parked();
+        };
+        note(
+            crate::workspace::OpenNote::StopListening(earlier.clone()),
+            cx,
+        );
+        futures::executor::block_on(capture.devices().unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later.clone())));
+
+        // Deleting both notes while the workspace still marks the earlier one as recording
+        // stops the later note's recording.
+        cx.update(|cx| {
+            app.app_entity.update(cx, |app, cx| {
+                app.workspace().update(cx, |workspace, cx| {
+                    workspace.set_recording(later.clone(), false, cx);
+                    workspace.set_recording(earlier.clone(), true, cx);
+                })
+            })
+        });
+        note(
+            crate::workspace::OpenNote::Delete([earlier, later].into()),
+            cx,
+        );
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while capture.take_update(u64::MAX).phase == Phase::Listening {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the deleted note kept recording"
+            );
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(capture.active_capture().is_none());
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_stop_while_the_recording_starts_ends_it_once_started(cx: &mut gpui::TestAppContext) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel();
+        let capture = install_capture(&app, Some(gate), cx);
+        let starting = capture.start(app.session_id.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while capture.take_update(u64::MAX).session.as_ref() != Some(&app.session_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start never began"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(capture.take_update(u64::MAX).phase, Phase::Loading);
+        assert!(capture.active_capture().is_none());
+
+        // The Mac sleeps while the note's capture is still being prepared.
+        let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
+        cx.update(|cx| {
+            let window = cx
+                .windows()
+                .into_iter()
+                .find(|window| window.downcast::<ApplicationView>().is_some())
+                .unwrap();
+            cx.update_window(window, |_, window, cx| {
+                app.app_entity
+                    .update(cx, |app, cx| app.automation_request(&slept, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        release.send(()).unwrap();
+        futures::executor::block_on(starting).unwrap().unwrap();
+        futures::executor::block_on(capture.devices().unwrap())
+            .unwrap()
+            .unwrap();
+
+        assert_ne!(settled(&capture).0, Phase::Listening);
+        assert!(capture.active_capture().is_none());
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_stop_for_a_note_that_fails_to_start_spares_the_next_recording(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel::<()>();
+        let capture = install_capture(&app, Some(gate), cx);
+        let later = futures::executor::block_on(
+            app.runtime
+                .create_note("Later meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let starting = capture.start(app.session_id.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while capture.take_update(u64::MAX).session.as_ref() != Some(&app.session_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start never began"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let next = capture.start(later.clone()).unwrap();
+
+        // The Mac sleeps while the first note is still being prepared, and its start then fails.
+        let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
+        cx.update(|cx| {
+            let window = cx
+                .windows()
+                .into_iter()
+                .find(|window| window.downcast::<ApplicationView>().is_some())
+                .unwrap();
+            cx.update_window(window, |_, window, cx| {
+                app.app_entity
+                    .update(cx, |app, cx| app.automation_request(&slept, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        drop(release);
+        assert!(futures::executor::block_on(starting).unwrap().is_err());
+        futures::executor::block_on(next).unwrap().unwrap();
+        futures::executor::block_on(capture.devices().unwrap())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later)));
+        futures::executor::block_on(capture.stop().unwrap())
+            .unwrap()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !matches!(
+            capture.take_update(u64::MAX).phase,
+            Phase::Idle | Phase::Failed
+        ) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the recording never finished saving"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_sleep_stop_that_lands_after_the_recording_moved_spares_the_next_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel::<()>();
+        let capture = install_capture(&app, Some(gate), cx);
+        let later = futures::executor::block_on(
+            app.runtime
+                .create_note("Later meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let starting = capture.start(app.session_id.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while capture.take_update(u64::MAX).session.as_ref() != Some(&app.session_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start never began"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let next = capture.start(later.clone()).unwrap();
+
+        // The Mac sleeps while the first note's capture starts, so that is the recording the sleep
+        // request saw. Its start fails, and the next note's start runs before the app handles it.
+        let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
+        drop(release);
+        assert!(futures::executor::block_on(starting).unwrap().is_err());
+        futures::executor::block_on(next).unwrap().unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later.clone())));
+        cx.update(|cx| {
+            let window = cx
+                .windows()
+                .into_iter()
+                .find(|window| window.downcast::<ApplicationView>().is_some())
+                .unwrap();
+            cx.update_window(window, |_, window, cx| {
+                app.app_entity
+                    .update(cx, |app, cx| app.automation_request(&slept, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
+        futures::executor::block_on(capture.devices().unwrap())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later)));
+        futures::executor::block_on(capture.stop().unwrap())
+            .unwrap()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !matches!(
+            capture.take_update(u64::MAX).phase,
+            Phase::Idle | Phase::Failed
+        ) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the recording never finished saving"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_stop_for_several_notes_ends_the_one_whose_queued_start_runs_first(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel::<()>();
+        let capture = install_capture(&app, Some(gate), cx);
+        let queued = futures::executor::block_on(
+            app.runtime
+                .create_note("Queued meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let starting = capture.start(app.session_id.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while capture.take_update(u64::MAX).session.as_ref() != Some(&app.session_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start never began"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let next = capture.start(queued.clone()).unwrap();
+
+        // Deleting both notes while the queued note's start still waits behind the first one.
+        let stopped = capture
+            .stop_sessions(vec![app.session_id.clone(), queued.clone()])
+            .unwrap();
+        drop(release);
+        assert!(futures::executor::block_on(starting).unwrap().is_err());
+        futures::executor::block_on(next).unwrap().unwrap();
+        futures::executor::block_on(stopped).unwrap().unwrap();
+
+        assert_ne!(settled(&capture).0, Phase::Listening);
+        assert!(capture.active_capture().is_none());
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    /// A note locked while it records stays open to meeting work until the app hears its
+    /// capture end, and a note's auto-summary waits for that end too.
+    fn locked_while_recording(app: &PauseTestApp, cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            lock::install_for_test(app.runtime.clone(), [app.session_id.clone()].into(), cx)
+        });
+        crate::meeting::access::open(&app.session_id.0);
+    }
+
+    fn open_to_meeting_work(session: &SessionId) -> bool {
+        crate::meeting::access::param()
+            .as_str()
+            .unwrap()
+            .contains(&*session.0)
+    }
+
+    fn later_note(app: &PauseTestApp) -> SessionId {
+        futures::executor::block_on(
+            app.runtime
+                .create_note("Later meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id
+    }
+
+    /// Swaps in a capture on mock audio whose recordings save: a short recording has nothing
+    /// to repair.
+    fn install_saving_capture(app: &PauseTestApp, cx: &mut gpui::TestAppContext) -> CaptureService {
+        let resolver: crate::meeting::capture::StartResolver = Arc::new(|session| {
+            Box::pin(async move {
+                Ok(crate::meeting::capture::CaptureConfig {
+                    params: anlg_listener_core::actors::SessionParams {
+                        session_id: session.0.to_string(),
+                        retain_audio: Some(true),
+                        languages: Vec::new(),
+                        onboarding: false,
+                        transcription_mode: anlg_listener_core::TranscriptionMode::Batch,
+                        model: "fixture-batch".into(),
+                        base_url: "http://127.0.0.1:1".into(),
+                        api_key: String::new(),
+                        keywords: Vec::new(),
+                        mic_device: None,
+                        participant_human_ids: Vec::new(),
+                        self_human_id: None,
+                        speaker_assignments: Vec::new(),
+                        capture_started_at_ms: None,
+                        preserve_existing_archive: false,
+                    },
+                    provider: "fixture".into(),
+                    retention: crate::meeting::model::Retention::Forever,
+                    memo: String::new(),
+                    recovery: Some(Arc::new(|_, _| {
+                        Box::pin(async { Err(ServiceError::Failed("nothing to repair".into())) })
+                    })),
+                    setup: None,
+                    substituted: None,
+                })
+            })
+        });
+        let capture = CaptureService::spawn(
+            app.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(ProfileStorage {
+                root: app._profile.path().to_path_buf(),
+                vault: app.vault.clone(),
+            }),
+            resolver,
+        )
+        .unwrap();
+        cx.update(|cx| {
+            app.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<MeetingServices>().capture = capture.clone();
+        });
+        capture
+    }
+
+    fn stop_and_settle(capture: &CaptureService) {
+        futures::executor::block_on(capture.stop().unwrap())
+            .unwrap()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !matches!(
+            capture.take_update(u64::MAX).phase,
+            Phase::Idle | Phase::Failed
+        ) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the recording never finished saving"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The app learned a recording ended only when a tick saw the capture idle, so one that
+    /// saved and was followed by the next start before the tick never completed: its locked
+    /// note stayed open and its auto-summary never ran.
+    #[gpui::test]
+    fn a_recording_that_saves_right_before_the_next_start_still_completes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let capture = install_saving_capture(&app, cx);
+        let later = later_note(&app);
+        let transcribed = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let _transcribed = cx.update(|cx| {
+            let transcribed = transcribed.clone();
+            let uploads = crate::meeting::upload::Uploads::global(cx);
+            cx.subscribe(&uploads, move |_, event, _| {
+                if let crate::meeting::upload::UploadEvent::Transcribed(session) = event {
+                    transcribed.lock().unwrap().push(session.clone());
+                }
+            })
+        });
+
+        futures::executor::block_on(capture.start(app.session_id.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            settled(&capture),
+            (Phase::Listening, Some(app.session_id.clone()))
+        );
+        locked_while_recording(&app, cx);
+        stop_and_settle(&capture);
+        assert_eq!(capture.take_update(u64::MAX).phase, Phase::Idle);
+        futures::executor::block_on(capture.start(later.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later.clone())));
+        cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
+        cx.run_until_parked();
+
+        assert_eq!(
+            transcribed.lock().unwrap().as_slice(),
+            std::slice::from_ref(&app.session_id)
+        );
+        assert!(
+            !open_to_meeting_work(&app.session_id),
+            "a locked note whose recording saved must close to meeting work"
+        );
+        stop_and_settle(&capture);
+        crate::meeting::access::close(&app.session_id.0);
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    /// A start that failed before a tick saw it, with the next start queued behind it, was
+    /// never reported, so its locked note stayed open to meeting work.
+    #[gpui::test]
+    fn a_failed_start_followed_by_a_start_in_the_same_tick_reports_the_failure(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel::<()>();
+        let capture = install_capture(&app, Some(gate), cx);
+        let later = later_note(&app);
+        let starting = capture.start(app.session_id.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while capture.take_update(u64::MAX).session.as_ref() != Some(&app.session_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start never began"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        locked_while_recording(&app, cx);
+        let next = capture.start(later.clone()).unwrap();
+        drop(release);
+        assert!(futures::executor::block_on(starting).unwrap().is_err());
+        futures::executor::block_on(next).unwrap().unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later)));
+        cx.update(|cx| app.app_entity.update(cx, |app, cx| app.native_tick(cx)));
+        cx.run_until_parked();
+
+        assert!(
+            !open_to_meeting_work(&app.session_id),
+            "a locked note whose recording failed to start must close to meeting work"
+        );
+        stop_and_settle(&capture);
+        crate::meeting::access::close(&app.session_id.0);
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    /// A Record whose chosen transcription needs setup, moved to an on-device engine, says why
+    /// once as it starts, and the mirror keeps why for the note's transcript.
+    #[gpui::test]
+    fn a_recording_moved_to_on_device_transcription_says_why_once(cx: &mut gpui::TestAppContext) {
+        use crate::meeting::config::{OnDeviceStatus, ProviderServices, Setup};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let session = app.session_id.clone();
+        let providers = ProviderServices {
+            runtime: app.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:9".into()) })),
+            on_device: Arc::new(|| {
+                Box::pin(async {
+                    OnDeviceStatus {
+                        installed_stt_models: ["whisper-small".to_owned()].into(),
+                        ..Default::default()
+                    }
+                })
+            }),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let capture = CaptureService::spawn(
+            app.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(ProfileStorage {
+                root: app._profile.path().to_path_buf(),
+                vault: app.vault.clone(),
+            }),
+            providers.start_resolver(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            app.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<MeetingServices>().capture = capture.clone();
+        });
+        let live = cx.read(crate::meeting::live::LiveState::global).unwrap();
+        let reports = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let _reports = cx.update(|cx| {
+            let reports = reports.clone();
+            cx.subscribe(&live, move |_, event: &CaptureEvent, _| {
+                if matches!(event, CaptureEvent::Changed(..)) {
+                    reports.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
+        });
+        let notice = cx.read(|cx| crate::meeting::live::on_device_notice(Setup::Provider, cx));
+        let shown = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                let substituted = live.read(cx).session(&session).and_then(|l| l.substituted);
+                (toasts::is_showing(&notice, cx), substituted)
+            })
+        };
+        let wait = |cx: &mut gpui::TestAppContext,
+                    done: &dyn Fn(&mut gpui::TestAppContext) -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !done(cx) {
+                assert!(std::time::Instant::now() < deadline, "timed out");
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+
+        futures::executor::block_on(capture.start(session.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        wait(cx, &|cx| shown(cx) == (true, Some(Setup::Provider)));
+
+        // Later reports of the same recording never show it again.
+        cx.update(|cx| toasts::dismiss(&notice, cx));
+        let seen = reports.load(std::sync::atomic::Ordering::SeqCst);
+        wait(cx, &|_| {
+            reports.load(std::sync::atomic::Ordering::SeqCst) >= seen + 3
+        });
+        assert_eq!(shown(cx), (false, Some(Setup::Provider)));
+
+        stop_and_settle(&capture);
+        let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 }

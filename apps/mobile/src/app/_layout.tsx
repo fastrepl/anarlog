@@ -33,7 +33,11 @@ import { useMountEffect } from "@/lib/use-mount-effect";
 import { QuickActionLifecycle } from "@/quick-actions/quick-action-lifecycle";
 import { AppLock } from "@/settings/app-lock";
 import { createStyleHook, useColors } from "@/settings/theme-provider";
-import { ThemeProvider, useAppColorScheme } from "@/settings/theme-provider";
+import {
+  SystemTheme,
+  ThemeProvider,
+  useAppColorScheme,
+} from "@/settings/theme-provider";
 import { MobileSyncLifecycle } from "@/sync/mobile-sync-lifecycle";
 import { useCloudSyncOptIn } from "@/sync/opt-in";
 import { initializeWatchConnectivity } from "@/watch-connectivity";
@@ -202,10 +206,12 @@ function RootLayout() {
 
   if (!startupAnimationComplete) {
     return (
-      <BrandLoadingView
-        animated={!startupAnimationComplete}
-        onAnimationComplete={() => setStartupAnimationComplete(true)}
-      />
+      <SystemTheme>
+        <BrandLoadingView
+          animated={!startupAnimationComplete}
+          onAnimationComplete={() => setStartupAnimationComplete(true)}
+        />
+      </SystemTheme>
     );
   }
 

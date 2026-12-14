@@ -79,8 +79,9 @@ async fn stop_and_cleanup_for_shutdown(core: &Arc<Core>) -> Result<()> {
     core.sync.stop().await;
     let persist = sharing::persist_interrupted_auto_publishes(core, &core.db).await;
     let paths = attachments::default_transfer_paths(&core.vault);
-    let _ =
-        shared_attachments::clear_preview_attachment_scopes(&core.download_control, &paths).await;
+    crate::log_err!(
+        shared_attachments::clear_preview_attachment_scopes(&core.download_control, &paths).await
+    );
     persist
 }
 
@@ -912,9 +913,10 @@ impl Core {
         if matches!(action, Action::SignOut | Action::LogoutLibrary) {
             self.sync.stop().await;
             let paths = attachments::default_transfer_paths(&self.vault);
-            let _ =
+            crate::log_err!(
                 shared_attachments::clear_preview_attachment_scopes(&self.download_control, &paths)
-                    .await;
+                    .await
+            );
             if let Some(account) = self.auth.identity().account_id {
                 let recovery = *action == Action::SignOut
                     && optional_field(&mutation, "remove_recovery_key") == Some("true");

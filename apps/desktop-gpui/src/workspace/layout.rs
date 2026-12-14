@@ -2,8 +2,13 @@ use gpui::{Context, MouseButton, Render, SharedString, Window, canvas, div, prel
 
 use super::{
     navigation::Route,
-    shell::{Navigate, WorkspaceAction, WorkspaceView},
+    shell::{
+        GoBack, GoForward, KEY_CONTEXT, Navigate, OpenPicker, StartMeeting, ToggleChat,
+        ToggleSidebar, WorkspaceAction, WorkspaceView,
+    },
 };
+use crate::chat::state::ChatEvent;
+use crate::native_events::{NewNote, Settings};
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{monospace_font, radius, system_font, theme};
 
@@ -93,7 +98,7 @@ impl WorkspaceView {
 impl WorkspaceView {
     /// Home: the timeline in a centred column, or the keyboard shortcuts while the library has
     /// no notes or events.
-    fn home(&self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn home(&mut self, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
         if !self.home_shows_timeline(cx) {
@@ -143,6 +148,7 @@ impl WorkspaceView {
                 // The notes end above the floating chat bar, fading out there instead of
                 // running under it.
                 .pb(px(crate::chat::home_inset(&self.chat, cx)))
+                .children(self.star_prompt_card(window, cx))
                 .child(
                     div()
                         .flex_1()
@@ -325,12 +331,21 @@ impl Render for WorkspaceView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .children(self.top_row(true, window, cx))
+                // The sidebar starts after the workspace's 4px left padding.
+                .children(self.top_row(true, px(4.), window, cx))
                 .when(self.sidebar.expanded, |sidebar| {
                     sidebar.child(self.navigation(&route, window, cx))
                 })
         };
-        let top_row = self.top_row(!self.sidebar.expanded, window, cx);
+        let header_in_title_bar = self.route_content.is_none()
+            && match &route {
+                Route::Session(_) | Route::Changelog => true,
+                Route::Folder(_) => self.folders.read(cx).in_title_bar(),
+                _ => false,
+            };
+        let top_row = self
+            .top_row(!self.sidebar.expanded, px(0.), window, cx)
+            .filter(|_| !header_in_title_bar);
         let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
         let surface = div()
             .flex_1()
@@ -452,7 +467,12 @@ impl Render for WorkspaceView {
             .children(crate::chat::overlay(
                 &self.chat,
                 &route,
-                Some(new_note),
+                // A note page leaves the bar to Ask anything; ⌘N and the menu still make a note.
+                if matches!(route, Route::Session(_)) {
+                    None
+                } else {
+                    Some(new_note)
+                },
                 window,
                 cx,
             ));
@@ -468,8 +488,35 @@ impl Render for WorkspaceView {
             .text_color(colors.foreground)
             .bg(colors.background)
             .track_focus(&self.focus)
+            // Bound actions run before any key listener, so the delete confirmation and an input
+            // block (a quit drain, paused writers) turn the shortcuts off instead of catching keys.
+            .when(
+                self.confirm_delete.is_none()
+                    && !crate::ui::a11y::is_window_input_blocked(window, cx),
+                |view| view.key_context(KEY_CONTEXT),
+            )
+            .on_action(cx.listener(|this, _: &NewNote, _, cx| this.create(false, cx)))
+            .on_action(cx.listener(|this, _: &StartMeeting, _, cx| this.create(true, cx)))
+            .on_action(cx.listener(|this, _: &OpenPicker, window, cx| this.show_picker(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleChat, window, cx| {
+                this.chat
+                    .update(cx, |chat, cx| chat.event(ChatEvent::Toggle, window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &Settings, _, cx| {
+                this.navigate(Navigate::Open(Route::settings("app"), false), cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| this.toggle_sidebar(cx)))
+            .on_action(
+                cx.listener(|this, _: &GoBack, _, cx| this.navigate(Navigate::History(false), cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &GoForward, _, cx| {
+                    this.navigate(Navigate::History(true), cx)
+                }),
+            )
             .capture_key_down(cx.listener(Self::shortcuts))
             .on_key_down(cx.listener(Self::dismiss_overlay))
+            .on_key_down(cx.listener(Self::tab_through_star_prompt))
             .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     this.resizing = false;

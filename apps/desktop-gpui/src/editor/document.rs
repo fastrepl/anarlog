@@ -722,7 +722,6 @@ pub fn concat_inline(left: &Sequence<NodeRef>, right: &Sequence<NodeRef>) -> Seq
 
 pub const MIN_IMAGE_WIDTH: f64 = 15.0;
 pub const MAX_IMAGE_WIDTH: f64 = 100.0;
-pub const DEFAULT_IMAGE_WIDTH: f64 = 80.0;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImageMetadata {
@@ -807,12 +806,6 @@ pub fn parse_image_metadata(node: &NodeRef) -> ImageMetadata {
         width: parse_positive_dimension(node.attr("width")),
         height: parse_positive_dimension(node.attr("height")),
     }
-}
-
-pub fn image_width(node: &NodeRef) -> f64 {
-    parse_image_metadata(node)
-        .editor_width
-        .unwrap_or(DEFAULT_IMAGE_WIDTH)
 }
 
 pub fn image_accessible_label(node: &NodeRef) -> String {

@@ -5,7 +5,7 @@ pub use updater_core::UpdateConfig;
 
 use crate::{CancellationToken, Reply, Result, RuntimeHandle, ServiceError, types::failure};
 
-pub use updater_core::ResolvedRelease;
+pub use updater_core::{ResolvedRelease, Version};
 
 pub struct NativeUpdater {
     checker: Arc<UpdateChecker>,

@@ -5,7 +5,6 @@ edition = "2024"
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }
-specta = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }
 
 [[example]]

@@ -924,7 +924,6 @@ impl Core {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn invite_to_share(
         &self,
         services: &Services,
@@ -1080,7 +1079,6 @@ impl Core {
         Ok((draft, legacy_raw_fingerprint, source.summary_id))
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn publish_created_share_locked<'a>(
         &'a self,
         services: &Services,
@@ -1223,7 +1221,6 @@ impl Core {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn publish_locked<'a>(
         &'a self,
         services: &Services,
@@ -1248,7 +1245,6 @@ impl Core {
         .map(|_| ())
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn publish_tracking_send_locked<'a>(
         &'a self,
         services: &Services,
@@ -1373,7 +1369,6 @@ impl Core {
 
     /// Publishes the desktop copy to resolve a reviewed conflict while keeping the reviewed
     /// snapshot and retryable mutation intact until the snapshot PUT returns 200 OK.
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn publish_conflict_resolution_locked<'a>(
         &'a self,
         services: &Services,
@@ -1588,7 +1583,6 @@ impl Core {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn commit_publication_receipt(
         &self,
         services: &Services,
@@ -1612,7 +1606,6 @@ impl Core {
         .await
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn commit_publication_receipt_with_auto_publish(
         &self,
         services: &Services,
@@ -2546,7 +2539,7 @@ impl Core {
                 }
                 .await;
                 if linked.is_err() {
-                    let _ = self.rpc(lease, "set_session_share_scope", json!({"p_share_id": share, "p_general_scope": "restricted", "p_general_workspace_id": null})).await;
+                    crate::log_err!(self.rpc(lease, "set_session_share_scope", json!({"p_share_id": share, "p_general_scope": "restricted", "p_general_workspace_id": null})).await);
                 }
                 return linked;
             }
@@ -2938,7 +2931,7 @@ impl CloudServices {
         Box::pin(async move {
             uuid(&share_id)?;
             runtime
-                .service(move |_| async move {
+                .abandonable_service(move |_| async move {
                     let lease = this.core.lease(&this.scope()).await?;
                     let rows = this.core.share_comments(&lease, &share_id).await?;
                     let rows = rows
@@ -3390,10 +3383,12 @@ async fn persist_pending_auto_publish(
 }
 
 async fn clear_persisted_auto_publish(pool: &SqlitePool, account_id: &str, session_id: &SessionId) {
-    let _ = sqlx::query("DELETE FROM app_settings WHERE id = ?")
-        .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
-        .execute(pool)
-        .await;
+    crate::log_err!(
+        sqlx::query("DELETE FROM app_settings WHERE id = ?")
+            .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
+            .execute(pool)
+            .await
+    );
 }
 
 #[cfg(test)]
@@ -4534,7 +4529,6 @@ struct CachedManagedShare {
 }
 
 impl Core {
-    #[allow(clippy::too_many_arguments)]
     async fn execute_web_edit_cas(
         &self,
         services: &Services,
@@ -4749,7 +4743,6 @@ impl Core {
         }))
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub(super) async fn upsert_sync_state(
         &self,
         services: &Services,
@@ -4885,7 +4878,6 @@ impl Core {
 
     /// Records a reconciliation conflict only if no newer reconciliation has advanced
     /// `acknowledged_content_revision` since `observed_sync_state` was read.
-    #[allow(clippy::too_many_arguments)]
     async fn record_reconciliation_conflict_if_current(
         &self,
         services: &Services,
@@ -5520,7 +5512,6 @@ impl Core {
         Ok(AutoPublishPrecheck::Ready)
     }
 
-    #[allow(clippy::too_many_arguments)]
     async fn publish_managed_share_if_changed<'a>(
         &'a self,
         services: &Services,

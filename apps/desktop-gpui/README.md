@@ -121,7 +121,10 @@ flushes all note windows, stops/finalizes capture and awaits runtime drain.
 Quitting during a recording asks first (on Linux, only when zenity can show the
 question); once confirmed, the windows hide while capture finalizes for up to
 30 s, and the next launch recovers anything still unfinalized. Failed saves
-retain drafts and keep (or bring back) windows.
+retain drafts and keep (or bring back) windows. On macOS, the quit Apple Event (the Dock's
+Quit, logout, restart or shutdown) gets its reply once the quit's outcome is known: success as
+the app quits, or "User canceled" when the quit stops, so a logout or shutdown is cancelled
+instead of waiting out its timeout.
 OS-forced termination remains outside this guarantee; GPUI's generic shutdown
 callback has a 100 ms timeout.
 
@@ -191,20 +194,25 @@ signing key stays the compiled one.
 
 The feed is checked at startup and every 30 minutes. With "Automatically install updates" on
 (shipping's `automatic_updates` setting), a check outside a meeting also downloads in the
-background, quietly: no toast, and the app never restarts itself while it's in use. The update
-installs when the app quits (Quit from the app menu, the tray or the keyboard; closing the window
-only hides it), unless a meeting is live, and nothing relaunches. The download is also kept in
-the channel's cache folder (`pending-update`, the profile in a sandbox), so one the app didn't
-install as it quit (a live meeting, an exit without Quit) installs at the next launch before the
-library opens or any window shows, and the new version starts instead. That launch waits at most
+background, quietly, and the app never restarts itself while it's in use. Once the download
+finishes, one toast says "Anarlog X is ready to install" with Restart and Later, never during a
+meeting (it waits for the meeting to end). It always names the latest downloaded version, and a
+newer download replaces it. Once it has shown (Later, Restart, or its timeout), it stays hidden
+for that version, also after a relaunch, until a newer version downloads. Quitting never
+installs it, so quit never waits on the feed. Once downloaded, the update is saved in the
+channel's cache folder (`pending-update`, the profile in a sandbox), and quit waits for that save
+to finish; a download that finishes once quit has begun is saved only if that quit is refused.
+The next launch installs a saved update before the library opens or any window shows, and the
+new version starts instead. That launch waits at most
 5 seconds for the feed and otherwise opens as usual; a launch that carries links and a managed
 `automatic_updates: false` skip it. macOS hands over the links that start the app only once it
 runs, so there the install waits for them, after the library has started but before any window
 opens, and a launch that brought one opens it instead. A deb package never installs on its
-own, at quit or at launch, because its install asks for an administrator password; it downloads
+own at launch, because its install asks for an administrator password; it downloads
 quietly and installs through Restart only. The tray, the macOS app menu and Settings › General
 offer Restart to Apply Update for a downloaded update at any time. With automatic updates off,
-the toast and tray offer Download and Restart, and nothing installs at quit. A downloaded update
+the toast and tray offer Download and Restart, nothing is saved for the next launch, and turning
+them off removes a saved update, also when quit follows the change at once. A downloaded update
 installs only while the feed still offers that version, which every install re-checks (waiting at
 most 10 seconds while the app runs, 5 at launch); one the feed withdrew or replaced (a rollback)
 is dropped. After an update, the first launch shows an "Updated to Anarlog X" notice whose What's
@@ -225,8 +233,7 @@ writers and quits through the drain; Restart relaunches into the new version:
   (the meeting check ran just before) and a later pass retries. Without apt-get it falls back
   to `dpkg -i`. Then `/usr/bin/<executable>` relaunches.
 - Windows: the NSIS installer runs after the drain with shipping's `/P /R /UPDATE /ARGS` and
-  relaunches the app itself; an install at quit runs it with `/P /UPDATE`, which leaves the app
-  closed.
+  relaunches the app itself.
 
 Which clients the stable feed offers a GPUI build is decided by `apps/web/vercel-build-config.ts`
 (`GPUI_BRIDGE_VERSION`).

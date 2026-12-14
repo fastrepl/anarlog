@@ -71,8 +71,8 @@ export function NoteFiles({
           error instanceof Error
             ? error.message
             : uri
-              ? "The file could not be shared."
-              : "The file could not be downloaded to this phone.",
+              ? "Couldn’t share file"
+              : "Couldn’t download file",
         );
       } finally {
         if (controllerRef.current === controller) controllerRef.current = null;

@@ -1,7 +1,10 @@
 //! Sidebar chrome ported from `main/sidebar-timeline-chrome.tsx`: the top row's control (the
 //! sidebar toggle, or the way back to Home) and the navigation sidebar.
 
-use gpui::{Context, SharedString, Transformation, Window, div, percentage, prelude::*, px, svg};
+use gpui::{
+    AnyView, App, Context, Pixels, Render, SharedString, Transformation, WeakEntity, Window, div,
+    percentage, prelude::*, px, svg,
+};
 
 use super::{
     folders::{FolderNode, display_name, folder_tree},
@@ -136,22 +139,15 @@ impl WorkspaceView {
         let toggle = if route.custom_sidebar() || !expanded && route.note() {
             None
         } else {
-            let (id, icon, label) = if expanded {
-                (
-                    "hide-sidebar",
-                    "workspace/SidebarLeftIcon.svg",
-                    "Hide sidebar",
-                )
+            // One glyph for both states, so the toggle doesn't change as the sidebar opens.
+            let (id, label) = if expanded {
+                ("hide-sidebar", "Hide sidebar")
             } else {
-                (
-                    "show-sidebar",
-                    "workspace/ViewSidebarLeftIcon.svg",
-                    "Show sidebar",
-                )
+                ("show-sidebar", "Show sidebar")
             };
             let label = crate::i18n::t_resolved(label, cx);
             Some(
-                chrome_button(id, icon, colors)
+                chrome_button(id, "workspace/SidebarLeftIcon.svg", colors)
                     .a11y_button(label.text)
                     .a11y_language(label.locale)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
@@ -197,23 +193,31 @@ impl WorkspaceView {
 
     /// macOS draws no title bar, so the top row sits beside the traffic lights at the top of the
     /// sidebar, and the surface keeps an empty row of the same height where the window drags,
-    /// which takes the control while the sidebar is hidden. None on other platforms and routes.
+    /// which takes the control while the sidebar is hidden. Views with a header draw it there
+    /// instead (`title_bar`). None on other platforms and routes. `left` is how far the row
+    /// starts from the window's edge, so the control lands at the same place either way.
     pub(super) fn top_row(
         &self,
         with_control: bool,
+        left: Pixels,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Div> {
         if !cfg!(target_os = "macos") || !self.has_toolbar() {
             return None;
         }
-        let inset = crate::zoom::window_controls_top(cx);
-        let gutter = crate::zoom::window_controls_gutter(cx);
+        // Without the control the row starts beside the open sidebar, clear of the traffic
+        // lights, so all of it is title-bar space.
+        let gutter = if with_control {
+            crate::zoom::window_controls_gutter(cx)
+        } else {
+            px(0.)
+        };
         Some(
             div()
-                .h(inset + inset + px(28.))
+                .h(title_bar_height(cx))
                 .flex_shrink_0()
-                .pl(gutter)
+                .pl(gutter - left)
                 .flex()
                 .items_center()
                 .when(with_control, |row| {
@@ -394,4 +398,50 @@ impl WorkspaceView {
             })
             .collect()
     }
+}
+
+/// The macOS top row's height, which centres its 28px controls on the traffic lights.
+pub(super) fn title_bar_height(cx: &App) -> Pixels {
+    crate::zoom::title_bar_height(cx)
+}
+
+/// The start of a main-pane header that takes the surface's top row's place on macOS: that row's
+/// gutter and control while the sidebar is hidden, then title-bar space up to the header. The
+/// header starts closer after the control than beside the sidebar, so it reads as one group.
+pub(super) struct TitleBarLeading(pub(super) WeakEntity<WorkspaceView>);
+
+impl Render for TitleBarLeading {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let gutter = crate::zoom::window_controls_gutter(cx);
+        let control = self
+            .0
+            .update(cx, |workspace, cx| {
+                (!workspace.sidebar.expanded).then(|| workspace.toolbar_leading(window, cx))
+            })
+            .ok()
+            .flatten();
+        let inset = if control.is_some() { px(8.) } else { px(12.) };
+        div()
+            .flex_shrink_0()
+            .h_full()
+            .flex()
+            .items_center()
+            .when_some(control, |leading, control| {
+                leading.pl(gutter).child(control)
+            })
+            .child(crate::platform::windows::title_area().flex_none().w(inset))
+    }
+}
+
+/// A main-pane header as the macOS title bar: the workspace's `TitleBarLeading`, then `header`,
+/// at the top row's height. The leading insets the header, and the header's empty space should be
+/// `title_area`.
+pub(super) fn title_bar(leading: &AnyView, header: impl IntoElement, cx: &App) -> gpui::Div {
+    div()
+        .h(title_bar_height(cx))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .child(leading.clone())
+        .child(header)
 }

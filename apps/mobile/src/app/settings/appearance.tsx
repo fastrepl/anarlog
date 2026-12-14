@@ -14,7 +14,7 @@ export default function AppearanceSettings() {
     <SettingsPage title="Appearance">
       <FieldGroup.Section>
         <Row alignment="center">
-          <Text>Theme</Text>
+          <Text variant="label">Theme</Text>
           <Spacer flexible />
           <Picker
             selectedValue={preferences.theme}

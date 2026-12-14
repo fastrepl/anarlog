@@ -61,7 +61,7 @@ impl CloudServices {
         Box::pin(async move {
             this.runtime
                 .clone()
-                .service(move |_| async move {
+                .abandonable_service(move |_| async move {
                     let account = this
                         .identity()
                         .account_id

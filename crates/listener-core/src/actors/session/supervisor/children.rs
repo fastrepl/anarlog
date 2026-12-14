@@ -8,7 +8,7 @@ use crate::actors::{
     SourceArgs, SourceMsg,
 };
 
-use super::{RecorderSlot, SessionState};
+use super::{RecorderSlot, SessionState, SourceSlot};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChildKind {
@@ -48,7 +48,7 @@ fn source_restart_delay(restart_count: u32) -> Duration {
 
 pub(super) fn identify_child(state: &SessionState, cell: &ActorCell) -> Option<ChildKind> {
     [
-        (state.source_cell.as_ref(), ChildKind::Source),
+        (state.source_cell(), ChildKind::Source),
         (state.listener_cell(), ChildKind::Listener),
         (state.recorder_cell(), ChildKind::Recorder),
     ]
@@ -164,30 +164,28 @@ pub(super) async fn source_mic_isolated(ctx: &SessionContext) -> bool {
     crate::actors::source::mic_isolated(&ctx.params.mic_device, ctx.audio.as_ref())
 }
 
+// The delay before the next budgeted source restart, or None once the budget is spent.
+pub(super) fn source_restart_backoff(state: &mut SessionState) -> Option<Duration> {
+    if !state
+        .source_restarts
+        .record_consecutive_restart(&SOURCE_RESTART_BUDGET)
+    {
+        return None;
+    }
+    let restart_count = state.source_restarts.count();
+    let delay = source_restart_delay(restart_count);
+    tracing::info!(
+        restart_count,
+        delay_ms = delay.as_millis() as u64,
+        "source_restart_backoff"
+    );
+    Some(delay)
+}
+
 pub(super) async fn try_restart_source(
     supervisor_cell: ActorCell,
     state: &mut SessionState,
-    count_against_budget: bool,
 ) -> bool {
-    if count_against_budget
-        && !state
-            .source_restarts
-            .record_consecutive_restart(&SOURCE_RESTART_BUDGET)
-    {
-        return false;
-    }
-
-    if count_against_budget {
-        let restart_count = state.source_restarts.count();
-        let delay = source_restart_delay(restart_count);
-        tracing::info!(
-            restart_count,
-            delay_ms = delay.as_millis() as u64,
-            "source_restart_backoff"
-        );
-        tokio::time::sleep(delay).await;
-    }
-
     let sup = supervisor_cell;
     let ctx = state.ctx.clone();
     let recorder_cell = state.recorder_cell().cloned();
@@ -207,7 +205,7 @@ pub(super) async fn try_restart_source(
 
     match cell {
         Some(c) => {
-            state.source_cell = Some(c);
+            state.source = SourceSlot::Running(c);
             true
         }
         None => false,
@@ -246,7 +244,7 @@ pub(super) async fn try_restart_recorder(
 }
 
 pub(super) async fn attach_listener_to_source(state: &SessionState) {
-    if let Some(source_cell) = &state.source_cell {
+    if let Some(source_cell) = state.source_cell() {
         let source_ref: ActorRef<SourceMsg> = source_cell.clone().into();
         if let Err(error) = source_ref.cast(SourceMsg::SetListenerRouting(state.listener_routing()))
         {
@@ -266,7 +264,7 @@ pub(super) async fn stop_listener(state: &mut SessionState, reason: &str) -> f64
 }
 
 pub(super) async fn prepare_listener_refresh(state: &SessionState) -> f64 {
-    let Some(source_cell) = &state.source_cell else {
+    let Some(source_cell) = state.source_cell() else {
         return 0.0;
     };
 
@@ -282,7 +280,7 @@ pub(super) async fn prepare_listener_refresh(state: &SessionState) -> f64 {
 }
 
 pub(super) async fn sync_source_recorder(state: &SessionState) {
-    if let Some(source_cell) = &state.source_cell {
+    if let Some(source_cell) = state.source_cell() {
         let source_ref: ActorRef<SourceMsg> = source_cell.clone().into();
         let recorder = state.recorder_cell().map(|cell| cell.clone().into());
         if let Err(error) = source_ref.cast(SourceMsg::SetRecorder(recorder)) {
@@ -292,7 +290,7 @@ pub(super) async fn sync_source_recorder(state: &SessionState) {
 }
 
 pub(super) async fn shutdown_children(state: &mut SessionState, reason: &str) {
-    if let Some(cell) = state.source_cell.take() {
+    if let SourceSlot::Running(cell) = std::mem::replace(&mut state.source, SourceSlot::Stopped) {
         stop_child(&cell, reason, "source").await;
     }
     if let Some(cell) = state.take_listener() {

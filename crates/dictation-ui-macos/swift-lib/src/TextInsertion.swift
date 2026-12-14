@@ -39,6 +39,7 @@ private enum PasteFailure: Error {
   case clipboard
   case prepare
   case keystroke
+  case focus
 }
 
 private final class DictationTarget {
@@ -55,19 +56,65 @@ private final class DictationTarget {
   var pastes: [Int: PasteRecord] = [:]
   var nextPaste = 1
 
-  func focusedElement() -> AXUIElement? {
-    guard AXIsProcessTrusted() else { return nil }
-    let system = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(system, 1)
+  /// The focused element under `root`, or the Accessibility error when there is none.
+  private func focused(in root: AXUIElement, timeout: Float = 1) -> (AXUIElement?, AXError) {
+    AXUIElementSetMessagingTimeout(root, timeout)
     var value: CFTypeRef?
-    guard
-      AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &value)
-        == .success,
-      let value, CFGetTypeID(value) == AXUIElementGetTypeID()
-    else { return nil }
+    let error = AXUIElementCopyAttributeValue(
+      root, kAXFocusedUIElementAttribute as CFString, &value)
+    guard error == .success, let value, CFGetTypeID(value) == AXUIElementGetTypeID() else {
+      return (nil, error == .success ? .noValue : error)
+    }
     let element = unsafeBitCast(value, to: AXUIElement.self)
-    AXUIElementSetMessagingTimeout(element, 1)
-    return element
+    AXUIElementSetMessagingTimeout(element, timeout)
+    return (element, .success)
+  }
+
+  func focusedElement() -> AXUIElement? {
+    focused(in: AXUIElementCreateSystemWide()).0
+  }
+
+  private func frontmostOtherApp() -> pid_t? {
+    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+      pid != ProcessInfo.processInfo.processIdentifier
+    else { return nil }
+    return pid
+  }
+
+  /// The focused element: the system-wide answer, or the frontmost app's own when the
+  /// system-wide one isn't a text field. Capture and every later focus check use this resolver,
+  /// so a field found through its app still counts as focused afterwards.
+  private func currentFocus() -> AXUIElement? {
+    let system = focusedElement()
+    if let system, acceptsText(system) || isSecure(system) { return system }
+    guard let pid = frontmostOtherApp() else { return system }
+    return focused(in: AXUIElementCreateApplication(pid), timeout: 0.5).0 ?? system
+  }
+
+  /// Chromium and Electron build their tree only once an assistive app asks, and a web view can
+  /// answer before its focused field exists. `AXManualAccessibility` asks without the window
+  /// animation and placement side effects of `AXEnhancedUserInterface`. `.apiDisabled` when
+  /// Anarlog may not control this app, as with a macOS 27.3 grant limited to chosen apps.
+  private func focusedWakingTree(_ pid: pid_t) -> (AXUIElement?, AXError) {
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.25)
+    if AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+      == .apiDisabled
+    {
+      return (nil, .apiDisabled)
+    }
+    let deadline = Date().addingTimeInterval(0.3)
+    repeat {
+      let (element, error) = focused(in: app, timeout: 0.25)
+      if error == .apiDisabled { return (nil, error) }
+      if let element, acceptsText(element) || isSecure(element) { return (element, .success) }
+      Thread.sleep(forTimeInterval: 0.05)
+    } while Date() < deadline
+    return (nil, .noValue)
+  }
+
+  func isSecure(_ element: AXUIElement) -> Bool {
+    string(element, kAXSubroleAttribute) == kAXSecureTextFieldSubrole
   }
 
   func acceptsText(_ element: AXUIElement) -> Bool {
@@ -84,15 +131,24 @@ private final class DictationTarget {
       && [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role as? String ?? "")
   }
 
+  /// "ok:" and the field's token, or why there is none: "access", "secure" or "none".
   func capture() -> String {
     element = nil
-    guard let focused = focusedElement(), acceptsText(focused) else {
-      return
-        "Focus an editable text field and enable Anarlog in System Settings > Privacy & Security > Accessibility. Password fields are excluded."
+    let (systemFocus, error) = focused(in: AXUIElementCreateSystemWide())
+    // The API's own refusal decides, not AXIsProcessTrusted(), which macOS 27 can answer wrongly.
+    if error == .apiDisabled { return "access" }
+    var field = systemFocus
+    if field.map({ !acceptsText($0) && !isSecure($0) }) ?? true, let pid = frontmostOtherApp() {
+      let (woken, appError) = focusedWakingTree(pid)
+      if appError == .apiDisabled { return "access" }
+      field = woken ?? field
     }
+    guard let field else { return "none" }
+    if isSecure(field) { return "secure" }
+    guard acceptsText(field) else { return "none" }
     token = UUID().uuidString
-    element = focused
-    recent.insert((token, focused), at: 0)
+    element = field
+    recent.insert((token, field), at: 0)
     if recent.count > 4 { recent.removeLast() }
     return "ok:" + token
   }
@@ -110,7 +166,7 @@ private final class DictationTarget {
 
   /// The captured field itself is still the focused text field: never whatever is focused now.
   func isFocused(_ token: String) -> Bool {
-    guard let target = target(token), let focused = focusedElement() else { return false }
+    guard let target = target(token), let focused = currentFocus() else { return false }
     return CFEqual(target, focused) && acceptsText(target)
   }
 
@@ -192,10 +248,30 @@ private final class DictationTarget {
     return setSelectedText(element, text)
   }
 
+  /// Web editors can acknowledge a selected-text write without changing their document.
+  private func isWebEditor(_ element: AXUIElement) -> Bool {
+    var node = element
+    for _ in 0..<128 {
+      switch string(node, kAXRoleAttribute) {
+      case "AXWebArea": return true
+      case kAXWindowRole, kAXApplicationRole: return false
+      default: break
+      }
+      var parent: CFTypeRef?
+      guard
+        AXUIElementCopyAttributeValue(node, kAXParentAttribute as CFString, &parent) == .success,
+        let parent, CFGetTypeID(parent) == AXUIElementGetTypeID()
+      else { return false }
+      node = unsafeBitCast(parent, to: AXUIElement.self)
+    }
+    return false
+  }
+
   /// Replaces the selection, or inserts at the caret, without touching the clipboard. Never
   /// sent where the selected text isn't settable: macOS 27 AppKit answers success there and
-  /// changes nothing.
+  /// changes nothing. Web editors get the paste instead.
   private func setSelectedText(_ element: AXUIElement, _ text: String) -> DirectWrite {
+    guard !isWebEditor(element) else { return .refused }
     var settable = DarwinBoolean(false)
     guard
       AXUIElementIsAttributeSettable(element, kAXSelectedTextAttribute as CFString, &settable)
@@ -216,7 +292,9 @@ private final class DictationTarget {
   /// Pastes into the captured field while it has focus; the paste's id, or -1 when no
   /// keystroke was sent.
   func paste(_ token: String, text: String) -> Int {
-    guard isFocused(token), case .success(let id) = startPaste(text) else { return -1 }
+    guard isFocused(token), case .success(let id) = startPaste(text, into: token) else {
+      return -1
+    }
     return id
   }
 
@@ -311,7 +389,7 @@ private final class DictationTarget {
   }
 
   func insert(token: String, text: String) -> String {
-    guard token == self.token, let target = element, let focused = focusedElement(),
+    guard token == self.token, let target = element, let focused = currentFocus(),
       CFEqual(target, focused), acceptsText(focused)
     else {
       return "The focused text field changed. Copy your last dictation from Settings > Dictation."
@@ -326,8 +404,18 @@ private final class DictationTarget {
         "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
     case .refused: break
     }
-    switch startPaste(text) {
+    guard isFocused(token) else {
+      return "The focused text field changed. Copy your last dictation from Settings > Dictation."
+    }
+    switch startPaste(text, into: token) {
+    // Posted, but a macOS 27.3 grant limited to chosen apps may drop it: say so rather than
+    // claim it landed.
+    case .success where keystrokesMayBeDropped:
+      return
+        "The app did not confirm the dictation. If it is missing, copy it from Settings > Dictation."
     case .success: return ""
+    case .failure(.focus):
+      return "The focused text field changed. Copy your last dictation from Settings > Dictation."
     case .failure(.keystroke):
       return "Could not insert text. Copy your last dictation from Settings > Dictation."
     case .failure(.clipboard):
@@ -337,10 +425,18 @@ private final class DictationTarget {
     }
   }
 
-  /// Puts `text` on the clipboard as a promise, sends Command-V, and restores the person's
-  /// clipboard once the read paste is finished (or after 30 s unread), unless they changed it
-  /// meanwhile.
-  private func startPaste(_ text: String) -> Result<Int, PasteFailure> {
+  /// From macOS 27.3 a grant can cover chosen apps without letting Anarlog post keystrokes
+  /// system-wide.
+  private var keystrokesMayBeDropped: Bool {
+    ProcessInfo.processInfo.isOperatingSystemAtLeast(
+      OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+      && !CGPreflightPostEventAccess()
+  }
+
+  /// Puts `text` on this Mac's clipboard as a promise, sends Command-V while the captured field
+  /// still has focus, and restores the person's clipboard once the read paste is finished (or
+  /// after 30 s unread), unless they changed it meanwhile.
+  private func startPaste(_ text: String, into token: String) -> Result<Int, PasteFailure> {
     guard let source = CGEventSource(stateID: .combinedSessionState),
       let down = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
       let up = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false)
@@ -358,7 +454,8 @@ private final class DictationTarget {
     item.setDataProvider(provider, forTypes: [.string])
     item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType"))
     item.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType"))
-    let clearedCount = pasteboard.clearContents()
+    // Never offered to the person's other devices through Universal Clipboard.
+    let clearedCount = pasteboard.prepareForNewContents(with: .currentHostOnly)
     guard pasteboard.writeObjects([item]) else {
       clipboardSnapshot = saved
       clipboardChangeCount = clearedCount
@@ -369,6 +466,18 @@ private final class DictationTarget {
     clipboardSnapshot = saved
     clipboardChangeCount = changeCount
     clipboardProvider = provider
+    // Reading the clipboard can take a while; the person may have moved to another field.
+    guard isFocused(token) else {
+      restoreClipboard(saved, expectedChangeCount: changeCount, retries: 2)
+      return .failure(.focus)
+    }
+    // Something was copied meanwhile: Command-V would paste that, so leave it and send nothing.
+    guard pasteboard.changeCount == changeCount else {
+      clipboardSnapshot = nil
+      clipboardChangeCount = nil
+      clipboardProvider = nil
+      return .failure(.clipboard)
+    }
     let id = nextPaste
     nextPaste += 1
     pastes[id] = PasteRecord(provider: provider, saved: saved, changeCount: changeCount)
@@ -394,7 +503,8 @@ private final class DictationTarget {
     guard clipboardChangeCount == expectedChangeCount else { return }
     let pasteboard = NSPasteboard.general
     if pasteboard.changeCount == expectedChangeCount {
-      let count = pasteboard.clearContents()
+      // The snapshot can't tell whether the original was local-only, so keep it off other devices.
+      let count = pasteboard.prepareForNewContents(with: .currentHostOnly)
       if !saved.write(to: pasteboard) {
         guard pasteboard.changeCount == count else {
           clipboardSnapshot = nil

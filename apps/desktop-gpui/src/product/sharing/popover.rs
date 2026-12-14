@@ -28,6 +28,7 @@ use super::{
 };
 use crate::i18n;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     contracts::ProductRoute,
     product::{
@@ -980,45 +981,6 @@ pub(super) fn floating(width: f32, colors: Theme, window: &Window) -> (Div, Div)
     )
 }
 
-/// The `Button` variants at `size="sm"`: 28px tall, 12px medium text, 8px gaps.
-pub(super) fn button(
-    id: impl Into<gpui::ElementId>,
-    primary: bool,
-    enabled: bool,
-    colors: Theme,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(crate::ui::theme::MEDIUM)
-        .map(|button| {
-            if primary {
-                button
-                    .bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-                    .shadow_xs()
-                    .when(enabled, |b| b.hover(|s| s.bg(colors.primary.opacity(0.9))))
-            } else {
-                button
-                    .border_1()
-                    .border_color(colors.input)
-                    .bg(colors.background)
-                    .shadow_xs()
-                    .when(enabled, |b| b.hover(|s| s.bg(colors.accent)))
-            }
-        })
-        .when_else(enabled, |b| b.cursor_pointer(), |b| b.opacity(0.5))
-}
-
 fn small_label(text: impl Into<SharedString>, colors: Theme) -> Div {
     div()
         .px(px(6.))
@@ -1256,7 +1218,7 @@ impl SharePopover {
                         )),
                 )
                 .child(
-                    button("share-upgrade", true, true, colors)
+                    Button::new("share-upgrade", ButtonVariant::Primary, &colors)
                         .a11y_button(upgrade.text)
                         .a11y_language(upgrade.locale)
                         .mt_4()
@@ -1417,7 +1379,8 @@ impl SharePopover {
                             .child(i18n::t("Sign in to share this note with others.", cx)),
                     )
                     .child(
-                        button("share-sign-in", true, !pending, colors)
+                        Button::new("share-sign-in", ButtonVariant::Primary, &colors)
+                            .disabled(pending)
                             .a11y_button(action.text)
                             .a11y_language(action.locale)
                             .mt_4()
@@ -1460,7 +1423,7 @@ impl SharePopover {
                     .child(message),
             )
             .child(
-                button(id, false, true, colors)
+                Button::new(id, ButtonVariant::Outline, &colors)
                     .a11y_button(try_again.text)
                     .a11y_language(try_again.locale)
                     .on_click(cx.listener(move |this, _, _, cx| retry(this, cx)))
@@ -1469,7 +1432,6 @@ impl SharePopover {
             )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn invite_section(
         &mut self,
         share: Option<&ManagedShare>,
@@ -1647,7 +1609,6 @@ impl SharePopover {
             })
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn invite_form(
         &self,
         input: Entity<TextInput>,
@@ -1688,12 +1649,12 @@ impl SharePopover {
                     .child(div().w_full().overflow_hidden().child(input)),
             )
             .child(
-                button(
+                Button::new(
                     SharedString::from(format!("share-submit-{label}")),
-                    true,
-                    enabled,
-                    colors,
+                    ButtonVariant::Primary,
+                    &colors,
                 )
+                .disabled(!enabled)
                 .a11y_button(resolved.text)
                 .a11y_disabled_language(!enabled, resolved.locale)
                 .h(px(32.))
@@ -1929,12 +1890,12 @@ impl SharePopover {
                                 .child(i18n::t("Deny", cx)),
                         )
                         .child(
-                            button(
+                            Button::new(
                                 SharedString::from(format!("share-approve-{id}")),
-                                true,
-                                paid,
-                                colors,
+                                ButtonVariant::Primary,
+                                &colors,
                             )
+                            .disabled(!paid)
                             .when(paid, |b| {
                                 b.on_click(cx.listener(move |this, _, _, cx| {
                                     this.run(
@@ -2673,39 +2634,40 @@ impl SharePopover {
                                     .flex_wrap()
                                     .gap_2()
                                     .child(
-                                        button("share-open-web", false, !opening, colors)
-                                            .when(!opening, |b| {
-                                                b.on_click(cx.listener(|this, _, _, cx| {
-                                                    this.run(
-                                                        Pending::OpenWeb,
-                                                        ShareCommand::OpenWebCopy,
-                                                        cx,
-                                                    )
-                                                }))
-                                            })
-                                            .child(if opening {
-                                                spinner(
-                                                    "share-open-web-spin",
-                                                    16.,
-                                                    colors.foreground,
+                                        Button::new(
+                                            "share-open-web",
+                                            ButtonVariant::Outline,
+                                            &colors,
+                                        )
+                                        .disabled(opening)
+                                        .when(!opening, |b| {
+                                            b.on_click(cx.listener(|this, _, _, cx| {
+                                                this.run(
+                                                    Pending::OpenWeb,
+                                                    ShareCommand::OpenWebCopy,
+                                                    cx,
                                                 )
-                                            } else {
-                                                icon(
-                                                    "sharing/ExternalLinkIcon.svg",
-                                                    16.,
-                                                    colors.foreground,
-                                                )
-                                                .into_any_element()
-                                            })
-                                            .child(i18n::t("Open web copy", cx)),
+                                            }))
+                                        })
+                                        .child(if opening {
+                                            spinner("share-open-web-spin", 16., colors.foreground)
+                                        } else {
+                                            icon(
+                                                "sharing/ExternalLinkIcon.svg",
+                                                16.,
+                                                colors.foreground,
+                                            )
+                                            .into_any_element()
+                                        })
+                                        .child(i18n::t("Open web copy", cx)),
                                     )
                                     .child(
-                                        button(
+                                        Button::new(
                                             "share-keep-desktop",
-                                            true,
-                                            paid && !keeping,
-                                            colors,
+                                            ButtonVariant::Primary,
+                                            &colors,
                                         )
+                                        .disabled(!(paid && !keeping))
                                         .when(paid && !keeping, |b| {
                                             b.on_click(cx.listener(|this, _, _, cx| {
                                                 this.run(

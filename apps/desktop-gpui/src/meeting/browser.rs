@@ -33,14 +33,14 @@ use anlg_desktop_identity::Channel;
 use anlg_detect::meeting_notice::{MEETING_DISCLOSURE_MESSAGE, MEETING_DISCLOSURE_MESSAGE_VERSION};
 #[cfg(unix)]
 use anlg_transcription_core::browser_meeting::{
-    BrowserMeetingRoute, Endpoint, allowed_origin, endpoint_dir, register_host_tracking, serve,
+    BrowserMeetingRoute, Endpoint, NATIVE_HOST_BINARY_NAME, allowed_origin, browsers_base,
+    endpoint_dir, host_name, register_host_tracking, resolve_extension_id, serve,
 };
 use anlg_transcription_core::{
     browser_meeting::{
         BrowserMeetingPort, CameraOutcome, ChatOutcome, DEV_EXTENSION_ID_ENV, DetachOutcome,
-        ExtensionStart, ExtensionStarts, MeetObservation, NATIVE_HOST_BINARY_NAME, NoticeKind,
-        Owner, PortError, RecordedCall, RecorderStatus, RecorderView, StartGo, StartHost,
-        StartRequest, browsers_base, host_name, resolve_extension_id,
+        ExtensionStart, ExtensionStarts, MeetObservation, NoticeKind, Owner, PortError,
+        RecordedCall, RecorderStatus, RecorderView, StartGo, StartHost, StartRequest,
     },
     meeting::{self as runtime, LinkToken, MeetingError},
 };
@@ -1152,7 +1152,7 @@ impl NoticeCoordinator {
         if let Ok(reply) = submitted
             && let Err(error) = reply.receive().await
         {
-            tracing::warn!(%error, "meeting_notice_delivery_record_failed");
+            tracing::error!(%error, "meeting_notice_delivery_record_failed");
         }
     }
 }
@@ -1549,6 +1549,7 @@ fn current_resource_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+#[cfg(unix)]
 fn current_host_binary() -> Result<PathBuf, String> {
     if let Some(resources) = crate::platform::package::Resources::current() {
         return Ok(resources.executable(NATIVE_HOST_BINARY_NAME));
@@ -1571,6 +1572,7 @@ impl MeetingLifecycleObserver for WeakStartsObserver {
 }
 
 /// Hosts the Meet native-messaging Unix socket and browser host manifests for GPUI.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub struct MeetingBrowserBridge {
     identifier: String,
     resource_dir: Option<PathBuf>,
@@ -1627,6 +1629,7 @@ impl MeetingBrowserBridge {
         &self.starts
     }
 
+    #[cfg(unix)]
     fn extension_id(&self) -> Result<String, String> {
         resolve_extension_id(
             &self.identifier,
@@ -1730,10 +1733,12 @@ mod tests {
         },
     };
     use anlg_storage::StorageRuntime;
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    use anlg_transcription_core::browser_meeting::{
+        BROWSER_FOLDERS, register_host, unregister_host,
+    };
     use anlg_transcription_core::{
-        browser_meeting::{
-            BROWSER_FOLDERS, PACKAGED_CONFIG, packaged_extension_id, register_host, unregister_host,
-        },
+        browser_meeting::{PACKAGED_CONFIG, host_name, packaged_extension_id},
         meeting::MeetingRuntime,
     };
     use desktop_runtime::Profile;
@@ -2931,6 +2936,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -3092,6 +3098,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });

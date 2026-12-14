@@ -736,11 +736,19 @@ impl TranscriptView {
             }
             rows.push(header(title).into_any_element());
             for person in people.iter() {
+                let name = if self.self_identity.human_id.as_deref() == Some(person.id.as_str()) {
+                    crate::meeting::speaker::self_display_label(
+                        self.self_identity.name.as_deref(),
+                        cx,
+                    )
+                } else {
+                    person.name.clone()
+                };
                 rows.push(option(
                     format!("speaker-{}", person.id).into(),
                     Choice::Person(person.id.clone()),
                     facehash(&person.name, 28.).into_any_element(),
-                    person.name.clone(),
+                    name,
                     person.email.clone(),
                     cx,
                 ));
@@ -1020,6 +1028,7 @@ pub(super) fn track_assignment(scope: &'static str, word_count: usize, created_s
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::wait_until;
 
     fn person(id: &str, name: &str, email: &str) -> Person {
         Person {
@@ -1112,19 +1121,16 @@ mod tests {
         futures::executor::block_on(reply.receive()).unwrap()
     }
 
+    #[track_caller]
     fn settle(
         cx: &mut gpui::VisualTestContext,
         done: &dyn Fn(&mut gpui::VisualTestContext) -> bool,
     ) {
-        for _ in 0..400 {
+        wait_until(cx.executor(), "the speaker picker settle", || {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-        panic!("speaker picker test did not settle");
+            done(cx)
+        });
     }
 
     #[gpui::test]
@@ -1509,6 +1515,7 @@ mod tests {
                 transcript: None,
                 key: row1.key.clone(),
                 label: row1.label.clone(),
+                is_self: false,
                 start_ms: 0,
                 words: [row1.words[0].clone(), row2.words[0].clone()].into(),
                 text: "Before Resumed".into(),

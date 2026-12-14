@@ -11,7 +11,6 @@ pub static SUPPORTED_MODELS: &[SupportedModel] = &[];
 pub use anlg_local_model::GgufLlmModel as SupportedModel;
 
 #[derive(serde::Serialize, serde::Deserialize)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ModelInfo {
     pub key: SupportedModel,
     pub name: String,

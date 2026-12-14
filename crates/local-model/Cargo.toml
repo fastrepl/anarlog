@@ -12,7 +12,6 @@ anlg-transcribe-speechanalyzer = { workspace = true }
 anlg-whisper-local-model = { workspace = true }
 
 serde = { workspace = true }
-specta = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

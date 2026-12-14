@@ -1095,9 +1095,9 @@ async fn recover_marker_row(
                     catalog_retained_archive(runtime, vault, &session, &directory, untranscribed)
                         .await;
                 if let Err(catalog_error) = &cataloged {
-                    tracing::warn!(
+                    tracing::error!(
                         session_id = %session.0,
-                        %catalog_error,
+                        error = %catalog_error,
                         "failed to catalog recovered audio"
                     );
                 }
@@ -1251,7 +1251,7 @@ async fn record_repair_failure(
     }
     .await;
     if let Err(error) = &recorded {
-        tracing::warn!(
+        tracing::error!(
             session_id = %session.0,
             %error,
             "failed to record an interrupted capture recovery failure"
@@ -1304,9 +1304,9 @@ async fn catalog_retained_archive(
     {
         Ok(validated) => validated,
         Err(validation_error) => {
-            tracing::warn!(
+            tracing::error!(
                 session_id = %session.0,
-                %validation_error,
+                error = %validation_error,
                 "ignoring invalid or symlinked recovered audio path"
             );
             None
@@ -2143,25 +2143,6 @@ pub async fn remove_delete_on_stop(directory: PathBuf) -> Result<bool> {
     .await
     .map_err(failure)?
     .map_err(failure)
-}
-
-pub async fn acknowledge_finalization(
-    runtime: &RuntimeHandle,
-    session: SessionId,
-    transcript: Arc<str>,
-) -> Result<()> {
-    finalize_marker(
-        runtime,
-        session,
-        transcript,
-        FinalizeMarkerOptions {
-            extra_closed_transcript: None,
-            primary_transcript: PrimaryTranscriptClose::RequirePresent,
-            discard_processing_audio: false,
-            require_marker: true,
-        },
-    )
-    .await
 }
 
 #[derive(Clone, Copy)]

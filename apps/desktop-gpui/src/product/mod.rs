@@ -61,7 +61,6 @@ pub struct OpenSettingsPage(pub &'static str);
 /// Settings' Restart for a downloaded update, which installs it like the tray's.
 pub struct RestartToUpdate;
 
-type ProNotice = (u64, crate::workspace::resource_list::WarningToast);
 type ReferralState = Result<cloud::Referrals, String>;
 
 pub struct ProductPane {
@@ -84,14 +83,12 @@ pub struct ProductPane {
     onboarding: Option<Entity<OnboardingView>>,
     onboarding_root: Option<Entity<crate::i18n::LocalizedRoot<OnboardingView>>>,
     notice: String,
-    pro_notice: Option<ProNotice>,
     insights: Option<(String, Entity<insights::InsightsView>)>,
     imports: Option<(Entity<local::imports_view::ImportsView>, Subscription)>,
     crm: Option<Entity<crm::CrmView>>,
     /// The signed-in account's referral summary: loading, failed, or loaded.
     referrals: Option<(Arc<str>, Option<ReferralState>)>,
     referral_copied: bool,
-    pro_notices: u64,
     last_pro_notice: Option<std::time::Instant>,
     _search_subscription: Subscription,
     service_subscription: Option<Subscription>,
@@ -178,13 +175,11 @@ impl ProductPane {
             onboarding: None,
             onboarding_root: None,
             notice: String::new(),
-            pro_notice: None,
             insights: None,
             imports: None,
             crm: None,
             referrals: None,
             referral_copied: false,
-            pro_notices: 0,
             last_pro_notice: None,
             _search_subscription: subscription,
             service_subscription: None,
@@ -523,8 +518,6 @@ impl ProductPane {
     /// `useNotifyPlanRequired`: a six-second warning toast whose Upgrade opens checkout.
     /// Presses within 400 ms of the last one are ignored, like `PlanGate`.
     pub(crate) fn notify_plan_required(&mut self, cx: &mut Context<Self>) {
-        const TOTAL: u64 = 6_000;
-        const TICK: u64 = 100;
         let now = std::time::Instant::now();
         if self
             .last_pro_notice
@@ -540,101 +533,21 @@ impl ProductPane {
                 ("feature", serde_json::json!("pro_plan")),
             ],
         );
-        self.pro_notices += 1;
-        let id = self.pro_notices;
-        self.pro_notice = Some((
-            id,
-            crate::workspace::resource_list::WarningToast {
-                message: crate::i18n::t("This requires Anarlog Pro", cx),
-                action: crate::i18n::t("Upgrade", cx),
-                remaining_ms: TOTAL,
-                total_ms: TOTAL,
-                paused: false,
+        // The toast outlives the pane when Settings closes.
+        account::plan_required_toast(
+            |_, cx| {
+                crate::telemetry::track(
+                    "upgrade_clicked",
+                    &[
+                        ("target_plan", serde_json::json!("pro")),
+                        ("period", serde_json::json!("monthly")),
+                        ("source", serde_json::json!("feature_gate")),
+                    ],
+                );
+                account::open_checkout(cx);
             },
-        ));
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(std::time::Duration::from_millis(TICK))
-                    .await;
-                let open = this.update(cx, |this, cx| {
-                    let Some((_, toast)) = this
-                        .pro_notice
-                        .as_mut()
-                        .filter(|(current, _)| *current == id)
-                    else {
-                        return false;
-                    };
-                    if !toast.paused {
-                        toast.remaining_ms = toast.remaining_ms.saturating_sub(TICK);
-                        if toast.remaining_ms == 0 {
-                            this.pro_notice = None;
-                        }
-                        cx.notify();
-                    }
-                    this.pro_notice.is_some()
-                });
-                if !matches!(open, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn upgrade_to_pro(&mut self, cx: &mut Context<Self>) {
-        self.pro_notice = None;
-        crate::telemetry::track(
-            "upgrade_clicked",
-            &[
-                ("target_plan", serde_json::json!("pro")),
-                ("period", serde_json::json!("monthly")),
-                ("source", serde_json::json!("feature_gate")),
-            ],
+            cx,
         );
-        if let Some(cloud) = self.cloud.clone() {
-            cx.spawn(async move |this, cx| {
-                if let Err(error) = cloud
-                    .open_web(
-                        "/app/checkout",
-                        vec![("source", "feature_gate".into())],
-                        None,
-                    )
-                    .await
-                {
-                    let _ = this.update(cx, |_, cx| cx.emit(ProductEvent::Failed(error)));
-                }
-            })
-            .detach();
-        }
-        cx.notify();
-    }
-
-    fn pro_toast(
-        &self,
-        window: &Window,
-        colors: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui::AnyElement> {
-        let (_, toast) = self.pro_notice.as_ref()?;
-        Some(toast.render(
-            [
-                Box::new(cx.listener(|this, _, _, cx| this.upgrade_to_pro(cx))),
-                Box::new(cx.listener(|this, _, _, cx| {
-                    this.pro_notice = None;
-                    cx.notify();
-                })),
-                Box::new(cx.listener(|this, _, _, cx| {
-                    if let Some((_, toast)) = &mut this.pro_notice {
-                        toast.paused = !toast.paused;
-                    }
-                    cx.notify();
-                })),
-            ],
-            window,
-            *colors,
-        ))
     }
 }
 
@@ -944,6 +857,7 @@ impl ProductPane {
                             .justify_between()
                             .gap_4()
                             .child(controls::page_title(title.text).a11y_language(title.locale))
+                            .children(crate::platform::windows::title_bar_space())
                             .child(crate::i18n::locale_scope(
                                 SharedString::from(format!("locale:{id}")),
                                 action_label.locale,
@@ -959,7 +873,12 @@ impl ProductPane {
                             )),
                     )
                 } else {
-                    view.child(controls::page_title(title.text).a11y_language(title.locale))
+                    view.child(
+                        div()
+                            .flex()
+                            .child(controls::page_title(title.text).a11y_language(title.locale))
+                            .children(crate::platform::windows::title_bar_space()),
+                    )
                 }
             })
             .children(self.notice(colors))
@@ -1011,7 +930,6 @@ impl Render for ProductPane {
         let sidebar = self.sidebar(&colors, window, cx);
         let page = self.page(&colors, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
-        let toast = self.pro_toast(window, &colors, cx);
         div()
             .relative()
             .size_full()
@@ -1042,14 +960,22 @@ impl Render for ProductPane {
                             .id("product-content")
                             .size_full()
                             .overflow_y_scroll()
-                            .px_6()
-                            .pt_6()
                             .pb_10()
-                            .child(page),
+                            // The page starts in the macOS title bar: its top padding and the
+                            // space beside its title are title-bar space.
+                            .children(
+                                crate::platform::windows::title_bar_space()
+                                    .map(|space| space.h_6()),
+                            )
+                            .child(
+                                div()
+                                    .px_6()
+                                    .when(!cfg!(target_os = "macos"), |page| page.pt_6())
+                                    .child(page),
+                            ),
                     ),
             )
             .children(dialog)
-            .children(toast)
     }
 }
 
@@ -1284,6 +1210,120 @@ mod tests {
         assert!(cx.debug_bounds("integrations-advanced").is_some());
 
         drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Opens checkout and refuses every other call.
+    #[derive(Default)]
+    struct Checkout(std::sync::Mutex<Vec<&'static str>>);
+
+    impl cloud::calls::CloudCalls for Checkout {
+        fn rpc(
+            &self,
+            _: &'static str,
+            _: serde_json::Value,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn api(
+            &self,
+            _: reqwest::Method,
+            _: String,
+            _: Option<serde_json::Value>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn select(
+            &self,
+            _: &'static str,
+            _: Vec<(&'static str, String)>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn open_web(
+            &self,
+            path: &'static str,
+            _: Vec<(&'static str, String)>,
+            _: Option<&'static str>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<()>> {
+            self.0.lock().unwrap().push(path);
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(
+            &self,
+            _: zeroize::Zeroizing<String>,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<()>> {
+            unreachable!()
+        }
+        fn invitation_url(&self, _: &str, _: &str) -> desktop_runtime::Result<String> {
+            unreachable!()
+        }
+        fn devices(
+            &self,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<serde_json::Value>>
+        {
+            unreachable!()
+        }
+        fn sync_state(
+            &self,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<cloud::calls::SyncState>>
+        {
+            unreachable!()
+        }
+        fn sync(
+            &self,
+            _: cloud::calls::SyncCommand,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<Option<zeroize::Zeroizing<String>>>,
+        > {
+            unreachable!()
+        }
+        fn refresh_account(&self, _: &mut gpui::App) {}
+    }
+
+    /// Settings' Pro toast stays up after Settings closes, but its Upgrade reached checkout
+    /// only through the pane, so a press after closing did nothing.
+    #[gpui::test]
+    fn the_pro_toasts_upgrade_opens_checkout_after_settings_closes(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let checkout = Arc::new(Checkout::default());
+        cx.update(|cx| {
+            crate::application::toasts::install(cx);
+            cx.set_global(cloud::calls::AccountCloud(checkout.clone()));
+        });
+        let cx = cx.add_empty_window();
+        let pane = cx.update(|window, cx| {
+            cx.new(|cx| {
+                ProductPane::new(
+                    LaneContext {
+                        runtime: runtime.clone(),
+                    },
+                    ProductRoute::Settings,
+                    window,
+                    cx,
+                )
+            })
+        });
+        pane.update(cx, |pane, cx| pane.notify_plan_required(cx));
+        let closed = pane.downgrade();
+        drop(pane);
+        cx.run_until_parked();
+        assert!(closed.upgrade().is_none(), "Settings closed");
+        assert!(cx.update(|window, cx| {
+            crate::application::toasts::trigger_action("plan-required", window, cx)
+        }));
+        assert_eq!(*checkout.0.lock().unwrap(), ["/app/checkout"]);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

@@ -26,7 +26,8 @@ use super::{
         capture_comment_anchor, remap_anchors_through_mapping,
     },
     document::{
-        Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label, image_width,
+        Document, EditResult, MAX_IMAGE_WIDTH, MIN_IMAGE_WIDTH, image_accessible_label,
+        parse_image_metadata,
     },
     find::FindOptions,
     holds::{EditorRevisions, NoteHolds},
@@ -48,6 +49,7 @@ use crate::{
         input::{InputEvent, TextInput, TitleToEditorAction},
         theme::theme,
     },
+    workspace::resource_list::{MenuItem, native_context_menu},
 };
 
 const REMOTELY_DELETED_MESSAGE: &str =
@@ -296,7 +298,7 @@ pub struct EditorPane {
     hovered_image: Option<u64>,
     pub(super) selected_image: Option<(usize, u64)>,
     /// Each painted image's rendered width, outer container width, and outer bounds.
-    image_widths: HashMap<u64, Pixels>,
+    pub(super) image_widths: HashMap<u64, Pixels>,
     pub(super) image_container_widths: HashMap<u64, Pixels>,
     pub(super) image_bounds: HashMap<u64, (usize, gpui::Bounds<Pixels>)>,
     pub(super) resize: Option<ImageResize>,
@@ -423,6 +425,7 @@ fn spell_row_key(row: &surface::Row) -> Option<SpellRowKey> {
     })
 }
 
+#[derive(Clone)]
 pub(super) struct SpellMenu {
     pub(super) doc_range: Range<usize>,
     pub(super) revision: u64,
@@ -1190,7 +1193,12 @@ impl EditorPane {
             .collect()
     }
 
-    fn open_spell_menu(&mut self, click: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+    fn open_spell_menu(
+        &mut self,
+        click: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.spell_menu = None;
         if self.read_only {
             return false;
@@ -1213,7 +1221,11 @@ impl EditorPane {
         else {
             return false;
         };
-        let Some(revision) = self.model.as_ref().map(|model| model.revision) else {
+        let Some((revision, root)) = self
+            .model
+            .as_ref()
+            .map(|model| (model.revision, model.document.root.clone()))
+        else {
             return false;
         };
         let Some(word) = layout.row.text.get(word_bytes.clone()) else {
@@ -1235,16 +1247,59 @@ impl EditorPane {
         } else {
             gpui::point(px(12.), px(40.))
         };
-        self.spell_menu = Some(SpellMenu {
+        let menu = SpellMenu {
             doc_range: doc_start..doc_end,
             revision,
             word,
             suggestions,
             position,
             selected: 0,
-        });
+        };
+        let mut items: Vec<_> = menu
+            .suggestions
+            .iter()
+            .map(|suggestion| MenuItem::new(suggestion.clone()))
+            .collect();
+        if items.is_empty() {
+            items.push(MenuItem::new("No suggestions").disabled(true));
+        }
+        items.push(MenuItem::new("Ignore Spelling").after_separator());
+        items.push(MenuItem::new("Add to Dictionary"));
+        let chosen = menu.clone();
+        if !native_context_menu(click, &items, window, cx, move |this, index, window, cx| {
+            this.choose_native_spelling(chosen, &root, index, window, cx)
+        }) {
+            self.spell_menu = Some(menu);
+        }
         cx.notify();
         true
+    }
+
+    /// Runs a row picked in the native spelling menu, which has a placeholder row when there
+    /// are no suggestions.
+    pub(super) fn choose_native_spelling(
+        &mut self,
+        menu: SpellMenu,
+        root: &super::document::NodeRef,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A document edited or replaced while the menu was open has a new root, and a replaced
+        // one restarts its revision, so only the root shows the range still holds.
+        if !self
+            .model
+            .as_ref()
+            .is_some_and(|model| Arc::ptr_eq(&model.document.root, root))
+        {
+            return;
+        }
+        let placeholder = usize::from(menu.suggestions.is_empty());
+        self.spell_menu = Some(SpellMenu {
+            selected: index.saturating_sub(placeholder),
+            ..menu
+        });
+        self.activate_spell_menu_selection(window, cx);
     }
 
     pub(super) fn activate_spell_menu_selection(
@@ -1552,7 +1607,9 @@ impl EditorPane {
         for preview in &previews {
             self.cache_attachment_preview(preview.id.clone(), generation, Ok(preview.clone()));
         }
-        if result.is_err() && !self.is_remotely_deleted() {
+        if result.is_ok() {
+            self.back_up_new_attachments(&previews, cx);
+        } else if !self.is_remotely_deleted() {
             self.retain_pending_attachments(self.attachment_epoch, previews);
         }
         self.edited(before, result, cx);
@@ -3653,11 +3710,43 @@ impl EditorPane {
             || (self.can_disable_cloud_backup(cx) && (backup.enabled || backup.backed_up))
     }
 
+    /// With Cloud Sync on, an attachment inserted into the note starts backing up right away.
+    /// The toggle's checks keep it local when sync is off, signed out, or on the free plan, and
+    /// the database keeps Device home notes and meeting screen captures local.
+    fn back_up_new_attachments(
+        &mut self,
+        previews: &[super::AttachmentPreview],
+        cx: &mut Context<Self>,
+    ) {
+        for preview in previews {
+            if let Some(backup) = preview.backup.as_ref().filter(|backup| !backup.enabled) {
+                self.set_attachment_cloud_backup(
+                    preview.id.clone(),
+                    backup.catalog_id.clone(),
+                    true,
+                    true,
+                    cx,
+                );
+            }
+        }
+    }
+
     pub(crate) fn toggle_attachment_cloud_backup(
         &mut self,
         doc_id: String,
         catalog_id: String,
         enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.set_attachment_cloud_backup(doc_id, catalog_id, enabled, false, cx);
+    }
+
+    fn set_attachment_cloud_backup(
+        &mut self,
+        doc_id: String,
+        catalog_id: String,
+        enabled: bool,
+        automatic: bool,
         cx: &mut Context<Self>,
     ) {
         let allowed = if enabled {
@@ -3681,13 +3770,19 @@ impl EditorPane {
             if enabled && matches!(read_cloud_sync_enabled(&runtime).await, Ok(false)) {
                 return Ok(None);
             }
+            if automatic {
+                return service
+                    .back_up_new_attachment(session, catalog_id)
+                    .await
+                    .map(Some);
+            }
             let updated = service
                 .set_cloud_sync_enabled(session, catalog_id, enabled)
                 .await?;
             if !updated {
                 return Err("Attachment is unavailable".to_string());
             }
-            Ok(Some(()))
+            Ok(Some(true))
         });
         #[cfg(test)]
         {
@@ -3695,7 +3790,7 @@ impl EditorPane {
         }
         cx.spawn(async move |entity, cx| {
             let result = job.await;
-            let synced = matches!(result, Ok(Some(()))).then(|| {
+            let synced = matches!(result, Ok(Some(true))).then(|| {
                 cx.update(crate::product::cloud::attachments::notify_attachment_sync_changed)
             });
             let _ = entity.update(cx, |this, cx| {
@@ -3706,7 +3801,8 @@ impl EditorPane {
                             this.device_cloud_sync_enabled = Some(false);
                             crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
                         }
-                        Ok(Some(())) => {
+                        Ok(Some(false)) => {}
+                        Ok(Some(true)) => {
                             if let Some(synced) = synced
                                 && let Some(service) = this.attachment_service.take()
                             {
@@ -3921,6 +4017,7 @@ impl EditorPane {
         });
         if result.is_ok() {
             self.attachment_import.pending_insert = None;
+            self.back_up_new_attachments(&previews, cx);
         }
         self.edited(before, result, cx);
     }
@@ -3953,11 +4050,20 @@ impl EditorPane {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let pending = self.attachment_backup_pending.contains(&doc_id);
-        let status = backup.status();
+        let status = match backup.status() {
+            super::AttachmentBackupStatus::LocalOnly if pending => {
+                super::AttachmentBackupStatus::Syncing
+            }
+            status => status,
+        };
+        let retry_upload = backup.enabled
+            && status == super::AttachmentBackupStatus::Failed
+            && self.can_enable_cloud_backup(cx);
+        let show_label = status != super::AttachmentBackupStatus::BackedUp;
         let (icon_path, icon_color, status_label) = match status {
             super::AttachmentBackupStatus::BackedUp => (
                 "catalog/CloudIcon.svg",
-                gpui::Hsla::from(gpui::rgb(0x10b981)),
+                colors.muted_foreground,
                 crate::i18n::t("Synced", cx),
             ),
             super::AttachmentBackupStatus::Syncing => (
@@ -3993,7 +4099,7 @@ impl EditorPane {
                 .flex_shrink_0()
                 .items_center()
                 .gap_1()
-                .px(px(10.))
+                .px(px(if show_label { 10. } else { 6. }))
                 .py(px(3.))
                 .rounded(crate::ui::theme::radius::FULL)
                 .border_1()
@@ -4013,7 +4119,7 @@ impl EditorPane {
                         .flex_shrink_0()
                         .text_color(icon_color),
                 )
-                .child(status_label)
+                .when(show_label, |view| view.child(status_label))
                 .into_any_element();
         }
         let focus = self.attachment_backup_focus(node_id, cx);
@@ -4022,12 +4128,14 @@ impl EditorPane {
             .insert(node_id);
         let focused = focus.is_focused(window);
         let retrying_removal = backup.removal_failed();
-        let action_label = if backup.enabled || retrying_removal {
+        let action_label = if retry_upload {
+            crate::i18n::t("Retry", cx)
+        } else if backup.enabled || retrying_removal {
             crate::i18n::t("Remove attachment from cloud backup", cx)
         } else {
             crate::i18n::t("Back up attachment to cloud", cx)
         };
-        let next_enabled = !(backup.enabled || retrying_removal);
+        let next_enabled = retry_upload || !(backup.enabled || retrying_removal);
         let catalog_id = backup.catalog_id.clone();
         let doc_id_press = doc_id.clone();
         let catalog_id_press = catalog_id.clone();
@@ -4040,7 +4148,7 @@ impl EditorPane {
             .id(("attachment-cloud-backup", node_id))
             .track_focus(&focus)
             .when_else(
-                retrying_removal,
+                retrying_removal || retry_upload,
                 |view| view.a11y_button(action_label),
                 |view| view.a11y_switch(action_label, backup.enabled),
             )
@@ -4049,7 +4157,7 @@ impl EditorPane {
             .flex_shrink_0()
             .items_center()
             .gap_1()
-            .px(px(10.))
+            .px(px(if show_label { 10. } else { 6. }))
             .py(px(3.))
             .rounded(crate::ui::theme::radius::FULL)
             .border_1()
@@ -4154,7 +4262,7 @@ impl EditorPane {
                     .flex_shrink_0()
                     .text_color(icon_color),
             )
-            .child(status_label)
+            .when(show_label, |view| view.child(status_label))
             .into_any_element()
     }
 
@@ -4201,9 +4309,10 @@ impl EditorPane {
             .is_some_and(|path| path.len() == 1)
     }
 
-    /// Shipping's `ResizableImageView`: `editorWidth` percent of the column (80 by default),
-    /// a ring on hover or selection, side handles clamped to the container's width, AccessKit
-    /// `Role::Image` semantics, and internal drag reordering.
+    /// Shipping's `ResizableImageView`: `editorWidth` percent of the column (unsized images fill
+    /// the column, or keep their own width when narrower), a ring on hover or selection, side
+    /// handles clamped to the container's width, AccessKit `Role::Image` semantics, and internal
+    /// drag reordering.
     #[allow(clippy::too_many_arguments)]
     fn render_image(
         &mut self,
@@ -4250,7 +4359,19 @@ impl EditorPane {
                 )
             })
         });
-        let percent = image_width(node);
+        let percent = parse_image_metadata(node).editor_width;
+        // `img` with a relative width takes the bitmap's pixel height, which centres a large
+        // screenshot in a box that tall, so the box takes the bitmap's aspect ratio instead.
+        let natural = match &source {
+            gpui::ImageSource::Resource(resource) => {
+                window.use_asset::<gpui::ImgResourceLoader>(resource, cx)
+            }
+            _ => None,
+        }
+        .and_then(Result::ok)
+        .map(|image| image.size(0))
+        .filter(|size| size.width.0 > 0 && size.height.0 > 0);
+        let aspect_ratio = natural.map(|size| size.width.0 as f32 / size.height.0 as f32);
         let a11y_label = image_accessible_label(node);
         let drag_label: SharedString = a11y_label.clone().into();
         let inset = if place == RowPlace::Cell { 0. } else { 12. };
@@ -4355,10 +4476,13 @@ impl EditorPane {
                     .aria_selected(selected)
                     .relative()
                     .max_w_full()
-                    .map(|view| match draft {
-                        Some(width) => view.w(width),
-                        None => view.w(gpui::relative((percent / 100.) as f32)),
+                    .map(|view| match (draft, percent, natural) {
+                        (Some(width), _, _) => view.w(width),
+                        (None, Some(percent), _) => view.w(gpui::relative((percent / 100.) as f32)),
+                        (None, None, Some(size)) => view.w(px(size.width.0 as f32)),
+                        (None, None, None) => view.w_full(),
                     })
+                    .when_some(aspect_ratio, |view, ratio| view.aspect_ratio(ratio))
                     .when(reorderable, |view| {
                         view.on_drag(
                             super::drop::BlockDrag {
@@ -4394,7 +4518,7 @@ impl EditorPane {
                     )
                     .child(
                         gpui::img(source)
-                            .w_full()
+                            .size_full()
                             .rounded(crate::ui::theme::radius::MD)
                             .bg(colors.card)
                             .object_fit(gpui::ObjectFit::Contain),
@@ -6536,6 +6660,23 @@ impl Render for EditorPane {
             .font_family(crate::ui::theme::system_font(cx))
             .text_color(colors.foreground)
             .track_focus(&self.focus)
+            .on_action(cx.listener(
+                |this, action: &crate::ui::input::TypeDictation, window, cx| {
+                    if !this.can_mutate_document()
+                        || !crate::ui::input::TypeDictation::takes(&this.focus, window, cx)
+                    {
+                        return;
+                    }
+                    if let Some(text) = &action.text
+                        && !this.replace_text(None, text, cx)
+                    {
+                        return;
+                    }
+                    action
+                        .taken
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                },
+            ))
             .role(gpui::Role::MultilineTextInput)
             .when_some(self.placeholder.clone(), |view, placeholder| {
                 view.aria_placeholder(placeholder)
@@ -6677,8 +6818,8 @@ impl Render for EditorPane {
             })
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                    if this.open_spell_menu(event.position, cx) {
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    if this.open_spell_menu(event.position, window, cx) {
                         cx.stop_propagation();
                     }
                 }),

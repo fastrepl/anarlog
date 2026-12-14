@@ -33,36 +33,120 @@ const LOCKED_NOTES_SQL: &str =
 #[derive(Default)]
 pub struct AppLock {
     runtime: Option<RuntimeHandle>,
-    /// The `lock_app` setting; `None` until it was read.
+    /// The `lock_app` setting as last read, or on once turned on here; `None` until then.
     enabled: Option<bool>,
+    turn_on: Option<TurnOn>,
     available: bool,
-    authenticating: bool,
-    unlocked: bool,
-    /// Bumped by every lock, so an authentication that started earlier cannot unlock.
-    epoch: u64,
+    gate: Gate,
+    prompt: Option<Prompt>,
     revealed: HashSet<SessionId>,
     /// Sessions whose deferred recovery (for example after Undo during startup) waits until
     /// meeting services install and the app/note lock state settles.
     pending_recoveries: HashSet<SessionId>,
     /// `None` until the first read.
     locked_notes: Option<HashSet<SessionId>>,
-    /// The gate prompted for this launch already (shipping's `promptedRef`).
-    prompted: bool,
     /// The main window is hidden; the next prompt waits until it shows again.
     hidden: bool,
     /// The library failed to open, so nothing was read that the gate could hide.
     library_failed: bool,
-    /// Turned on here and not yet read back, so an older read cannot turn it off.
-    turning_on: bool,
-    /// The `lock_app` setting as last read, which a turn-on that failed to save falls back to.
-    stored: Option<bool>,
 }
 
 impl Global for AppLock {}
 
+/// The main window's gate while the lock is on, in the order the owner moves through it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Gate {
+    /// Prompts once it can: at launch (shipping's `promptedRef`), and when the main window
+    /// shows again, even if a prompt its hiding made worthless has yet to settle.
+    #[default]
+    Due,
+    Locked,
+    Unlocked,
+}
+
+/// The one device authentication open at a time, by what its approval opens.
+#[derive(Clone, Debug, PartialEq)]
+enum Prompt {
+    Confirm,
+    Unlock,
+    Reveal(SessionId),
+    /// An unlock or reveal that the app locked again during, so it opens nothing.
+    Stale,
+}
+
+/// A turn-on made here holds the lock on until it is read back, so an older read cannot turn
+/// it off. Once the owner turns the lock off again it is released, and the next read applies.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TurnOn {
+    Held,
+    Released,
+}
+
+enum Event {
+    Read(Option<bool>),
+    TurnOn,
+    CancelTurnOn,
+    SaveFailed,
+    Lock,
+    Hidden,
+    Shown,
+    Prompt(Prompt),
+    Answered(bool),
+}
+
 impl AppLock {
     fn should_lock(&self) -> bool {
-        self.enabled == Some(true) && self.available
+        (self.turn_on.is_some() || self.enabled == Some(true)) && self.available
+    }
+
+    /// The only writer of the gate, the prompt and a turn-on. Returns whether hiding the main
+    /// window locks the app, a prompt opened, or an answer approved what its prompt opens.
+    fn on(&mut self, event: Event) -> bool {
+        match event {
+            Event::Read(Some(read)) => {
+                self.enabled = Some(read);
+                self.turn_on = self.turn_on.filter(|held| !read && *held == TurnOn::Held);
+            }
+            Event::TurnOn => {
+                (self.enabled, self.turn_on) = (self.enabled.or(Some(true)), Some(TurnOn::Held))
+            }
+            Event::CancelTurnOn if self.turn_on.is_some() => self.turn_on = Some(TurnOn::Released),
+            Event::SaveFailed => self.turn_on = None,
+            Event::Lock => {
+                self.gate = self.gate.min(Gate::Locked);
+                if let Some(Prompt::Unlock | Prompt::Reveal(_)) = self.prompt {
+                    self.prompt = Some(Prompt::Stale);
+                }
+            }
+            Event::Hidden if !self.hidden && self.should_lock() => {
+                (self.hidden, self.gate) = (true, Gate::Locked);
+                return true;
+            }
+            Event::Hidden => self.hidden = true,
+            Event::Shown if self.hidden && self.should_lock() && self.gate == Gate::Locked => {
+                (self.hidden, self.gate) = (false, Gate::Due);
+            }
+            Event::Shown => self.hidden = false,
+            Event::Prompt(prompt) if self.prompt.is_none() => {
+                if prompt == Prompt::Unlock {
+                    self.gate = self.gate.max(Gate::Locked);
+                }
+                self.prompt = Some(prompt);
+                return true;
+            }
+            Event::Answered(approved) if self.prompt.is_some() => {
+                match self.prompt.take() {
+                    Some(Prompt::Unlock) if approved => self.gate = Gate::Unlocked,
+                    Some(Prompt::Reveal(id)) if approved => _ = self.revealed.insert(id),
+                    Some(Prompt::Confirm) => {}
+                    _ => return false,
+                }
+                return approved;
+            }
+            Event::Answered(_) => tracing::warn!("no prompt is open"),
+            Event::Read(None) | Event::CancelTurnOn | Event::Prompt(_) => {}
+        }
+        false
     }
 }
 
@@ -254,9 +338,15 @@ fn follow(
     .detach();
 }
 
+/// Changes the lock, then prompts if that left the gate due.
 fn update<R>(cx: &mut App, f: impl FnOnce(&mut AppLock) -> R) -> R {
-    let result = f(cx.default_global::<AppLock>());
+    let lock = cx.default_global::<AppLock>();
+    let result = f(lock);
+    let due = lock.gate == Gate::Due && lock.should_lock() && lock.prompt.is_none() && !lock.hidden;
     cx.refresh_windows();
+    if due {
+        unlock_app(cx).detach();
+    }
     result
 }
 
@@ -277,12 +367,11 @@ pub fn available(cx: &App) -> bool {
 pub fn refresh_availability(cx: &mut App) -> bool {
     let available = device_auth::available(cx);
     update(cx, |lock| lock.available = available);
-    prompt_if_due(cx);
     available
 }
 
 pub fn authenticating(cx: &App) -> bool {
-    read(cx, |lock| lock.authenticating)
+    read(cx, |lock| lock.prompt.is_some())
 }
 
 /// The library failed to open: its error can show, since no note was read.
@@ -291,7 +380,7 @@ pub fn library_failed(cx: &mut App) {
 }
 
 pub fn app_locked(cx: &App) -> bool {
-    read(cx, |lock| lock.should_lock() && !lock.unlocked)
+    read(cx, |lock| lock.should_lock() && lock.gate != Gate::Unlocked)
 }
 
 pub fn note_access(id: &SessionId, cx: &App) -> NoteAccess {
@@ -318,65 +407,45 @@ pub fn note_lock_known(cx: &App) -> bool {
     read(cx, |lock| lock.locked_notes.is_some())
 }
 
-/// One prompt at a time; `apply` sees the result before the gate decides whether to prompt again.
-fn authenticate_then(
-    reason: &'static str,
-    cx: &mut App,
-    apply: impl FnOnce(&mut AppLock, bool) -> bool + 'static,
-) -> Task<bool> {
-    if read(cx, |lock| lock.authenticating) {
+/// One prompt at a time; resolves to whether the owner approved what `prompt` opens.
+fn authenticate_then(reason: &'static str, prompt: Prompt, cx: &mut App) -> Task<bool> {
+    if authenticating(cx) || !update(cx, |lock| lock.on(Event::Prompt(prompt.clone()))) {
         return Task::ready(false);
     }
-    update(cx, |lock| lock.authenticating = true);
     let reply = device_auth::authenticate(reason, cx);
     cx.spawn(async move |cx| {
         let authenticated = reply.await.unwrap_or(false);
         cx.update(|cx| {
-            let result = update(cx, |lock| {
-                lock.authenticating = false;
-                apply(lock, authenticated)
-            });
+            let opened = update(cx, |lock| lock.on(Event::Answered(authenticated)));
             sync_access(&[], cx);
-            prompt_if_due(cx);
-            result
+            match prompt {
+                Prompt::Unlock if opened => resume_pending_recoveries(cx),
+                Prompt::Reveal(id) if opened => resume_deferred_recovery(id, cx),
+                _ => {}
+            }
+            opened
         })
     })
 }
 
 pub fn authenticate(reason: &'static str, cx: &mut App) -> Task<bool> {
-    authenticate_then(reason, cx, |_, authenticated| authenticated)
+    authenticate_then(reason, Prompt::Confirm, cx)
 }
 
 pub fn unlock_app(cx: &mut App) -> Task<bool> {
-    let epoch = read(cx, |lock| lock.epoch);
-    let auth = authenticate_then(OPEN_APP, cx, move |lock, authenticated| {
-        let unlocked = authenticated && lock.epoch == epoch;
-        lock.unlocked |= unlocked;
-        unlocked
-    });
-    cx.spawn(async move |cx| {
-        let unlocked = auth.await;
-        if unlocked {
-            cx.update(resume_pending_recoveries);
-        }
-        unlocked
-    })
+    authenticate_then(OPEN_APP, Prompt::Unlock, cx)
 }
 
 /// Turning the lock on applies at once instead of when the settings watch reads the write
 /// back, so a failed or older read cannot leave the app open.
 pub fn turn_on(cx: &mut App) {
     lock_app(cx);
-    update(cx, |lock| {
-        lock.enabled = Some(true);
-        lock.turning_on = true;
-    });
-    prompt_if_due(cx);
+    update(cx, |lock| lock.on(Event::TurnOn));
 }
 
 /// The owner turned the lock off again, so the next read of the stored setting applies.
 pub fn cancel_turn_on(cx: &mut App) {
-    update(cx, |lock| lock.turning_on = false);
+    update(cx, |lock| lock.on(Event::CancelTurnOn));
 }
 
 /// A `lock_app` write failed. Only a failed turn-on falls back to the setting as last read: a
@@ -385,16 +454,14 @@ pub fn cancel_turn_on(cx: &mut App) {
 /// that turn-off waited behind the failed write and was dropped with it.
 pub fn save_failed(value: &Value, cx: &mut App) {
     if *value == Value::Bool(true) {
-        update(cx, |lock| lock.turning_on = false);
-        let stored = read(cx, |lock| lock.stored);
-        set_enabled(stored, cx);
+        update(cx, |lock| lock.on(Event::SaveFailed));
+        set_enabled(None, cx);
     }
 }
 
 pub fn lock_app(cx: &mut App) {
     let (revealed, locked_notes) = update(cx, |lock| {
-        lock.epoch += 1;
-        lock.unlocked = false;
+        lock.on(Event::Lock);
         let locked_notes = lock.locked_notes.clone();
         (lock.revealed.drain().collect::<Vec<_>>(), locked_notes)
     });
@@ -446,22 +513,7 @@ pub fn reveal_note(id: SessionId, cx: &mut App) -> Task<bool> {
     if read(cx, |lock| lock.revealed.contains(&id)) {
         return Task::ready(true);
     }
-    let epoch = read(cx, |lock| lock.epoch);
-    let session = id.clone();
-    let auth = authenticate_then(OPEN_APP, cx, move |lock, authenticated| {
-        let revealed = authenticated && lock.epoch == epoch;
-        if revealed {
-            lock.revealed.insert(id);
-        }
-        revealed
-    });
-    cx.spawn(async move |cx| {
-        let revealed = auth.await;
-        if revealed {
-            cx.update(|cx| resume_deferred_recovery(session, cx));
-        }
-        revealed
-    })
+    authenticate_then(OPEN_APP, Prompt::Reveal(id), cx)
 }
 
 /// Records a lock change before the watch reports it, so the note reacts at once.
@@ -599,7 +651,7 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
             }
             Ok(None) => {}
             Err(error) => {
-                tracing::warn!(
+                tracing::error!(
                     session_id = %session.0,
                     %error,
                     "deferred interrupted capture recovery failed"
@@ -613,16 +665,8 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
 /// Applies a read of the setting. `None`, once the runtime closed, keeps the last value, so a
 /// setting never read keeps the gate closed.
 fn set_enabled(enabled: Option<bool>, cx: &mut App) {
-    let has_pending = update(cx, |lock| {
-        lock.stored = enabled.or(lock.stored);
-        if !(lock.turning_on && enabled == Some(false)) {
-            lock.enabled = enabled.or(lock.enabled);
-        }
-        lock.turning_on &= enabled != Some(true);
-        !lock.pending_recoveries.is_empty()
-    });
-    prompt_if_due(cx);
-    if has_pending && !app_locked(cx) {
+    update(cx, |lock| lock.on(Event::Read(enabled)));
+    if read(cx, |lock| !lock.pending_recoveries.is_empty()) && !app_locked(cx) {
         resume_pending_recoveries(cx);
     }
 }
@@ -637,62 +681,21 @@ fn set_locked_notes(locked: HashSet<SessionId>, cx: &mut App) {
     }
 }
 
-/// The gate's first prompt: once per launch, and only while the main window shows.
-fn prompt_if_due(cx: &mut App) {
-    let due = read(cx, |lock| {
-        lock.should_lock()
-            && !lock.unlocked
-            && !lock.authenticating
-            && !lock.prompted
-            && !lock.hidden
-    });
-    if due {
-        update(cx, |lock| lock.prompted = true);
-        unlock_app(cx).detach();
-    }
-}
-
 /// Closing or hiding the main window locks the app without prompting.
 pub fn main_hidden(cx: &mut App) {
-    if read(cx, |lock| lock.hidden) {
-        return;
-    }
-    let should_lock = update(cx, |lock| {
-        lock.hidden = true;
-        if lock.should_lock() {
-            lock.prompted = true;
-        }
-        lock.should_lock()
-    });
-    if should_lock {
+    if update(cx, |lock| lock.on(Event::Hidden)) {
         lock_app(cx);
     }
 }
 
-/// Showing the main window again prompts at once.
+/// Showing the main window again prompts at once, or once a prompt still open settles.
 pub fn main_shown(cx: &mut App) {
-    if !read(cx, |lock| lock.hidden) {
-        return;
-    }
-    let prompt = update(cx, |lock| {
-        lock.hidden = false;
-        if !lock.should_lock() || lock.unlocked {
-            return false;
-        }
-        // A prompt that the hide invalidated is still open; prompt again once it settles.
-        lock.prompted = !lock.authenticating;
-        lock.prompted
-    });
-    if prompt {
-        unlock_app(cx).detach();
-    }
+    update(cx, |lock| lock.on(Event::Shown));
 }
 
 /// Whether the app lock gate currently hides the main window content.
 pub fn is_gated(cx: &App) -> bool {
-    read(cx, |lock| {
-        (lock.enabled.is_none() && !lock.library_failed) || (lock.should_lock() && !lock.unlocked)
-    })
+    read(cx, |lock| lock.enabled.is_none() && !lock.library_failed) || app_locked(cx)
 }
 
 /// The lock is on here, whether gated now or unlocked for this session. Content that can outlive
@@ -720,13 +723,10 @@ pub fn gate(window: &Window, cx: &App) -> Option<Div> {
             title.text,
             title.locale,
             "View Anarlog",
-            lock.authenticating,
+            lock.prompt.is_some(),
             locale,
             colors,
-            |_, _, cx| {
-                update(cx, |lock| lock.prompted = true);
-                unlock_app(cx).detach();
-            },
+            |_, _, cx| unlock_app(cx).detach(),
         ))
     })
 }
@@ -774,7 +774,6 @@ pub fn screen(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn screen_for_locale(
     id: &'static str,
     title: impl Into<SharedString>,

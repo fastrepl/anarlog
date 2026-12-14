@@ -1238,15 +1238,34 @@ mod tests {
             return;
         };
         let session = SessionSpellChecker::new(Arc::new(checker));
+        // On a busy runner the spell service can time out while it starts ("NSSpellServer
+        // findMisspelledWordInString timed out") and answer nothing, so ask until it answers.
+        fn answered<T>(ask: impl Fn() -> T, done: impl Fn(&T) -> bool) -> T {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            loop {
+                let answer = ask();
+                if done(&answer) || std::time::Instant::now() >= deadline {
+                    return answer;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+        }
+
         let text = "This has a speling mistake";
-        let misspellings = session.check(text);
-        assert!(
+        let flags_speling = |misspellings: &Vec<Misspelling>| {
             misspellings
                 .iter()
-                .any(|m| &text[m.range.clone()] == "speling"),
+                .any(|m| &text[m.range.clone()] == "speling")
+        };
+        let misspellings = answered(|| session.check(text), flags_speling);
+        assert!(
+            flags_speling(&misspellings),
             "expected NSSpellChecker to flag 'speling', got {misspellings:?}"
         );
-        let suggestions = session.suggestions("speling");
+        let suggestions = answered(
+            || session.suggestions("speling"),
+            |suggestions| suggestions.iter().any(|s| s == "spelling"),
+        );
         assert!(
             suggestions.iter().any(|s| s == "spelling"),
             "expected 'spelling' in suggestions: {suggestions:?}"

@@ -22,6 +22,7 @@ use super::{
     calendar_rules::{self, RuleChange, SeriesRules, TemplateRuleChange},
     folder_picker::{FolderPicker, FolderPickerEvent},
     mutations::{failure, statement, transaction},
+    resource_list::{MenuItem, drawn_context_menu, native_context_menu},
     series_template_picker::{
         SeriesTemplatePicker, SeriesTemplatePickerEvent, resolve_series_template,
     },
@@ -640,7 +641,6 @@ async fn maybe_pause_before_brief_commit(event_id: &str) {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn event_session_insert_statement(
     id: &str,
     event_json: &Value,
@@ -813,7 +813,6 @@ async fn load_scheduled_brief_event(
     Ok(rows.into_iter().next())
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn classify_brief_commit_conflict(
     executor: &anlg_db_execute::DbExecutor,
     event_id: &str,
@@ -2063,10 +2062,12 @@ impl CalendarView {
                     chip.on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            this.menu = Some((event.position, ChipMenu::Note(session.clone())));
-                            this.focus.focus(window, cx);
-                            cx.stop_propagation();
-                            cx.notify();
+                            this.open_chip_menu(
+                                event.position,
+                                ChipMenu::Note(session.clone()),
+                                window,
+                                cx,
+                            )
                         }),
                     )
                 },
@@ -2076,10 +2077,7 @@ impl CalendarView {
                 chip.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                        this.menu = Some((event.position, menu.clone()));
-                        this.focus.focus(window, cx);
-                        cx.stop_propagation();
-                        cx.notify();
+                        this.open_chip_menu(event.position, menu.clone(), window, cx)
                     }),
                 )
             });
@@ -2913,6 +2911,7 @@ impl CalendarView {
                         },
                     ),
             )
+            .children(crate::platform::windows::title_bar_space())
             .child(
                 div()
                     .h(px(28.))
@@ -2964,90 +2963,63 @@ impl CalendarView {
             )
     }
 
-    /// Shipping's native note menu (`SessionChip`): reveal the note's folder or delete it.
-    fn note_menu(
-        &self,
-        position: Point<Pixels>,
-        session: SessionId,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let reveal = crate::i18n::t(
-            if cfg!(target_os = "macos") {
-                "Show in Finder"
-            } else {
-                "Show in folder"
-            },
-            cx,
-        );
-        let items = [
-            super::calendar_sidebar::MenuItem::new(reveal),
-            super::calendar_sidebar::MenuItem::new(crate::i18n::t("Delete Note", cx))
-                .after_separator(),
-        ];
-        super::calendar_sidebar::context_menu(
-            "calendar-note-menu",
-            position,
-            items,
-            colors,
-            cx.listener(move |this, index: &usize, _, cx| {
-                this.menu = None;
-                let id = session.clone();
-                cx.emit(if *index == 0 {
-                    super::library::OpenNote::Reveal(id)
-                } else {
-                    super::library::OpenNote::Delete(vec![id].into())
-                });
-                cx.notify();
-            }),
-            cx.listener(|this, _: &(), _, cx| {
-                this.menu = None;
-                cx.notify();
-            }),
-        )
+    /// Shipping's native chip menus: a note's (`SessionChip`) reveals its folder or deletes it,
+    /// and an event's (`EventChip`) hides the event or every event in its series.
+    fn chip_menu_items(menu: &ChipMenu, cx: &App) -> Vec<MenuItem> {
+        match menu {
+            ChipMenu::Note(_) => vec![
+                MenuItem::new(crate::i18n::t(
+                    if cfg!(target_os = "macos") {
+                        "Show in Finder"
+                    } else {
+                        "Show in folder"
+                    },
+                    cx,
+                )),
+                MenuItem::new(crate::i18n::t("Delete Note", cx)).after_separator(),
+            ],
+            ChipMenu::Event(_, series) => super::timeline::event_menu_labels_for(
+                !series.is_empty(),
+                crate::i18n::current_locale(cx),
+            )
+            .into_iter()
+            .map(MenuItem::new)
+            .collect(),
+        }
     }
 
-    /// Shipping's `EventChip` menu: hide this event, or every event in its series.
-    fn event_menu(
-        &self,
+    fn open_chip_menu(
+        &mut self,
         position: Point<Pixels>,
-        tracking: Arc<str>,
-        series: Arc<str>,
-        colors: Theme,
+        menu: ChipMenu,
+        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let items = super::timeline::event_menu_labels_for(
-            !series.is_empty(),
-            crate::i18n::current_locale(cx),
-        )
-        .into_iter()
-        .map(super::calendar_sidebar::MenuItem::new);
-        super::calendar_sidebar::context_menu(
-            "calendar-event-menu",
-            position,
-            items,
-            colors,
-            cx.listener(move |this, index: &usize, _, cx| {
-                use anlg_db_app::IgnoredCalendarItemKind;
-                this.menu = None;
-                cx.emit(if *index == 0 {
-                    super::library::OpenNote::Ignore(
-                        IgnoredCalendarItemKind::Events,
-                        tracking.clone(),
-                    )
-                } else {
-                    super::library::OpenNote::Ignore(
-                        IgnoredCalendarItemKind::Series,
-                        series.clone(),
-                    )
-                });
-                cx.notify();
-            }),
-            cx.listener(|this, _: &(), _, cx| {
-                this.menu = None;
-                cx.notify();
-            }),
-        )
+    ) {
+        self.focus.focus(window, cx);
+        cx.stop_propagation();
+        let items = Self::chip_menu_items(&menu, cx);
+        let chosen = menu.clone();
+        if !native_context_menu(position, &items, window, cx, move |this, index, _, cx| {
+            this.choose_chip(chosen, index, cx)
+        }) {
+            self.menu = Some((position, menu));
+        }
+        cx.notify();
+    }
+
+    fn choose_chip(&mut self, menu: ChipMenu, index: usize, cx: &mut Context<Self>) {
+        use super::library::OpenNote;
+        use anlg_db_app::IgnoredCalendarItemKind;
+        self.menu = None;
+        cx.emit(match menu {
+            ChipMenu::Note(id) if index == 0 => OpenNote::Reveal(id),
+            ChipMenu::Note(id) => OpenNote::Delete(vec![id].into()),
+            ChipMenu::Event(tracking, _) if index == 0 => {
+                OpenNote::Ignore(IgnoredCalendarItemKind::Events, tracking)
+            }
+            ChipMenu::Event(_, series) => OpenNote::Ignore(IgnoredCalendarItemKind::Series, series),
+        });
+        cx.notify();
     }
 
     fn weekday_label(
@@ -3230,15 +3202,24 @@ impl Render for CalendarView {
                     view.child(self.compact_view(colors, cx))
                 }
             })
-            .when_some(self.menu.clone(), |view, (position, menu)| match menu {
-                ChipMenu::Note(session) => view.child(
-                    self.note_menu(position, session, colors, cx)
-                        .into_any_element(),
-                ),
-                ChipMenu::Event(tracking, series) => view.child(
-                    self.event_menu(position, tracking, series, colors, cx)
-                        .into_any_element(),
-                ),
+            .when_some(self.menu.clone(), |view, (position, menu)| {
+                let id = match menu {
+                    ChipMenu::Note(_) => "calendar-note-menu",
+                    ChipMenu::Event(..) => "calendar-event-menu",
+                };
+                view.child(drawn_context_menu(
+                    id,
+                    position,
+                    Self::chip_menu_items(&menu, cx),
+                    colors,
+                    cx.listener(move |this, index: &usize, _, cx| {
+                        this.choose_chip(menu.clone(), *index, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }),
+                ))
             })
             .when(!self.message.is_empty(), |view| {
                 view.child(

@@ -1,4 +1,3 @@
-use serde::Deserialize;
 use swift_rs::{Bool, Float, Int, SRString, swift};
 
 swift!(fn _capture_dictation_target() -> SRString);
@@ -26,14 +25,4 @@ pub fn insert_text(target: &str, text: &str) -> Result<(), String> {
     let value = unsafe { _insert_dictation_text(&SRString::from(target), &SRString::from(text)) }
         .to_string();
     if value.is_empty() { Ok(()) } else { Err(value) }
-}
-
-/// A captured field around its selection. Offsets and lengths are UTF-16 units.
-#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct FieldText {
-    pub length: usize,
-    pub start: usize,
-    pub before: String,
-    pub selected: String,
-    pub after: String,
 }

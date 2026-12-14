@@ -16,7 +16,7 @@ const MIN_TRANSCRIPT_RETAINED_RATIO: f64 = 0.5;
 const MIN_REFINED_SPEAKER_OVERLAP_RATIO: f64 = 0.6;
 const MIN_REFINED_ASSIGNMENT_COVERAGE_RATIO: f64 = 0.8;
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StoredTranscriptWord {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,7 +33,7 @@ pub struct StoredTranscriptWord {
     pub metadata: Option<Value>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StoredSpeakerHint {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -192,7 +192,7 @@ fn parse_stored_json_array<T: DeserializeOwned>(json: &str) -> Vec<T> {
         .collect()
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "scope", rename_all = "snake_case")]
 pub enum BatchTranscriptPromotion {
     PreserveExisting,
@@ -205,7 +205,7 @@ pub enum BatchTranscriptPromotion {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BatchRefinementSource {
     pub id: String,
     pub started_at: f64,
@@ -213,7 +213,7 @@ pub struct BatchRefinementSource {
     pub speaker_hints: Vec<StoredSpeakerHint>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BatchRefinementRequest {
     pub words: Vec<StoredTranscriptWord>,
     pub hints: Vec<StoredSpeakerHint>,
@@ -221,14 +221,14 @@ pub struct BatchRefinementRequest {
     pub previous_transcripts: Vec<BatchRefinementSource>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SpeakerClusterReconciliationRequest {
     pub source: BatchRefinementSource,
     pub words: Vec<StoredTranscriptWord>,
     pub hints: Vec<StoredSpeakerHint>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum BatchRefinementOutcome {
     Ready {

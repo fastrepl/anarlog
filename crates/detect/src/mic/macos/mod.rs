@@ -13,7 +13,7 @@ use device::{
     ListenerData, RemovalOutcome, remove_device_listener, seed_mic_state, sync_input_devices,
     system_listener,
 };
-use state::SharedContext;
+use state::{ContextRetention, PollReason, SharedContext, WatchEvent};
 
 const DEVICE_IS_RUNNING_SOMEWHERE: ca::PropAddr = ca::PropAddr {
     selector: ca::PropSelector::DEVICE_IS_RUNNING_SOMEWHERE,
@@ -171,7 +171,7 @@ impl CoreAudioListeners {
                     tracing::info!(?selector, "adding_system_listener_success");
                 }
                 Err(error) => {
-                    self.ctx.require_polling_fallback();
+                    self.ctx.on(WatchEvent::Poll(PollReason::ListenerAddFailed));
                     tracing::error!(
                         ?error,
                         tags.error.code = error.status().0,
@@ -191,7 +191,7 @@ impl CoreAudioListeners {
 
 impl Drop for CoreAudioListeners {
     fn drop(&mut self) {
-        self.ctx.deactivate_listener_callbacks();
+        self.ctx.on(WatchEvent::Stop);
 
         let mut system_unregister_failed = false;
         let system_listener_ptr = self.system_listener_ptr();
@@ -225,7 +225,7 @@ impl Drop for CoreAudioListeners {
             for device in registered_devices {
                 match remove_device_listener(&device, device_listener_ptr) {
                     RemovalOutcome::Released => {}
-                    RemovalOutcome::Gone => self.ctx.leak_device_listener_context(),
+                    RemovalOutcome::Gone => self.ctx.on(WatchEvent::DeviceGone),
                     _ => device_unregister_failed = true,
                 }
             }
@@ -234,12 +234,12 @@ impl Drop for CoreAudioListeners {
         let retention = listener_retention(
             system_unregister_failed,
             device_unregister_failed,
-            self.ctx.device_listener_context_retention_required(),
+            self.ctx.watch().retention == ContextRetention::Retained,
         );
         if retention.system {
             retain_callback_context(&mut self.system_listener_data);
         }
-        if retention.device || self.ctx.device_listener_context_leaked() {
+        if retention.device || self.ctx.watch().retention == ContextRetention::Leaked {
             retain_callback_context(&mut self.device_listener_data);
         }
         if retention.system || retention.device {
@@ -346,12 +346,7 @@ impl crate::Observer for Detector {
                     let app_poll_wait = ctx.app_polling_active().then(|| {
                         POLL_INTERVAL.saturating_sub(now.saturating_duration_since(last_app_poll))
                     });
-                    let wait = match (debounce_wait, app_poll_wait) {
-                        (Some(debounce), Some(app_poll)) => Some(debounce.min(app_poll)),
-                        (Some(debounce), None) => Some(debounce),
-                        (None, Some(app_poll)) => Some(app_poll),
-                        (None, None) => None,
-                    };
+                    let wait = debounce_wait.into_iter().chain(app_poll_wait).min();
 
                     match wait {
                         Some(wait) => match signal_rx.recv_timeout(wait) {

@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use super::segment::{ChannelProfile, SegmentBuilderOptions};
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum IdentityScope {
     Channel {
@@ -17,7 +17,7 @@ pub enum IdentityScope {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IdentityAssignment {
     pub human_id: String,
     pub scope: IdentityScope,

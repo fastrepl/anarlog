@@ -29,8 +29,9 @@ use super::{
         PublishedShareSnapshot, SharedNoteDraft, SharedNoteSaveSnapshot, SharedNoteSaveUpdate,
         anchor_comments,
     },
-    popover::{button, icon},
+    popover::icon,
 };
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     contracts::LaneContext,
     editor::{
@@ -1832,13 +1833,12 @@ impl SharedNoteView {
                                     let att_id = id.clone();
                                     let open_path = local_path.clone();
                                     row.child(
-                                        button(
+                                        Button::new(
                                             SharedString::from(format!(
                                                 "open-shared-attachment-{id}"
                                             )),
-                                            false,
-                                            true,
-                                            colors,
+                                            ButtonVariant::Outline,
+                                            &colors,
                                         )
                                         .h(px(26.))
                                         .px_2()
@@ -2531,7 +2531,8 @@ impl Render for SharedNoteView {
                     "Sign in to view this shared note",
                     "Shared notes are tied to the account they were shared with.",
                     Some(
-                        button("shared-note-sign-in", true, !self.signing_in, colors)
+                        Button::new("shared-note-sign-in", ButtonVariant::Primary, &colors)
+                            .disabled(self.signing_in)
                             .a11y_button(sign_in_label.text)
                             .a11y_language(sign_in_label.locale)
                             .mt_4()
@@ -2720,7 +2721,7 @@ impl Render for SharedNoteView {
                                         ),
                                 )
                                 .child(
-                                    button("shared-note-reload-conflict", true, true, colors)
+                                    Button::new("shared-note-reload-conflict", ButtonVariant::Primary, &colors)
                                         .h(px(26.))
                                         .px_3()
                                         .text_xs()
@@ -2751,7 +2752,7 @@ impl Render for SharedNoteView {
                                 )
                                 .child({
                                     let retry = i18n::t_resolved("Retry", cx);
-                                    button("shared-note-retry-save", false, true, colors)
+                                    Button::new("shared-note-retry-save", ButtonVariant::Outline, &colors)
                                         .a11y_button(retry.text)
                                         .a11y_language(retry.locale)
                                         .h(px(24.))
@@ -2845,6 +2846,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::test_support::wait_until;
 
     #[test]
     fn cached_rows_describe_access_editability_and_attachments() {
@@ -3298,19 +3300,16 @@ mod tests {
         .unwrap();
     }
 
+    #[track_caller]
     fn settle_view(
         cx: &mut gpui::VisualTestContext,
         done: impl Fn(&mut gpui::VisualTestContext) -> bool,
     ) {
-        for _ in 0..400 {
+        wait_until(cx.executor(), "the shared note view settle", || {
             cx.update(|window, cx| window.draw(cx).clear(cx));
             cx.run_until_parked();
-            if done(cx) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("shared note view did not settle");
+            done(cx)
+        });
     }
 
     fn test_doc(text: &str) -> Value {

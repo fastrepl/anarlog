@@ -468,6 +468,79 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
     fixture.close().await;
 }
 
+/// A start whose chosen transcription needs setup, transcribed by an on-device engine instead,
+/// reports why from its start, so the app can say so. Without an engine it still records audio
+/// only, and a provider that is set up substitutes nothing.
+#[tokio::test]
+async fn a_start_moved_to_on_device_transcription_reports_why() {
+    use super::capture::CaptureEvent;
+    use super::config::{OnDeviceStatus, Setup};
+
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    let mut services = fixture.providers("http://127.0.0.1:9");
+    let config = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!((config.setup, config.substituted), (None, None));
+
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    let config = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(
+        (config.setup, config.substituted),
+        (Some(Setup::ApiKey), None),
+        "with no on-device engine the meeting records audio only, as before"
+    );
+
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["whisper-small".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let capture = super::capture::CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(anlg_audio_mock::MockAudio::new(1)),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        services.start_resolver(),
+    )
+    .unwrap();
+    let mut events = capture.events().unwrap();
+    capture
+        .start(fixture.session.clone())
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    let started = loop {
+        if let CaptureEvent::Started {
+            session,
+            provider,
+            setup,
+            substituted,
+        } = events.next().await.expect("the capture reports its start")
+        {
+            break (session, provider, setup, substituted);
+        }
+    };
+    assert_eq!(
+        started,
+        (
+            fixture.session.clone(),
+            "local_file".into(),
+            None,
+            Some(Setup::ApiKey)
+        )
+    );
+    capture.stop().unwrap().await.unwrap().unwrap();
+    drop(capture);
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn canonical_context_http_stream_and_tool_approval_persist() {
     let fixture = Fixture::new().await;
@@ -816,6 +889,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -932,6 +1006,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -1710,6 +1785,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -7618,6 +7694,73 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
 }
 
 #[tokio::test]
+async fn a_member_that_retires_during_flush_all_is_drained_before_shutdown() {
+    // Whether the member's live barrier saves or fails, flush_all must still journal what was
+    // admitted behind that barrier before shutdown closes the database.
+    for save_fails in [false, true] {
+        let fixture = Fixture::new().await;
+        let group = super::persistence::PersistenceGroup::install(&fixture.runtime)
+            .await
+            .unwrap();
+        let sql = |sql: &'static str| {
+            fixture
+                .runtime
+                .submit(move |services| async move {
+                    sqlx::query(sql)
+                        .execute(services.db.pool())
+                        .await
+                        .map(|_| ())
+                        .map_err(super::model::failure)
+                })
+                .unwrap()
+                .receive()
+        };
+        // Journaling fails until its trigger is dropped, so the live flush waits behind the
+        // first delta.
+        sql(
+            "CREATE TRIGGER test_block_journal BEFORE INSERT ON transcript_live_deltas \
+             BEGIN SELECT RAISE(ABORT, 'journal_blocked'); END",
+        )
+        .await
+        .unwrap();
+        if save_fails {
+            sql(
+                "CREATE TRIGGER test_block_save BEFORE UPDATE ON transcripts \
+                 BEGIN SELECT RAISE(ABORT, 'save_blocked'); END",
+            )
+            .await
+            .unwrap();
+        }
+        let lease = group
+            .transcript(&fixture.runtime, fixture.transcript.clone())
+            .await
+            .unwrap();
+        let handle = lease.handle();
+        handle.try_push(delta("first", "queued", 1_000)).unwrap();
+
+        // One poll takes the group's snapshot and queues the still-accepting member's barrier.
+        let flush = group.flush_all_with_timeout(std::time::Duration::from_secs(10));
+        tokio::pin!(flush);
+        assert!(futures::poll!(&mut flush).is_pending());
+        // A delta admitted behind that barrier, then the capture's lease ends.
+        handle.try_push(delta("second", "admitted", 2_000)).unwrap();
+        drop(lease);
+        sql("DROP TRIGGER test_block_journal").await.unwrap();
+
+        assert_eq!(flush.await.is_err(), save_fails);
+        assert_eq!(
+            handle.persisted_through(),
+            2_100,
+            "both deltas are journaled when flush_all returns (save fails: {save_fails})"
+        );
+        if save_fails {
+            sql("DROP TRIGGER test_block_save").await.unwrap();
+        }
+        fixture.close().await;
+    }
+}
+
+#[tokio::test]
 async fn summaries_reject_notes_active_capture_and_stale_targets() {
     let fixture = Fixture::new().await;
     let base = fixture
@@ -8117,6 +8260,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         }),

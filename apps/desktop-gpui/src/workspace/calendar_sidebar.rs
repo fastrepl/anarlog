@@ -1,6 +1,5 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
-    rc::Rc,
     sync::Arc,
     time::Duration,
 };
@@ -12,8 +11,8 @@ use futures::{
 };
 use gpui::{
     Animation, AnimationExt, App, Context, Entity, EventEmitter, FontWeight, Hsla, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Transformation, Window,
-    anchored, deferred, div, img, percentage, prelude::*, px, radians, rgb, svg,
+    MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Transformation, Window, div,
+    img, percentage, prelude::*, px, radians, rgb, svg,
 };
 use serde_json::{Value, json};
 
@@ -23,7 +22,9 @@ use super::{
         Accounts, AppleAccess, CalendarAccounts, CalendarSync, Connection, Flow, SyncStatus,
     },
     mutations::{statement, transaction},
-    resource_list::{dialog_button, glass_dialog, modal},
+    resource_list::{
+        MenuItem, dialog_button, drawn_context_menu, glass_dialog, modal, native_context_menu,
+    },
 };
 use crate::product::local::calendar::CalendarSyncIssue;
 use crate::ui::a11y::Accessible;
@@ -277,96 +278,6 @@ pub fn set_enabled(runtime: &RuntimeHandle, id: Arc<str>, enabled: bool) -> Resu
         )
         .await
     })
-}
-
-/// One row of an in-app context menu.
-#[derive(Clone)]
-pub struct MenuItem {
-    label: SharedString,
-    disabled: bool,
-    separator: bool,
-}
-
-impl MenuItem {
-    pub fn new(label: impl Into<SharedString>) -> Self {
-        Self {
-            label: label.into(),
-            disabled: false,
-            separator: false,
-        }
-    }
-
-    pub fn after_separator(mut self) -> Self {
-        self.separator = true;
-        self
-    }
-
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-}
-
-/// Stands in for shipping's native context menus, styled like the timeline's note menu.
-pub fn context_menu(
-    id: &'static str,
-    position: Point<Pixels>,
-    items: impl IntoIterator<Item = MenuItem>,
-    colors: Theme,
-    on_select: impl Fn(&usize, &mut Window, &mut App) + 'static,
-    on_dismiss: impl Fn(&(), &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let on_select = Rc::new(on_select);
-    deferred(
-        anchored().position(position).snap_to_window().child(
-            div()
-                .id(id)
-                .role(gpui::Role::Menu)
-                .w(px(224.))
-                .p_1()
-                .rounded(radius::LG)
-                .bg(colors.card)
-                .border_1()
-                .border_color(colors.border)
-                .shadow_lg()
-                .text_color(colors.popover_foreground)
-                .occlude()
-                .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
-                .children(items.into_iter().enumerate().map(|(index, item)| {
-                    let on_select = on_select.clone();
-                    div()
-                        .when(item.separator, |row| {
-                            row.child(div().my_1().h(px(1.)).bg(colors.border))
-                        })
-                        .child(
-                            div()
-                                .id(index)
-                                .a11y_menu_item(item.label.clone())
-                                .a11y_disabled(item.disabled)
-                                .h(px(30.))
-                                .px_3()
-                                .rounded(radius::FULL)
-                                .flex()
-                                .items_center()
-                                .text_sm()
-                                .map(|row| {
-                                    if item.disabled {
-                                        row.opacity(0.5)
-                                    } else {
-                                        row.cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
-                                            .on_click(move |_, window, cx| {
-                                                cx.stop_propagation();
-                                                on_select(&index, window, cx)
-                                            })
-                                    }
-                                })
-                                .child(item.label),
-                        )
-                })),
-        ),
-    )
-    .with_priority(1)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -781,10 +692,32 @@ impl CalendarSidebar {
             .hover(move |style| style.bg(colors.accent))
     }
 
-    fn open_menu(&mut self, position: Point<Pixels>, menu: Menu, cx: &mut Context<Self>) {
-        self.menu = Some((position, menu));
+    fn open_menu(
+        &mut self,
+        position: Point<Pixels>,
+        menu: Menu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.stop_propagation();
+        let items = self.menu_items(&menu, cx);
+        let chosen = menu.clone();
+        if !native_context_menu(position, &items, window, cx, move |this, index, _, cx| {
+            this.choose(chosen, index, cx)
+        }) {
+            self.menu = Some((position, menu));
+        }
         cx.notify();
+    }
+
+    fn menu_items(&self, menu: &Menu, cx: &App) -> Vec<MenuItem> {
+        match menu {
+            Menu::Provider(provider) => self.provider_menu(*provider, cx),
+            Menu::Account(..) => vec![
+                MenuItem::new(crate::i18n::t("Reconnect", cx)),
+                MenuItem::new(crate::i18n::t("Disconnect", cx)),
+            ],
+        }
     }
 
     fn provider(&self, provider: Provider, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -831,8 +764,8 @@ impl CalendarSidebar {
                     .when(has_menu, |row| {
                         row.on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                                this.open_menu(event.position, Menu::Provider(provider), cx)
+                            cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                                this.open_menu(event.position, Menu::Provider(provider), window, cx)
                             }),
                         )
                     })
@@ -927,10 +860,11 @@ impl CalendarSidebar {
                                         .text_color(colors.muted_foreground),
                                 )
                                 .on_click(cx.listener(
-                                    move |this, event: &gpui::ClickEvent, _, cx| {
+                                    move |this, event: &gpui::ClickEvent, window, cx| {
                                         this.open_menu(
                                             event.position(),
                                             Menu::Provider(provider),
+                                            window,
                                             cx,
                                         )
                                     },
@@ -1357,10 +1291,11 @@ impl CalendarSidebar {
                     .hover(move |style| style.bg(colors.accent))
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                             this.open_menu(
                                 event.position,
                                 Menu::Account(provider, right_click.clone()),
+                                window,
                                 cx,
                             )
                         }),
@@ -1378,13 +1313,16 @@ impl CalendarSidebar {
                                     .size(px(16.))
                                     .text_color(colors.muted_foreground),
                             )
-                            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
-                                this.open_menu(
-                                    event.position(),
-                                    Menu::Account(provider, account.clone()),
-                                    cx,
-                                )
-                            }))
+                            .on_click(cx.listener(
+                                move |this, event: &gpui::ClickEvent, window, cx| {
+                                    this.open_menu(
+                                        event.position(),
+                                        Menu::Account(provider, account.clone()),
+                                        window,
+                                        cx,
+                                    )
+                                },
+                            ))
                     })
             })
     }
@@ -1579,14 +1517,8 @@ impl Render for CalendarSidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
         let menu = self.menu.clone().map(|(position, menu)| {
-            let items = match &menu {
-                Menu::Provider(provider) => self.provider_menu(*provider, cx),
-                Menu::Account(..) => vec![
-                    MenuItem::new(crate::i18n::t("Reconnect", cx)),
-                    MenuItem::new(crate::i18n::t("Disconnect", cx)),
-                ],
-            };
-            context_menu(
+            let items = self.menu_items(&menu, cx);
+            drawn_context_menu(
                 "calendar-sidebar-menu",
                 position,
                 items,

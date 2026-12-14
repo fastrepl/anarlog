@@ -127,9 +127,7 @@ function FolderPicker({
       {loading && <ActivityIndicator color={Colors.muted} />}
       {(failed || mutation.error) && (
         <Text accessibilityRole="alert" style={styles.error}>
-          {mutation.error
-            ? "Couldn’t move this note. Try again."
-            : "Couldn’t load folders. Close and try again."}
+          {mutation.error ? "Couldn’t move note" : "Couldn’t load folders"}
         </Text>
       )}
       <FlatList
@@ -160,8 +158,8 @@ function FolderPicker({
               {normalized === null
                 ? "Enter a valid folder name."
                 : query.trim()
-                  ? "No folders found."
-                  : "No folders yet. Enter a name to create one."}
+                  ? "No matches"
+                  : "No folders yet"}
             </Text>
           ) : null
         }

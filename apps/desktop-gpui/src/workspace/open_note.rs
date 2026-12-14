@@ -33,7 +33,7 @@ use super::{
     folder_picker::{FolderPicker, FolderPickerEvent},
     library::{OpenNote, folder_label},
     navigation::Route,
-    resource_list::{self, Glyph},
+    resource_list,
     templates::{self, Library, Template},
 };
 use crate::ui::a11y::Accessible;
@@ -222,12 +222,13 @@ pub struct NoteView {
     view: Option<NoteTab>,
     /// Every summary editor opened for the shown note, kept until another note shows.
     summary_editors: HashMap<DocumentId, SummaryEditor>,
+    /// Whether the header showed the title input last frame, which keeps it there while typed in.
+    inline_title: bool,
     /// Active read-only lock owners applied to the title and summary editors (and inherited by
     /// summary editors created while paused or closing).
     summary_locks: EditorReadOnlyLocks,
     transcript: Option<Entity<TranscriptView>>,
     details_task: Option<Task<()>>,
-    compact_folder: bool,
     share: Option<(SessionId, Entity<SharePopover>, Subscription)>,
     share_comments: Option<(SessionId, String, Entity<CommentsController>, Subscription)>,
     published_share_summary_id: Option<DocumentId>,
@@ -245,14 +246,16 @@ pub struct NoteView {
     memo_saved: Option<Subscription>,
     edited_notes: HashSet<SessionId>,
     folder_picker: Entity<FolderPicker>,
+    /// The open "Move to" submenu.
     folder_open: bool,
-    folder_chip_hovered: bool,
     clock: Clock,
     floating_bar_enabled: bool,
     /// The window's Always on Top state, read when the menu opens; `None` when unknown.
     always_on_top: Option<bool>,
     /// The open "Meeting info" submenu.
     meeting_info: Option<(Entity<MeetingInfo>, Subscription)>,
+    /// The ••• menu's window bounds last frame, which size its submenus to the room beside it.
+    menu_bounds: Option<gpui::Bounds<Pixels>>,
     export: Option<(Entity<ExportModal>, Subscription)>,
     /// A note view tab's right-click menu, at the pointer.
     tab_menu: Option<(Point<Pixels>, TabMenu)>,
@@ -260,6 +263,8 @@ pub struct NoteView {
     versions: versions::Versions,
     /// Shown in its own window, which has no "Open in New Window" and clears the traffic lights.
     standalone: bool,
+    /// In the main window on macOS, the header is the title bar and starts with this.
+    title_bar: Option<AnyView>,
     /// Shipping's ⌘F / ⌘H find & replace bar over the shown tab.
     find: Entity<FindBar>,
     /// The open note's pre-meeting brief sources, and a brief being written.
@@ -318,14 +323,16 @@ impl EventEmitter<NoteEvent> for NoteView {}
 /// What the open note's header needs beyond the session row, kept live by one watch.
 #[derive(Default)]
 struct Details {
-    folder: String,
     folder_path: Arc<str>,
-    folder_icon: Option<Glyph>,
+    /// The folder's catalog row, which `Route::Folder` names; `None` for a folder without one.
+    folder_id: Option<Arc<str>>,
     /// The memo document's stored body and format, for its tab's Copy.
     memo: (String, String),
     event_ended: bool,
     has_transcript: bool,
     summaries: Vec<DocumentSnapshot>,
+    /// Whether a visible summary has content, whose heading is then the note's title.
+    summary_written: bool,
     /// Each visible summary's stored title and template, for its tab.
     summary_meta: HashMap<Arc<str>, (Arc<str>, Arc<str>)>,
     /// The calendar event's title and description, and its participant count, which pick
@@ -408,6 +415,15 @@ fn summary_ids(details: &[Value], session: &SessionId, transcript_done: bool) ->
         vec![format!("summary:{}", session.0).into()]
     } else {
         ids
+    }
+}
+
+/// Whether a stored summary has content, which its editor shows under the note title.
+fn summary_written(document: &DocumentSnapshot) -> bool {
+    if document.body_format.as_ref() == "markdown" {
+        !document.body.trim().is_empty()
+    } else {
+        first_line_title(&document.body).is_some()
     }
 }
 
@@ -522,8 +538,9 @@ fn summary_document_has_body(mut document: Value, title: &str) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MenuAction {
     MeetingInfo,
+    MoveTo,
     VersionHistory,
-    Listen,
+    Listen { start: bool },
     Retranscribe,
     UploadAudio,
     UploadTranscript,
@@ -562,6 +579,49 @@ impl MenuItem {
         self.disabled = disabled;
         self
     }
+}
+
+/// The note ••• menu's width; its submenus are placed against it.
+const NOTE_MENU_WIDTH: f32 = 224.;
+/// The gap between the ••• menu and a submenu beside it.
+const SUBMENU_GAP: f32 = 4.;
+
+/// Where `action`'s row starts below the ••• menu's padding edge: the menu's `p-0.5`, the list's
+/// border and `p-1.5`, then each row above it and its separator.
+fn menu_row_top(items: &[MenuItem], action: MenuAction) -> Option<Pixels> {
+    let index = items.iter().position(|item| item.action == action)?;
+    let separator = |item: &MenuItem| if item.separator_before { 9. } else { 0. };
+    let above = items[..index]
+        .iter()
+        .map(|item| separator(item) + 32.)
+        .sum::<f32>();
+    Some(px(9. + above + separator(&items[index])))
+}
+
+/// A ••• submenu card beside the menu, level with its row (`top` from `menu_row_top`), with a
+/// small gap. Like Radix's `side="right"`, it opens to the menu's right and flips to its left when
+/// the window has no room there. It narrows from `preferred` to the roomier side's `room`, so it
+/// never covers the menu.
+fn note_submenu(
+    top: Pixels,
+    preferred: f32,
+    room: Option<Pixels>,
+    card: impl IntoElement,
+) -> impl IntoElement {
+    // The menu's border box in this wrapper's space, which starts inside the menu's 1px border.
+    let menu = gpui::Bounds::new(
+        gpui::point(px(-1.), top),
+        gpui::size(px(NOTE_MENU_WIDTH), px(0.)),
+    );
+    let width = room.map_or(px(preferred), |room| room.min(px(preferred)));
+    div().absolute().top_0().left_0().child(
+        gpui::anchored()
+            .position_mode(gpui::AnchoredPositionMode::Local)
+            .attach(menu, gpui::Anchor::TopRight)
+            .anchor(gpui::Anchor::TopLeft)
+            .offset(gpui::point(px(SUBMENU_GAP), px(0.)))
+            .child(div().w(width).child(card)),
+    )
 }
 
 /// Shipping's overflow menu groups, in order; an empty group adds no separator.
@@ -731,6 +791,10 @@ impl NoteView {
         let blur = cx.on_blur(&title.focus_handle(cx), window, |this, _, cx| {
             if this.summary_locks.is_empty() && !this.versions.is_restoring_title() {
                 this.rename(cx);
+                // Other summaries' editors, hidden behind the header's screen, take its new title.
+                if this.inline_title {
+                    this.reopen_retitled_summaries(cx);
+                }
             }
         });
         let uploads = Uploads::global(cx);
@@ -848,10 +912,10 @@ impl NoteView {
             details: Details::default(),
             view: None,
             summary_editors: HashMap::new(),
+            inline_title: false,
             summary_locks: EditorReadOnlyLocks::empty(),
             transcript: None,
             details_task: None,
-            compact_folder: false,
             share: None,
             share_comments: None,
             published_share_summary_id: None,
@@ -869,16 +933,17 @@ impl NoteView {
             edited_notes: HashSet::new(),
             folder_picker,
             folder_open: false,
-            folder_chip_hovered: false,
             clock: Clock::default(),
             floating_bar_enabled: true,
             always_on_top: None,
             meeting_info: None,
+            menu_bounds: None,
             export: None,
             tab_menu: None,
             pending_edits,
             versions: Default::default(),
             standalone: false,
+            title_bar: None,
             find: cx.new(FindBar::new),
             brief: None,
             brief_job: brief::BriefJob::default(),
@@ -896,6 +961,10 @@ impl NoteView {
 
     pub fn set_standalone(&mut self) {
         self.standalone = true;
+    }
+
+    pub(super) fn set_title_bar(&mut self, leading: AnyView) {
+        self.title_bar = Some(leading);
     }
 
     /// Shipping's `SessionShareButton` toggles its popover under the button.
@@ -1466,6 +1535,7 @@ impl NoteView {
         self.details_task = None;
         self.view = None;
         self.summary_editors.clear();
+        self.inline_title = false;
         self.transcript = None;
         self.transcript_events.clear();
         self.transcript_state = (false, false);
@@ -1509,8 +1579,20 @@ impl NoteView {
             });
             self.message.clear();
             self.rename_state = RenameState::Idle;
+            self.reopen_retitled_summaries(cx);
             cx.notify();
         }
+    }
+
+    /// Clean summary editors opened under another title than the input's reopen under it.
+    fn reopen_retitled_summaries(&mut self, cx: &mut Context<Self>) {
+        let title = self.title.read(cx).buffer.text.trim().to_owned();
+        if title.is_empty() {
+            return;
+        }
+        self.summary_editors.retain(|_, summary| {
+            summary.heading.as_deref() == Some(title.as_str()) || summary.editor.read(cx).is_dirty()
+        });
     }
 
     fn reload_title(&mut self, cx: &mut Context<Self>) {
@@ -1551,6 +1633,7 @@ impl NoteView {
                             this.title.update(cx, |title, cx| {
                                 title.set_text(session.summary.title.to_string(), cx)
                             });
+                            this.reopen_retitled_summaries(cx);
                         }
                         let session = Arc::new(session);
                         this.current = Some(session.clone());
@@ -1644,7 +1727,6 @@ impl NoteView {
         self.content = None;
         self.menu = false;
         self.reset_details();
-        self.details.folder = folder_label(&session.summary.folder_path);
         self.details.folder_path = session.summary.folder_path.clone();
         self.watch_details(session.summary.id.clone(), cx);
         self.watch_conflicts(session.summary.id.clone(), cx);
@@ -1695,11 +1777,11 @@ impl NoteView {
         self.details_task = None;
         let reply = self.runtime.watch_query(
             "SELECT s.folder_path, s.event_json,
+               (SELECT f.id FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
+                 LIMIT 1) AS folder_id,
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
                  AND CASE WHEN json_valid(t.words_json) THEN json_array_length(t.words_json) ELSE 0 END > 0
                ) AS has_transcript,
-               (SELECT icon_json FROM folders f WHERE f.path = s.folder_path AND f.deleted_at IS NULL
-                 LIMIT 1) AS folder_icon,
                (SELECT json_object('body', m.body, 'body_format', m.body_format)
                 FROM session_documents m WHERE m.session_id = s.id AND m.kind = 'note'
                   AND m.deleted_at IS NULL
@@ -1795,12 +1877,17 @@ impl NoteView {
             .and_then(|memo| serde_json::from_str::<Value>(memo).ok())
             .unwrap_or_default();
         let folder_path: Arc<str> = row["folder_path"].as_str().unwrap_or_default().into();
-        self.details = Details {
-            folder_icon: (!folder_path.is_empty()).then(|| {
-                row["folder_icon"]
+        let summaries: Vec<DocumentSnapshot> = summaries
+            .into_iter()
+            .filter(|row| {
+                row["id"]
                     .as_str()
-                    .map_or_else(Glyph::folder_default, Glyph::folder)
-            }),
+                    .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
+            })
+            .filter_map(|row| serde_json::from_value(row).ok())
+            .collect();
+        self.details = Details {
+            folder_id: row["folder_id"].as_str().map(Into::into),
             folder_path,
             memo: (
                 memo["body"].as_str().unwrap_or_default().to_owned(),
@@ -1815,7 +1902,6 @@ impl NoteView {
             participants: event["participants"].as_array().map_or(0, Vec::len),
             is_welcome: Some(event["tracking_id"].as_str() == Some("anarlog-onboarding-demo-v1")),
             lock_row: self.details.lock_row,
-            folder: folder_label(row["folder_path"].as_str().unwrap_or_default()),
             event_ended: row["event_json"]
                 .as_str()
                 .and_then(|event| serde_json::from_str::<Value>(event).ok())
@@ -1825,15 +1911,8 @@ impl NoteView {
                 .is_some_and(|ended| ended <= chrono::Utc::now()),
             has_transcript: row["has_transcript"].as_i64().unwrap_or(0) != 0
                 || row["has_transcript"].as_bool().unwrap_or(false),
-            summaries: summaries
-                .into_iter()
-                .filter(|row| {
-                    row["id"]
-                        .as_str()
-                        .is_some_and(|id| visible.iter().any(|visible| visible.as_ref() == id))
-                })
-                .filter_map(|row| serde_json::from_value(row).ok())
-                .collect(),
+            summary_written: summaries.iter().any(summary_written),
+            summaries,
         };
     }
 
@@ -2202,6 +2281,11 @@ impl NoteView {
                     crate::i18n::t("Meeting info", cx),
                 ),
                 MenuItem::new(
+                    MoveTo,
+                    "workspace/Folder01Icon.svg",
+                    crate::i18n::t("Move to", cx),
+                ),
+                MenuItem::new(
                     VersionHistory,
                     "editor/HistoryIcon.svg",
                     crate::i18n::t("Version history", cx),
@@ -2209,7 +2293,7 @@ impl NoteView {
             ],
             // Shipping's recording rows follow Listen in its group.
             std::iter::once(
-                MenuItem::new(Listen, listen_icon, listen_label)
+                MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
                     .disabled(self.mode == SessionMode::Finalizing),
             )
             .chain(self.recording_menu_items(cx))
@@ -2307,6 +2391,60 @@ impl NoteView {
         });
         self.meeting_info = Some((info, subscription));
         cx.notify();
+    }
+
+    /// The note's folder page, or the folder list when the note has no catalogued folder.
+    fn folder_route(&self) -> Route {
+        match &self.details.folder_id {
+            Some(id) => Route::Folder(id.clone()),
+            None => Route::Folders,
+        }
+    }
+
+    fn open_move_to(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.folder_open || self.current.is_none() {
+            return;
+        }
+        self.meeting_info = None;
+        self.folder_open = true;
+        let path = self.details.folder_path.clone();
+        self.folder_picker
+            .update(cx, |picker, cx| picker.open(path, window, cx));
+        cx.notify();
+    }
+
+    /// Closes whichever ••• submenu is open; the menu takes back focus from Move to's search.
+    fn close_submenus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let moving = std::mem::take(&mut self.folder_open);
+        if self.meeting_info.take().is_some() || moving {
+            if moving {
+                self.menu_focus.focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    /// Whether `action`'s submenu is open, or `None` when it opens no submenu.
+    fn submenu_open(&self, action: MenuAction) -> Option<bool> {
+        match action {
+            MenuAction::MeetingInfo => Some(self.meeting_info.is_some()),
+            MenuAction::MoveTo => Some(self.folder_open),
+            _ => None,
+        }
+    }
+
+    fn open_submenu(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            MenuAction::MeetingInfo => {
+                // Leaving Move to's search hands focus back to the menu first.
+                if self.folder_open {
+                    self.close_submenus(window, cx);
+                }
+                self.open_meeting_info(cx)
+            }
+            MenuAction::MoveTo => self.open_move_to(window, cx),
+            _ => {}
+        }
     }
 
     /// Takes a generated title that landed while a rename, title reload, or version mutation
@@ -2450,7 +2588,7 @@ impl NoteView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.folder_open = false;
+        self.close_menu(window, cx);
         match event {
             FolderPickerEvent::Choose { path, create } => {
                 if let Some(session) = &self.current {
@@ -2461,14 +2599,7 @@ impl NoteView {
                     }));
                 }
             }
-            FolderPickerEvent::SeeAll => {
-                let path = self.details.folder_path.clone();
-                cx.emit(NoteEvent::Open(if path.is_empty() {
-                    Route::Folders
-                } else {
-                    Route::Folder(path)
-                }));
-            }
+            FolderPickerEvent::SeeAll => cx.emit(NoteEvent::Open(self.folder_route())),
             FolderPickerEvent::Dismiss => {}
         }
         if let Some(focus) = self.return_focus.take() {
@@ -2513,6 +2644,43 @@ impl NoteView {
                 items
             }
         }
+    }
+
+    fn open_tab_menu(
+        &mut self,
+        position: Point<Pixels>,
+        menu: TabMenu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.tab_menu_items(&menu, cx);
+        let items: Vec<_> = rows
+            .iter()
+            .map(|(msgid, disabled, separated)| {
+                let item =
+                    resource_list::MenuItem::new(crate::i18n::t(msgid, cx)).disabled(*disabled);
+                if *separated {
+                    item.after_separator()
+                } else {
+                    item
+                }
+            })
+            .collect();
+        let chosen = menu.clone();
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| {
+                if let Some((msgid, ..)) = rows.get(index) {
+                    this.choose_tab_menu(chosen, msgid, cx);
+                }
+            },
+        ) {
+            self.tab_menu = Some((position, menu));
+        }
+        cx.notify();
     }
 
     fn choose_tab_menu(&mut self, menu: TabMenu, label: &str, cx: &mut Context<Self>) {
@@ -2678,11 +2846,13 @@ impl NoteView {
 
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = false;
+        self.folder_open = false;
         // Participants edited in Meeting info decide whether a brief is offered.
         if self.meeting_info.take().is_some() {
             self.load_brief(cx);
         }
-        if self.menu_focus.is_focused(window)
+        // Move to's search holds focus inside the menu while it is open.
+        if self.menu_focus.contains_focused(window, cx)
             && let Some(focus) = self.return_focus.take()
         {
             focus.focus(window, cx);
@@ -2691,9 +2861,12 @@ impl NoteView {
     }
 
     fn choose_menu(&mut self, action: MenuAction, window: &mut Window, cx: &mut Context<Self>) {
-        // Meeting info opens its submenu, and Always on Top toggles in place, like shipping.
+        // Meeting info and Move to open their submenus, and Always on Top toggles in place, like
+        // shipping.
         match action {
-            MenuAction::MeetingInfo => return self.open_meeting_info(cx),
+            MenuAction::MeetingInfo | MenuAction::MoveTo => {
+                return self.open_submenu(action, window, cx);
+            }
             MenuAction::AlwaysOnTop => return self.toggle_always_on_top(window, cx),
             _ => {}
         }
@@ -2708,7 +2881,7 @@ impl NoteView {
         };
         let id = session.summary.id.clone();
         match action {
-            MenuAction::Listen => self.toggle_recording(cx),
+            MenuAction::Listen { start } => self.start_or_stop(start, cx),
             MenuAction::Retranscribe => {
                 let runtime = self.runtime.clone();
                 Uploads::global(cx)
@@ -2742,18 +2915,20 @@ impl NoteView {
                 }
             }
             MenuAction::Lock => super::note_lock::toggle_from_menu(id, cx),
-            MenuAction::MeetingInfo | MenuAction::AlwaysOnTop => {}
+            MenuAction::MeetingInfo | MenuAction::MoveTo | MenuAction::AlwaysOnTop => {}
         }
     }
 
-    fn toggle_recording(&mut self, cx: &mut Context<Self>) {
+    /// A Start while the note finalizes would be refused as busy, so it stays a no-op Stop.
+    fn start_or_stop(&mut self, start: bool, cx: &mut Context<Self>) {
         if let Some(session) = &self.current {
+            let session_id = session.summary.id.clone();
             cx.emit(WorkspaceEvent::Meeting(
-                if self.mode != SessionMode::Inactive {
-                    MeetingIntent::Stop
+                if start && self.mode != SessionMode::Finalizing {
+                    MeetingIntent::Start { session_id }
                 } else {
-                    MeetingIntent::Start {
-                        session_id: session.summary.id.clone(),
+                    MeetingIntent::Stop {
+                        sessions: vec![session_id],
                     }
                 },
             ));
@@ -2825,12 +3000,13 @@ impl NoteView {
         }
     }
 
+    /// The summary tab's body, and whether it is the editor, which leads with the note title.
     fn summary_view(
         &mut self,
         id: &Arc<str>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<(AnyElement, bool)> {
         let session = self.current.clone()?;
         let colors = theme(window);
         let document = self
@@ -2839,13 +3015,7 @@ impl NoteView {
             .iter()
             .find(|summary| &summary.id.0 == id)
             .cloned();
-        let has_content = document.as_ref().is_some_and(|document| {
-            if document.body_format.as_ref() == "markdown" {
-                !document.body.trim().is_empty()
-            } else {
-                first_line_title(&document.body).is_some()
-            }
-        });
+        let has_content = document.as_ref().is_some_and(summary_written);
         let unwritten = !has_content
             && document
                 .as_ref()
@@ -2859,9 +3029,10 @@ impl NoteView {
             colors,
             cx,
         ) {
-            return Some(state);
+            return Some((state, false));
         }
         let document = document?;
+        let typing_title = self.inline_title && self.title.focus_handle(cx).is_focused(window);
         // A clean editor opened before a generated revision landed reopens on it.
         let editor = match self.summary_editors.get(&document.id) {
             Some(summary)
@@ -2870,7 +3041,13 @@ impl NoteView {
             {
                 summary.editor.clone()
             }
-            _ => self.open_summary_editor(&session.summary.id, document, title, window, cx),
+            // An editor would take the keyboard and lead with the title before the typing, so
+            // it opens once the title is left.
+            _ if typing_title => return Some((div().flex_1().into_any_element(), false)),
+            _ => {
+                let title = self.title.read(cx).buffer.text.clone();
+                self.open_summary_editor(&session.summary.id, document, title, window, cx)
+            }
         };
         // Render runs again when the editor's background load finishes, so a summary that fails
         // to load, or is left before it loads, is never counted.
@@ -2878,7 +3055,7 @@ impl NoteView {
         {
             crate::telemetry::track_first_summary_viewed(self.details.is_welcome != Some(false));
         }
-        Some(
+        Some((
             div()
                 .debug_selector(|| "summary-editor".into())
                 .flex()
@@ -2887,7 +3064,8 @@ impl NoteView {
                 .min_h_0()
                 .child(editor)
                 .into_any_element(),
-        )
+            true,
+        ))
     }
 
     /// Whether a summary editor has loaded and shows more than the note title. Judged from the
@@ -3127,143 +3305,6 @@ impl NoteView {
             .collect()
     }
 
-    /// Shipping's `FolderPicker` trigger: the folder's icon and path, opening the picker under
-    /// it (`align` end when the chip sits on the right).
-    fn folder_chip(
-        &self,
-        align_end: bool,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let folder = self.details.folder.clone();
-        let compact = self.compact_folder;
-        let open = self.folder_open;
-        let glyph = self.details.folder_icon.clone();
-        div()
-            .relative()
-            .flex_shrink_0()
-            .min_w_0()
-            .child(
-                div()
-                    .id("note-folder")
-                    // Shipping's folder trigger is a combobox named by the folder path.
-                    .role(gpui::Role::ComboBox)
-                    .aria_label(if self.details.folder_path.is_empty() {
-                        crate::i18n::t("Select folder", cx).to_owned()
-                    } else {
-                        crate::i18n::tf(
-                            "Folder: {currentPath}",
-                            &[("currentPath", self.details.folder_path.as_ref())],
-                            cx,
-                        )
-                    })
-                    .aria_expanded(open)
-                    .h(px(28.))
-                    .rounded(radius::FULL)
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .text_color(colors.muted_foreground)
-                    .hover(|view| view.bg(colors.accent).text_color(colors.foreground))
-                    .when(open, |view| {
-                        view.bg(colors.accent).text_color(colors.foreground)
-                    })
-                    .cursor_pointer()
-                    .map(|view| {
-                        if folder.is_empty() || compact {
-                            view.w(px(28.)).justify_center()
-                        } else {
-                            view.max_w(px(144.)).min_w_0().gap_1().px(px(10.))
-                        }
-                    })
-                    .on_hover(cx.listener(|this, hovering: &bool, _, _| {
-                        this.folder_chip_hovered = *hovering;
-                    }))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if this.folder_open {
-                            this.folder_open = false;
-                        } else if this.current.is_some() {
-                            this.return_focus = window.focused(cx);
-                            this.folder_open = true;
-                            let path = this.details.folder_path.clone();
-                            this.folder_picker
-                                .update(cx, |picker, cx| picker.open(path, window, cx));
-                        }
-                        cx.notify();
-                    }))
-                    .group("note-folder")
-                    .child(match glyph {
-                        Some(glyph) => glyph.render(16.),
-                        None => icon("workspace/Folder01Icon.svg", 16., colors.muted_foreground)
-                            .group_hover("note-folder", |style| style.text_color(colors.foreground))
-                            .when(open, |icon| icon.text_color(colors.foreground))
-                            .into_any_element(),
-                    })
-                    .when(!folder.is_empty() && !compact, |view| {
-                        view.child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_xs()
-                                .line_height(px(16.))
-                                .text_color(neutral(colors, 0x525252, 0xd4d4d4))
-                                .child(folder),
-                        )
-                    }),
-            )
-            .when(open, |view| {
-                let select_folder = crate::i18n::t_resolved("Select folder", cx);
-                let popover = crate::i18n::locale_scope(
-                    "note-folder-picker-locale",
-                    select_folder.locale,
-                    resource_list::floating_menu(224., colors)
-                        .id("note-folder-picker")
-                        .a11y_dialog(select_folder.text)
-                        .pb_0()
-                        .occlude()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
-                            if event.keystroke.key == "escape" {
-                                cx.stop_propagation();
-                            }
-                        })
-                        .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                            // The chip's own click toggles it closed.
-                            if !this.folder_chip_hovered {
-                                this.folder_open = false;
-                                cx.notify();
-                            }
-                        }))
-                        .child(self.folder_picker.clone()),
-                );
-                view.child(
-                    div()
-                        .absolute()
-                        .top(px(32.))
-                        .map(|view| {
-                            if align_end {
-                                view.right_0()
-                            } else {
-                                view.left_0()
-                            }
-                        })
-                        .child(
-                            gpui::deferred(
-                                gpui::anchored()
-                                    .anchor(if align_end {
-                                        gpui::Anchor::TopRight
-                                    } else {
-                                        gpui::Anchor::TopLeft
-                                    })
-                                    .snap_to_window()
-                                    .child(popover),
-                            )
-                            .with_priority(1),
-                        ),
-                )
-            })
-    }
-
     fn view_switcher(
         &self,
         tabs: &[NoteTab],
@@ -3290,7 +3331,7 @@ impl NoteView {
             .a11y_group(gpui::Role::TabList, views_label.text)
             .a11y_language(views_label.locale)
             .flex()
-            .flex_shrink_0()
+            .min_w_0()
             .h(px(28.))
             .p(px(2.))
             .gap(px(2.))
@@ -3417,7 +3458,8 @@ impl NoteView {
                     .px(px(10.))
                     .rounded(radius::FULL)
                     .flex()
-                    .flex_shrink_0()
+                    // The open tab's label truncates before the header's buttons are pushed out.
+                    .when(!active, |view| view.flex_shrink_0())
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
@@ -3473,11 +3515,10 @@ impl NoteView {
                             };
                             view.on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                     this.picker = None;
-                                    this.tab_menu = Some((event.position, menu.clone()));
+                                    this.open_tab_menu(event.position, menu.clone(), window, cx);
                                     cx.stop_propagation();
-                                    cx.notify();
                                 }),
                             )
                         },
@@ -3503,10 +3544,10 @@ impl NoteView {
                     .when(active && transcript, |view| {
                         view.on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                                 if let Some(transcript) = &this.transcript {
                                     transcript.update(cx, |transcript, cx| {
-                                        transcript.open_tab_menu(event.position, cx)
+                                        transcript.open_tab_menu(event.position, window, cx)
                                     });
                                 }
                                 cx.stop_propagation();
@@ -3687,7 +3728,7 @@ impl NoteView {
             .cursor_pointer()
             .a11y_button(control.text)
             .a11y_language(control.locale)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
             .map(|view| {
                 if recording {
                     view.child(icon("editor/SquareIcon.svg", 12., rgb(RECORD_RED).into()))
@@ -3699,7 +3740,12 @@ impl NoteView {
             .into_any_element()
     }
 
-    fn header(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(
+        &mut self,
+        title_in_body: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         self.ensure_comments_popover(window, cx);
         let colors = theme(window);
         let has_share_comments = self.share_comments.is_some();
@@ -3716,10 +3762,30 @@ impl NoteView {
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
         let switcher = tabs.len() > 1;
         let breadcrumb = !switcher && self.mode == SessionMode::Inactive && !self.meeting_over();
-        // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
-        // `max-w-56`; the input itself draws 14px text.
+        // Without the breadcrumb, the title is edited here unless a summary's heading carries
+        // it: on the Summary tab whenever its editor isn't shown and no heading edit is unsaved,
+        // and on the other tabs until a summary has been written or opened. Typing here keeps
+        // the title here until it loses focus.
+        let inline_title = !breadcrumb
+            && ((self.inline_title && self.title.focus_handle(cx).is_focused(window))
+                || (!title_in_body
+                    && if matches!(current, NoteTab::Summary(_)) {
+                        !self.has_unsaved_summary(cx)
+                    } else {
+                        !self.details.summary_written && self.summary_editors.is_empty()
+                    }));
+        self.inline_title = inline_title;
+        // Only the breadcrumb sits over the memo it hands Enter and the arrows on to.
+        self.title
+            .update(cx, |title, _| title.set_editor_keys(breadcrumb));
+        // The title is `w-fit` over itself and its placeholder, uncapped so a long title fills the
+        // room up to the tabs and actions before it ends in an ellipsis; the input draws 14px
+        // semibold text.
         let title_width = {
-            let font = window.text_style().font();
+            let font = gpui::Font {
+                weight: gpui::FontWeight::SEMIBOLD,
+                ..window.text_style().font()
+            };
             let measure = |text: &str| {
                 let run = gpui::TextRun {
                     len: text.len(),
@@ -3736,16 +3802,23 @@ impl NoteView {
             };
             let title = self.title.read(cx).buffer.text.clone();
             let untitled = crate::i18n::t("Untitled", cx);
-            (measure(&title).max(measure(untitled)) + px(2.)).min(px(224.))
+            measure(&title).max(measure(untitled)) + px(2.)
         };
-        div()
+        let in_title_bar = self.title_bar.is_some();
+        let header = div()
+            .relative()
             .flex()
-            .h(px(48.))
-            .flex_shrink_0()
-            .pb(px(2.))
-            // A standalone window's header starts after the macOS traffic lights.
+            .when_else(
+                in_title_bar,
+                |header| header.flex_1().min_w_0().h_full(),
+                |header| header.h(px(48.)).flex_shrink_0().pb(px(2.)),
+            )
+            // A standalone window's header starts after the macOS traffic lights, where the main
+            // window's first control does; `TitleBarLeading` insets one in the title bar.
             .pl(if self.standalone && cfg!(target_os = "macos") {
-                crate::zoom::window_controls_gutter(cx) + px(4.)
+                crate::zoom::window_controls_gutter(cx)
+            } else if in_title_bar {
+                px(0.)
             } else {
                 px(12.)
             })
@@ -3753,45 +3826,89 @@ impl NoteView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
-            .when(switcher, |view| {
-                view.child(self.view_switcher(&tabs, &current, colors, cx))
-            })
-            .when(breadcrumb, |view| {
-                view.child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap_1()
-                        .child(self.folder_chip(false, colors, cx))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(colors.muted_foreground)
-                                .child("/"),
-                        )
-                        .child(
+            // The title's side takes only the room the tabs and actions leave: the title gives way
+            // first, and starts in the same place on every tab.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .when(inline_title, |view| {
+                        view.child(
                             div()
                                 .flex()
                                 .min_w_0()
                                 .w(title_width)
                                 .child(self.title.clone()),
-                        ),
-                )
-            })
-            // A standalone window's header is its macOS title bar.
-            .child(if self.standalone {
-                crate::platform::windows::title_area()
-            } else {
-                div().flex_1().min_w_0()
-            })
+                        )
+                    })
+                    .when(breadcrumb, |view| {
+                        let folder = folder_label(&self.details.folder_path);
+                        view.child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1()
+                                .when(!folder.is_empty(), |view| {
+                                    view.child(
+                                        div()
+                                            .id("note-breadcrumb-folder")
+                                            .debug_selector(|| "note-breadcrumb-folder".into())
+                                            .a11y_link(folder.clone())
+                                            .min_w_0()
+                                            .max_w(px(144.))
+                                            .truncate()
+                                            .text_sm()
+                                            .text_color(colors.muted_foreground)
+                                            .hover(|view| view.text_color(colors.foreground))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                cx.emit(NoteEvent::Open(this.folder_route()))
+                                            }))
+                                            .child(folder),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(colors.muted_foreground)
+                                            .child("/"),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .min_w_0()
+                                        .w(title_width)
+                                        .child(self.title.clone()),
+                                ),
+                        )
+                    })
+                    // A standalone window's header is its macOS title bar, as is the main window's
+                    // there.
+                    .child(if self.standalone || in_title_bar {
+                        crate::platform::windows::title_area()
+                    } else {
+                        div().flex_1().min_w_0()
+                    }),
+            )
+            // The tabs lead the actions; once the title is gone, the open tab's label truncates.
             .child(
                 div()
                     .flex()
-                    .flex_shrink_0()
+                    .min_w_0()
                     .items_center()
-                    .when(!breadcrumb, |view| {
-                        view.child(self.folder_chip(true, colors, cx))
+                    .when(switcher, |view| {
+                        view.child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .mr_2()
+                                .child(self.view_switcher(&tabs, &current, colors, cx)),
+                        )
                     })
                     .when(has_share_comments, |view| {
                         let tint = if comments_open {
@@ -3842,10 +3959,12 @@ impl NoteView {
                         let more = crate::i18n::t_resolved("More", cx);
                         div()
                             .id("note-more")
+                            .debug_selector(|| "note-more".into())
                             .a11y_button(more.text)
                             .a11y_language(more.locale)
                             .aria_expanded(self.menu)
                             .size(px(28.))
+                            .flex_shrink_0()
                             .rounded(radius::FULL)
                             .flex()
                             .items_center()
@@ -3881,22 +4000,41 @@ impl NoteView {
                                 }),
                             )
                     }),
-            )
+            );
+        match &self.title_bar {
+            Some(leading) => super::sidebar::title_bar(leading, header, cx).into_any_element(),
+            None => header.into_any_element(),
+        }
     }
 
-    fn menu(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn menu(&self, colors: Theme, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let items = self.menu_items(cx);
+        // The room for a submenu on the roomier side of the menu, inside the window's client inset.
+        let room = self.menu_bounds.map(|menu| {
+            let inset = window.client_inset().unwrap_or_default();
+            let viewport = window.viewport_size().width;
+            (menu.left() - inset).max(viewport - inset - menu.right()) - px(SUBMENU_GAP)
+        });
+        let entity = cx.entity().downgrade();
+        let measured = self.menu_bounds;
         let more = crate::i18n::t_resolved("More", cx);
         let red = neutral(colors, 0xdc2626, 0xf87171);
         let submenu = self.meeting_info.as_ref().map(|(info, _)| info.clone());
+        let meeting_info_top = menu_row_top(&items, MenuAction::MeetingInfo);
+        let move_to_top = menu_row_top(&items, MenuAction::MoveTo).filter(|_| self.folder_open);
         div()
             .id("note-actions")
+            .debug_selector(|| "note-actions".into())
             .a11y_group(gpui::Role::Menu, more.text)
             .a11y_language(more.locale)
             .absolute()
-            .top(px(39.))
+            // Just under the More button, centred in the header.
+            .top(match self.title_bar {
+                Some(_) => super::sidebar::title_bar_height(cx) / 2. + px(16.),
+                None => px(39.),
+            })
             .right(px(8.))
-            .w(px(224.))
+            .w(px(NOTE_MENU_WIDTH))
             .occlude()
             .p(px(2.))
             .rounded(radius::XL)
@@ -3906,6 +4044,27 @@ impl NoteView {
             .shadow_lg()
             .track_focus(&self.menu_focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        // The canvas fills the menu's padding box, inside its 1px border.
+                        let bounds = bounds.dilate(px(1.));
+                        if measured != Some(bounds) {
+                            window.defer(cx, move |_, cx| {
+                                let _ = entity.update(cx, |this, cx| {
+                                    if this.menu_bounds != Some(bounds) {
+                                        this.menu_bounds = Some(bounds);
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                    },
+                    |_, (), _, _| {},
+                )
+                .absolute()
+                .size_full(),
+            )
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_menu(window, cx),
@@ -3913,16 +4072,11 @@ impl NoteView {
                     "down" => this.step_menu(true, cx),
                     "right" => {
                         let items = this.menu_items(cx);
-                        if this
-                            .menu_index
-                            .and_then(|index| items.get(index))
-                            .map(|item| item.action)
-                            == Some(MenuAction::MeetingInfo)
-                        {
-                            this.open_meeting_info(cx);
+                        if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
+                            this.open_submenu(item.action, window, cx);
                         }
                     }
-                    "left" => this.meeting_info = None,
+                    "left" => this.close_submenus(window, cx),
                     "enter" => {
                         let items = this.menu_items(cx);
                         if let Some(item) = this.menu_index.and_then(|index| items.get(index)) {
@@ -3952,9 +4106,8 @@ impl NoteView {
                                 .into_any_element()
                         });
                         let destructive = item.action == MenuAction::Delete;
-                        let sub_open =
-                            item.action == MenuAction::MeetingInfo && self.meeting_info.is_some();
-                        let highlighted = self.menu_index == Some(index) || sub_open;
+                        let sub_open = self.submenu_open(item.action);
+                        let highlighted = self.menu_index == Some(index) || sub_open == Some(true);
                         let action = item.action;
                         let row = div()
                             .id(("note-action", index))
@@ -3966,9 +4119,7 @@ impl NoteView {
                                 }
                             })
                             .a11y_disabled(item.disabled)
-                            .when(item.action == MenuAction::MeetingInfo, |row| {
-                                row.aria_expanded(sub_open)
-                            })
+                            .when_some(sub_open, |row, open| row.aria_expanded(open))
                             .when(self.menu_index == Some(index), |row| {
                                 row.aria_active_descendant()
                             })
@@ -3982,14 +4133,14 @@ impl NoteView {
                             .line_height(px(20.))
                             .when(destructive, |view| view.text_color(red))
                             // Radix opens a submenu on hover and closes it over any other row.
-                            .on_hover(cx.listener(move |this, hovering: &bool, _, cx| {
+                            .on_hover(cx.listener(move |this, hovering: &bool, window, cx| {
                                 if !*hovering {
                                     return;
                                 }
-                                if action == MenuAction::MeetingInfo {
-                                    this.open_meeting_info(cx);
-                                } else if this.meeting_info.take().is_some() {
-                                    cx.notify();
+                                if this.submenu_open(action).is_some() {
+                                    this.open_submenu(action, window, cx);
+                                } else {
+                                    this.close_submenus(window, cx);
                                 }
                             }))
                             .when_else(
@@ -4026,7 +4177,7 @@ impl NoteView {
                                 },
                             ))
                             .child(div().flex_1().child(item.label))
-                            .when(item.action == MenuAction::MeetingInfo, |view| {
+                            .when(sub_open.is_some(), |view| {
                                 view.child(icon(
                                     "editor/ArrowRight01Icon.svg",
                                     16.,
@@ -4044,18 +4195,19 @@ impl NoteView {
                         separator.into_iter().chain([row])
                     })),
             )
-            // Shipping's `w-72` submenu flips to the menu's left, level with its first row.
-            .when_some(submenu, |view, info| {
+            // Shipping's `w-72` submenu.
+            .when_some(submenu.zip(meeting_info_top), |view, (info, top)| {
                 let meeting_info = crate::i18n::t_resolved("Meeting info", cx);
-                view.child(
+                view.child(note_submenu(
+                    top,
+                    288.,
+                    room,
                     div()
                         .id("meeting-info-submenu")
+                        .debug_selector(|| "meeting-info-submenu".into())
                         .a11y_group(gpui::Role::Group, meeting_info.text)
                         .a11y_language(meeting_info.locale)
-                        .absolute()
-                        .top(px(9.))
-                        .right(px(217.))
-                        .w(px(288.))
+                        .w_full()
                         .occlude()
                         .p(px(2.))
                         .rounded(radius::XL)
@@ -4064,7 +4216,33 @@ impl NoteView {
                         .bg(colors.app_floating_chrome)
                         .shadow_lg()
                         .child(info),
-                )
+                ))
+            })
+            .when_some(move_to_top, |view, top| {
+                let select_folder = crate::i18n::t_resolved("Select folder", cx);
+                view.child(note_submenu(
+                    top,
+                    224.,
+                    room,
+                    crate::i18n::locale_scope(
+                        "note-folder-picker-locale",
+                        select_folder.locale,
+                        resource_list::floating_menu(224., colors)
+                            .w_full()
+                            .id("note-folder-picker")
+                            .debug_selector(|| "note-folder-picker".into())
+                            .a11y_dialog(select_folder.text)
+                            .pb_0()
+                            .occlude()
+                            // The search keeps its keys; Escape still closes the whole menu.
+                            .on_key_down(|event: &gpui::KeyDownEvent, _, cx| {
+                                if event.keystroke.key != "escape" {
+                                    cx.stop_propagation();
+                                }
+                            })
+                            .child(self.folder_picker.clone()),
+                    ),
+                ))
             })
     }
 
@@ -4248,19 +4426,36 @@ impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let summary = self.current.as_ref().map(|session| &session.summary);
         if let Some(gate) = super::note_lock::gate(summary, window, cx) {
-            return gate;
+            return match &self.title_bar {
+                Some(leading) => div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(super::sidebar::title_bar(
+                        leading,
+                        crate::platform::windows::title_area(),
+                        cx,
+                    ))
+                    .child(gate),
+                None => gate,
+            };
         }
         self.details.lock_row =
             summary.and_then(|summary| super::note_lock::menu_row(&summary.id, cx));
         let colors = theme(window);
-        let compact_folder = self.compact_folder;
-        let entity = cx.entity().downgrade();
         let loading = self.load_phase.is_opening();
         let ready = self.current.is_some() && !loading;
         let tabs = self.tabs();
         let current = current_tab(self.view.as_ref(), self.mode == SessionMode::Active, &tabs);
+        let mut title_in_body = false;
         let body = match &current {
-            NoteTab::Summary(id) if ready => self.summary_view(&id.clone(), window, cx),
+            NoteTab::Summary(id) if ready => {
+                self.summary_view(&id.clone(), window, cx)
+                    .map(|(view, titled)| {
+                        title_in_body = titled;
+                        view
+                    })
+            }
             NoteTab::Transcript if ready => self.current.clone().map(|session| {
                 let runtime = self.runtime.clone();
                 let audio = self.audio.clone();
@@ -4282,7 +4477,7 @@ impl Render for NoteView {
                             cx.subscribe(&transcript, |this, _, event, cx| match event {
                                 TranscriptEvent::ResumeListening => {
                                     if this.mode == SessionMode::Inactive {
-                                        this.toggle_recording(cx)
+                                        this.start_or_stop(true, cx)
                                     }
                                 }
                                 TranscriptEvent::OpenTranscriptionSettings => {
@@ -4373,32 +4568,24 @@ impl Render for NoteView {
                     cx.stop_propagation();
                 }
             }))
-            .when(ready, |view| view.child(self.header(window, cx)))
+            .when(ready, |view| {
+                view.child(self.header(title_in_body, window, cx))
+            })
+            .when_some(
+                self.title_bar.as_ref().filter(|_| !ready),
+                |view, leading| {
+                    view.child(super::sidebar::title_bar(
+                        leading,
+                        crate::platform::windows::title_area(),
+                        cx,
+                    ))
+                },
+            )
             .when(ready, |view| view.child(self.pending_edits.clone()))
             .when(find_shown, |view| {
                 view.child(div().px_3().pt_1().child(self.find.clone()))
             })
             .when(loading, |view| view.child(loading_skeleton(colors)))
-            .child(
-                canvas(
-                    move |bounds, window, cx| {
-                        let compact = bounds.size.width < px(480.);
-                        if compact != compact_folder {
-                            window.defer(cx, move |_, cx| {
-                                let _ = entity.update(cx, |this, cx| {
-                                    if this.compact_folder != compact {
-                                        this.compact_folder = compact;
-                                        cx.notify();
-                                    }
-                                });
-                            });
-                        }
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
             .when(!self.message.is_empty(), |view| {
                 let rename_error = self.rename_state.is_failed();
                 view.child(
@@ -4451,7 +4638,7 @@ impl Render for NoteView {
             })
             .when(self.menu, |view| {
                 view.child(self.menu_backdrop(window, cx))
-                    .child(gpui::deferred(self.menu(colors, cx)).with_priority(2))
+                    .child(gpui::deferred(self.menu(colors, window, cx)).with_priority(2))
             })
             .when_some(self.tab_menu.clone(), |view, (position, menu)| {
                 view.child(self.tab_menu_view(position, menu, colors, cx))
@@ -4694,6 +4881,598 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    /// On macOS the header shares the title bar with the traffic lights and back/home, which left a
+    /// long summary tab and folder pushing More out of the main window at its minimum width.
+    #[gpui::test]
+    fn the_title_bar_header_keeps_more_in_a_minimum_width_window(cx: &mut gpui::TestAppContext) {
+        struct Leading;
+        impl Render for Leading {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex_shrink_0().w(px(126.))
+            }
+        }
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let session = open.summary.id.clone();
+        let body = json!({"type": "doc", "content": [
+            {"type": "paragraph", "content": [{"type": "text", "text": "Hire two engineers."}]}
+        ]})
+        .to_string();
+        let words = json!([{"text": "Hello"}]).to_string();
+        let id = session.clone();
+        let insert = runtime
+            .submit(move |services| async move {
+                for (sql, params) in [
+                    (
+                        "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+                         VALUES ('planning-summary', ?, 'summary', 'Leadership offsite planning and hiring review', 'prosemirror_json', ?, 0)",
+                        vec![json!(id), json!(body)],
+                    ),
+                    (
+                        "INSERT INTO transcripts (id, session_id, words_json) VALUES ('planning-transcript', ?, ?)",
+                        vec![json!(id), json!(words)],
+                    ),
+                    (
+                        "UPDATE sessions SET folder_path = 'Clients/Northwind enterprise renewals' WHERE id = ?",
+                        vec![json!(id)],
+                    ),
+                ] {
+                    services
+                        .executor
+                        .execute(sql.into(), params)
+                        .await
+                        .map_err(|error| {
+                            desktop_runtime::ServiceError::Failed(error.to_string().into())
+                        })?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        futures::executor::block_on(insert.receive()).unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let leading = cx.new(|_| Leading);
+        note.update(cx, |note, cx| {
+            note.set_title_bar(leading.into());
+            note.open(session, cx);
+        });
+        cx.simulate_resize(gpui::size(px(500.), px(600.)));
+        let mut settled = false;
+        for _ in 0..400 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            settled = note.read_with(cx, |note, _| {
+                note.tabs().len() == 3 && !note.details.folder_path.is_empty()
+            });
+            if settled {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(settled, "the note opens with three tabs and a folder");
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        assert!(
+            more.right() <= px(500.),
+            "More overflows the window: {more:?}"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The Meeting info card was pinned a fixed distance from the ••• menu's right edge, so it ran
+    /// over the menu. It opens on the menu's right when the window has room there and flips to
+    /// its left at the window's right edge, never covering the menu or leaving the window, even
+    /// in the main (500px) and note (420px) windows' minimum widths, where it narrows to fit.
+    #[gpui::test]
+    fn meeting_info_opens_beside_the_more_menu(cx: &mut gpui::TestAppContext) {
+        struct Leading;
+        impl Render for Leading {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div().flex_shrink_0().w(px(126.))
+            }
+        }
+        struct Pane {
+            note: Entity<NoteView>,
+            aside: Pixels,
+        }
+        impl Render for Pane {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .flex()
+                    .child(div().flex_1().min_w_0().h_full().child(self.note.clone()))
+                    .child(div().flex_shrink_0().w(self.aside))
+            }
+        }
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (pane, cx) = cx.add_window_view(|window, cx| Pane {
+            note: cx.new(|cx| NoteView::new(runtime.clone(), window, cx)),
+            aside: px(0.),
+        });
+        let note = pane.read_with(cx, |pane, _| pane.note.clone());
+        let leading = cx.new(|_| Leading);
+        note.update(cx, |note, cx| {
+            note.set_title_bar(leading.into());
+            note.open(open.summary.id.clone(), cx);
+        });
+        let window = gpui::size(px(910.), px(600.));
+        cx.simulate_resize(window);
+        let draw = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        };
+        for _ in 0..400 {
+            draw(cx);
+            if note.read_with(cx, |note, _| note.current.is_some()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        draw(cx);
+        let menu = cx
+            .debug_bounds("note-actions")
+            .expect("More opens its menu");
+        // Meeting info is the menu's first row.
+        cx.simulate_click(
+            gpui::point(menu.left() + px(40.), menu.top() + px(25.)),
+            gpui::Modifiers::none(),
+        );
+        // No room right of the menu at the window's edge; room for it once a pane sits there.
+        for (width, aside, opens_right) in [
+            (910., 0., false),
+            (910., 320., true),
+            (500., 0., false),
+            (420., 0., false),
+        ] {
+            let window = gpui::size(px(width), window.height);
+            cx.simulate_resize(window);
+            pane.update(cx, |pane, cx| {
+                pane.aside = px(aside);
+                cx.notify();
+            });
+            draw(cx);
+            let menu = cx
+                .debug_bounds("note-actions")
+                .expect("the menu stays open");
+            let info = cx
+                .debug_bounds("meeting-info-submenu")
+                .expect("Meeting info opens its submenu");
+            assert!(
+                !info.intersects(&menu),
+                "Meeting info {info:?} covers the menu {menu:?}"
+            );
+            assert!(
+                info.left() >= px(0.)
+                    && info.top() >= px(0.)
+                    && info.right() <= window.width
+                    && info.bottom() <= window.height,
+                "Meeting info {info:?} leaves the window"
+            );
+            assert_eq!(
+                info.left() >= menu.right(),
+                opens_right,
+                "Meeting info {info:?} opens on the wrong side of {menu:?}"
+            );
+        }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The header's Stop and the ••• menu's Stop listening toggled on click, so a recording that
+    /// ended before the note repainted turned a click on the visible Stop into a new recording,
+    /// and a Record shown before a recording started elsewhere stopped it.
+    #[gpui::test]
+    fn recording_controls_send_the_action_they_show(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let id = futures::executor::block_on(
+            runtime.create_note("Weekly sync".into()).unwrap().receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let sent = sent.clone();
+            cx.subscribe(&note, move |_, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::Meeting(intent) = event {
+                    sent.borrow_mut().push(format!("{intent:?}"));
+                }
+            })
+            .detach();
+        });
+        note.update(cx, |note, cx| note.open(id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.current.is_some())
+        });
+        let start = format!(
+            "{:?}",
+            MeetingIntent::Start {
+                session_id: id.clone()
+            }
+        );
+        let stop = format!(
+            "{:?}",
+            MeetingIntent::Stop {
+                sessions: vec![id.clone()]
+            }
+        );
+        use SessionMode::*;
+        let mut wrong = Vec::new();
+        // A click during Finalizing stays the no-op Stop it always sent.
+        for (shown, clicked, expected) in [
+            (Active, Inactive, &stop),
+            (Active, Finalizing, &stop),
+            (Inactive, Active, &start),
+            (Inactive, Finalizing, &stop),
+            (Active, Active, &stop),
+            (Inactive, Inactive, &start),
+        ] {
+            for in_menu in [false, true] {
+                note.update(cx, |note, cx| {
+                    note.mode = shown;
+                    cx.notify();
+                });
+                settle(cx, |_| true);
+                let more = cx.debug_bounds("note-more").expect("the header shows More");
+                let target = if in_menu {
+                    cx.simulate_click(more.center(), gpui::Modifiers::none());
+                    settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+                    let menu = cx.debug_bounds("note-actions").unwrap();
+                    let top = note.read_with(cx, |note, cx| {
+                        let items = note.menu_items(cx);
+                        let listen = items
+                            .iter()
+                            .find(|item| matches!(item.action, MenuAction::Listen { .. }))
+                            .map(|item| item.action)
+                            .unwrap();
+                        menu_row_top(&items, listen).unwrap()
+                    });
+                    gpui::point(menu.left() + px(40.), menu.top() + top + px(16.))
+                } else {
+                    // Record and Stop sit just before More.
+                    gpui::point(more.left() - px(24.), more.center().y)
+                };
+                cx.simulate_mouse_down(target, MouseButton::Left, gpui::Modifiers::none());
+                // The recording changes after the press is drawn and before the release is.
+                note.update(cx, |note, _| note.mode = clicked);
+                cx.simulate_mouse_up(target, MouseButton::Left, gpui::Modifiers::none());
+                let got = std::mem::take(&mut *sent.borrow_mut());
+                if got != [expected.clone()] {
+                    let control = if in_menu { "menu" } else { "header" };
+                    wrong.push(format!(
+                        "{control} shown {shown:?}, released {clicked:?}: {got:?}"
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The header's folder button became ••• → Move to: it opens the folder picker beside the
+    /// menu, and picking a folder files the note there and closes the menu.
+    #[gpui::test]
+    fn move_to_in_the_more_menu_files_the_note(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let create = |title: &str| {
+            futures::executor::block_on(runtime.create_note(title.into()).unwrap().receive())
+                .unwrap()
+        };
+        let filed = create("Pricing review").summary.id;
+        futures::executor::block_on(super::super::folder_picker::move_notes(
+            &runtime,
+            vec![filed].into(),
+            "Clients".into(),
+            true,
+        ))
+        .unwrap();
+        let id = create("Quarterly planning").summary.id;
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let moves = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let moves = moves.clone();
+            cx.subscribe(&note, move |_, event: &NoteEvent, _| {
+                if let NoteEvent::Request(OpenNote::Move {
+                    ids,
+                    folder,
+                    create,
+                }) = event
+                {
+                    moves
+                        .borrow_mut()
+                        .push((ids.clone(), folder.clone(), *create));
+                }
+            })
+            .detach();
+        });
+        note.update(cx, |note, cx| note.open(id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.current.is_some())
+        });
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        // Move to is the menu's second row, under Meeting info.
+        cx.simulate_click(
+            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
+            gpui::Modifiers::none(),
+        );
+        settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
+        let picker = cx.debug_bounds("note-folder-picker").unwrap();
+        assert!(
+            !picker.intersects(&menu),
+            "the folder picker {picker:?} covers the menu {menu:?}"
+        );
+        // The picker's search has focus; its folder list loads before Clients is chosen from it.
+        settle(cx, |cx| cx.debug_bounds("folder-picker:Clients").is_some());
+        cx.simulate_input("Clients");
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        let (ids, folder, create) = moves.borrow_mut().pop().expect("picking a folder moves");
+        assert_eq!(
+            (&*ids, &*folder, create),
+            (&[id.clone()][..], "Clients", false)
+        );
+        assert!(note.read_with(cx, |note, _| !note.menu && !note.folder_open));
+        // The workspace files the note with this request.
+        futures::executor::block_on(super::super::folder_picker::move_notes(
+            &runtime, ids, folder, create,
+        ))
+        .unwrap();
+        assert_eq!(
+            execute(
+                &runtime,
+                "SELECT folder_path FROM sessions WHERE id = ?",
+                vec![json!(id.0.as_ref())],
+            )[0]["folder_path"],
+            json!("Clients")
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Move to focuses its search; hovering on to Meeting info dropped the picker without handing
+    /// focus back to the menu, so Escape no longer closed it (and in the main window reached the
+    /// workspace instead).
+    #[gpui::test]
+    fn hovering_from_move_to_to_meeting_info_keeps_the_menu_focused(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.current.is_some())
+        });
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        // Meeting info is the menu's first row and Move to its second.
+        let row = |offset: f32| gpui::point(menu.left() + px(40.), menu.top() + px(offset));
+        cx.simulate_mouse_move(row(57.), None, gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
+        cx.simulate_mouse_move(row(25.), None, gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("meeting-info-submenu").is_some());
+        assert!(
+            cx.update(|window, cx| note.read(cx).menu_focus.is_focused(window)),
+            "the menu lost focus"
+        );
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(note.read_with(cx, |note, _| !note.menu && note.current.is_some()));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Move to's search holds focus while it is open, so a press outside the menu closed it
+    /// without handing focus back to where ••• opened from (the workspace in the main window).
+    #[gpui::test]
+    fn pressing_outside_move_to_hands_focus_back(cx: &mut gpui::TestAppContext) {
+        struct Pane {
+            note: Entity<NoteView>,
+            focus: FocusHandle,
+        }
+        impl Render for Pane {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .track_focus(&self.focus)
+                    .child(self.note.clone())
+            }
+        }
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open = futures::executor::block_on(
+            runtime
+                .create_note("Quarterly planning".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (pane, cx) = cx.add_window_view(|window, cx| Pane {
+            note: cx.new(|cx| NoteView::new(runtime.clone(), window, cx)),
+            focus: cx.focus_handle(),
+        });
+        let (note, focus) = pane.read_with(cx, |pane, _| (pane.note.clone(), pane.focus.clone()));
+        note.update(cx, |note, cx| note.open(open.summary.id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.current.is_some())
+        });
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        // Move to is the menu's second row; hovering it opens the picker, whose search takes focus.
+        cx.simulate_mouse_move(
+            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
+            None,
+            gpui::Modifiers::none(),
+        );
+        settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
+        assert!(!cx.update(|window, _| focus.is_focused(window)));
+        cx.simulate_click(gpui::point(px(40.), px(500.)), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert!(note.read_with(cx, |note, _| !note.menu && !note.folder_open));
+        assert!(
+            cx.update(|window, _| focus.is_focused(window)),
+            "focus did not return to the pane"
+        );
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// "See all folders" opened `Route::Folder` with the note's folder path, but the route names a
+    /// folder by its catalog id, so the folder list showed instead. It and the breadcrumb's folder
+    /// open that folder's page.
+    #[gpui::test]
+    fn see_all_folders_and_the_breadcrumb_open_the_notes_folder(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let id = futures::executor::block_on(
+            runtime
+                .create_note("Weekly product sync".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        futures::executor::block_on(super::super::folder_picker::move_notes(
+            &runtime,
+            vec![id.clone()].into(),
+            "Research".into(),
+            true,
+        ))
+        .unwrap();
+        let folder: Arc<str> = execute(
+            &runtime,
+            "SELECT id FROM folders WHERE path = 'Research'",
+            vec![],
+        )[0]["id"]
+            .as_str()
+            .unwrap()
+            .into();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let routes = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let routes = routes.clone();
+            cx.subscribe(&note, move |_, event: &NoteEvent, _| {
+                if let NoteEvent::Open(route) = event {
+                    routes.borrow_mut().push(route.clone());
+                }
+            })
+            .detach();
+        });
+        note.update(cx, |note, cx| note.open(id, cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.folder_id.is_some())
+                && cx.debug_bounds("note-breadcrumb-folder").is_some()
+        });
+        let breadcrumb = cx.debug_bounds("note-breadcrumb-folder").unwrap();
+        cx.simulate_click(breadcrumb.center(), gpui::Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            routes.borrow_mut().pop(),
+            Some(Route::Folder(folder.clone()))
+        );
+
+        let more = cx.debug_bounds("note-more").expect("the header shows More");
+        cx.simulate_click(more.center(), gpui::Modifiers::none());
+        settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+        let menu = cx.debug_bounds("note-actions").unwrap();
+        // Move to is the menu's second row, under Meeting info.
+        cx.simulate_click(
+            gpui::point(menu.left() + px(40.), menu.top() + px(57.)),
+            gpui::Modifiers::none(),
+        );
+        settle(cx, |cx| cx.debug_bounds("note-folder-picker").is_some());
+        // "See all folders" is the picker's last row.
+        let picker = cx.debug_bounds("note-folder-picker").unwrap();
+        cx.simulate_click(
+            gpui::point(picker.center().x, picker.bottom() - px(12.)),
+            gpui::Modifiers::none(),
+        );
+        cx.run_until_parked();
+        assert_eq!(routes.borrow_mut().pop(), Some(Route::Folder(folder)));
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     /// The streaming preview of a generating summary sat in a box that didn't scroll, so once the
     /// streamed text ran past the window the wheel did nothing until the summary finished. The
     /// reader's position must also hold while more text streams in.
@@ -4909,6 +5688,218 @@ mod tests {
         }
         assert!(editor.is_some(), "a cleared summary opens its editor");
         assert!(cx.debug_bounds("generate-summary").is_none());
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The title lived only in the header breadcrumb, which a note's view tabs replace, so a
+    /// recorded note couldn't be titled until a summary showed the title as its heading.
+    #[gpui::test]
+    fn a_recorded_note_without_a_summary_takes_a_typed_title(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-recorded', ?, ?)",
+            vec![
+                json!(session.0),
+                json!(r#"[{"id":"w-0","text":"Hello","start_ms":0,"end_ms":250,"channel":0}]"#),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        note.update(cx, |note, cx| note.open(session, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some()
+                    && !note.load_phase.is_opening()
+                    && note.details.has_transcript
+            })
+        });
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Retro");
+        assert_eq!(
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone()),
+            "Retro",
+            "the title takes typing before the note has a summary"
+        );
+        cx.simulate_keystrokes("enter");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == "Retro")
+            })
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A summary that finished while the header title was typed in took the keyboard mid-word
+    /// and led with the title from before the typing.
+    #[gpui::test]
+    fn a_summary_finishing_mid_title_leaves_the_typing_in_the_title(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body)
+             VALUES ('summary', ?, 'summary', '', 'prosemirror_json', ?)",
+            vec![
+                json!(session.0),
+                json!(json!({"type": "doc", "content": []}).to_string()),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        cx.update(|window, _| window.activate_window());
+        note.update(cx, |note, cx| note.open(session, cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some()
+                    && !note.load_phase.is_opening()
+                    && !note.details.summaries.is_empty()
+            })
+        });
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Ret");
+        // The generation writes the summary between two keystrokes.
+        execute(
+            &runtime,
+            "UPDATE session_documents SET body = ? WHERE id = 'summary'",
+            vec![json!(
+                json!({"type": "doc", "content": [
+                    {"type": "paragraph", "content": [{"type": "text", "text": "Ship it."}]}
+                ]})
+                .to_string()
+            )],
+        );
+        let summary = DocumentId("summary".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.details.summary_written)
+        });
+        cx.simulate_input("ro");
+        assert_eq!(
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone()),
+            "Retro",
+            "the finished summary doesn't take the title's typing"
+        );
+        cx.simulate_keystrokes("enter");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, cx| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == "Retro")
+                    && note
+                        .summary_editors
+                        .get(&summary)
+                        .and_then(|summary| summary.editor.read(cx).document_body())
+                        .and_then(|body| first_line_title(&body))
+                        .as_deref()
+                        == Some("Retro")
+            })
+        });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Enter in the header title handed the text after the caret to the window's last editor,
+    /// even a memo hidden behind the Transcript tab.
+    #[gpui::test]
+    fn enter_in_the_header_title_saves_it_whole(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let open =
+            futures::executor::block_on(runtime.create_note("".into()).unwrap().receive()).unwrap();
+        let session = open.summary.id.clone();
+        execute(
+            &runtime,
+            "INSERT INTO transcripts (id, session_id, words_json) VALUES ('t-recorded', ?, ?)",
+            vec![
+                json!(session.0),
+                json!(r#"[{"id":"w-0","text":"Hello","start_ms":0,"end_ms":250,"channel":0}]"#),
+            ],
+        );
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        cx.update(|window, _| window.activate_window());
+        note.update(cx, |note, cx| note.open(session.clone(), cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current.is_some()
+                    && !note.load_phase.is_opening()
+                    && note.tabs().contains(&NoteTab::Transcript)
+            })
+        });
+        let init = EditorInit {
+            session_id: session.clone(),
+            document: open.note.clone().unwrap(),
+            return_focus: cx.update(|_, cx| cx.focus_handle()),
+        };
+        let memo = cx.update(|window, cx| {
+            let runtime = runtime.clone();
+            cx.new(|cx| EditorPane::new(LaneContext { runtime }, init, window, cx))
+        });
+        note.update(cx, |note, cx| {
+            note.set_content(&session, memo.clone().into(), cx);
+            note.select_tab(NoteTab::Memos, cx);
+        });
+        settle(cx, |cx| memo.read_with(cx, |memo, _| memo.is_loaded()));
+        let memo_body = memo.read_with(cx, |memo, _| memo.document_body());
+        note.update(cx, |note, cx| note.select_tab(NoteTab::Transcript, cx));
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Retro");
+        cx.simulate_keystrokes("left left enter");
+        assert_eq!(
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone()),
+            "Retro",
+            "the title keeps the text after the caret"
+        );
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == "Retro")
+            })
+        });
+        assert_eq!(
+            memo.read_with(cx, |memo, _| memo.document_body()),
+            memo_body,
+            "the hidden memo is unchanged"
+        );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
@@ -5147,6 +6138,117 @@ mod tests {
             revisions.current(&session) > rev_after_summary_edit,
             "summary heading renames must advance share-source EditorRevisions"
         );
+    }
+
+    /// A summary heading saved after a newer title was typed in the header, on another summary's
+    /// screen, renamed the note back to that heading.
+    #[gpui::test]
+    fn an_unsaved_summary_heading_keeps_the_header_title_until_it_saves(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["first"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        cx.update(|window, _| window.activate_window());
+        execute(
+            &runtime,
+            "INSERT INTO session_documents (id, session_id, kind, title, body_format, body, sort_order)
+             VALUES ('second', ?, 'summary', '', 'prosemirror_json', ?, 1)",
+            vec![
+                json!(fixture.open.summary.id),
+                json!(json!({"type": "doc", "content": []}).to_string()),
+            ],
+        );
+        let second = NoteTab::Summary("second".into());
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.tabs().contains(&second))
+        });
+        let title = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| note.title.read(cx).buffer.text.clone())
+        };
+        let editor = summary_editor(&note, "first", cx);
+        edit_summary(&editor, summary_body("Edited", "Body"), cx);
+        note.update(cx, |note, cx| note.select_tab(second.clone(), cx));
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Pasted");
+        assert_eq!(
+            title(cx),
+            "Old",
+            "the header takes no title while another summary's heading is unsaved"
+        );
+        settle(cx, |cx| {
+            !editor.read_with(cx, |editor, _| editor.is_dirty()) && title(cx) == "Edited"
+        });
+        cx.update(|window, cx| {
+            let title = note.read(cx).title.focus_handle(cx);
+            title.focus(window, cx);
+            window.draw(cx).clear(cx);
+        });
+        cx.simulate_input("Pasted");
+        let typed = title(cx);
+        assert!(
+            typed.contains("Pasted"),
+            "the header takes the title once it saves"
+        );
+        cx.simulate_keystrokes("enter");
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| {
+                note.current
+                    .as_ref()
+                    .is_some_and(|current| current.summary.title.as_ref() == typed)
+            })
+        });
+    }
+
+    /// A summary opened under a title draft kept showing it after the draft lost to another
+    /// window's rename and the saved title was restored.
+    #[gpui::test]
+    fn restoring_the_saved_title_retitles_a_summary_opened_under_the_draft(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (fixture, cx) = summary_fixture(cx, "Old", &["first"]);
+        let (note, runtime) = (fixture.note.clone(), fixture.runtime.clone());
+        let session = fixture.open.summary.id.clone();
+        futures::executor::block_on(
+            runtime
+                .rename_session(RenameSession {
+                    base: fixture.open.summary.clone(),
+                    title: "Theirs".into(),
+                })
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        note.update(cx, |note, cx| note.edit_title_draft("Local".into(), cx));
+        // A regeneration finishes, so the clean summary reopens under the draft.
+        cx.update(|_, cx| {
+            SummaryJobs::global(cx).update(cx, |_, cx| {
+                cx.emit(SummaryEvent::Completed {
+                    session: session.clone(),
+                    document: DocumentId("first".into()),
+                    title: "Old".into(),
+                    named_title: None,
+                })
+            })
+        });
+        let first_line = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.summary_editors
+                    .get(&DocumentId("first".into()))
+                    .and_then(|summary| summary.editor.read(cx).document_body())
+                    .and_then(|body| first_line_title(&body))
+            })
+        };
+        settle(cx, |cx| first_line(cx).as_deref() == Some("Local"));
+        note.update(cx, |note, cx| note.rename(cx));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.rename_state.is_failed())
+        });
+        note.update(cx, |note, cx| note.restore_title(cx));
+        settle(cx, |cx| first_line(cx).as_deref() == Some("Theirs"));
     }
 
     /// Summary editors once had no attachment service, so local images never resolved, and

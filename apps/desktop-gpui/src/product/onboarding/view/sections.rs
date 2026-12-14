@@ -1602,6 +1602,7 @@ impl Render for OnboardingView {
                     .justify_end()
                     .pr_3()
                     .pl_12()
+                    .children(crate::platform::windows::title_bar_space())
                     .child(
                         div()
                             .id("onboarding-mute")

@@ -6,15 +6,15 @@ use std::{sync::Arc, time::Duration};
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
     Anchor, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, Pixels, Point, Render, SharedString, Subscription, Task, Window, anchored,
-    deferred, div, prelude::*, px, rgb,
+    MouseButton, Pixels, Point, Render, SharedString, Subscription, Task, Window, div, prelude::*,
+    px, rgb,
 };
 
 use super::{
     icon_picker::{IconPicker, IconPickerEvent},
     resource_list::{
-        self as list, Glyph, MenuOwner, context_item, context_menu, dropdown, floating_menu,
-        floating_menu_body, ghost_icon_button, icon, menu_item,
+        self as list, Glyph, MenuOwner, dropdown, floating_menu, floating_menu_body,
+        ghost_icon_button, icon, menu_item,
     },
     templates::{self, Changes, Library, Section, Selection, Sort},
 };
@@ -36,7 +36,6 @@ use crate::{
 };
 
 const SAVE_DELAY: Duration = Duration::from_millis(250);
-const PRO_REQUIRED: &str = "This requires Anarlog Pro";
 
 pub enum TemplatesEvent {
     Back,
@@ -95,9 +94,6 @@ pub struct TemplatesView {
     signed_in: bool,
     sharing: Option<(Entity<ResourceShareDialog>, Subscription)>,
     shared_library: Entity<SharedLibrary>,
-    /// The visible "requires Pro" toast, by sequence number.
-    notice: Option<(u64, list::WarningToast)>,
-    notices: u64,
     message: String,
     cancel: CancellationToken,
     focus: FocusHandle,
@@ -188,8 +184,6 @@ impl TemplatesView {
             signed_in: false,
             sharing: None,
             shared_library,
-            notice: None,
-            notices: 0,
             message: String::new(),
             auto: None,
             dragged_section: None,
@@ -478,47 +472,15 @@ impl TemplatesView {
 
     /// `useNotifyPlanRequired`: a six-second warning toast with Upgrade.
     fn notify_pro(&mut self, cx: &mut Context<Self>) {
-        const TOTAL: u64 = 6_000;
-        const TICK: u64 = 100;
-        self.notices += 1;
-        let id = self.notices;
-        self.notice = Some((
-            id,
-            list::WarningToast {
-                message: crate::i18n::t(PRO_REQUIRED, cx),
-                action: crate::i18n::t("Upgrade", cx),
-                remaining_ms: TOTAL,
-                total_ms: TOTAL,
-                paused: false,
-            },
-        ));
-        cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(TICK))
-                    .await;
-                let open = this.update(cx, |this, cx| {
-                    let Some((_, toast)) =
-                        this.notice.as_mut().filter(|(current, _)| *current == id)
-                    else {
-                        return false;
-                    };
-                    if !toast.paused {
-                        toast.remaining_ms = toast.remaining_ms.saturating_sub(TICK);
-                        if toast.remaining_ms == 0 {
-                            this.notice = None;
-                        }
-                        cx.notify();
-                    }
-                    this.notice.is_some()
+        let view = cx.entity().downgrade();
+        crate::product::account::plan_required_toast(
+            move |_, cx| {
+                let _ = view.update(cx, |_, cx| {
+                    cx.emit(TemplatesEvent::Product(ProductRoute::Billing))
                 });
-                if !matches!(open, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-        cx.notify();
+            },
+            cx,
+        );
     }
 
     /// Runs a write; ids it returns become the selection, errors become the message.
@@ -940,7 +902,19 @@ impl TemplatesView {
                     .child(self.shared_library.clone()),
             )
             .when_some(self.context.clone(), |view, (position, id)| {
-                view.child(self.context_menu(position, id, colors, cx))
+                view.child(list::drawn_context_menu(
+                    "template-context-menu",
+                    position,
+                    self.context_items(&id, cx),
+                    colors,
+                    cx.listener(move |this, index: &usize, _, cx| {
+                        this.choose_context(id.clone(), *index, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.context = None;
+                        cx.notify();
+                    }),
+                ))
             })
             .into_any_element()
     }
@@ -990,10 +964,20 @@ impl TemplatesView {
             .when_some(context_id, |row, id| {
                 row.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.select(Selection::Mine(id.clone()), cx);
-                        this.context = Some((event.position, id.clone()));
+                        let items = this.context_items(&id, cx);
+                        let chosen = id.clone();
+                        if !list::native_context_menu(
+                            event.position,
+                            &items,
+                            window,
+                            cx,
+                            move |this, index, _, cx| this.choose_context(chosen, index, cx),
+                        ) {
+                            this.context = Some((event.position, id.clone()));
+                        }
                         cx.notify();
                     }),
                 )
@@ -1051,51 +1035,23 @@ impl TemplatesView {
         )
     }
 
-    fn context_menu(
-        &self,
-        position: Point<Pixels>,
-        id: Arc<str>,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pinned = self.template(&id).is_some_and(|template| template.pinned);
-        let favorite = id.clone();
-        let duplicate = id.clone();
-        deferred(
-            anchored().position(position).snap_to_window().child(
-                context_menu(colors)
-                    .id("template-context-menu")
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.context = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        context_item(
-                            "favorite",
-                            if pinned { "Unfavorite" } else { "Favorite" },
-                            colors,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_favorite(favorite.clone(), cx)
-                        })),
-                    )
-                    .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
-                    .child(
-                        context_item("duplicate", crate::i18n::t("Duplicate", cx), colors)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.duplicate(duplicate.clone(), cx)
-                            })),
-                    )
-                    .child(
-                        context_item("delete", crate::i18n::t("Delete", cx), colors).on_click(
-                            cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
-                        ),
-                    ),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+    fn context_items(&self, id: &str, cx: &gpui::App) -> Vec<list::MenuItem> {
+        let pinned = self.template(id).is_some_and(|template| template.pinned);
+        vec![
+            list::MenuItem::new(if pinned { "Unfavorite" } else { "Favorite" }),
+            list::MenuItem::new(crate::i18n::t("Duplicate", cx)).after_separator(),
+            list::MenuItem::new(crate::i18n::t("Delete", cx)),
+        ]
+    }
+
+    fn choose_context(&mut self, id: Arc<str>, index: usize, cx: &mut Context<Self>) {
+        self.context = None;
+        match index {
+            0 => self.toggle_favorite(id, cx),
+            1 => self.duplicate(id, cx),
+            _ => self.delete(id, cx),
+        }
+        cx.notify();
     }
 
     fn header_button(
@@ -1847,6 +1803,7 @@ impl TemplatesView {
                                     .child("Auto"),
                             ),
                     )
+                    .children(crate::platform::windows::title_bar_space())
                     .child(
                         div()
                             .flex_shrink_0()
@@ -2087,29 +2044,6 @@ impl Render for TemplatesView {
                         .child(self.message.clone()),
                 )
             })
-            .when_some(self.notice.as_ref(), |view, (_, toast)| {
-                view.child(toast.render(
-                    [
-                        Box::new(cx.listener(|this, _, _, cx| {
-                            this.notice = None;
-                            cx.emit(TemplatesEvent::Product(ProductRoute::Billing));
-                            cx.notify();
-                        })),
-                        Box::new(cx.listener(|this, _, _, cx| {
-                            this.notice = None;
-                            cx.notify();
-                        })),
-                        Box::new(cx.listener(|this, _, _, cx| {
-                            if let Some((_, toast)) = &mut this.notice {
-                                toast.paused = !toast.paused;
-                            }
-                            cx.notify();
-                        })),
-                    ],
-                    window,
-                    colors,
-                ))
-            })
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))
             })
@@ -2262,6 +2196,39 @@ mod tests {
         // With nothing pending or in flight, a flush stays immediate.
         let idle = view.update(cx, |view, cx| view.flush(cx));
         assert!(idle.now_or_never().expect("nothing to save").is_ok());
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// Templates drew its own Pro notice, with the old countdown strip and a timer that ignored
+    /// the pointer, instead of the app's toast.
+    #[gpui::test]
+    fn the_pro_notice_is_an_app_toast_whose_upgrade_opens_billing(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let cx = cx.add_empty_window();
+        cx.update(|_, cx| crate::application::toasts::install(cx));
+        let view = cx.new(|cx| TemplatesView::new(runtime.clone(), cx));
+        let billing = std::rc::Rc::new(std::cell::Cell::new(false));
+        cx.update(|_, cx| {
+            let billing = billing.clone();
+            cx.subscribe(&view, move |_, event, _| {
+                if matches!(event, TemplatesEvent::Product(ProductRoute::Billing)) {
+                    billing.set(true);
+                }
+            })
+            .detach();
+        });
+        view.update(cx, |view, cx| view.notify_pro(cx));
+        assert!(cx.update(|_, cx| crate::application::toasts::is_showing("plan-required", cx)));
+        assert!(cx.update(|window, cx| {
+            crate::application::toasts::trigger_action("plan-required", window, cx)
+        }));
+        assert!(billing.get());
         block_on(runtime.shutdown()).unwrap();
     }
 }

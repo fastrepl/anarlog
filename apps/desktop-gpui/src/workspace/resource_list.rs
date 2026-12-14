@@ -447,6 +447,95 @@ pub fn context_item(
         .child(label)
 }
 
+pub use crate::platform::context_menu::MenuItem;
+
+/// Opens `items` as the OS's own context menu at `position` where it has one, then calls
+/// `on_select` with the chosen row. Returns `false` where the view draws its menu instead.
+pub fn native_context_menu<T: 'static>(
+    position: gpui::Point<gpui::Pixels>,
+    items: &[MenuItem],
+    window: &Window,
+    cx: &mut Context<T>,
+    on_select: impl FnOnce(&mut T, usize, &mut Window, &mut Context<T>) + 'static,
+) -> bool {
+    let factor = crate::zoom::factor(cx);
+    let Some(chosen) =
+        crate::platform::context_menu::show(window, position.map(|value| value * factor), items)
+    else {
+        return false;
+    };
+    cx.spawn_in(window, async move |this, cx| {
+        if let Ok(Some(row)) = chosen.await {
+            let _ = this.update_in(cx, |this, window, cx| on_select(this, row, window, cx));
+        }
+    })
+    .detach();
+    true
+}
+
+/// The drawn context menu where the OS has none of its own (`native_context_menu`), styled
+/// like the timeline's note menu.
+pub fn drawn_context_menu(
+    id: &'static str,
+    position: gpui::Point<gpui::Pixels>,
+    items: impl IntoIterator<Item = MenuItem>,
+    colors: Theme,
+    on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
+    on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let on_select = std::rc::Rc::new(on_select);
+    gpui::deferred(
+        gpui::anchored().position(position).snap_to_window().child(
+            div()
+                .id(id)
+                .role(gpui::Role::Menu)
+                .w(px(224.))
+                .p_1()
+                .rounded(radius::LG)
+                .bg(colors.card)
+                .border_1()
+                .border_color(colors.border)
+                .shadow_lg()
+                .text_color(colors.popover_foreground)
+                .occlude()
+                .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
+                .children(items.into_iter().enumerate().map(|(index, item)| {
+                    let on_select = on_select.clone();
+                    div()
+                        .when(item.separator, |row| {
+                            row.child(div().my_1().h(px(1.)).bg(colors.border))
+                        })
+                        .child(
+                            div()
+                                .id(index)
+                                .a11y_menu_item(item.label.clone())
+                                .a11y_disabled(item.disabled)
+                                .h(px(30.))
+                                .px_3()
+                                .rounded(radius::FULL)
+                                .flex()
+                                .items_center()
+                                .text_sm()
+                                .map(|row| {
+                                    if item.disabled {
+                                        row.opacity(0.5)
+                                    } else {
+                                        row.cursor_pointer()
+                                            .hover(|style| style.bg(colors.accent))
+                                            .on_click(move |_, window, cx| {
+                                                cx.stop_propagation();
+                                                on_select(&index, window, cx)
+                                            })
+                                    }
+                                })
+                                .child(item.label),
+                        )
+                })),
+        ),
+    )
+    .with_priority(1)
+}
+
 /// Closes whichever dropdown the view has open.
 pub trait MenuOwner {
     fn close_menu(&mut self);
@@ -614,191 +703,6 @@ pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful
                 .group_hover(id, |style| style.text_color(colors.foreground)),
         )
         .child(share.text)
-}
-
-/// A `toast.warning` with an action, as the app toaster shows it: the action, Dismiss, and the
-/// auto-dismiss countdown that Pause holds.
-pub struct WarningToast {
-    pub message: &'static str,
-    pub action: &'static str,
-    pub remaining_ms: u64,
-    pub total_ms: u64,
-    pub paused: bool,
-}
-
-type Click = Box<dyn Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App)>;
-
-impl WarningToast {
-    pub fn render(
-        &self,
-        [on_action, on_dismiss, on_pause]: [Click; 3],
-        window: &Window,
-        colors: Theme,
-    ) -> AnyElement {
-        let amber: Hsla = if is_dark(window) {
-            rgb(0xfbbf24).into()
-        } else {
-            rgb(0xd97706).into()
-        };
-        let seconds = self.remaining_ms.div_ceil(1000);
-        let progress = self.remaining_ms as f32 / self.total_ms.max(1) as f32;
-        let button = |id: &'static str, label: &'static str, primary: bool| {
-            div()
-                .id(id)
-                .min_h(px(28.))
-                .px_3()
-                .py_1()
-                .rounded(radius::FULL)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .cursor_pointer()
-                .a11y_button(label)
-                .map(|button| {
-                    if primary {
-                        button
-                            .bg(colors.primary)
-                            .text_color(colors.primary_foreground)
-                            .hover(|style| style.bg(colors.primary.opacity(0.9)))
-                    } else {
-                        button
-                            .border_1()
-                            .border_color(colors.border)
-                            .bg(colors.background)
-                            .text_color(colors.foreground)
-                            .hover(|style| style.bg(colors.accent))
-                    }
-                })
-                .child(label)
-        };
-        gpui::deferred(
-            div()
-                .id("app-toast")
-                .a11y_status(self.message, false)
-                .absolute()
-                .bottom(px(16.))
-                .right(px(16.))
-                .w(px(320.))
-                .overflow_hidden()
-                .rounded(radius::XL)
-                .border_1()
-                .border_color(colors.border.opacity(0.7))
-                .bg(colors.popover)
-                .text_color(colors.popover_foreground)
-                .shadow_md()
-                .occlude()
-                .child(
-                    div()
-                        .min_h(px(44.))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(
-                            div()
-                                .size(px(32.))
-                                .flex_shrink_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon("AlertCircleIcon", 16., amber)),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .line_height(px(20.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child(self.message),
-                        ),
-                )
-                .child(
-                    div()
-                        .px(px(10.))
-                        .pb(px(10.))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(button("toast-action", self.action, true).on_click(on_action))
-                        .child(
-                            button(
-                                "toast-dismiss",
-                                crate::i18n::t_static(crate::i18n::active_locale(), "Dismiss"),
-                                false,
-                            )
-                            .on_click(on_dismiss),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("toast-timer")
-                        .relative()
-                        .min_h(px(32.))
-                        .px(px(10.))
-                        .py(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .border_t_1()
-                        .border_color(colors.border.opacity(0.6))
-                        .bg(colors.muted.opacity(0.5))
-                        .text_size(px(11.))
-                        .text_color(colors.muted_foreground)
-                        .cursor_pointer()
-                        .hover(|style| style.bg(colors.muted))
-                        .a11y_button(if self.paused {
-                            "Resume timer"
-                        } else {
-                            "Pause timer"
-                        })
-                        .on_click(on_pause)
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(3.))
-                                .child(if self.paused {
-                                    "Timer paused"
-                                } else {
-                                    "Closing in"
-                                })
-                                .child(
-                                    div()
-                                        .text_color(colors.foreground)
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(seconds.to_string()),
-                                )
-                                .child(if seconds == 1 { "second" } else { "seconds" }),
-                        )
-                        .child(
-                            div()
-                                .text_color(colors.foreground)
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .child(if self.paused {
-                                    crate::i18n::t_static(crate::i18n::active_locale(), "Resume")
-                                } else {
-                                    crate::i18n::t_static(crate::i18n::active_locale(), "Pause")
-                                }),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left_0()
-                                .bottom_0()
-                                .h(px(2.))
-                                .w(gpui::relative(progress))
-                                .bg(rgb(0x3b82f6)),
-                        ),
-                ),
-        )
-        .with_priority(1)
-        .into_any_element()
-    }
 }
 
 #[cfg(test)]

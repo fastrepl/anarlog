@@ -10,7 +10,6 @@ anlg-language = { workspace = true }
 owhisper-interface = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-specta = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 

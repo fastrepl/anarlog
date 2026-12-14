@@ -50,6 +50,13 @@ pub const DEFAULT_IGNORED: &[&str] = &[
     "com.TechSmith.Snagit2024",
     "com.apple.QuickTimePlayerX",
     "com.apple.screenshot.launcher",
+    // Apple Siri and Dictation
+    "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd",
+    "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd_system",
+    "/System/Library/PrivateFrameworks/AssistantServices.framework/Versions/A/Support/assistantd",
+    "com.apple.inputmethod.ironwood",
+    "com.apple.Siri",
+    "com.apple.campo",
     // AI assistants
     "com.openai.chat",
     "com.openai.codex",
@@ -286,6 +293,33 @@ mod tests {
         detection.mic_started(&[vscode], &policy, due);
         assert_eq!(detection.next_deadline(), None);
     }
+
+    #[test]
+    fn apple_speech_daemons_using_the_microphone_are_not_meetings() {
+        let policy = Policy::default();
+        let start = Instant::now();
+        let mut detection = Detection::default();
+        let apple_speech = [
+            MicApp::new(
+                "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd",
+                "corespeechd",
+            ),
+            MicApp::new(
+                "/System/Library/PrivateFrameworks/CoreSpeech.framework/corespeechd_system",
+                "corespeechd_system",
+            ),
+            MicApp::new(
+                "/System/Library/PrivateFrameworks/AssistantServices.framework/Versions/A/Support/assistantd",
+                "assistantd",
+            ),
+            MicApp::new("com.apple.inputmethod.ironwood", "DictationIM"),
+            MicApp::new("com.apple.Siri", "Siri"),
+            MicApp::new("com.apple.campo", "Siri AI"),
+        ];
+        detection.mic_started(&apple_speech, &policy, start);
+        assert_eq!(detection.next_deadline(), None);
+    }
+
     #[test]
     fn re_including_a_default_excluded_app_lets_detection_watch_it() {
         let vscode = "com.microsoft.VSCode";

@@ -3,8 +3,7 @@
 
 use gpui::{
     Context, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
-    ScrollHandle, SharedString, Subscription, WeakEntity, Window, anchored, deferred, div,
-    prelude::*, px, rgb, svg,
+    ScrollHandle, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px, rgb, svg,
 };
 
 use super::{
@@ -20,7 +19,10 @@ use crate::{
         input::{InputEvent, TextInput},
         theme::{Theme, radius, theme},
     },
-    workspace::sidebar::{floating_panel, floating_panel_body},
+    workspace::{
+        resource_list::{MenuItem, drawn_context_menu, native_context_menu},
+        sidebar::{floating_panel, floating_panel_body},
+    },
 };
 
 #[derive(Clone)]
@@ -200,7 +202,6 @@ impl ContactsList {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
         id: SharedString,
@@ -288,15 +289,29 @@ impl ContactsList {
             .when(!read_only, |row| {
                 row.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        this.menu = Some(Menu {
+                        let menu = Menu {
                             position: event.position,
                             kind,
                             id: menu_id.clone(),
                             pinned,
                             is_self,
-                        });
+                        };
+                        let items: Vec<_> = Self::menu_actions(&menu, cx)
+                            .into_iter()
+                            .map(|(_, item)| item)
+                            .collect();
+                        let chosen = menu.clone();
+                        if !native_context_menu(
+                            event.position,
+                            &items,
+                            window,
+                            cx,
+                            move |this, index, _, cx| this.choose(chosen, index, cx),
+                        ) {
+                            this.menu = Some(menu);
+                        }
                         cx.notify();
                     }),
                 )
@@ -743,71 +758,40 @@ impl ContactsList {
         )
     }
 
-    fn context_menu(&self, menu: Menu, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+    fn menu_actions(menu: &Menu, cx: &gpui::App) -> Vec<(MenuAction, MenuItem)> {
         let noun = match menu.kind {
             Kind::Human => "Contact",
             Kind::Organization => crate::i18n::t("Organization", cx),
         };
         let pin = crate::i18n::t(if menu.pinned { "Unpin" } else { "Pin" }, cx);
         let delete = crate::i18n::t("Delete", cx);
-        let mut items = vec![(MenuAction::TogglePin, format!("{pin} {noun}"))];
+        let mut items = vec![(
+            MenuAction::TogglePin,
+            MenuItem::new(format!("{pin} {noun}")),
+        )];
         if menu.kind == Kind::Human {
             let self_label = crate::i18n::t(if menu.is_self { "Not me" } else { "This is me" }, cx);
-            items.push((MenuAction::ToggleSelf, self_label.to_owned()));
+            items.push((MenuAction::ToggleSelf, MenuItem::new(self_label)));
         }
-        items.push((MenuAction::Delete, format!("{delete} {noun}")));
-        deferred(
-            anchored().position(menu.position).snap_to_window().child(
-                div()
-                    .id("contacts-context-menu")
-                    .role(gpui::Role::Menu)
-                    .w(px(224.))
-                    .p_1()
-                    .rounded(radius::LG)
-                    .bg(colors.card)
-                    .border_1()
-                    .border_color(colors.border)
-                    .shadow_lg()
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }))
-                    .children(
-                        items
-                            .into_iter()
-                            .enumerate()
-                            .map(|(index, (action, label))| {
-                                let menu = menu.clone();
-                                text_sm(div())
-                                    .id(("contacts-menu-item", index))
-                                    .a11y_menu_item(label.clone())
-                                    .h(px(30.))
-                                    .px_3()
-                                    .rounded(radius::FULL)
-                                    .flex()
-                                    .items_center()
-                                    .cursor_pointer()
-                                    .hover(move |style| style.bg(colors.accent))
-                                    .child(label)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.menu = None;
-                                        let (kind, id, is_self) =
-                                            (menu.kind, menu.id.clone(), menu.is_self);
-                                        this.contacts(cx, |contacts, cx| match action {
-                                            MenuAction::TogglePin => {
-                                                contacts.toggle_pin(kind, id, cx)
-                                            }
-                                            MenuAction::ToggleSelf => contacts
-                                                .set_self_human((!is_self).then_some(id), cx),
-                                            MenuAction::Delete => contacts.delete(kind, id, cx),
-                                        });
-                                        cx.notify();
-                                    }))
-                            }),
-                    ),
-            ),
-        )
+        items.push((
+            MenuAction::Delete,
+            MenuItem::new(format!("{delete} {noun}")),
+        ));
+        items
+    }
+
+    fn choose(&mut self, menu: Menu, index: usize, cx: &mut Context<Self>) {
+        self.menu = None;
+        let Some((action, _)) = Self::menu_actions(&menu, cx).into_iter().nth(index) else {
+            return;
+        };
+        let (kind, id, is_self) = (menu.kind, menu.id, menu.is_self);
+        self.contacts(cx, |contacts, cx| match action {
+            MenuAction::TogglePin => contacts.toggle_pin(kind, id, cx),
+            MenuAction::ToggleSelf => contacts.set_self_human((!is_self).then_some(id), cx),
+            MenuAction::Delete => contacts.delete(kind, id, cx),
+        });
+        cx.notify();
     }
 }
 
@@ -895,7 +879,22 @@ impl Render for ContactsList {
                     })),
             )
             .when_some(self.menu.clone(), |view, menu| {
-                view.child(self.context_menu(menu, colors, cx))
+                let items = Self::menu_actions(&menu, cx)
+                    .into_iter()
+                    .map(|(_, item)| item);
+                view.child(drawn_context_menu(
+                    "contacts-context-menu",
+                    menu.position,
+                    items,
+                    colors,
+                    cx.listener(move |this, index: &usize, _, cx| {
+                        this.choose(menu.clone(), *index, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.menu = None;
+                        cx.notify();
+                    }),
+                ))
             })
     }
 }
