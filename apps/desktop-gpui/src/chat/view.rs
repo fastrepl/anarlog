@@ -212,21 +212,34 @@ pub fn dock_button(
         })
 }
 
-/// A level rising and falling inside the 16px microphone's capsule, whose inside runs from 5.2 to
-/// 10.2px across and 1.8 to 10.2px down. It's decorative and reads no audio; with reduced motion
-/// it holds still.
+/// A level rising and falling inside the 16px microphone's capsule. It's decorative and reads no
+/// audio; with reduced motion it holds still. The fill is an SVG in the microphone's own viewBox,
+/// cut from the top, so it rasterizes onto the capsule's pixels: a div snaps to whole device
+/// pixels and sat a third of a pixel left of the capsule's centre.
 fn level(color: Hsla, cx: &App) -> AnyElement {
+    // The fill's foot is 6.83px above the icon's bottom, and it is 6.33px tall at most.
+    const FOOT: f32 = 6.83;
     const LOW: f32 = 1.5;
-    const HIGH: f32 = 6.3;
+    const HIGH: f32 = 6.33;
     let fill = div()
         .absolute()
-        .left(px(6.17))
-        .bottom(px(6.83))
-        .w(px(3.))
-        .rounded(radius::FULL)
-        .bg(color);
+        .left_0()
+        .bottom_0()
+        .w(px(16.))
+        .overflow_hidden()
+        .child(
+            svg()
+                .path("chat/MicLevelIcon.svg")
+                .absolute()
+                .left_0()
+                .bottom_0()
+                .size(px(16.))
+                .text_color(color),
+        );
     if cx.reduce_motion() {
-        return fill.h(px(LOW + (HIGH - LOW) * 0.6)).into_any_element();
+        return fill
+            .h(px(FOOT + LOW + (HIGH - LOW) * 0.6))
+            .into_any_element();
     }
     fill.with_animation(
         "dock-mic-level",
@@ -234,7 +247,9 @@ fn level(color: Hsla, cx: &App) -> AnyElement {
         |fill, delta| {
             let swell = 0.5 - 0.5 * (std::f32::consts::TAU * delta).cos();
             let flutter = (3. * std::f32::consts::PI * delta).sin().powi(2);
-            fill.h(px(LOW + (HIGH - LOW) * (0.6 * swell + 0.4 * flutter)))
+            fill.h(px(FOOT
+                + LOW
+                + (HIGH - LOW) * (0.6 * swell + 0.4 * flutter)))
         },
     )
     .into_any_element()
