@@ -2182,7 +2182,7 @@ msgstr ""
 
 #: src/meeting/live.rs
 msgid "For now, this recording is transcribed on this device."
-msgstr ""
+msgstr "Na razie to nagranie jest transkrybowane na tym urządzeniu."
 
 #: src/settings/general/audio-settings.tsx
 msgid "Forever"
