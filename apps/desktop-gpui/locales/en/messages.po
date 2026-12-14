@@ -6427,6 +6427,10 @@ msgstr "This name is synced to your other devices signed in to this account."
 msgid "This note"
 msgstr "This note"
 
+#: src/meeting/capture.rs
+msgid "This note is already recording."
+msgstr "This note is already recording."
+
 #: src/session/components/note-conflict-banner.tsx
 msgid "This note was edited on another device at the same time. The later edit was kept."
 msgstr "This note was edited on another device at the same time. The later edit was kept."

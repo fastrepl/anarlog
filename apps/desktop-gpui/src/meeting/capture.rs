@@ -137,6 +137,9 @@ struct RepairContext {
 /// Recordings started without a signed-in library still need one consistent owner.
 const LOCAL_ACCOUNT: &str = "local";
 
+/// Why Record is refused for a note whose recording is starting or listening.
+pub(crate) const ALREADY_RECORDING: &str = "This note is already recording.";
+
 /// Serializes tests that spawn `CaptureService` so `listener-core`'s process-global
 /// `ractor::registry` actor names never collide under parallel `cargo test`.
 #[cfg(test)]
@@ -885,9 +888,13 @@ impl State {
         }
     }
 
-    /// Claims the slot for a recording in `session`. A note that still records or saves is Busy
-    /// before anything moves.
+    /// Claims the slot for a recording in `session`. A note that already records, or still saves
+    /// (Busy), is refused before anything moves.
     fn claim(&mut self, session: &SessionId) -> Result<()> {
+        if self.lifecycle.is_active_session(session) && self.lifecycle.phase() != Phase::Finalizing
+        {
+            return Err(failure(ALREADY_RECORDING));
+        }
         if self.is_active(session) {
             return Err(ServiceError::Busy);
         }
@@ -2109,6 +2116,29 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             )
         );
         assert_eq!(state.lifecycle.phase(), Phase::Loading);
+    }
+
+    /// A stale Record for a note that already records said the runtime's queue was full; it now
+    /// says the note is already recording, and the recording carries on.
+    #[test]
+    fn a_same_note_start_while_recording_says_it_is_already_recording() {
+        let (starting, listening) = (Activities::default(), Activities::default());
+        let mut preparing = State::default();
+        preparing.claim(&SessionId("note".into())).unwrap();
+        for mut state in [
+            preparing,
+            state_in(Stage::Starting, &starting),
+            state_in(Stage::Listening, &listening),
+        ] {
+            let phase = state.lifecycle.phase();
+            let refused = state.claim(&SessionId("note".into())).unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "This note is already recording.",
+                "{phase:?}"
+            );
+            assert_eq!(state.lifecycle.phase(), phase);
+        }
     }
 
     /// A quit that waited on a failed background save still sees the failure after the app took
