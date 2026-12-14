@@ -2180,10 +2180,6 @@ msgstr ""
 msgid "Food & Drink"
 msgstr ""
 
-#: src/meeting/live.rs
-msgid "For now, this recording is transcribed on this device."
-msgstr "Vorerst wird diese Aufnahme auf diesem Gerät transkribiert."
-
 #: src/settings/general/audio-settings.tsx
 msgid "Forever"
 msgstr ""
@@ -4945,6 +4941,10 @@ msgstr ""
 #: src/calendar/components/calendar-selection.tsx
 msgid "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
 msgstr ""
+
+#: src/meeting/live.rs
+msgid "This recording started with on-device transcription."
+msgstr "Diese Aufnahme wurde mit Transkription auf dem Gerät gestartet."
 
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Pro"

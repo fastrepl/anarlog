@@ -2816,10 +2816,6 @@ msgstr "Food & Drink"
 msgid "For enabled notifications"
 msgstr "For enabled notifications"
 
-#: src/meeting/live.rs
-msgid "For now, this recording is transcribed on this device."
-msgstr "For now, this recording is transcribed on this device."
-
 #: src/settings/general/audio-settings.tsx
 msgid "Forever"
 msgstr "Forever"
@@ -6446,6 +6442,10 @@ msgstr "This recording follows your Mac's default microphone. To select a differ
 #: src/chat/components/session-provider.tsx
 msgid "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."
 msgstr "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."
+
+#: src/meeting/live.rs
+msgid "This recording started with on-device transcription."
+msgstr "This recording started with on-device transcription."
 
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Enterprise"
