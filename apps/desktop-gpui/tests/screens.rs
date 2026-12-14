@@ -746,9 +746,9 @@ fn settings_pages(
             click(cx, window, 774., chrome + 238.);
             capture(cx, window, out, "settings-provider-search-focused");
             click(cx, window, 600., chrome + 23.);
-            // AI's Summaries and chat tab, below the toolbar beside Transcription.
+            // AI's Intelligence tab, below the header beside Transcription.
             click(cx, window, 400., chrome + 85.);
-            capture(cx, window, out, "settings-ai-summaries");
+            capture(cx, window, out, "settings-ai-intelligence");
             click(cx, window, 290., chrome + 85.);
         }
     }

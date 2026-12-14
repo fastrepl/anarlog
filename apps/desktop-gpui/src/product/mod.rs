@@ -252,7 +252,7 @@ impl ProductPane {
                 ("ai", None)
             }
             ProductRoute::Intelligence => {
-                self.ai_tab = navigation::AiTab::Summaries;
+                self.ai_tab = navigation::AiTab::Intelligence;
                 ("ai", None)
             }
             ProductRoute::Account => ("account", None),
@@ -913,6 +913,9 @@ impl ProductPane {
                     )
                     .a11y_language(tab_label.locale)
                     .debug_selector(move || tab.id().into())
+                    .tooltip(crate::ui::tooltip::Tooltip::text(
+                        crate::i18n::t_resolved(tab.tooltip(), cx).text,
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.ai_tab = tab;
                         cx.notify();
@@ -934,7 +937,9 @@ impl ProductPane {
                             .children(self.providers.first().cloned())
                             .children(vocabulary)
                     }
-                    navigation::AiTab::Summaries => div().children(self.providers.get(1).cloned()),
+                    navigation::AiTab::Intelligence => {
+                        div().children(self.providers.get(1).cloned())
+                    }
                 };
                 view.child(div().flex().child(
                     controls::tabs("ai-tabs", label.text, tabs, colors).a11y_language(label.locale),
@@ -1145,7 +1150,7 @@ mod tests {
         let tab = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
             pane.read_with(cx, |pane, _| pane.ai_tab)
         };
-        assert_eq!(tab(&pane, cx), navigation::AiTab::Summaries);
+        assert_eq!(tab(&pane, cx), navigation::AiTab::Intelligence);
 
         let transcription = cx
             .debug_bounds("ai-tab-transcription")
@@ -1155,7 +1160,7 @@ mod tests {
         assert_eq!(tab(&pane, cx), navigation::AiTab::Transcription);
 
         for (query, expected) in [
-            ("reasoning effort", navigation::AiTab::Summaries),
+            ("reasoning effort", navigation::AiTab::Intelligence),
             ("vocabulary", navigation::AiTab::Transcription),
         ] {
             pane.update(cx, |pane, cx| {

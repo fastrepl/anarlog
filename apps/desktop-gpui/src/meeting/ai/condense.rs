@@ -53,7 +53,7 @@ pub(super) async fn fit(
         notes = condense_all(provider, pack(notes, budget), session, cancellation).await?;
     }
     Err(failure(
-        "This meeting is too long for the selected model to summarize. Choose a model with a larger context in Settings → AI → Summaries and chat.",
+        "This meeting is too long for the selected model to summarize. Choose a model with a larger context in Settings → AI → Intelligence.",
     ))
 }
 
