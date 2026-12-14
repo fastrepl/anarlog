@@ -718,11 +718,10 @@ impl Render for ChangelogView {
                 let in_title_bar = title_bar.is_some();
                 let header = div()
                     .pr_1()
-                    .pl_3()
                     .when_else(
                         in_title_bar,
                         |header| header.flex_1().min_w_0().h_full(),
-                        |header| header.flex_shrink_0(),
+                        |header| header.flex_shrink_0().pl_3(),
                     )
                     .child(
                         div()

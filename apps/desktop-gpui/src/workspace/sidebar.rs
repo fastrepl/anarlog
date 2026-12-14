@@ -406,25 +406,36 @@ pub(super) fn title_bar_height(cx: &App) -> Pixels {
 }
 
 /// The start of a main-pane header that takes the surface's top row's place on macOS: that row's
-/// gutter and control while the sidebar is hidden.
+/// gutter and control while the sidebar is hidden, then title-bar space up to the header. The
+/// header starts closer after the control than beside the sidebar, so it reads as one group.
 pub(super) struct TitleBarLeading(pub(super) WeakEntity<WorkspaceView>);
 
 impl Render for TitleBarLeading {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let gutter = crate::zoom::window_controls_gutter(cx);
-        let control = self.0.update(cx, |workspace, cx| {
-            (!workspace.sidebar.expanded).then(|| workspace.toolbar_leading(window, cx))
-        });
+        let control = self
+            .0
+            .update(cx, |workspace, cx| {
+                (!workspace.sidebar.expanded).then(|| workspace.toolbar_leading(window, cx))
+            })
+            .ok()
+            .flatten();
+        let inset = if control.is_some() { px(8.) } else { px(12.) };
         div()
             .flex_shrink_0()
-            .when_some(control.ok().flatten(), |leading, control| {
+            .h_full()
+            .flex()
+            .items_center()
+            .when_some(control, |leading, control| {
                 leading.pl(gutter).child(control)
             })
+            .child(crate::platform::windows::title_area().flex_none().w(inset))
     }
 }
 
 /// A main-pane header as the macOS title bar: the workspace's `TitleBarLeading`, then `header`,
-/// at the top row's height. The header's empty space should be `title_area`.
+/// at the top row's height. The leading insets the header, and the header's empty space should be
+/// `title_area`.
 pub(super) fn title_bar(leading: &AnyView, header: impl IntoElement, cx: &App) -> gpui::Div {
     div()
         .h(title_bar_height(cx))
