@@ -1266,7 +1266,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
                     runtime: Some(runtime),
                     available: true,
                     enabled: Some(true),
-                    unlocked: true,
+                    gate: Gate::Unlocked,
                     locked_notes: Some(locked_set),
                     ..Default::default()
                 });
@@ -1660,4 +1660,232 @@ fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut Tes
     block_on(runtime.shutdown()).unwrap();
     access::close(&earlier.0);
     access::close(&newer.0);
+}
+
+/// Every transition of the gate, the open prompt and a turn-on: a hide locks only while the
+/// lock applies, a prompt answered after the app locked again opens nothing, a second prompt is
+/// refused while one is open, and a turn-on holds against reads of off until it is read back
+/// or released.
+#[test]
+fn lock_transition_table() {
+    use Event::{Answered, CancelTurnOn, Hidden, Lock, Read, SaveFailed, Shown};
+    type State = (Gate, Option<Prompt>, Option<TurnOn>, Option<bool>, bool);
+    let held = Some(TurnOn::Held);
+    let released = Some(TurnOn::Released);
+    let note = SessionId("s-note".into());
+    let reveal = Some(Prompt::Reveal(note.clone()));
+    let (on, off) = (Some(true), Some(false));
+    let (due, locked, unlocked) = (Gate::Due, Gate::Locked, Gate::Unlocked);
+    let rows: Vec<(State, Event, State, bool)> = vec![
+        (
+            (due, None, None, None, false),
+            Read(on),
+            (due, None, None, on, false),
+            false,
+        ),
+        (
+            (due, None, held, on, false),
+            Read(off),
+            (due, None, held, off, false),
+            false,
+        ),
+        (
+            (due, None, held, off, false),
+            Read(on),
+            (due, None, None, on, false),
+            false,
+        ),
+        (
+            (due, None, released, on, false),
+            Read(off),
+            (due, None, None, off, false),
+            false,
+        ),
+        (
+            (due, None, released, off, false),
+            Read(None),
+            (due, None, released, off, false),
+            false,
+        ),
+        (
+            (due, None, None, None, false),
+            Event::TurnOn,
+            (due, None, held, on, false),
+            false,
+        ),
+        (
+            (due, None, released, off, false),
+            Event::TurnOn,
+            (due, None, held, off, false),
+            false,
+        ),
+        (
+            (due, None, held, off, false),
+            CancelTurnOn,
+            (due, None, released, off, false),
+            false,
+        ),
+        (
+            (due, None, None, off, false),
+            CancelTurnOn,
+            (due, None, None, off, false),
+            false,
+        ),
+        (
+            (due, None, released, off, false),
+            SaveFailed,
+            (due, None, None, off, false),
+            false,
+        ),
+        (
+            (unlocked, reveal.clone(), None, on, false),
+            Lock,
+            (locked, Some(Prompt::Stale), None, on, false),
+            false,
+        ),
+        (
+            (due, Some(Prompt::Unlock), None, on, false),
+            Lock,
+            (due, Some(Prompt::Stale), None, on, false),
+            false,
+        ),
+        (
+            (unlocked, Some(Prompt::Confirm), None, on, false),
+            Lock,
+            (locked, Some(Prompt::Confirm), None, on, false),
+            false,
+        ),
+        (
+            (unlocked, None, None, on, false),
+            Hidden,
+            (locked, None, None, on, true),
+            true,
+        ),
+        (
+            (due, None, None, on, false),
+            Hidden,
+            (locked, None, None, on, true),
+            true,
+        ),
+        (
+            (locked, None, None, on, true),
+            Hidden,
+            (locked, None, None, on, true),
+            false,
+        ),
+        (
+            (unlocked, None, None, off, false),
+            Hidden,
+            (unlocked, None, None, off, true),
+            false,
+        ),
+        (
+            (locked, Some(Prompt::Stale), None, on, true),
+            Shown,
+            (due, Some(Prompt::Stale), None, on, false),
+            false,
+        ),
+        (
+            (unlocked, None, None, on, true),
+            Shown,
+            (unlocked, None, None, on, false),
+            false,
+        ),
+        (
+            (locked, None, None, off, true),
+            Shown,
+            (locked, None, None, off, false),
+            false,
+        ),
+        (
+            (due, None, None, on, false),
+            Event::Prompt(Prompt::Unlock),
+            (locked, Some(Prompt::Unlock), None, on, false),
+            true,
+        ),
+        (
+            (due, None, None, on, false),
+            Event::Prompt(Prompt::Confirm),
+            (due, Some(Prompt::Confirm), None, on, false),
+            true,
+        ),
+        (
+            (locked, Some(Prompt::Stale), None, on, false),
+            Event::Prompt(Prompt::Unlock),
+            (locked, Some(Prompt::Stale), None, on, false),
+            false,
+        ),
+        (
+            (locked, Some(Prompt::Unlock), None, on, false),
+            Answered(true),
+            (unlocked, None, None, on, false),
+            true,
+        ),
+        (
+            (locked, Some(Prompt::Unlock), None, on, false),
+            Answered(false),
+            (locked, None, None, on, false),
+            false,
+        ),
+        (
+            (due, Some(Prompt::Stale), None, on, false),
+            Answered(true),
+            (due, None, None, on, false),
+            false,
+        ),
+        (
+            (unlocked, Some(Prompt::Confirm), None, on, false),
+            Answered(true),
+            (unlocked, None, None, on, false),
+            true,
+        ),
+        (
+            (unlocked, Some(Prompt::Confirm), None, on, false),
+            Answered(false),
+            (unlocked, None, None, on, false),
+            false,
+        ),
+        (
+            (unlocked, reveal, None, on, false),
+            Answered(true),
+            (unlocked, None, None, on, false),
+            true,
+        ),
+        (
+            (locked, None, None, on, false),
+            Answered(true),
+            (locked, None, None, on, false),
+            false,
+        ),
+    ];
+    for (row, (before, event, after, returned)) in rows.into_iter().enumerate() {
+        let (gate, prompt, turn_on, enabled, hidden) = before;
+        let mut lock = AppLock {
+            available: true,
+            enabled,
+            turn_on,
+            gate,
+            prompt,
+            hidden,
+            ..Default::default()
+        };
+        assert_eq!(lock.on(event), returned, "row {row}");
+        let state = (
+            lock.gate,
+            lock.prompt.clone(),
+            lock.turn_on,
+            lock.enabled,
+            lock.hidden,
+        );
+        assert_eq!(state, after, "row {row}");
+    }
+    let mut lock = AppLock {
+        prompt: Some(Prompt::Reveal(note.clone())),
+        ..Default::default()
+    };
+    assert!(lock.on(Answered(true)));
+    assert!(
+        lock.revealed.contains(&note),
+        "an approved reveal opens its note"
+    );
 }
