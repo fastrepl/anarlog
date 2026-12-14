@@ -1271,7 +1271,7 @@ impl ApplicationView {
                         let _ = this.update(cx, |_, cx| {
                             warn(
                                 "meeting-screen-capture-warning",
-                                capture::SCREEN_PERMISSION,
+                                crate::i18n::t(capture::SCREEN_PERMISSION, cx),
                                 cx,
                             )
                         });
