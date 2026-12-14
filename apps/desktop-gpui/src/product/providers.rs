@@ -1098,6 +1098,20 @@ impl ProviderView {
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
+    /// Reloads the saved choice after something else saved it, such as an on-device model's
+    /// Use, keeping what is typed into a card.
+    pub fn reload_saved(&mut self, cx: &mut Context<Self>) {
+        if self.dirty_choice
+            || self.queued
+            || self.downloading.is_some()
+            || self.model.read(cx).buffer.marked.is_some()
+        {
+            self.refresh_on_device(cx);
+        } else {
+            self.reload(ReloadRestore::PreserveDirtyCard, cx);
+        }
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         // A model picked to download keeps its provider on screen until the download ends.
         if !self.has_unsaved(cx) && self.downloading.is_none() {
@@ -3308,11 +3322,22 @@ impl ProviderView {
         cx.notify();
     }
 
-    /// Drops the provider being added, with what was typed into its card.
+    /// Drops the provider being added, with what was typed into its card and a sign-in started
+    /// from it that isn't saving yet.
     pub fn drop_draft(&mut self, cx: &mut Context<Self>) {
         let Some(provider) = self.adding.take() else {
             return;
         };
+        let twin = (self.kind == ProviderKind::Llm)
+            .then(|| subscription::subscription_twin_id(provider))
+            .flatten();
+        if self
+            .subscription_connect
+            .as_ref()
+            .is_some_and(|flow| flow.provider_id == provider || Some(flow.provider_id) == twin)
+        {
+            self.cancel_subscription_connect(cx);
+        }
         if self.expanded == Some(provider) {
             self.expanded = None;
             self.restore_card(cx);
@@ -6242,6 +6267,27 @@ mod tests {
     }
 
     #[gpui::test]
+    fn dropping_an_added_card_cancels_the_sign_in_started_from_it(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.add_provider("moonshot", cx);
+            view.start_subscription_connect("kimi_code", cx);
+        });
+        let cancel = fixture.view.read_with(cx, |view, _| {
+            view.subscription_connect.as_ref().unwrap().cancel.clone()
+        });
+        fixture.view.update(cx, |view, cx| view.drop_draft(cx));
+        assert!(cancel.is_cancelled());
+        assert!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_connect.is_none())
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
     fn paid_defaults_leave_managed_provider_settings_alone(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         lock(&fixture, "current_llm_provider", "\"\"");
@@ -6759,6 +6805,14 @@ mod tests {
         };
         settle(cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        // A key typed into a card stays while the saved choice reloads.
+        transcription.update(cx, |view, cx| {
+            view.expanded = Some("assemblyai");
+            view.secret
+                .update(cx, |input, cx| input.set_text("typed-key".into(), cx));
+            view.dirty_card = true;
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
 
         // The on-device list's Use saves the transcription choice itself.
         let use_model = cx
@@ -6773,8 +6827,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(
-            transcription.read_with(cx, |view, _| view.provider()),
-            "deepgram"
+            transcription.read_with(cx, |view, cx| (
+                view.provider(),
+                view.secret.read(cx).buffer.text.to_string()
+            )),
+            ("deepgram".to_owned(), "typed-key".to_owned())
         );
 
         drop(pane);
