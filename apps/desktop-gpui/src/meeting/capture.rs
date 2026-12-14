@@ -5167,18 +5167,22 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         .await
         .unwrap();
         capture.stop().unwrap().await.unwrap().unwrap();
-        tokio::time::timeout(Duration::from_secs(15), async {
+        let saved = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let update = capture.take_update(0);
                 assert_ne!(update.phase, Phase::Failed, "{:?}", update.error);
                 if update.phase == Phase::Idle {
-                    break;
+                    break update;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
         .unwrap();
+        assert_eq!(
+            saved.audio_stopped_at_ms, None,
+            "a Stop after the 5 s capture watchdog saves as an audio outage instead"
+        );
         let (zero_markers, _) = count_prepared_rows(&runtime, &zero_session_id).await;
         assert_eq!(zero_markers, 0);
         drop(capture);
