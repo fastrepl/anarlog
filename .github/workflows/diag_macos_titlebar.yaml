@@ -1,20 +1,19 @@
-# Diagnostic only (diag/appearance-repaint-verify, from diag/titlebar-spacing-verify): builds the macOS desktop app from a control and a
+# Diagnostic only (diag/dock-record-verify, from diag/appearance-repaint-verify): builds the macOS desktop app from a control and a
 # candidate ref on the runner, with no secrets and no signing identity, installs each build and
 # drives its title-bar row (fastrepl/anarlog#8785 and its reland). Uploads only the diag artifacts.
 name: diag_macos_titlebar
 on:
   push:
-    branches: [diag/appearance-repaint-verify]
+    branches: [diag/dock-record-verify]
     paths: [.github/workflows/diag_macos_titlebar.yaml, .github/diag/macos/**]
 permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # ANAR-96: fix/appearance-repaint, pinned so build_sha.py checks it.
-  CANDIDATE_REF: 4eb580a80ac047ad7620a49cacd2c148631c0012
-  # The control build: main d39ccb638, which carries the title-bar reland and the header's folder
-  # link.
-  CONTROL_REF: d39ccb63811576cc993865234d01164e8297e6d9
+  # ANAR-96: feat/dock-record-button (a WIP commit on diag/dock-record-wip), pinned so build_sha.py checks it.
+  CANDIDATE_REF: f0e77f4c5f5a327a85aea94b34ee75da7dca2b81
+  # The control build: main 06442d5f9.
+  CONTROL_REF: 06442d5f9d835916654647c0c6cfc3a9ae9ecfd9
 
 jobs:
   check:
@@ -112,11 +111,11 @@ jobs:
           echo "path=${dmgs[0]}" >> "$GITHUB_OUTPUT"
       - env:
           DMG: ${{ steps.dmg.outputs.path }}
-        run: bash .diag/.github/diag/macos/titlebar-check.sh "$DMG" "$RUNNER_TEMP/out" apps/desktop-gpui/tests/screens "$SIDE"
+        run: bash .diag/.github/diag/macos/dock-check.sh "$DMG" "$RUNNER_TEMP/out" apps/desktop-gpui/tests/screens "$SIDE"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: diag-titlebar-${{ matrix.side }}
+          name: diag-dock-${{ matrix.side }}
           path: ${{ runner.temp }}/out
           retention-days: 3
 
@@ -134,6 +133,6 @@ jobs:
           sparse-checkout: .github/diag/macos
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: diag-titlebar-*
+          pattern: diag-dock-*
           path: ${{ runner.temp }}/diag
-      - run: python3 -I .github/diag/macos/verdict.py ab "$RUNNER_TEMP/diag/diag-titlebar-control" "$RUNNER_TEMP/diag/diag-titlebar-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python3 -I .github/diag/macos/dock-verdict.py ab "$RUNNER_TEMP/diag/diag-dock-control" "$RUNNER_TEMP/diag/diag-dock-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
