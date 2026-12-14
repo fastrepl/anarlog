@@ -100,7 +100,12 @@ $expected = if ($Target -eq 'candidate') { 'native' } else { 'drawn' }
 # Right-clicks the row, shoots the open menu and judges it. Leaves the menu open; returns the row.
 function Menu-Check($name, $label, $item) {
   Front $script:main
-  $row = Find-Row $script:main $label
+  $row = $null
+  foreach ($try in 1..5) {
+    $row = Find-Row $script:main $label
+    if ($row) { break }
+    Start-Sleep -Seconds 2
+  }
   if (-not $row) { Shot "$name-no-row"; Check $name SKIP "no row like '$label'"; return $null }
   $x = [int]($row.X + $row.Width / 2); $y = [int]($row.Y + $row.Height / 2)
   RightClick $x $y
