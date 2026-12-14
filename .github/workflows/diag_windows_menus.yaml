@@ -9,9 +9,9 @@ on:
 permissions:
   contents: read
 env:
-  # The candidate build: #8871's head plus the diag logging commit on
-  # diag/native-menus-windows-candidate.
-  CANDIDATE_REF: 0051935edb49dd3d97488c1b3043dd9c2188fb65
+  # The candidate build: #8871's head (fe373c2e0) plus the diag logging commit, on
+  # diag/native-menus-windows-candidate-2.
+  CANDIDATE_REF: 95548424ca3aa6717d616c1464375da8f77f71c8
   # The control build: main f1f9030ee, the stack's base.
   CONTROL_REF: f1f9030eebc18b3f337ae6b7aa8db6c41ac33c9c
 
