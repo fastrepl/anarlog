@@ -3,8 +3,9 @@
   dock-verdict.py target <side> <checks.txt>   the target's verdict; exit 1 unless all pass
   dock-verdict.py table <dir>...               a Markdown table of each diag-dock-<side> dir; exit 1 unless all pass
 
-ANAR-96 dock run: the control is main 06442d5f9, variant-a is the dock change alone and the
-candidate adds the will-record mark. Each must reach every shot: Home, a new note's page idle, and
+ANAR-96 dock run: the control is main 06442d5f9, variant-a is the previous head a76dea9f4 (red
+dot, 8px ends) and the candidate is the head after John's notes (split-pill ends, a level in New's
+mic). Each must reach every shot: Home, a new note's page idle, and
 that note recording.
 """
 
@@ -14,7 +15,7 @@ import sys
 CHECKS = ["build-sha", "home", "note-idle", "note-recording"]
 # Reported without judging: whether the runner let another process hold the microphone.
 # and what the dock's first button made then.
-INFO = ["home-mic", "home-mic-hover", "home-mic-new"]
+INFO = ["home-mic", "home-mic-hover", "home-mic-clip", "home-mic-new"]
 
 
 def load(path):

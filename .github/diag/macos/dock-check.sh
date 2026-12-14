@@ -156,6 +156,33 @@ hover_shots() {
   appearance false
   park
 }
+# Records the screen rect "x,y,w,h" in $3 for $2 seconds as <name>.mov in light appearance and
+# <name>-dark.mov in dark, the pointer parked. Without a movie it keeps a burst of stills instead.
+clip() {
+  local name=$1 secs=$2 rect=$3 file rec
+  for theme in light dark; do
+    [[ $theme == dark ]] && appearance true
+    frontmost
+    park
+    sleep 2
+    file=$name
+    [[ $theme == dark ]] && file=$name-dark
+    screencapture -x -v -V "$secs" -R"$rect" "$out/$file.mov" >>"$out/clip.err" 2>&1 &
+    rec=$!
+    for _ in $(seq 1 $((secs + 20))); do
+      kill -0 "$rec" 2>/dev/null || break
+      sleep 1
+    done
+    kill "$rec" 2>/dev/null || true
+    wait "$rec" 2>/dev/null || true
+    if [[ ! -s "$out/$file.mov" ]]; then
+      note "no movie for $file; keeping stills"
+      mkdir -p "$out/$file-frames"
+      for i in $(seq -w 1 40); do screencapture -x -R"$rect" "$out/$file-frames/$i.png" || true; done
+    fi
+  done
+  appearance false
+}
 # The box "x y w h" of the first control named $1 in locate-$2.txt.
 box() {
   sed -n "s/^$1 at \([0-9-]*\),\([0-9-]*\) \([0-9]*\)x\([0-9]*\).*/\1 \2 \3 \4/p" "$out/locate-$2.txt" | head -1
@@ -251,19 +278,31 @@ shot_themes home
 check home PASS "Home shot in light and dark"
 
 # Another process on the microphone, as a call app holds it.
-swift "$here/hold-mic.swift" 150 >"$out/hold-mic.txt" 2>&1 &
+swift "$here/hold-mic.swift" 210 >"$out/hold-mic.txt" 2>&1 &
 holder=$!
 sleep 8
 note "hold-mic: $(tr '\n' ' ' <"$out/hold-mic.txt")"
 if kill -0 "$holder" 2>/dev/null; then
   shot_themes home-mic
   check home-mic PASS "Home shot while another process holds the microphone"
-  locate home-mic "New" "New note"
+  locate home-mic "New" "New note" "Ask anything"
   button=$(box New home-mic)
   [[ -n "$button" ]] || button=$(box "New note" home-mic)
   if [[ -n "$button" ]]; then
     hover_shots home-mic-hover "$button"
     check home-mic-hover PASS "the dock's first button hovered at $button while the microphone is held"
+    # The dock from New to the Ask field's right end, filmed while the microphone is held.
+    read -r bx by bw bh <<<"$button"
+    read -r ax _ aw _ <<<"$(box "Ask anything" home-mic)"
+    right=$((bx + bw + 300))
+    [[ -n "$ax" ]] && right=$((ax + aw))
+    rect="$((bx - 16)),$((by - 16)),$((right + 16 - (bx - 16))),$((bh + 32))"
+    clip home-mic-clip 6 "$rect"
+    if [[ -s "$out/home-mic-clip.mov" && -s "$out/home-mic-clip-dark.mov" ]]; then
+      check home-mic-clip PASS "filmed the dock at $rect for 6 s in light and dark while the microphone is held"
+    else
+      check home-mic-clip SKIP "no movie of the dock at $rect; kept stills"
+    fi
   else
     check home-mic-hover SKIP "no New or New note button to hover"
   fi
