@@ -121,7 +121,7 @@ shot() {
   park
   sleep 2
   screencapture -x "$out/$name-screen.png" || true
-  rect=$(se "get {position, size} of $win" | tr -d ' ')
+  rect=${main_rect:-$(se "get {position, size} of $win" | tr -d ' ')}
   echo "$name window position,size: $rect" | tee -a "$out/windows.txt"
   [[ -n "$rect" ]] && screencapture -x -o -R"$rect" "$out/$name.png" || true
 }
@@ -148,7 +148,7 @@ hover_shots() {
     sleep 1
     pointer move $((x + w / 2)) $((y + h / 2)) >/dev/null
     sleep 3
-    rect=$(se "get {position, size} of $win" | tr -d ' ')
+    rect=${main_rect:-$(se "get {position, size} of $win" | tr -d ' ')}
     local file=$name
     [[ $theme == dark ]] && file=$name-dark
     [[ -n "$rect" ]] && screencapture -x -o -R"$rect" "$out/$file.png" || true
@@ -242,6 +242,10 @@ frontmost
 sw=$((vw - 190 < 1200 ? vw - 190 : 1200))
 sh=$((vh - 130 < 800 ? vh - 130 : 800))
 place $((vx + 20)) $((vy + 20)) "$sw" "$sh"
+# The window stays where it was placed; reading it back while the app's meeting notice shows can
+# return the notice.
+main_rect=$(frame | awk '{printf "%d,%d,%d,%d", $1, $2, $3, $4}')
+note "main window: $main_rect"
 locate home "New" "New note" "Ask anything"
 shot_themes home
 check home PASS "Home shot in light and dark"
