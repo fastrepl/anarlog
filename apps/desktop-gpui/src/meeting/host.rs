@@ -73,11 +73,6 @@ impl MeetingHost {
         &self.live
     }
 
-    pub fn tick(&self, services: &MeetingServices, cx: &mut App) {
-        self.live
-            .update(cx, |live, cx| live.sync(&services.capture, cx));
-    }
-
     /// Sessions whose live state flipped since the last call, for the workspace's markers.
     pub fn recording_changes(&mut self, cx: &App) -> Vec<(SessionId, bool)> {
         let current = self

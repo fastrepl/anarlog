@@ -42,7 +42,7 @@ use crate::ui::{
     input::{InputEvent, TextInput},
     theme::theme,
 };
-use capture::{CaptureService, Phase};
+use capture::{CaptureEvent, CaptureService, Phase};
 use desktop_runtime::{CancellationToken, Generation, ServiceError, SessionId};
 use gpui::{
     Context, Entity, EventEmitter, Global, Render, SharedString, Subscription, Task, Window, div,
@@ -87,7 +87,6 @@ pub struct MeetingPane {
     status: Arc<str>,
     error: Option<ServiceError>,
     phase: Phase,
-    capture_revision: u64,
     generation: Generation,
     cancellation: CancellationToken,
     editor: Option<Editor>,
@@ -99,6 +98,7 @@ pub struct MeetingPane {
     microphone: String,
     _subscription: Subscription,
     _ai_subscription: Option<Subscription>,
+    _capture: Option<Subscription>,
     _poll: Task<()>,
 }
 
@@ -155,7 +155,6 @@ impl MeetingPane {
             status: "Loading transcript…".into(),
             error: None,
             phase: Phase::Idle,
-            capture_revision: 0,
             generation: Generation::default(),
             cancellation: CancellationToken::new(),
             editor: None,
@@ -167,9 +166,15 @@ impl MeetingPane {
             microphone: "Microphone for next recording".into(),
             _subscription: subscription,
             _ai_subscription: ai_subscription,
+            _capture: live::LiveState::global(cx).map(|live| {
+                cx.subscribe(&live, |this, _, event, cx| this.capture_changed(event, cx))
+            }),
             _poll: poll,
         };
         pane.reload(cx);
+        if let Some(update) = pane.services.as_ref().map(|s| s.capture.take_update(0)) {
+            pane.capture_changed(&CaptureEvent::Changed(update, Vec::new()), cx);
+        }
         match intent {
             MeetingIntent::Start { .. } => pane.start(cx),
             MeetingIntent::Stop { .. } => pane.stop(cx),
@@ -261,47 +266,48 @@ impl MeetingPane {
         let Some(services) = &self.services else {
             return;
         };
-        let update = services.capture.take_update(self.capture_revision);
-        self.capture_revision = update.revision;
         let playback = services.playback.snapshot();
-        if update.session == self.session {
-            if update.resync {
-                self.reload(cx);
-            }
-            for (id, segment) in update.changes {
-                self.transcript
-                    .update(cx, |view, cx| view.live(id, segment, cx));
-            }
-            if self.phase != update.phase {
-                let was_recording = matches!(self.phase, Phase::Listening | Phase::Finalizing);
-                self.phase = update.phase;
-                if let Some(session_id) = &self.session {
-                    cx.emit(MeetingEvent::Recording {
-                        session_id: session_id.clone(),
-                        active: matches!(
-                            self.phase,
-                            Phase::Listening | Phase::Loading | Phase::Finalizing
-                        ),
-                    });
-                }
-                if was_recording && self.phase == Phase::Idle {
-                    self.reload(cx);
-                }
-                cx.notify();
-            }
-            if self.status != update.status {
-                self.status = update.status;
-                cx.notify();
-            }
-            if let Some(error) = update.error
-                && self.error.as_ref().map(ToString::to_string) != Some(error.to_string())
-            {
-                self.failed(error, cx);
-            }
-        }
         self.transcript.update(cx, |view, cx| {
             view.playback_position(playback.position.as_millis() as i64, cx)
         });
+    }
+
+    /// Follows the capture's status and live words while it records this pane's session.
+    fn capture_changed(&mut self, event: &CaptureEvent, cx: &mut Context<Self>) {
+        let update = match event {
+            CaptureEvent::Changed(update, _) if update.session == self.session => update,
+            _ => return,
+        };
+        for (id, segment) in &update.changes {
+            self.transcript
+                .update(cx, |view, cx| view.live(id.clone(), segment.clone(), cx));
+        }
+        if self.phase != update.phase {
+            let was_recording = matches!(self.phase, Phase::Listening | Phase::Finalizing);
+            self.phase = update.phase;
+            if let Some(session_id) = &self.session {
+                cx.emit(MeetingEvent::Recording {
+                    session_id: session_id.clone(),
+                    active: matches!(
+                        self.phase,
+                        Phase::Listening | Phase::Loading | Phase::Finalizing
+                    ),
+                });
+            }
+            if was_recording && self.phase == Phase::Idle {
+                self.reload(cx);
+            }
+            cx.notify();
+        }
+        if self.status != update.status {
+            self.status = update.status.clone();
+            cx.notify();
+        }
+        if let Some(error) = &update.error
+            && self.error.as_ref().map(ToString::to_string) != Some(error.to_string())
+        {
+            self.failed(error.clone(), cx);
+        }
     }
 
     fn failed(&mut self, error: ServiceError, cx: &mut Context<Self>) {

@@ -4011,6 +4011,7 @@ mod tests {
 
         let audio_received = Arc::new(AtomicBool::new(false));
         let audio_received_ws = audio_received.clone();
+        let (heard, heard_audio) = std::sync::mpsc::channel();
         let finalized_sent = Arc::new(AtomicBool::new(false));
         let finalized_sent_ws = finalized_sent.clone();
         let closing_sid = closing_session.clone();
@@ -4026,6 +4027,7 @@ mod tests {
                     let stt_task = tokio::spawn(async move {
                         while let Ok((stream, _)) = listener.accept().await {
                             let audio_received = audio_received_ws.clone();
+                            let heard = heard.clone();
                             let finalized_sent = finalized_sent_ws.clone();
                             tokio::spawn(async move {
                                 let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await
@@ -4069,6 +4071,7 @@ mod tests {
                                                 initial.to_string().into(),
                                             ))
                                             .await;
+                                        let _ = heard.send(());
                                     }
                                     if message
                                         .to_text()
@@ -4364,10 +4367,15 @@ mod tests {
         // Closing skips enqueueing an automatic summary even for an eligible session; observe the
         // Transcribed event stream, SummaryJobs, and provider calls directly rather than relying on
         // `claim_summary` after normal subscribers could have already drained the slot.
+        let ended = crate::meeting::capture::CaptureEvent::Ended {
+            session: closing_session.clone(),
+            setup: None,
+            background: false,
+            outcome: Ok(None),
+        };
         fixture.app_entity.update(cx, |app, cx| {
             app.closing = true;
-            app.capture_session = Some(closing_session.clone());
-            app.native_tick(cx);
+            app.capture_event(&ended, cx);
             app.closing = false;
         });
         for _ in 0..20 {
@@ -4392,6 +4400,12 @@ mod tests {
             matches!(start_rx.try_recv(), Ok(Ok(())))
         });
         let store = crate::meeting::store::TranscriptStore(fixture.runtime.clone());
+        let live_mode =
+            |cx: &gpui::App| crate::meeting::live::LiveState::mode(cx, &fixture.session_id);
+        // The first audio reaches the mock STT on real threads, however loaded the machine is.
+        heard_audio
+            .recv_timeout(Duration::from_secs(120))
+            .expect("the mock STT never heard the capture's audio");
         let mut live_ready = false;
         for _ in 0..1000 {
             cx.run_until_parked();
@@ -4405,10 +4419,7 @@ mod tests {
             );
             if audio_received.load(Ordering::SeqCst)
                 && update.phase == crate::meeting::capture::Phase::Listening
-                && cx.read(|cx| {
-                    fixture.app_entity.read(cx).capture_session.as_ref()
-                        == Some(&fixture.session_id)
-                })
+                && cx.read(|cx| live_mode(cx) == crate::meeting::live::SessionMode::Active)
                 && futures::executor::block_on(
                     store
                         .load(fixture.session_id.clone(), CancellationToken::new())
@@ -4431,11 +4442,11 @@ mod tests {
         }
         assert!(
             live_ready,
-            "capture did not reach live listening with journaled initial words: audio_received={}, phase={:?}, error={:?}, capture_session={:?}, loaded={:?}",
+            "capture did not reach live listening with journaled initial words: audio_received={}, phase={:?}, error={:?}, live_mode={:?}, loaded={:?}",
             audio_received.load(Ordering::SeqCst),
             capture.take_update(u64::MAX).phase,
             capture.take_update(u64::MAX).error,
-            cx.read(|cx| fixture.app_entity.read(cx).capture_session.clone()),
+            cx.read(live_mode),
             futures::executor::block_on(
                 store
                     .load(fixture.session_id.clone(), CancellationToken::new())
@@ -4570,21 +4581,128 @@ mod tests {
     fn a_failed_recording_without_transcription_drops_its_audio_saved_notice(
         cx: &mut gpui::TestAppContext,
     ) {
-        use crate::meeting::config::Setup;
+        use crate::meeting::{capture::CaptureEvent, config::Setup};
 
         let fixture = open_app_with_detached_note(cx);
-        fixture.app_entity.update(cx, |app, cx| {
-            app.capture_setup = Some(Setup::Provider);
-            app.recording_without_transcript(Setup::Provider, cx);
-        });
+        let session = fixture.session_id.clone();
+        let started = CaptureEvent::Started {
+            session: session.clone(),
+            provider: "deepgram".into(),
+            setup: Some(Setup::Provider),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&started, cx));
         cx.run_until_parked();
         assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
 
+        let failed = CaptureEvent::Ended {
+            session,
+            setup: Some(Setup::Provider),
+            background: false,
+            outcome: Err(("recording", ServiceError::Failed("recording failed".into()))),
+        };
         fixture
             .app_entity
-            .update(cx, |app, cx| app.capture_phase_failed(None, cx));
+            .update(cx, |app, cx| app.capture_event(&failed, cx));
         cx.run_until_parked();
         assert!(!cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    /// A start the capture cleans up before it records ends without its setup, and its
+    /// no-transcript notice still goes away.
+    #[gpui::test]
+    fn a_start_cleaned_up_before_it_records_drops_its_no_transcript_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{capture::CaptureEvent, config::Setup};
+
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let started = CaptureEvent::Started {
+            session: session.clone(),
+            provider: "deepgram".into(),
+            setup: Some(Setup::Provider),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&started, cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let failed = CaptureEvent::Ended {
+            session,
+            setup: None,
+            background: false,
+            outcome: Err((
+                "start",
+                ServiceError::Failed("Capture ended before starting.".into()),
+            )),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&failed, cx));
+        cx.run_until_parked();
+        assert!(!cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let _ = cx.update(|cx| {
+            let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
+            cx.update_window(fixture.main_window, |_, win, _| win.remove_window())
+        });
+        let _ = futures::executor::block_on(fixture.runtime.shutdown());
+    }
+
+    /// A retry in the same note that fails before it records keeps the last recording's notice
+    /// that its audio saved without a transcript.
+    #[gpui::test]
+    fn a_retry_that_fails_to_start_keeps_the_last_recordings_saved_notice(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::{capture::CaptureEvent, config::Setup};
+
+        let fixture = open_app_with_detached_note(cx);
+        let session = fixture.session_id.clone();
+        let saved = [
+            CaptureEvent::Started {
+                session: session.clone(),
+                provider: "deepgram".into(),
+                setup: Some(Setup::Provider),
+            },
+            CaptureEvent::Ended {
+                session: session.clone(),
+                setup: Some(Setup::Provider),
+                background: false,
+                outcome: Ok(None),
+            },
+        ];
+        for event in &saved {
+            fixture
+                .app_entity
+                .update(cx, |app, cx| app.capture_event(event, cx));
+            cx.run_until_parked();
+        }
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
+
+        let retry_failed = CaptureEvent::Ended {
+            session,
+            setup: None,
+            background: false,
+            outcome: Err((
+                "start",
+                ServiceError::Failed("Recording could not start.".into()),
+            )),
+        };
+        fixture
+            .app_entity
+            .update(cx, |app, cx| app.capture_event(&retry_failed, cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| crate::application::toasts::is_showing("capture-setup", cx)));
 
         let _ = cx.update(|cx| {
             let _ = cx.update_window(fixture.detached_window, |_, win, _| win.remove_window());
