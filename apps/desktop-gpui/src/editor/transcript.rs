@@ -3696,17 +3696,8 @@ impl TranscriptView {
             window,
             cx,
             move |this, index, _, cx| {
-                // The rows were fixed when the menu opened; run the pick only if the menu would
-                // still offer it, as a capture or re-transcription may have started meanwhile.
-                let Some((action, ..)) = rows.get(index) else {
-                    return;
-                };
-                if this
-                    .tab_menu_items(cx)
-                    .iter()
-                    .any(|(current, _, disabled)| current == action && !disabled)
-                {
-                    this.tab_action(*action, cx);
+                if let Some((action, ..)) = rows.get(index) {
+                    this.choose_tab_action(*action, cx);
                 }
             },
         ) {
@@ -3893,6 +3884,18 @@ impl TranscriptView {
         )
         .with_priority(2)
         .into_any_element()
+    }
+
+    /// Runs a row picked in the native tab menu only if the menu would still offer it: its rows
+    /// were fixed when it opened, and a capture or re-transcription may have started since.
+    fn choose_tab_action(&mut self, action: TabAction, cx: &mut Context<Self>) {
+        if self
+            .tab_menu_items(cx)
+            .iter()
+            .any(|(current, _, disabled)| *current == action && !disabled)
+        {
+            self.tab_action(action, cx);
+        }
     }
 
     fn tab_action(&mut self, action: TabAction, cx: &mut Context<Self>) {
@@ -4731,6 +4734,12 @@ mod tests {
             view.read_with(cx, |view, _| view.segments.is_empty() && !view.deleting)
         });
         assert_eq!(clear_item(cx), Some((TabAction::ClearTranscript, true)));
+        // A native menu keeps the rows it opened with: a Clear picked from it after the menu
+        // stopped offering Clear does nothing.
+        view.update(cx, |view, cx| {
+            view.choose_tab_action(TabAction::ClearTranscript, cx)
+        });
+        assert!(!view.read_with(cx, |view, _| view.deleting));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
