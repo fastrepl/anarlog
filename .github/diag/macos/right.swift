@@ -1,5 +1,5 @@
 // Posts a right-button click at a global point (top-left origin, like System Events positions).
-//   right.swift <x> <y>
+//   right.swift <x> <y> [hold-ms]   holds the button for hold-ms (default 80) before releasing
 import CoreGraphics
 import Foundation
 
@@ -15,5 +15,5 @@ func post(_ type: CGEventType, _ button: CGMouseButton) {
 post(.mouseMoved, .left)
 usleep(300_000)
 post(.rightMouseDown, .right)
-usleep(80_000)
+usleep(UInt32(args.count > 3 ? Int(args[3])! : 80) * 1000)
 post(.rightMouseUp, .right)

@@ -9,8 +9,9 @@ on:
 permissions:
   contents: read
 env:
-  # The candidate build: #8869's head plus the diag logging commit on diag/native-menus-candidate.
-  CANDIDATE_REF: 3f4fb24defeb8873e5bedc1715cad844834abdef
+  # The candidate build: #8869's head (ac00d4511) plus the diag logging commit, on
+  # diag/native-menus-candidate-2.
+  CANDIDATE_REF: 52e7c2732818b480ef3e2c134294126c54524244
   # The control build: main f1f9030ee, #8869's base.
   CONTROL_REF: f1f9030eebc18b3f337ae6b7aa8db6c41ac33c9c
 

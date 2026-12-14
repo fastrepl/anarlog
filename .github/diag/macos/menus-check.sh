@@ -353,6 +353,36 @@ if menu_check templates "Weekly team sync" "Duplicate"; then
   fi
 fi
 
+# 3b. A right-click held for 0.9 s and released in place picks nothing: the menu's first row
+# (Unfavorite) still reads the same when the menu opens again.
+if row templates-hold-row "Weekly team sync"; then
+  x=$((rx + rw / 2))
+  y=$((ry + rh / 2))
+  right "$x" "$y" 900
+  sleep 1.5
+  screencapture -x "$out/templates-hold-screen.png" || true
+  menus=$(menuwin)
+  echo "$menus" >"$out/menu-templates-hold.tsv"
+  held_open=$(grep -c '^window' <<<"$menus")
+  close_menu
+  right "$x" "$y"
+  sleep 2
+  menus=$(menuwin)
+  if [[ "$target" == candidate ]]; then
+    first=$(awk -F'\t' '$1 == "item" {print $2; exit}' <<<"$menus")
+  elif has "Unfavorite"; then
+    first=Unfavorite
+  else
+    first=""
+  fi
+  close_menu
+  if [[ "$first" == Unfavorite ]]; then
+    check templates-hold PASS "a 0.9 s right-click released in place picked nothing (popup windows after release: $held_open; first row still '$first')"
+  else
+    check templates-hold FAIL "after a 0.9 s right-click released in place, the first row reads '$first' (popup windows after release: $held_open)"
+  fi
+fi
+
 # 4. Contacts: an organization row's menu.
 open_page "Contacts"
 shot contacts
