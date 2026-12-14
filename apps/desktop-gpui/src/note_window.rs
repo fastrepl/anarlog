@@ -504,6 +504,9 @@ impl Render for NoteWindow {
         } else {
             let route = Route::Session(self.id.clone());
             let chat_panel = crate::chat::right_panel(&self.chat, window, cx);
+            let record = self
+                .note
+                .update(cx, |note, cx| note.dock_record(window, cx));
             div()
                 .id("note-window")
                 .relative()
@@ -571,7 +574,7 @@ impl Render for NoteWindow {
                                     )
                                 })
                                 .children(crate::chat::overlay(
-                                    &self.chat, &route, None, window, cx,
+                                    &self.chat, &route, record, window, cx,
                                 )),
                         )
                         .children(chat_panel)

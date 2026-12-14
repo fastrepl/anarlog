@@ -1586,6 +1586,29 @@ impl WorkspaceView {
         self.create_note(listen, None, cx);
     }
 
+    /// The dock's New: records when meeting detection sees another app on the microphone as it
+    /// is clicked, as in a call, and otherwise only makes the note.
+    pub fn create_from_dock(&mut self, cx: &mut Context<Self>) {
+        let policy = crate::meeting::automation::MeetingAutomation::global(cx)
+            .map(|automation| automation.read(cx).prefs().detection())
+            .filter(|policy| policy.enabled);
+        let Some((policy, apps)) = policy.zip(crate::meeting::schedule::apps::installed(cx)) else {
+            return self.create(false, cx);
+        };
+        let on_mic = apps.mic_apps();
+        cx.spawn(async move |this, cx| {
+            let listen = match on_mic.await {
+                Ok(apps) => apps.iter().any(|app| policy.tracks(&app.id)),
+                Err(error) => {
+                    tracing::warn!(%error, "failed to read microphone usage");
+                    false
+                }
+            };
+            this.update(cx, |this, cx| this.create(listen, cx)).ok();
+        })
+        .detach();
+    }
+
     /// Makes a note that records, answering with it once it is created and asked to record.
     pub fn create_meeting(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<SessionId> {
         let (created, answer) = oneshot::channel();

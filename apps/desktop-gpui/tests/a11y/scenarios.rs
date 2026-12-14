@@ -79,7 +79,7 @@ fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
     let tree = app.tree();
-    for name in ["Hide sidebar", "New note"] {
+    for name in ["Hide sidebar", "New"] {
         assert!(tree.find(Role::Button, name).clickable(), "{name}");
     }
     let navigation = tree.find(Role::Navigation, "Workspace");
@@ -141,55 +141,67 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     app.tree().find(Role::List, "Timeline");
 }
 
-/// New note left the top row for the bottom bar, before Ask anything, and search and the sort
-/// button are gone. It shares the Ask bar's click-blocking margin, which the Ask bar's test
-/// below covers.
+/// The bottom bar leads with New before Ask anything, and search and the sort button are gone.
+/// With no other app on the microphone New only makes a note. On a note page the note's Record
+/// takes New's place and leaves the header, and ⌘N still makes a note without recording. The
+/// button shares the Ask bar's click-blocking margin, which the Ask bar's test below covers.
 #[test]
-fn new_note_sits_before_ask_anything_and_makes_a_note() {
+fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
     let app = Harness::start();
     let tree = app.tree();
     for name in ["Search", "Sort notes"] {
         assert!(tree.try_find(Role::Button, name).is_none(), "{name}");
     }
-    let bounds = |name| {
+    let bounds = |tree: &crate::tree::Tree, name| {
         tree.find(Role::Button, name)
             .raw()
             .bounds()
             .expect("a laid-out button")
     };
-    let (new_note, ask) = (bounds("New note"), bounds("Ask anything"));
+    let (new, ask) = (bounds(&tree, "New"), bounds(&tree, "Ask anything"));
     assert!(
-        ((new_note.y0 + new_note.y1) - (ask.y0 + ask.y1)).abs() < 2. && new_note.x1 <= ask.x0,
-        "{new_note:?} {ask:?}"
+        ((new.y0 + new.y1) - (ask.y0 + ask.y1)).abs() < 2. && new.x1 <= ask.x0,
+        "{new:?} {ask:?}"
     );
 
-    app.click(center(new_note));
+    let new_note = || {
+        app.keys(&[if cfg!(target_os = "macos") {
+            "cmd-n"
+        } else {
+            "ctrl-n"
+        }])
+    };
+    let notes = note_count(&app);
+    app.click(center(new));
     assert!(
         matches!(current_route(&app), Route::Session(_)),
         "{:?}",
         current_route(&app)
     );
-
-    // A note page doesn't offer New note: Ask anything takes the whole bar, and ⌘N still makes
-    // a note there.
-    let tree = app.tree();
-    assert!(tree.try_find(Role::Button, "New note").is_none());
-    let ask_on_note = tree
-        .find(Role::Button, "Ask anything")
-        .raw()
-        .bounds()
-        .expect("a laid-out button");
-    assert!(
-        ((ask_on_note.x1 - ask_on_note.x0) - (ask.x1 - new_note.x0)).abs() < 2.,
-        "{ask_on_note:?} {new_note:?} {ask:?}"
-    );
-    let notes = note_count(&app);
-    app.keys(&[if cfg!(target_os = "macos") {
-        "cmd-n"
-    } else {
-        "ctrl-n"
-    }]);
     assert_eq!(note_count(&app), notes + 1);
+
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "New").is_none());
+    assert!(
+        tree.try_find(Role::Button, "Stop").is_none(),
+        "{}",
+        tree.outline()
+    );
+    let records = tree
+        .root()
+        .items(Role::Button)
+        .into_iter()
+        .filter(|button| button.label() == "Record")
+        .count();
+    assert_eq!(records, 1, "{}", tree.outline());
+    let (record, ask_on_note) = (bounds(&tree, "Record"), bounds(&tree, "Ask anything"));
+    assert!(
+        ((record.y0 + record.y1) - (ask_on_note.y0 + ask_on_note.y1)).abs() < 2.
+            && record.x1 <= ask_on_note.x0,
+        "{record:?} {ask_on_note:?}"
+    );
+    new_note();
+    assert_eq!(note_count(&app), notes + 2);
 }
 
 /// ⌘N on a note whose title is still being saved waits for the save; leaving for Home before it
@@ -197,7 +209,12 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
 #[test]
 fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
     let app = Harness::start();
-    app.press(app.tree().find(Role::Button, "New note").id);
+    let new_note = if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    };
+    app.keys(&[new_note]);
     let notes = note_count(&app);
     app.set_value(
         app.tree().find(Role::TextInput, "Session title").id,
@@ -212,11 +229,7 @@ fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
             Ok(())
         })
         .unwrap();
-    app.keys(&[if cfg!(target_os = "macos") {
-        "cmd-n"
-    } else {
-        "ctrl-n"
-    }]);
+    app.keys(&[new_note]);
     app.open(Route::Home);
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
