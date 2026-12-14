@@ -1042,7 +1042,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     access::close(&fail_session.0);
     // The accept blocks until a connection arrives, so connect once to let it see the stop.
     server_stop.store(true, Ordering::SeqCst);
-    let _ = std::net::TcpStream::connect(server_address);
+    std::net::TcpStream::connect(server_address).expect("wake the recovery fixture listener");
     let _ = server_thread.join();
 }
 
