@@ -2,7 +2,12 @@
 //! dismissing it retires it for good, and it never shows while a capture starts, records or
 //! saves.
 
-use gpui::{App, Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, px, svg};
+use std::{f32::consts::PI, time::Duration};
+
+use gpui::{
+    Animation, AnimationExt, App, Context, FocusHandle, Hsla, KeyDownEvent, Svg, Transformation,
+    Window, div, prelude::*, px, rgb, size, svg,
+};
 use serde_json::json;
 
 use super::shell::WorkspaceView;
@@ -12,6 +17,15 @@ use crate::ui::theme::{MEDIUM, is_dark, radius, theme};
 pub(super) const REPOSITORY: &str = "https://github.com/fastrepl/anarlog";
 /// Set once the card is starred or dismissed.
 const ANSWERED_KEY: &str = "github_star_prompt_answered";
+/// The star that leads Star on GitHub: an outline at rest, filled while hovered or starring.
+const STAR: &str = "catalog/StarIcon.svg";
+const STAR_FILLED: &str = "workspace/StarIconFilled.svg";
+/// The star filling in with a small pop when the pointer reaches Star on GitHub.
+const HOVER_POP: Duration = Duration::from_millis(260);
+/// Starring: a bigger pop while small stars fly out, after which GitHub opens.
+const STARRING: Duration = Duration::from_millis(420);
+/// Directions the small stars fly while starring, from the star's centre.
+const SPARKS: [(f32, f32); 4] = [(-1., -1.), (1., -1.), (-1., 1.), (1., 1.)];
 /// Whether three meetings finished recording or have a written summary or template note, leaving
 /// out deleted ones and the onboarding demo. A summary that failed or was cancelled before any
 /// text arrived stays an empty document, so it doesn't count. It stops counting at three.
@@ -39,6 +53,12 @@ pub(super) struct StarPrompt {
     shown: bool,
     /// A capture is starting, recording or saving.
     capturing: bool,
+    /// The pointer is over Star on GitHub, and how many times it has arrived, so each arrival
+    /// replays the fill-in.
+    hovered: bool,
+    hovers: usize,
+    /// Star on GitHub was pressed and its animation plays before GitHub opens.
+    starring: bool,
     star: FocusHandle,
     dismiss: FocusHandle,
     pub(super) watch: desktop_runtime::CancellationToken,
@@ -50,6 +70,9 @@ impl StarPrompt {
             due: None,
             shown: false,
             capturing: false,
+            hovered: false,
+            hovers: 0,
+            starring: false,
             star: cx.focus_handle().tab_stop(true),
             dismiss: cx.focus_handle().tab_stop(true),
             watch: Default::default(),
@@ -97,7 +120,38 @@ impl WorkspaceView {
         .detach();
     }
 
+    /// Plays the starring animation, then stars. With reduced motion it stars at once.
+    fn star(&mut self, cx: &mut Context<Self>) {
+        if self.star_prompt.starring {
+            return;
+        }
+        if cx.reduce_motion() {
+            self.answer_star_prompt(true, cx);
+            return;
+        }
+        self.star_prompt.starring = true;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(STARRING).await;
+            let _ = this.update(cx, |this, cx| this.answer_star_prompt(true, cx));
+        })
+        .detach();
+    }
+
+    fn hover_star(&mut self, hovered: bool, cx: &mut Context<Self>) {
+        let prompt = &mut self.star_prompt;
+        if hovered && !prompt.hovered {
+            prompt.hovers += 1;
+        }
+        prompt.hovered = hovered;
+        cx.notify();
+    }
+
+    /// The first answer wins, so a dismissal while starring keeps GitHub closed.
     fn answer_star_prompt(&mut self, star: bool, cx: &mut Context<Self>) {
+        if self.star_prompt.due != Some(true) {
+            return;
+        }
         self.star_prompt.due = Some(false);
         self.star_prompt.watch.cancel();
         if star {
@@ -242,17 +296,22 @@ impl WorkspaceView {
                         ),
                 )
                 .child(
-                    // The focus ring sits outside the filled button, where it contrasts.
+                    // The focus ring sits outside the filled button, where it contrasts, and
+                    // makes way for the starring animation that a click also focuses.
                     div()
                         .flex_shrink_0()
                         .p(px(2.))
                         .rounded(radius::FULL)
                         .border_1()
-                        .border_color(if self.star_prompt.star.is_focused(window) {
-                            colors.ring
-                        } else {
-                            gpui::transparent_black()
-                        })
+                        .border_color(
+                            if self.star_prompt.star.is_focused(window)
+                                && !self.star_prompt.starring
+                            {
+                                colors.ring
+                            } else {
+                                gpui::transparent_black()
+                            },
+                        )
                         .child(
                             div()
                                 .id("github-star-prompt-star")
@@ -265,6 +324,7 @@ impl WorkspaceView {
                                 .rounded(radius::FULL)
                                 .flex()
                                 .items_center()
+                                .gap_1p5()
                                 .text_xs()
                                 .line_height(px(16.))
                                 .font_weight(MEDIUM)
@@ -272,9 +332,11 @@ impl WorkspaceView {
                                 .bg(colors.foreground)
                                 .text_color(colors.background)
                                 .hover(|style| style.bg(colors.foreground.opacity(0.9)))
-                                .on_click(
-                                    cx.listener(|this, _, _, cx| this.answer_star_prompt(true, cx)),
-                                )
+                                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                    this.hover_star(*hovered, cx)
+                                }))
+                                .on_click(cx.listener(|this, _, _, cx| this.star(cx)))
+                                .child(self.star_icon(colors.background, window))
                                 .child(star.text),
                         ),
                 )
@@ -310,6 +372,79 @@ impl WorkspaceView {
                 .into_any_element(),
         )
     }
+
+    /// Star on GitHub's leading star. Every motion runs once and settles on its end state, which
+    /// GPUI shows straight away while motion is reduced.
+    fn star_icon(&self, rest: Hsla, window: &Window) -> gpui::AnyElement {
+        let StarPrompt {
+            hovered,
+            hovers,
+            starring,
+            ..
+        } = self.star_prompt;
+        // The button inverts the theme, so the lighter amber sits on the dark button.
+        let amber: Hsla = if is_dark(window) {
+            rgb(0xd97706)
+        } else {
+            rgb(0xfbbf24)
+        }
+        .into();
+        let icon = div().relative().size(px(14.)).flex_shrink_0();
+        if starring {
+            icon.with_animation(
+                "github-star-prompt-starring",
+                Animation::new(STARRING),
+                move |icon, delta| {
+                    let reach = 1. - (1. - delta).powi(3);
+                    icon.child(star_glyph(STAR_FILLED, amber, pop(delta, 0.45)))
+                        .children(SPARKS.map(|(x, y)| {
+                            svg()
+                                .path(STAR_FILLED)
+                                .absolute()
+                                .size(px(5.))
+                                .left(px(4.5 + x * (4. + 6. * reach)))
+                                .top(px(4.5 + y * (4. + 6. * reach)))
+                                .text_color(
+                                    amber.opacity((delta * 6.).min(1.) * (1. - delta * delta)),
+                                )
+                        }))
+                },
+            )
+            .into_any_element()
+        } else if hovered {
+            icon.with_animation(
+                ("github-star-prompt-hover", hovers),
+                Animation::new(HOVER_POP),
+                move |icon, delta| {
+                    icon.child(star_glyph(STAR, rest.opacity(1. - delta), 1.))
+                        .child(star_glyph(
+                            STAR_FILLED,
+                            amber.opacity(delta),
+                            pop(delta, 0.25),
+                        ))
+                },
+            )
+            .into_any_element()
+        } else {
+            icon.child(star_glyph(STAR, rest, 1.)).into_any_element()
+        }
+    }
+}
+
+fn star_glyph(path: &'static str, color: Hsla, scale: f32) -> Svg {
+    svg()
+        .path(path)
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .text_color(color)
+        .with_transformation(Transformation::scale(size(scale, scale)))
+}
+
+/// Grows by `amount` and settles back over the animation.
+fn pop(delta: f32, amount: f32) -> f32 {
+    1. + amount * (PI * delta).sin()
 }
 
 #[cfg(test)]
@@ -323,7 +458,7 @@ mod tests {
     };
     use serde_json::{Value, json};
 
-    use super::{REPOSITORY, WorkspaceView};
+    use super::{REPOSITORY, STARRING, WorkspaceView};
     use crate::contracts::LaneContext;
     use crate::test_support::wait_until;
 
@@ -390,6 +525,11 @@ mod tests {
     fn card(cx: &mut VisualTestContext) -> bool {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.debug_bounds("github-star-prompt").is_some()
+    }
+
+    fn finish_starring(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(STARRING);
+        cx.run_until_parked();
     }
 
     /// Shuts the runtime down on another thread while GPUI's tasks keep running.
@@ -540,8 +680,41 @@ mod tests {
                 prefer_character_input: false,
             });
             cx.simulate_event(KeyUpEvent { keystroke });
+            finish_starring(cx);
             assert!(!card(cx), "{target}");
             assert_eq!(cx.opened_url().as_deref(), opens, "{target}");
+            shut_down(&runtime, cx);
+        }
+    }
+
+    /// Star on GitHub plays its starring animation before GitHub opens, and opens it at once
+    /// while motion is reduced.
+    #[gpui::test]
+    fn star_prompt_stars_after_its_animation_unless_motion_is_reduced(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        for reduce_motion in [false, true] {
+            cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = start(directory.path());
+            for title in ["Standup", "Planning", "Retro"] {
+                finished(&runtime, title);
+            }
+            let (_, cx) = open(cx, &runtime, ready);
+            wait_until(cx.executor(), "the star prompt card", || card(cx));
+            let bounds = cx.debug_bounds("github-star-prompt-star").unwrap();
+            cx.simulate_click(bounds.center(), Modifiers::none());
+            if !reduce_motion {
+                assert!(card(cx), "the card stays while the star animates");
+                assert_eq!(cx.opened_url(), None);
+                finish_starring(cx);
+            }
+            assert!(!card(cx), "reduce_motion: {reduce_motion}");
+            assert_eq!(
+                cx.opened_url().as_deref(),
+                Some(REPOSITORY),
+                "reduce_motion: {reduce_motion}"
+            );
             shut_down(&runtime, cx);
         }
     }
@@ -566,6 +739,7 @@ mod tests {
                 assert!(card(cx), "{button}");
                 let bounds = cx.debug_bounds(button).unwrap();
                 cx.simulate_click(bounds.center(), Modifiers::none());
+                finish_starring(cx);
                 assert!(!card(cx), "{button}");
                 assert_eq!(cx.opened_url().as_deref(), opens, "{button}");
                 shut_down(&runtime, cx);

@@ -63,6 +63,7 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/ArrowTurnBackwardIcon.svg"),
     ),
     ("Home03Icon", include_bytes!("icons/Home03Icon.svg")),
+    ("StarIconFilled", include_bytes!("icons/StarIconFilled.svg")),
 ];
 
 const IMAGES: &[(&str, &[u8])] = &[(
