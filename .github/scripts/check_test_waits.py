@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Fail a change that adds wall-clock waits or `allow_parking` calls to the desktop tests.
 
-Both counts are on their way under 120 (plans/rust-architecture-zed.md, phase 1). Until then,
-neither may grow: each total at HEAD must not exceed the base's. In a pull request checkout HEAD is
-the merge commit, so HEAD^1 is the base branch.
+A wall-clock wait is a sleep or an `Instant::now` poll. A bounded wait on a signal, such as
+`timeout(…, rx)` or `recv_timeout`, is the shape the tests should take, so it isn't counted. Both
+counts are being burned down (plans/rust-architecture-zed.md, phase 1), so neither may grow: each
+total at HEAD must not exceed the base's. In a pull request checkout HEAD is the merge commit, so
+HEAD^1 is the base branch.
 
 Usage: check_test_waits.py [BASE]   (default HEAD^1)
 """
@@ -13,7 +15,7 @@ import subprocess
 import sys
 
 DESKTOP = "apps/desktop-gpui"
-WAITS = r"thread::sleep|tokio::time::sleep|Instant::now|timeout\("
+WAITS = r"thread::sleep|tokio::time::sleep|Instant::now|park_timeout\("
 TEST_FILES = [f"{DESKTOP}/tests/*.rs", f"{DESKTOP}/src/*tests.rs"]
 SOURCE_FILES = [f"{DESKTOP}/src/*.rs", f":!{DESKTOP}/src/*tests.rs"]
 TEST_MODULE = re.compile(
