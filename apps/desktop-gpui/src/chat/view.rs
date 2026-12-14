@@ -140,9 +140,19 @@ pub fn dock_button(
         shadow(1., 2., if dark { 0.3 } else { 0.08 }),
     ];
     let (glyph, size) = if live {
-        ("chat/SquareIcon.svg", 12.)
+        (
+            div()
+                .size(px(10.))
+                .rounded(px(2.))
+                .bg(text)
+                .into_any_element(),
+            12.,
+        )
     } else {
-        ("chat/Mic01Icon.svg", 16.)
+        (
+            icon("chat/Mic01Icon.svg", 16., text).into_any_element(),
+            16.,
+        )
     };
     div()
         .id(id)
@@ -183,7 +193,7 @@ pub fn dock_button(
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon(glyph, size, text))
+                .child(glyph)
                 .when(on_mic.is_some(), |glyph| glyph.child(level(text, cx))),
         )
         .child(label.text)
