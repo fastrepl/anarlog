@@ -2644,19 +2644,7 @@ async fn healthy_retry_stop_finalizes_immediately_without_waiting_on_slow_inheri
     // Stop must finalize to Idle promptly without waiting for the hanging inherited request.
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         capture.stop().unwrap().await.unwrap().unwrap();
-        loop {
-            let update = capture.take_update(0);
-            assert_ne!(
-                update.phase,
-                super::capture::Phase::Failed,
-                "{:?}",
-                update.error
-            );
-            if update.phase == super::capture::Phase::Idle {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
+        wait_until_idle(&capture).await;
     })
     .await
     .expect("healthy retry stop must not block on slow inherited chunk repair");
@@ -8077,7 +8065,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
         )
         .await;
     assert_eq!(marker.len(), 1);
-    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    wait_for_update(&capture, |update| update.amplitude != (0, 0)).await;
     capture.stop().unwrap().await.unwrap().unwrap();
     wait_for_update(&capture, |update| {
         update.phase == super::capture::Phase::Failed
