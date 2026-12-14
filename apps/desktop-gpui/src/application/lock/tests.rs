@@ -880,6 +880,7 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
                     memo: String::new(),
                     recovery: Some(recovery),
                     setup: None,
+                    substituted: None,
                 })
             })
         })
@@ -1230,6 +1231,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
                     memo: String::new(),
                     recovery: Some(recovery),
                     setup: None,
+                    substituted: None,
                 })
             })
         })
@@ -1587,6 +1589,7 @@ fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut Tes
                 memo: String::new(),
                 recovery: None,
                 setup: None,
+                substituted: None,
             })
         })
     });

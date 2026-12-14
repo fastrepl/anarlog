@@ -45,6 +45,7 @@ pub struct CaptureConfig {
     pub recovery: Option<RecoveryResolver>,
     /// Why transcription can't run yet: the meeting is recorded without one, to transcribe later.
     pub setup: Option<super::config::Setup>,
+    pub substituted: Option<super::config::Setup>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,11 +95,12 @@ pub struct CaptureUpdate {
 pub enum CaptureEvent {
     /// The status moved on, with its live segment changes and the recordings still saving.
     Changed(CaptureUpdate, Vec<SessionId>),
-    /// A recording began; `setup` says why it records without transcription.
+    /// A recording began; `setup` says why it records untranscribed, `substituted` why on-device.
     Started {
         session: SessionId,
         provider: Arc<str>,
         setup: Option<super::config::Setup>,
+        substituted: Option<super::config::Setup>,
     },
     /// A recording saved, with where its audio stopped, or failed at "start", "recording" or
     /// "finalize"; `background` says a newer recording had started while it saved.
@@ -1594,6 +1596,7 @@ mod callback_tests {
             memo: String::new(),
             recovery: None,
             setup: None,
+            substituted: None,
         };
         let prepared = prepare(runtime, session, transcript.clone(), &config, 0)
             .await
@@ -2660,6 +2663,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         })
@@ -3711,6 +3715,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             memo: String::new(),
             recovery: None,
             setup: Some(super::super::config::Setup::Provider),
+            substituted: None,
         };
         let prepared = prepare(
             &runtime,
@@ -3837,6 +3842,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             memo: String::new(),
             recovery: None,
             setup: Some(super::super::config::Setup::Provider),
+            substituted: None,
         };
         let transcript: Arc<str> = uuid::Uuid::new_v4().to_string().into();
         prepare(&runtime, &session, transcript.clone(), &config, 0)
@@ -4971,6 +4977,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                         memo: String::new(),
                         recovery: Some(recovery),
                         setup: None,
+                        substituted: None,
                     })
                 })
             }),
@@ -7497,6 +7504,7 @@ async fn start(
                 session: session.clone(),
                 provider: active.provider.clone(),
                 setup: config.setup,
+                substituted: config.substituted,
             });
             state.lifecycle = Lifecycle::Starting(active);
             state.report_status(Default::default());
