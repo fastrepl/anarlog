@@ -1773,14 +1773,30 @@ fn row_text(
         }
     }
     // The hovered word can outlive its row's words when a sync shortens the segment.
-    if let Some(index) = hovered.filter(|index| row.words.get(*index).is_some_and(seekable)) {
-        highlights.push((
-            ranges[index].clone(),
-            HighlightStyle {
-                background_color: Some(accent.opacity(0.6)),
-                ..Default::default()
-            },
-        ));
+    let hovered = hovered
+        .filter(|index| row.words.get(*index).is_some_and(seekable))
+        .map(|index| ranges[index].clone());
+    let hover_style = HighlightStyle {
+        background_color: Some(accent.opacity(0.6)),
+        ..Default::default()
+    };
+    if let Some(range) = &hovered {
+        highlights.push((range.clone(), hover_style));
+    }
+    // GPUI counts overlapping bytes twice, which can split a UTF-8 character when shaping.
+    if highlights
+        .windows(2)
+        .any(|pair| pair[0].0.end > pair[1].0.start)
+    {
+        highlights = gpui::combine_highlights(highlights, [])
+            .map(|(range, style)| {
+                if hovered.as_ref() == Some(&range) {
+                    (range, hover_style)
+                } else {
+                    (range, style)
+                }
+            })
+            .collect();
     }
     (text, highlights, ranges)
 }
@@ -4162,7 +4178,7 @@ mod tests {
     }
 
     #[test]
-    fn the_played_sentence_is_highlighted_and_words_keep_their_ranges() {
+    fn transcript_playback_and_hover_keep_highlights_disjoint_when_seeking() {
         let key = SegmentKey {
             channel: ChannelProfile::DirectMic,
             speaker_index: None,
@@ -4200,6 +4216,31 @@ mod tests {
             highlights.len(),
             2,
             "the played sentence and the hovered word"
+        );
+        assert!(highlights[0].0.end <= highlights[1].0.start);
+
+        let row = Row {
+            words: vec![
+                timed("a", "А", 0, 100),
+                timed("b", " Б.", 100, 200),
+                timed("c", " В.", 200, 300),
+            ],
+            ..row
+        };
+        // Counting the hovered word twice would split the next sentence inside 'В'.
+        let accent = gpui::black();
+        let (text, highlights, _) = row_text(&row, Some(50), Some(0), false, accent);
+        assert_eq!(
+            highlights
+                .iter()
+                .map(|(range, _)| &text[range.clone()])
+                .collect::<Vec<_>>(),
+            ["А", " Б."]
+        );
+        assert_eq!(highlights[0].1.background_color, Some(accent.opacity(0.6)));
+        assert_ne!(
+            highlights[1].1.background_color,
+            highlights[0].1.background_color
         );
         // A hover left on a word that a sync removed once indexed past the words and panicked.
         let (_, highlights, _) = row_text(&row, None, Some(5), false, gpui::black());
