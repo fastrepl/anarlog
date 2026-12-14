@@ -6927,17 +6927,14 @@ async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
 
     // Sync must restart immediately while the user remains signed in (without waiting for the next
     // periodic refresh).
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if cloud.sync_state().await.unwrap().status.running {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "sync remained stopped after sign-out was withdrawn"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::test_support::poll_until("sync to restart", async || {
+            cloud.sync_state().await.unwrap().status.running
+        }),
+    )
+    .await
+    .expect("sync remained stopped after sign-out was withdrawn");
 
     runtime.shutdown().await.unwrap();
 }
@@ -9272,17 +9269,14 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
         let _ = reply.receive().await;
     }
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if cloud.sync_state().await.unwrap().status.running {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "sync did not recover after transient service queue Busy on withdrawn sign-out"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::test_support::poll_until("sync to recover", async || {
+            cloud.sync_state().await.unwrap().status.running
+        }),
+    )
+    .await
+    .expect("sync did not recover after transient service queue Busy on withdrawn sign-out");
 
     runtime.shutdown().await.unwrap();
 }

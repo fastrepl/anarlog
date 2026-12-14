@@ -1051,7 +1051,6 @@ mod tests {
     ) {
         use gpui::AppContext;
 
-        cx.executor().allow_parking();
         let fake = Arc::new(FakeIntegrations::default());
         cx.update(|cx| {
             cx.set_global(integrations::Installed(fake.clone()));
