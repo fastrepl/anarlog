@@ -122,16 +122,16 @@ pub const PAGES: &[Page] = &[
             "Model being used",
             "Your own providers",
             "Configure Providers",
+            "Add model",
             "Add a provider",
             "API Key",
             "Reasoning effort",
             "Vocabulary",
             "Dictionary",
             "Add names, jargon, or product terms to prefer",
-            "Advanced",
+            "On-device models",
             "Local models",
             "Manage local models",
-            "On-device models",
         ],
         false,
     ),
@@ -402,18 +402,15 @@ pub enum AiTab {
     #[default]
     Transcription,
     Intelligence,
-    /// On-device models, to download, start or delete them.
-    Advanced,
 }
 
 impl AiTab {
-    pub const ALL: [Self; 3] = [Self::Transcription, Self::Intelligence, Self::Advanced];
+    pub const ALL: [Self; 2] = [Self::Transcription, Self::Intelligence];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Transcription => "ai-tab-transcription",
             Self::Intelligence => "ai-tab-intelligence",
-            Self::Advanced => "ai-tab-advanced",
         }
     }
 
@@ -421,7 +418,6 @@ impl AiTab {
         match self {
             Self::Transcription => "Transcription",
             Self::Intelligence => "Intelligence",
-            Self::Advanced => "Advanced",
         }
     }
 
@@ -430,7 +426,6 @@ impl AiTab {
         match self {
             Self::Transcription => "Used for dictation and meetings.",
             Self::Intelligence => "Used for summaries and chat.",
-            Self::Advanced => "On-device models",
         }
     }
 
@@ -438,7 +433,6 @@ impl AiTab {
         match self {
             Self::Transcription => "editor/TranscriptAudioIcon.svg",
             Self::Intelligence => "editor/SparkleIcon.svg",
-            Self::Advanced => "product/Download01Icon.svg",
         }
     }
 
@@ -452,12 +446,6 @@ impl AiTab {
                 "Add names, jargon, or product terms to prefer",
             ],
             Self::Intelligence => &["Intelligence", "Summaries", "Reasoning effort"],
-            Self::Advanced => &[
-                "Advanced",
-                "Local models",
-                "Manage local models",
-                "On-device models",
-            ],
         }
     }
 }

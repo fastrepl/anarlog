@@ -8,7 +8,8 @@ use crate::{
     contracts::ProductEvent,
     product::controls,
     product::services::{
-        Mutation, Operation, Outcome, Panel, ProductServices, RequestGate, Scope, Surface,
+        Action, Mutation, Operation, Outcome, Panel, ProductServices, RequestGate, Row, Scope,
+        Surface,
     },
     ui::theme::{Theme, radius, theme},
 };
@@ -18,6 +19,36 @@ enum LoadState {
     Idle,
     Foreground,
     Background,
+}
+
+/// A successful Models operation, which may have changed the saved transcription or language
+/// model.
+pub struct ModelsChanged;
+
+/// On AI's tabs the Models surface lists one tab's on-device models: those on disk, running or
+/// downloading, and the one picked in Add model.
+struct ModelTab {
+    language: bool,
+    draft: Option<Arc<str>>,
+}
+
+impl ModelTab {
+    fn lists(&self, panel: &Panel, id: &str) -> bool {
+        super::models::ModelService::is_language_model(id) == self.language
+            && (self.draft.as_deref() == Some(id) || on_disk_or_downloading(panel, id))
+    }
+}
+
+/// Whether the model has Delete, Stop or Cancel download, so it is on disk, running or
+/// downloading.
+fn on_disk_or_downloading(panel: &Panel, id: &str) -> bool {
+    panel.operations.iter().any(|operation| {
+        operation.target_id.as_deref() == Some(id)
+            && matches!(
+                operation.action,
+                Action::DeleteModel | Action::StopModel | Action::CancelDownload
+            )
+    })
 }
 
 pub struct LocalSettingsView {
@@ -32,9 +63,11 @@ pub struct LocalSettingsView {
     confirmation: Option<Operation>,
     suspended: bool,
     permission_statuses: BTreeMap<String, String>,
+    model_tab: Option<ModelTab>,
 }
 
 impl EventEmitter<ProductEvent> for LocalSettingsView {}
+impl EventEmitter<ModelsChanged> for LocalSettingsView {}
 impl EventEmitter<Scope> for LocalSettingsView {}
 
 impl LocalSettingsView {
@@ -56,6 +89,7 @@ impl LocalSettingsView {
             confirmation: None,
             suspended: false,
             permission_statuses: BTreeMap::new(),
+            model_tab: None,
         };
         view.reload(cx);
         if matches!(surface, Surface::Models | Surface::Permissions) {
@@ -105,6 +139,71 @@ impl LocalSettingsView {
 
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         self.load(LoadState::Foreground, cx);
+    }
+
+    /// Lists only one AI tab's on-device models, Intelligence's when `language`. Changing tabs
+    /// drops a model picked in Add model.
+    pub fn show_models(&mut self, language: bool, cx: &mut Context<Self>) {
+        if self
+            .model_tab
+            .as_ref()
+            .is_some_and(|tab| tab.language == language)
+        {
+            return;
+        }
+        self.model_tab = Some(ModelTab {
+            language,
+            draft: None,
+        });
+        cx.notify();
+    }
+
+    /// The tab's models Add model offers: those that can download and aren't listed.
+    pub fn addable_models(&self) -> Vec<Row> {
+        let (Some(tab), Some(panel)) = (&self.model_tab, &self.panel) else {
+            return Vec::new();
+        };
+        panel
+            .rows
+            .iter()
+            .filter(|row| {
+                !tab.lists(panel, &row.id)
+                    && super::models::ModelService::is_language_model(&row.id) == tab.language
+                    && panel.operations.iter().any(|operation| {
+                        operation.target_id.as_deref() == Some(row.id.as_ref())
+                            && operation.action == Action::DownloadModel
+                            && operation.disabled_reason.is_none()
+                    })
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Whether AI's tab has no on-device model, error or confirmation to show.
+    pub fn shows_nothing(&self) -> bool {
+        self.error.is_empty()
+            && self.confirmation.is_none()
+            && !self
+                .panel
+                .as_ref()
+                .zip(self.model_tab.as_ref())
+                .is_some_and(|(panel, tab)| panel.rows.iter().any(|row| tab.lists(panel, &row.id)))
+    }
+
+    /// Lists `id` with its Download until it downloads or the draft is dropped.
+    pub fn add_model(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        if let Some(tab) = &mut self.model_tab {
+            tab.draft = Some(id);
+            cx.notify();
+        }
+    }
+
+    pub fn drop_model_draft(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = &mut self.model_tab
+            && tab.draft.take().is_some()
+        {
+            cx.notify();
+        }
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {
@@ -243,7 +342,12 @@ impl LocalSettingsView {
                         cx.emit(scope);
                         this.reload(cx);
                     }
-                    Ok(Outcome::Refresh) => this.reload(cx),
+                    Ok(Outcome::Refresh) => {
+                        if this.surface == Surface::Models {
+                            cx.emit(ModelsChanged);
+                        }
+                        this.reload(cx)
+                    }
                     Err(error) => {
                         this.error = error.to_string();
                         cx.emit(ProductEvent::Failed(error));
@@ -456,18 +560,45 @@ impl Render for LocalSettingsView {
                         .child(self.error.clone()),
                 )
             })
-            .when(self.load_state == LoadState::Foreground, |view| {
-                view.child(
-                    div()
-                        .id("local-settings-loading")
-                        .a11y_status("Loading…", false)
-                        .text_sm()
-                        .text_color(colors.muted_foreground)
-                        .child("Loading…"),
-                )
-            });
+            .when(
+                self.load_state == LoadState::Foreground && self.model_tab.is_none(),
+                |view| {
+                    view.child(
+                        div()
+                            .id("local-settings-loading")
+                            .a11y_status("Loading…", false)
+                            .text_sm()
+                            .text_color(colors.muted_foreground)
+                            .child("Loading…"),
+                    )
+                },
+            );
         if let Some(panel) = self.panel.clone() {
-            for row in panel.rows.iter() {
+            let rows: Vec<_> = panel
+                .rows
+                .iter()
+                .filter(|row| {
+                    self.model_tab
+                        .as_ref()
+                        .is_none_or(|tab| tab.lists(&panel, &row.id))
+                })
+                .cloned()
+                .collect();
+            if self.model_tab.is_some() && !rows.is_empty() {
+                view = view.child(
+                    div()
+                        .text_base()
+                        .line_height(px(24.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(i18n::t("On-device models", cx)),
+                );
+            }
+            for row in rows.iter() {
+                let draft = self
+                    .model_tab
+                    .as_ref()
+                    .is_some_and(|tab| tab.draft.as_deref() == Some(row.id.as_ref()))
+                    && !on_disk_or_downloading(&panel, &row.id);
                 let actions: Vec<_> = panel
                     .operations
                     .iter()
@@ -506,14 +637,29 @@ impl Render for LocalSettingsView {
                     );
                 for operation in actions {
                     let enabled = !busy && operation.disabled_reason.is_none();
+                    let id = operation.id.clone();
+                    line = line.child(
+                        crate::product::controls::outline_button(
+                            SharedString::from(operation.id.clone()),
+                            operation.label.to_string(),
+                            enabled,
+                            &colors,
+                            Some(Box::new(cx.listener(move |this, _, _, cx| {
+                                this.choose(operation.clone(), cx)
+                            }))),
+                        )
+                        .debug_selector(move || format!("operation-{id}")),
+                    );
+                }
+                if draft {
                     line = line.child(crate::product::controls::outline_button(
-                        SharedString::from(operation.id.clone()),
-                        operation.label.to_string(),
-                        enabled,
+                        "cancel-model-draft",
+                        i18n::t("Cancel", cx),
+                        !busy,
                         &colors,
-                        Some(Box::new(cx.listener(move |this, _, _, cx| {
-                            this.choose(operation.clone(), cx)
-                        }))),
+                        Some(Box::new(
+                            cx.listener(|this, _, _, cx| this.drop_model_draft(cx)),
+                        )),
                     ));
                 }
                 view = view.child(line);
@@ -581,39 +727,43 @@ impl Render for LocalSettingsView {
                     );
                 }
             }
-            view = view.child(
-                div().flex().flex_wrap().gap_2().children(
-                    panel
-                        .operations
-                        .iter()
-                        .filter(|op| {
-                            op.target_id.is_none()
-                                || !panel
-                                    .rows
-                                    .iter()
-                                    .any(|row| Some(row.id.as_ref()) == op.target_id.as_deref())
-                        })
-                        .map(|operation| {
-                            let operation = operation.clone();
-                            let enabled = !busy && operation.disabled_reason.is_none();
-                            div()
-                                .id(SharedString::from(operation.id.clone()))
-                                .a11y_button(operation.label.to_string())
-                                .a11y_disabled(!enabled)
-                                .px_3()
-                                .py_2()
-                                .rounded(radius::FULL)
-                                .bg(colors.accent)
-                                .text_sm()
-                                .child(operation.label.to_string())
-                                .when(enabled, |button| {
-                                    button.cursor_pointer().on_click(cx.listener(
-                                        move |this, _, _, cx| this.choose(operation.clone(), cx),
-                                    ))
-                                })
-                        }),
-                ),
-            );
+            view = view.when(self.model_tab.is_none(), |view| {
+                view.child(
+                    div().flex().flex_wrap().gap_2().children(
+                        panel
+                            .operations
+                            .iter()
+                            .filter(|op| {
+                                op.target_id.is_none()
+                                    || !panel
+                                        .rows
+                                        .iter()
+                                        .any(|row| Some(row.id.as_ref()) == op.target_id.as_deref())
+                            })
+                            .map(|operation| {
+                                let operation = operation.clone();
+                                let enabled = !busy && operation.disabled_reason.is_none();
+                                div()
+                                    .id(SharedString::from(operation.id.clone()))
+                                    .a11y_button(operation.label.to_string())
+                                    .a11y_disabled(!enabled)
+                                    .px_3()
+                                    .py_2()
+                                    .rounded(radius::FULL)
+                                    .bg(colors.accent)
+                                    .text_sm()
+                                    .child(operation.label.to_string())
+                                    .when(enabled, |button| {
+                                        button.cursor_pointer().on_click(cx.listener(
+                                            move |this, _, _, cx| {
+                                                this.choose(operation.clone(), cx)
+                                            },
+                                        ))
+                                    })
+                            }),
+                    ),
+                )
+            });
         }
         if let Some(operation) = self.confirmation.clone() {
             let confirm = i18n::t_resolved("Confirm", cx);
@@ -666,6 +816,9 @@ impl Render for LocalSettingsView {
                             })),
                     ),
             );
+        }
+        if self.model_tab.is_some() {
+            return view;
         }
         let refresh = i18n::t_resolved(if busy { "Working…" } else { "Refresh" }, cx);
         view.child(

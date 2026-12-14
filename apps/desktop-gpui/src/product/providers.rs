@@ -17,6 +17,7 @@ use crate::{
         },
     },
     ui::{
+        components::{Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{Theme, monospace_font, radius, theme},
     },
@@ -421,7 +422,9 @@ impl Snapshot {
             return Err(failure("Enter a provider ID and model name."));
         }
         if provider == "local" {
-            return Err(failure("Start local models in Settings > AI > Advanced."));
+            return Err(failure(
+                "Start local models in Settings > AI > Intelligence.",
+            ));
         }
         if provider == "local_file" && model == "local-file" {
             return Err(failure("Choose a .bin model"));
@@ -598,6 +601,23 @@ fn folded(kind: ProviderKind, id: &str) -> bool {
     kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
 }
 
+/// What a provider being added needs before it can be saved.
+fn missing_field(
+    kind: ProviderKind,
+    provider: &str,
+    base: &str,
+    secret: &str,
+) -> Option<&'static str> {
+    let info = catalog(kind).iter().find(|info| info.id == provider)?;
+    if info.needs_base_url && base.is_empty() {
+        Some("Enter a base URL.")
+    } else if info.needs_api_key && secret.trim().is_empty() {
+        Some("Enter an API key.")
+    } else {
+        None
+    }
+}
+
 /// Where the chosen provider's requests go, shown beside "Model". A provider whose
 /// endpoint is this computer, such as Ollama on its default port, runs on this device.
 fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
@@ -769,8 +789,9 @@ pub struct ProviderView {
     manual_model: bool,
     effort_menu: bool,
     expanded: Option<&'static str>,
-    /// "Add a provider" was pressed, so the list shows providers not yet in use.
-    all_providers: bool,
+    /// The provider picked in Add model, an open card that isn't saved until its fields are.
+    /// Cancel, closing its card or leaving its tab drops it.
+    adding: Option<&'static str>,
     base: Entity<TextInput>,
     secret: Entity<TextInput>,
     subscription_input: Entity<TextInput>,
@@ -835,7 +856,7 @@ impl ProviderView {
         if self.kind != kind {
             self.kind = kind;
             self.expanded = None;
-            self.all_providers = false;
+            self.adding = None;
             if kind != ProviderKind::Llm {
                 self.cancel_subscription_connect(cx);
             }
@@ -953,7 +974,7 @@ impl ProviderView {
             manual_model: false,
             effort_menu: false,
             expanded: None,
-            all_providers: false,
+            adding: None,
             base,
             secret,
             subscription_input,
@@ -1056,12 +1077,23 @@ impl ProviderView {
     }
 
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
+        self.has_unsaved_besides_adding(cx) || self.has_unsaved_card_typing(cx)
+    }
+
+    /// Unsaved edits that keep Settings open: a provider being added isn't one, since leaving
+    /// drops it.
+    pub fn has_unsaved_besides_adding(&self, cx: &gpui::App) -> bool {
         self.dirty_choice
-            || self.dirty_card
+            || (self.adding.is_none() && self.has_unsaved_card_typing(cx))
             || self.queued
             || self.operation == Some(Operation::Saving)
             || self.has_pending_subscription_save()
-            || [&self.model, &self.base, &self.secret]
+            || self.model.read(cx).buffer.marked.is_some()
+    }
+
+    fn has_unsaved_card_typing(&self, cx: &gpui::App) -> bool {
+        self.dirty_card
+            || [&self.base, &self.secret]
                 .into_iter()
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
@@ -1442,7 +1474,7 @@ impl ProviderView {
         let label = provider_catalog::stt_model_label(&model).to_owned();
         self.downloading = Some(model.clone());
         self.status.clear();
-        // A download the Advanced tab started is followed, not restarted.
+        // A download already started from the on-device list is followed, not restarted.
         if self.download_percent(&model).is_none() {
             cx.emit(DownloadModel(model.clone()));
         }
@@ -2104,6 +2136,13 @@ impl ProviderView {
     }
 
     fn toggle_card(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        // Closing the card being added drops it, and so does opening another.
+        if let Some(adding) = self.adding {
+            self.drop_draft(cx);
+            if adding == provider {
+                return;
+            }
+        }
         if self.has_unsaved_card_edits(cx) {
             self.status = "Press Return to save the provider, or clear the API key field.".into();
             cx.notify();
@@ -2207,6 +2246,13 @@ impl ProviderView {
         }
         let base = self.base.read(cx).buffer.text.trim().to_owned();
         let secret = self.secret.read(cx).buffer.text.clone();
+        if self.adding == Some(provider)
+            && let Some(missing) = missing_field(self.kind, provider, &base, &secret)
+        {
+            self.status = missing.into();
+            cx.notify();
+            return;
+        }
         if !secret.is_ascii() || secret.contains(['\r', '\n']) || secret.len() > 8192 {
             self.status = "Enter an ASCII API key.".into();
             cx.notify();
@@ -2294,6 +2340,9 @@ impl ProviderView {
                             wrote_secret,
                         } = part
                         {
+                            if this.adding == Some(provider) {
+                                this.adding = None;
+                            }
                             if wrote_secret {
                                 let rev = this
                                     .secret_revisions
@@ -3201,7 +3250,7 @@ impl ProviderView {
     }
 
     /// Whether the provider list shows `info`: every match while searching, otherwise the
-    /// providers in use or being set up until "Add a provider" opens the rest.
+    /// providers in use or being set up.
     fn listed(&self, info: &ProviderInfo, query: &str) -> bool {
         if info.built_in {
             return false;
@@ -3231,11 +3280,45 @@ impl ProviderView {
                     .as_ref()
                     .is_some_and(|snapshot| snapshot.provider_config_value(self.kind, id).is_some())
         };
-        self.all_providers
-            || self.expanded == Some(info.id)
-            || in_use(info.id)
-            || twin.is_some_and(in_use)
-            || subscribed
+        self.expanded == Some(info.id) || in_use(info.id) || twin.is_some_and(in_use) || subscribed
+    }
+
+    /// The providers Add model offers: those not in the list.
+    pub fn addable(&self) -> Vec<&'static ProviderInfo> {
+        catalog(self.kind)
+            .iter()
+            .filter(|info| !info.built_in && !folded(self.kind, info.id) && !self.listed(info, ""))
+            .collect()
+    }
+
+    /// Opens `provider`'s card in the list, unsaved until its fields are.
+    pub fn add_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        self.drop_draft(cx);
+        if self.has_unsaved_card_edits(cx) {
+            self.status = "Press Return to save the provider, or clear the API key field.".into();
+            cx.notify();
+            return;
+        }
+        self.search
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.adding = Some(provider);
+        self.expanded = Some(provider);
+        self.status.clear();
+        self.restore_card(cx);
+        cx.notify();
+    }
+
+    /// Drops the provider being added, with what was typed into its card.
+    pub fn drop_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(provider) = self.adding.take() else {
+            return;
+        };
+        if self.expanded == Some(provider) {
+            self.expanded = None;
+            self.restore_card(cx);
+        }
+        self.status.clear();
+        cx.notify();
     }
 
     fn subscription_card_visible_and_expanded(
@@ -4252,6 +4335,42 @@ impl ProviderView {
                         .when(!info.subscription, |view| {
                             view.child(controls::description("Press Return to save.", colors))
                         })
+                        .when(self.adding == Some(id), |view| {
+                            view.child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(
+                                        Button::new(
+                                            "adding-cancel",
+                                            ButtonVariant::Outline,
+                                            colors,
+                                        )
+                                        .label(crate::i18n::t("Cancel", cx))
+                                        .debug_selector(|| "adding-cancel".into())
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.drop_draft(cx)),
+                                        ),
+                                    )
+                                    .when(!info.subscription, |view| {
+                                        view.child(
+                                            Button::new(
+                                                "adding-save",
+                                                ButtonVariant::Primary,
+                                                colors,
+                                            )
+                                            .label(crate::i18n::t("Save", cx))
+                                            .debug_selector(|| "adding-save".into())
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.save_provider(cx)
+                                                }),
+                                            ),
+                                        )
+                                    }),
+                            )
+                        })
                         .when_some(twin, |view, twin_info| {
                             view.child(
                                 div()
@@ -4862,11 +4981,7 @@ impl Render for ProviderView {
             .filter(|info| self.listed(info, &query))
             .collect::<Vec<_>>();
         let empty = cards.is_empty() && !query.is_empty();
-        let more = query.is_empty()
-            && !self.all_providers
-            && catalog(self.kind).iter().any(|info| {
-                !info.built_in && !folded(self.kind, info.id) && !self.listed(info, "")
-            });
+        let none_added = cards.is_empty() && query.is_empty();
         let reauth_banner = (self.kind == ProviderKind::Llm)
             .then(|| subscription_info(&provider))
             .flatten()
@@ -5069,7 +5184,7 @@ impl Render for ProviderView {
                             && matches!(provider.as_str(), "soniqo" | "apple_speech" | "local_file"),
                         |view| {
                             view.child(controls::description(
-                                "Picking a model downloads it. Remove downloaded models in the Advanced tab.",
+                                "Picking a model downloads it. Downloaded models are listed under On-device models.",
                                 &colors,
                             ))
                         },
@@ -5100,23 +5215,11 @@ impl Render for ProviderView {
                         view.child(controls::description(self.status.clone(), &colors))
                     })
                     .children(cards.into_iter().map(|info| self.card(info, &colors, cx)))
-                    .when(more, |view| {
-                        let label = crate::i18n::t_resolved("Add a provider", cx);
-                        view.child(div().flex().child(crate::i18n::locale_scope(
-                            "locale:add-provider",
-                            label.locale,
-                            controls::outline_button(
-                                "add-provider",
-                                label.text,
-                                true,
-                                &colors,
-                                Some(Box::new(cx.listener(|this, _, _, cx| {
-                                    this.all_providers = true;
-                                    cx.notify();
-                                }))),
-                            )
-                            .debug_selector(|| "add-provider".into()),
-                        )))
+                    .when(none_added, |view| {
+                        view.child(controls::description(
+                            "Add a provider with your own API key using Add model.",
+                            &colors,
+                        ))
                     })
                     .when(empty, |view| {
                         view.child(
@@ -6026,7 +6129,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn providers_not_in_use_wait_behind_add_a_provider(cx: &mut TestAppContext) {
+    fn providers_not_in_use_are_added_from_add_model_and_saved_once_complete(
+        cx: &mut TestAppContext,
+    ) {
         let fixture = fixture(cx);
         fixture.pick("deepgram", cx);
         // Settings kept only in the pre-2.0 document still count as in use, and ChatGPT, folded
@@ -6073,12 +6178,53 @@ mod tests {
         assert!(cx.debug_bounds("provider-card-gladia").is_some());
         assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
 
-        let add = cx.debug_bounds("add-provider").expect("Add a provider");
-        cx.simulate_click(add.center(), gpui::Modifiers::none());
+        let offered = view.read_with(cx, |view, _| {
+            view.addable()
+                .iter()
+                .map(|info| info.id)
+                .collect::<Vec<_>>()
+        });
+        assert!(offered.contains(&"assemblyai"), "{offered:?}");
+        assert!(!offered.contains(&"deepgram"), "{offered:?}");
+
+        // Picked in Add model, a provider opens as a card that Cancel drops unsaved.
+        view.update(cx, |view, cx| view.add_provider("assemblyai", cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
         assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
-        assert!(cx.debug_bounds("add-provider").is_none());
+        let cancel = cx
+            .debug_bounds("adding-cancel")
+            .expect("the added card's Cancel");
+        cx.simulate_click(cancel.center(), gpui::Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
+
+        // It isn't saved without its API key, and stays listed once it is.
+        view.update(cx, |view, cx| {
+            view.add_provider("assemblyai", cx);
+            view.save_provider(cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| (view.adding, view.status.clone())),
+            (Some("assemblyai"), "Enter an API key.".to_owned())
+        );
+        view.update(cx, |view, cx| {
+            view.secret
+                .update(cx, |input, cx| input.set_text("key".into(), cx));
+            view.save_provider(cx);
+        });
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if view.read_with(cx, |view, _| {
+                view.adding.is_none() && view.operation.is_none() && view.pending_reload.is_none()
+            }) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(view.read_with(cx, |view, _| view.configured("assemblyai")));
+        view.update(cx, |view, cx| view.toggle_card("assemblyai", cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
 
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
         for _ in 0..400 {
@@ -6512,21 +6658,89 @@ mod tests {
         fixture.shutdown();
     }
 
+    /// The Models surface with one downloaded transcription model, whose Use saves Deepgram as
+    /// the transcription choice.
+    struct UseSavesDeepgram(desktop_runtime::RuntimeHandle);
+
+    impl super::super::services::ProductServices for UseSavesDeepgram {
+        fn load(
+            &self,
+            _: super::super::services::Surface,
+            _: super::super::services::Request,
+        ) -> futures::future::BoxFuture<'static, Result<super::super::services::Panel>> {
+            use super::super::services::{Action, Panel, Row, Scope};
+            let operations = [
+                ("use", "Use", Action::StartModel),
+                ("delete", "Delete", Action::DeleteModel),
+            ]
+            .map(|(suffix, label, action)| {
+                super::super::local::operation(
+                    &format!("parakeet:{suffix}"),
+                    label,
+                    action,
+                    Some("parakeet"),
+                )
+            });
+            Box::pin(async move {
+                Ok(Panel {
+                    scope: Scope::default(),
+                    status: "".into(),
+                    rows: Arc::from([Row {
+                        id: "parakeet".into(),
+                        title: "Parakeet".into(),
+                        detail: "Downloaded".into(),
+                    }]),
+                    fields: Arc::from([]),
+                    operations: Arc::from(operations),
+                    permissions_ready: true,
+                })
+            })
+        }
+
+        fn perform(
+            &self,
+            _: super::super::services::Surface,
+            _: super::super::services::Request,
+            _: super::super::services::Mutation,
+        ) -> futures::future::BoxFuture<'static, Result<super::super::services::Outcome>> {
+            let saved = self.0.submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('current_stt_provider', '\"deepgram\"'), ('current_stt_model', '\"nova-3\"')".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            });
+            Box::pin(async move {
+                saved?.receive().await?;
+                Ok(super::super::services::Outcome::Refresh)
+            })
+        }
+    }
+
     #[gpui::test]
-    fn a_model_used_in_advanced_shows_in_the_transcription_picker(cx: &mut TestAppContext) {
+    fn a_model_used_on_device_shows_in_the_transcription_picker(cx: &mut TestAppContext) {
         let fixture = fixture(cx);
         cx.update(crate::ui::theme::UiFonts::init);
         let services = fixture.services.clone();
         cx.update(|cx| cx.set_global(services));
         let runtime = fixture.runtime.clone();
+        let models = Arc::new(UseSavesDeepgram(runtime.clone()));
         let (pane, cx) = cx.add_window_view(|window, cx| {
-            super::super::ProductPane::new(
+            super::super::ProductPane::with_services(
                 super::super::LaneContext { runtime },
                 super::super::ProductRoute::Models,
+                models,
+                None,
+                Default::default(),
                 window,
                 cx,
             )
         });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
         let transcription = pane.read_with(cx, |pane, _| pane.providers[0].clone());
         let settle = |cx: &mut gpui::VisualTestContext| {
             for _ in 0..400 {
@@ -6544,29 +6758,20 @@ mod tests {
             panic!("provider view did not settle");
         };
         settle(cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
 
-        // Advanced's Use saves the transcription choice itself.
-        futures::executor::block_on(
-            fixture
-                .runtime
-                .submit(|services| async move {
-                    services
-                        .executor
-                        .execute(
-                            "INSERT INTO app_settings (id, value_json) VALUES ('current_stt_provider', '\"deepgram\"'), ('current_stt_model', '\"nova-3\"')".into(),
-                            vec![],
-                        )
-                        .await
-                        .map_err(failure)
-                })
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        pane.update(cx, |pane, cx| {
-            pane.set_ai_tab(super::super::navigation::AiTab::Transcription, cx)
-        });
-        settle(cx);
+        // The on-device list's Use saves the transcription choice itself.
+        let use_model = cx
+            .debug_bounds("operation-parakeet:use")
+            .expect("the downloaded model's Use");
+        cx.simulate_click(use_model.center(), gpui::Modifiers::none());
+        for _ in 0..400 {
+            settle(cx);
+            if transcription.read_with(cx, |view, _| view.provider()) == "deepgram" {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
         assert_eq!(
             transcription.read_with(cx, |view, _| view.provider()),
             "deepgram"

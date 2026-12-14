@@ -26,7 +26,7 @@ pub struct EngineResources {
 pub const UNAVAILABLE_ON_PLATFORM: &str = "Unavailable on this platform";
 pub const NOT_IN_BUILD: &str = "Not available in this build";
 pub(crate) const MODEL_NOT_DOWNLOADED: &str =
-    "Download the model in Settings > AI > Advanced before starting it";
+    "Download the model with Add model in Settings > AI before starting it";
 pub(crate) const NEEDS_APPLE_SILICON: &str =
     "This model requires Apple Silicon; choose a cloud transcription provider on this platform";
 
@@ -139,6 +139,13 @@ impl ModelService {
                     .map(LocalModel::GgufLlm),
             )
             .collect()
+    }
+
+    /// Whether `id` names an on-device language model rather than a transcription model.
+    pub fn is_language_model(id: &str) -> bool {
+        Self::registry()
+            .iter()
+            .any(|model| matches!(model, LocalModel::GgufLlm(_)) && model.cli_name() == id)
     }
 
     /// Models the download manager is fetching, with their percentage, for the app toast.

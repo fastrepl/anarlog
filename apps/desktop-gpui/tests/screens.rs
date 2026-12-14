@@ -749,10 +749,11 @@ fn settings_pages(
             // AI's Intelligence tab, below the header beside Transcription.
             click(cx, window, 400., chrome + 85.);
             capture(cx, window, out, "settings-ai-intelligence");
-            // Advanced, the on-device models list, after Intelligence.
-            click(cx, window, 560., chrome + 85.);
-            capture(cx, window, out, "settings-ai-advanced");
             click(cx, window, 290., chrome + 85.);
+            // Add model, at the end of the tabs' row, and its dialog's Cancel.
+            click(cx, window, 835., chrome + 85.);
+            capture(cx, window, out, "settings-ai-add-model");
+            click(cx, window, 580., chrome + 496.);
         }
     }
 }

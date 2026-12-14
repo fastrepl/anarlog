@@ -483,6 +483,10 @@ msgstr "Add meeting decisions and follow-ups to a Notion project."
 msgid "Add members"
 msgstr "Add members"
 
+#: src/product/mod.rs
+msgid "Add model"
+msgstr "Add model"
+
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Add names, jargon, or product terms to prefer"
@@ -4292,6 +4296,11 @@ msgstr "Oldest"
 msgid "On this device"
 msgstr "On this device"
 
+#: src/product/local/view.rs
+#: src/product/mod.rs
+msgid "On-device models"
+msgstr "On-device models"
+
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "On-device models can take a few minutes to warm up before text appears."
 msgstr "On-device models can take a few minutes to warm up before text appears."
@@ -4736,6 +4745,10 @@ msgstr "Production"
 #: src/settings/general/e2ee-setup.tsx
 msgid "Protect cloud sync"
 msgstr "Protect cloud sync"
+
+#: src/product/mod.rs
+msgid "Providers"
+msgstr "Providers"
 
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"

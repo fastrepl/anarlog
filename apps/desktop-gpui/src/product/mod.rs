@@ -38,9 +38,11 @@ use gpui::{
 use crate::{
     contracts::{LaneContext, ProductEvent, ProductRoute},
     ui::{
+        components::{Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{Theme, radius, system_font, theme},
     },
+    workspace::resource_list as workspace_list,
 };
 
 use crate::ui::a11y::Accessible;
@@ -77,8 +79,10 @@ pub struct ProductPane {
     service: Option<Entity<SurfaceView>>,
     /// The Permissions surface shown at the end of Privacy and data.
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
-    /// The on-device models list on AI's Advanced tab.
-    local_models: Option<(Entity<SurfaceView>, Subscription)>,
+    /// The on-device models listed on AI's open tab.
+    local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
+    /// AI's Add model dialog is open.
+    add_model: bool,
     active: navigation::Page,
     ai_tab: navigation::AiTab,
     account_ui: account_view::AccountUi,
@@ -185,6 +189,7 @@ impl ProductPane {
             service: None,
             permissions: None,
             local_models: None,
+            add_model: false,
             active: navigation::page("app"),
             ai_tab: navigation::AiTab::default(),
             account_ui: Default::default(),
@@ -264,11 +269,11 @@ impl ProductPane {
         let (page, surface) = match route {
             ProductRoute::Settings => ("app", None),
             ProductRoute::Transcription => {
-                self.ai_tab = navigation::AiTab::Transcription;
+                self.set_ai_tab(navigation::AiTab::Transcription, cx);
                 ("ai", None)
             }
             ProductRoute::Intelligence => {
-                self.ai_tab = navigation::AiTab::Intelligence;
+                self.set_ai_tab(navigation::AiTab::Intelligence, cx);
                 ("ai", None)
             }
             ProductRoute::Account => ("account", None),
@@ -279,7 +284,7 @@ impl ProductPane {
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
             ProductRoute::Models => {
-                self.ai_tab = navigation::AiTab::Advanced;
+                self.set_ai_tab(navigation::AiTab::Transcription, cx);
                 ("ai", None)
             }
             ProductRoute::Integrations => ("developers", Some(Surface::Developers)),
@@ -467,45 +472,83 @@ impl ProductPane {
     }
 
     fn set_ai_tab(&mut self, tab: navigation::AiTab, cx: &mut Context<Self>) {
+        if tab != self.ai_tab {
+            self.drop_drafts(cx);
+        }
         self.ai_tab = tab;
-        self.show_local_models(cx);
+        if let Some((view, _)) = &self.local_models {
+            view.update(cx, |view, cx| {
+                view.show_models(tab == navigation::AiTab::Intelligence, cx)
+            });
+        }
         cx.notify();
     }
 
-    /// Mounts the on-device models list while AI's Advanced tab is open, and suspends it
-    /// otherwise so it stops checking on downloads.
+    /// The open AI tab's provider list.
+    fn ai_providers(&self) -> Option<&Entity<providers::ProviderView>> {
+        let index = navigation::AiTab::ALL
+            .iter()
+            .position(|tab| *tab == self.ai_tab)?;
+        self.providers.get(index)
+    }
+
+    /// Drops the provider or on-device model being added on AI's open tab.
+    fn drop_drafts(&mut self, cx: &mut Context<Self>) {
+        self.add_model = false;
+        if let Some(view) = self.ai_providers() {
+            view.update(cx, |view, cx| view.drop_draft(cx));
+        }
+        if let Some((view, _)) = &self.local_models {
+            view.update(cx, |view, cx| view.drop_model_draft(cx));
+        }
+    }
+
+    /// Opens Add model, dropping anything added before that wasn't finished.
+    fn open_add_model(&mut self, cx: &mut Context<Self>) {
+        self.drop_drafts(cx);
+        self.add_model = true;
+        cx.notify();
+    }
+
+    /// Mounts the on-device models list while the AI page is open, and suspends it otherwise so
+    /// it stops checking on downloads.
     fn show_local_models(&mut self, cx: &mut Context<Self>) {
-        let shown = self.active.id == "ai"
-            && self.service.is_none()
-            && self.ai_tab == navigation::AiTab::Advanced;
+        let shown = self.active.id == "ai" && self.service.is_none();
         if shown == self.local_models.is_some() {
             return;
         }
+        self.add_model = false;
         if let Some((view, _)) = self.local_models.take() {
-            view.update(cx, |view, cx| view.suspend(cx));
-            // Advanced's Use and Start save the model themselves, so the pickers reload.
-            for view in &self.providers {
-                view.update(cx, |view, cx| view.refresh(cx));
-            }
+            view.update(cx, |view, _| view.suspend());
             return;
         }
+        let language = self.ai_tab == navigation::AiTab::Intelligence;
         let view = cx.new(|cx| {
-            SurfaceView::new(
+            let mut view = local::view::LocalSettingsView::new(
                 self.services.clone(),
-                self.cloud.clone(),
                 Surface::Models,
                 self.scope.clone(),
                 cx,
-            )
+            );
+            view.show_models(language, cx);
+            view
         });
-        let subscription = cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
-            cx.emit(event.clone())
-        });
-        self.local_models = Some((view, subscription));
+        let subscriptions = [
+            cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
+                cx.emit(event.clone())
+            }),
+            // Use, Start and Delete can change the saved model, so the pickers reload.
+            cx.subscribe(&view, |this, _, _: &local::view::ModelsChanged, cx| {
+                for view in &this.providers {
+                    view.update(cx, |view, cx| view.refresh(cx));
+                }
+            }),
+        ];
+        self.local_models = Some((view, subscriptions));
     }
 
-    /// Downloads the on-device model picked in a transcription model menu, as the Advanced
-    /// tab's Download does.
+    /// Downloads the on-device model picked in a transcription model menu, as Download on an
+    /// on-device model does.
     fn download_model(
         &mut self,
         view: Entity<providers::ProviderView>,
@@ -545,8 +588,11 @@ impl ProductPane {
         self.service
             .iter()
             .chain(self.permissions.as_ref().map(|(view, _)| view))
-            .chain(self.local_models.as_ref().map(|(view, _)| view))
             .any(|view| view.read(cx).has_unsaved(cx))
+            || self
+                .local_models
+                .as_ref()
+                .is_some_and(|(view, _)| view.read(cx).has_unsaved())
     }
 
     /// Whether a provider has unsaved edits, opening its AI tab so they're on screen.
@@ -554,7 +600,7 @@ impl ProductPane {
         let Some(index) = self
             .providers
             .iter()
-            .position(|view| view.read(cx).has_unsaved(cx))
+            .position(|view| view.read(cx).has_unsaved_besides_adding(cx))
         else {
             return false;
         };
@@ -565,6 +611,9 @@ impl ProductPane {
     }
 
     fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
+        if page != self.active {
+            self.drop_drafts(cx);
+        }
         if page != self.active && self.show_unsaved_provider(cx) {
             self.notice = "Save or restore provider edits before changing pages.".into();
             cx.notify();
@@ -615,16 +664,11 @@ impl ProductPane {
         let query = self.search.read(cx).buffer.text.clone();
         let page = self.active;
         let locale = crate::i18n::current_locale(cx);
-        if page.id == "ai" && !query.trim().is_empty() && navigation::matches(page, &query, locale)
+        if page.id == "ai"
+            && navigation::matches(page, &query, locale)
+            && let Some(tab) = navigation::ai_tab(&query, locale)
         {
-            match navigation::ai_tab(&query, locale) {
-                Some(tab) => self.set_ai_tab(tab, cx),
-                // Rows both provider tabs hold aren't in Advanced.
-                None if self.ai_tab == navigation::AiTab::Advanced => {
-                    self.set_ai_tab(navigation::AiTab::Transcription, cx)
-                }
-                None => {}
-            }
+            self.set_ai_tab(tab, cx);
         }
         if !navigation::opens_advanced(page, &query, locale) {
             return;
@@ -985,6 +1029,11 @@ impl ProductPane {
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| this.set_ai_tab(tab, cx)))
                 });
+                let local_models = self
+                    .local_models
+                    .as_ref()
+                    .map(|(view, _)| view.clone())
+                    .filter(|view| !view.read(cx).shows_nothing());
                 let content = match self.ai_tab {
                     navigation::AiTab::Transcription => {
                         let vocabulary = self
@@ -999,20 +1048,177 @@ impl ProductPane {
                             .flex_col()
                             .gap_10()
                             .children(self.providers.first().cloned())
+                            .children(local_models)
                             .children(vocabulary)
                     }
-                    navigation::AiTab::Intelligence => {
-                        div().children(self.providers.get(1).cloned())
-                    }
-                    navigation::AiTab::Advanced => {
-                        div().children(self.local_models.as_ref().map(|(view, _)| view.clone()))
-                    }
+                    navigation::AiTab::Intelligence => div()
+                        .flex()
+                        .flex_col()
+                        .gap_10()
+                        .children(self.providers.get(1).cloned())
+                        .children(local_models),
                 };
-                view.child(div().flex().child(
-                    controls::tabs("ai-tabs", label.text, tabs, colors).a11y_language(label.locale),
-                ))
+                let add = crate::i18n::t_resolved("Add model", cx);
+                view.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            controls::tabs("ai-tabs", label.text, tabs, colors)
+                                .a11y_language(label.locale),
+                        )
+                        .child(
+                            Button::new("add-model", ButtonVariant::Outline, colors)
+                                .child(controls::icon(
+                                    "editor/PlusIcon.svg",
+                                    14.,
+                                    colors.foreground,
+                                ))
+                                .label(add.text)
+                                .a11y_language(add.locale)
+                                .debug_selector(|| "add-model".into())
+                                .on_click(cx.listener(|this, _, _, cx| this.open_add_model(cx))),
+                        ),
+                )
                 .child(content)
             })
+    }
+}
+
+impl ProductPane {
+    /// Add model: the providers not yet in the open AI tab's list and its on-device models.
+    /// Picking one adds it to the tab's list to finish there.
+    fn add_model_dialog(
+        &self,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        if !self.add_model || self.active.id != "ai" || self.service.is_some() {
+            return None;
+        }
+        let providers = self
+            .ai_providers()
+            .map(|view| view.read(cx).addable())
+            .unwrap_or_default();
+        let models = self
+            .local_models
+            .as_ref()
+            .map(|(view, _)| view.read(cx).addable_models())
+            .unwrap_or_default();
+        let title = crate::i18n::t_resolved("Add model", cx);
+        let group = |label: &'static str, cx: &mut Context<Self>| {
+            div()
+                .px_2()
+                .pt_3()
+                .pb_1()
+                .text_xs()
+                .line_height(px(16.))
+                .font_weight(crate::ui::theme::MEDIUM)
+                .text_color(colors.muted_foreground)
+                .child(crate::i18n::t(label, cx))
+        };
+        let entry = |id: String, logo: Option<gpui::AnyElement>, name: SharedString| {
+            div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || id.clone())
+                .a11y_button(name.clone())
+                .h(px(32.))
+                .px_2()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_2()
+                .rounded(radius::MD)
+                .text_sm()
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.accent))
+                .children(logo)
+                .child(name)
+        };
+        let provider_group = (!providers.is_empty()).then(|| group("Providers", cx));
+        let provider_entries = providers
+            .into_iter()
+            .map(|info| {
+                let id = info.id;
+                entry(
+                    format!("add-model-{id}"),
+                    Some(providers::provider_logo(info, 14., colors)),
+                    info.name.into(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.add_model = false;
+                    if let Some(view) = this.ai_providers() {
+                        view.update(cx, |view, cx| view.add_provider(id, cx));
+                    }
+                    cx.notify();
+                }))
+            })
+            .collect::<Vec<_>>();
+        let model_group = (!models.is_empty()).then(|| group("On-device models", cx));
+        let model_entries = models
+            .into_iter()
+            .map(|row| {
+                let id = row.id.clone();
+                entry(
+                    format!("add-model-{id}"),
+                    None,
+                    row.title.to_string().into(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.add_model = false;
+                    if let Some((view, _)) = &this.local_models {
+                        view.update(cx, |view, cx| view.add_model(id.clone(), cx));
+                    }
+                    cx.notify();
+                }))
+            })
+            .collect::<Vec<_>>();
+        // Opaque: the list would be hard to read over the page showing through.
+        let dialog = workspace_list::glass_dialog(*colors)
+            .w(px(360.))
+            .bg(colors.background)
+            .a11y_dialog_language(title.text, title.locale)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(20.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title.text),
+                    )
+                    .child(controls::description(
+                        crate::i18n::t(self.ai_tab.tooltip(), cx).to_owned(),
+                        colors,
+                    )),
+            )
+            .child(
+                div()
+                    .id("add-model-options")
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(provider_group)
+                    .children(provider_entries)
+                    .children(model_group)
+                    .children(model_entries),
+            )
+            .child(div().flex().justify_end().child(
+                workspace_list::dialog_button("dialog-cancel", "Cancel", false, *colors).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.add_model = false;
+                        cx.notify();
+                    }),
+                ),
+            ));
+        Some(workspace_list::modal(window, dialog.into_any_element()))
     }
 }
 
@@ -1034,6 +1240,7 @@ impl Render for ProductPane {
         let header = self.header(&colors, cx);
         let page = self.page(&colors, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
+        let add_model = self.add_model_dialog(&colors, window, cx);
         div()
             .relative()
             .size_full()
@@ -1044,8 +1251,12 @@ impl Render for ProductPane {
             .font_family(system_font(cx))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    this.search
-                        .update(cx, |search, cx| search.set_text(String::new(), cx));
+                    if this.add_model {
+                        this.add_model = false;
+                    } else {
+                        this.search
+                            .update(cx, |search, cx| search.set_text(String::new(), cx));
+                    }
                     cx.notify();
                 }
             }))
@@ -1075,6 +1286,7 @@ impl Render for ProductPane {
                     ),
             )
             .children(dialog)
+            .children(add_model)
     }
 }
 
@@ -1138,7 +1350,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_header_titles_the_open_page_on_the_back_arrows_line_and_local_models_open_on_ai_advanced(
+    fn the_header_titles_the_open_page_on_the_back_arrows_line_and_models_open_on_ai(
         cx: &mut TestAppContext,
     ) {
         cx.executor().allow_parking();
@@ -1175,16 +1387,34 @@ mod tests {
         assert!(title.left() > home.right());
         assert_eq!(pane.read_with(cx, |pane, cx| pane.title(cx)), "AI");
         let open = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
-            pane.read_with(cx, |pane, _| (pane.ai_tab, pane.local_models.is_some()))
+            pane.read_with(cx, |pane, _| {
+                (pane.ai_tab, pane.local_models.is_some(), pane.add_model)
+            })
         };
-        assert_eq!(open(&pane, cx), (navigation::AiTab::Advanced, true));
+        assert_eq!(
+            open(&pane, cx),
+            (navigation::AiTab::Transcription, true, false)
+        );
 
-        let transcription = cx
-            .debug_bounds("ai-tab-transcription")
-            .expect("AI's Transcription tab");
-        cx.simulate_click(transcription.center(), Modifiers::none());
+        let add = cx.debug_bounds("add-model").expect("Add model");
+        let tabs = cx.debug_bounds("ai-tab-intelligence").expect("AI's tabs");
+        assert_eq!(add.center().y, tabs.center().y, "{add:?} beside {tabs:?}");
+        cx.simulate_click(add.center(), Modifiers::none());
         cx.run_until_parked();
-        assert_eq!(open(&pane, cx), (navigation::AiTab::Transcription, false));
+        assert_eq!(
+            open(&pane, cx),
+            (navigation::AiTab::Transcription, true, true)
+        );
+
+        pane.update(cx, |pane, cx| {
+            pane.set_ai_tab(navigation::AiTab::Intelligence, cx)
+        });
+        assert_eq!(
+            open(&pane, cx),
+            (navigation::AiTab::Intelligence, true, false)
+        );
+        pane.update(cx, |pane, cx| pane.select_page(navigation::page("app"), cx));
+        assert!(!pane.read_with(cx, |pane, _| pane.local_models.is_some()));
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
@@ -1229,9 +1459,6 @@ mod tests {
         for (query, expected) in [
             ("reasoning effort", navigation::AiTab::Intelligence),
             ("vocabulary", navigation::AiTab::Transcription),
-            ("local models", navigation::AiTab::Advanced),
-            ("", navigation::AiTab::Advanced),
-            ("your own providers", navigation::AiTab::Transcription),
         ] {
             pane.update(cx, |pane, cx| {
                 pane.search
@@ -1240,6 +1467,124 @@ mod tests {
             });
             assert_eq!(tab(&pane, cx), expected, "searching {query:?}");
         }
+
+        drop(pane);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The Models surface with one transcription model that isn't downloaded.
+    struct ModelToDownload;
+
+    impl ProductServices for ModelToDownload {
+        fn load(
+            &self,
+            _: Surface,
+            _: services::Request,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<services::Panel>> {
+            Box::pin(async move {
+                Ok(services::Panel {
+                    scope: Scope::default(),
+                    status: "".into(),
+                    rows: Arc::from([services::Row {
+                        id: "parakeet".into(),
+                        title: "Parakeet".into(),
+                        detail: "Not downloaded".into(),
+                    }]),
+                    fields: Arc::from([]),
+                    operations: Arc::from([local::operation(
+                        "parakeet:download",
+                        "Download",
+                        services::Action::DownloadModel,
+                        Some("parakeet"),
+                    )]),
+                    permissions_ready: true,
+                })
+            })
+        }
+
+        fn perform(
+            &self,
+            _: Surface,
+            _: services::Request,
+            _: services::Mutation,
+        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<services::Outcome>>
+        {
+            Box::pin(async { Ok(services::Outcome::Refresh) })
+        }
+    }
+
+    #[gpui::test]
+    fn an_on_device_model_picked_in_add_model_is_listed_until_left(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let services = Arc::new(ModelToDownload);
+
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            ProductPane::with_services(
+                LaneContext {
+                    runtime: runtime.clone(),
+                },
+                ProductRoute::Transcription,
+                services,
+                None,
+                Scope::default(),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        let listed = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
+            pane.read_with(cx, |pane, cx| {
+                !pane
+                    .local_models
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .read(cx)
+                    .shows_nothing()
+            })
+        };
+        assert!(!listed(&pane, cx));
+
+        let add = |cx: &mut gpui::VisualTestContext| {
+            let button = cx.debug_bounds("add-model").expect("Add model");
+            cx.simulate_click(button.center(), Modifiers::none());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let model = cx
+                .debug_bounds("add-model-parakeet")
+                .expect("the transcription model in Add model");
+            cx.simulate_click(model.center(), Modifiers::none());
+            cx.run_until_parked();
+        };
+        add(cx);
+        assert!(listed(&pane, cx));
+        assert!(!pane.read_with(cx, |pane, _| pane.add_model));
+
+        // Reopening Add model drops it, and so does leaving its tab.
+        pane.update(cx, |pane, cx| pane.open_add_model(cx));
+        assert!(!listed(&pane, cx));
+        pane.update(cx, |pane, cx| {
+            pane.add_model = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        add(cx);
+        assert!(listed(&pane, cx));
+        for tab in [
+            navigation::AiTab::Intelligence,
+            navigation::AiTab::Transcription,
+        ] {
+            pane.update(cx, |pane, cx| pane.set_ai_tab(tab, cx));
+        }
+        assert!(!listed(&pane, cx));
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
