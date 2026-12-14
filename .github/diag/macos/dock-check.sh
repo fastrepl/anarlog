@@ -157,13 +157,17 @@ hover_shots() {
   park
 }
 # Records the screen rect "x,y,w,h" in $3 for $2 seconds as <name>.mov in light appearance and
-# <name>-dark.mov in dark, the pointer parked. Without a movie it keeps a burst of stills instead.
+# <name>-dark.mov in dark. The pointer rests inside the window above the dock, so the app sees it
+# leave the button and drops its tooltip. Without a movie it keeps a burst of stills instead.
 clip() {
-  local name=$1 secs=$2 rect=$3 file rec
+  local name=$1 secs=$2 rect=$3 file rec mx my mw mh
+  IFS=, read -r mx my mw mh <<<"$main_rect"
   for theme in light dark; do
     [[ $theme == dark ]] && appearance true
     frontmost
-    park
+    pointer move $((mx + mw / 2)) $((my + mh / 3)) >/dev/null
+    sleep 1
+    pointer move $((mx + mw / 2 + 40)) $((my + mh / 3)) >/dev/null
     sleep 2
     file=$name
     [[ $theme == dark ]] && file=$name-dark

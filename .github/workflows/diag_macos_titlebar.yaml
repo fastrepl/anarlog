@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [control, variant-a, candidate]
+        side: [candidate]
     runs-on: macos-26
     # desktop_cd's release build of the app takes about 45 minutes cold, and no cache covers it.
     timeout-minutes: 120
@@ -137,4 +137,4 @@ jobs:
         with:
           pattern: diag-dock-*
           path: ${{ runner.temp }}/diag
-      - run: python3 -I .github/diag/macos/dock-verdict.py table "$RUNNER_TEMP/diag/diag-dock-control" "$RUNNER_TEMP/diag/diag-dock-variant-a" "$RUNNER_TEMP/diag/diag-dock-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python3 -I .github/diag/macos/dock-verdict.py table "$RUNNER_TEMP/diag/diag-dock-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
