@@ -777,26 +777,21 @@ fn folder_material_commands_copy_checksum_and_soft_delete_the_catalog_entry() {
 }
 
 /// Accepts the next connection on a nonblocking `listener` as a blocking stream, failing naming
-/// `what` after fifteen seconds.
+/// `what` if none arrives.
 fn accept_within(listener: &TcpListener, what: &str) -> TcpStream {
-    let started = std::time::Instant::now();
-    loop {
-        match listener.accept() {
-            Ok((stream, _)) => {
-                // Windows accepts inherit the listener's nonblocking mode.
-                stream.set_nonblocking(false).unwrap();
-                return stream;
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                assert!(
-                    started.elapsed() < Duration::from_secs(15),
-                    "never saw {what} within 15s"
-                );
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(error) => panic!("{error}"),
+    let mut accepted = None;
+    crate::test_support::block_until(what, || match listener.accept() {
+        Ok((stream, _)) => {
+            accepted = Some(stream);
+            true
         }
-    }
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => false,
+        Err(error) => panic!("{error}"),
+    });
+    let stream = accepted.unwrap();
+    // Windows accepts inherit the listener's nonblocking mode.
+    stream.set_nonblocking(false).unwrap();
+    stream
 }
 
 fn provider_fixture(
@@ -1288,7 +1283,8 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
+        let server_address = listener.local_addr().unwrap();
+        let address = format!("http://{server_address}");
         let stop_server = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop_flag = stop_server.clone();
         let unexpected_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1331,17 +1327,13 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
             )
             .unwrap();
             drop(stream);
-            while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        unexpected_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        drop(stream);
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("{error}"),
+            listener.set_nonblocking(false).unwrap();
+            for stream in listener.incoming() {
+                if stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
                 }
+                stream.unwrap();
+                unexpected_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
         });
 
@@ -1399,7 +1391,9 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
         let messages = starters.receive().await.unwrap();
         assert_eq!(messages, ["Anarlog quit before this step"]);
         quitting.join().unwrap().unwrap();
+        // The accept blocks until a connection arrives, so connect once to let it see the stop.
         stop_server.store(true, std::sync::atomic::Ordering::SeqCst);
+        TcpStream::connect(server_address).expect("wake the fixture listener");
         server.join().unwrap();
         assert_eq!(
             unexpected_requests.load(std::sync::atomic::Ordering::SeqCst),
@@ -4697,6 +4691,7 @@ fn cancelled_brief_commit_or_save_while_queued_writes_zero_sessions_or_notes() {
         entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
         let cancel_save = CancellationToken::new();
+        let admitted = runtime.metrics().accepted;
         let save_handle = {
             let runtime = runtime.clone();
             let session = existing.clone();
@@ -4714,8 +4709,9 @@ fn cancelled_brief_commit_or_save_while_queued_writes_zero_sessions_or_notes() {
                 ))
             })
         };
-        // Give the spawned thread a moment to submit onto the blocked DB queue before cancelling.
-        std::thread::sleep(Duration::from_millis(50));
+        crate::test_support::block_until("the save to queue behind the blocker", || {
+            runtime.metrics().accepted > admitted
+        });
         cancel_save.cancel();
         release_tx.send(()).unwrap();
         blocker.receive().await.unwrap();
