@@ -540,7 +540,7 @@ enum MenuAction {
     MeetingInfo,
     MoveTo,
     VersionHistory,
-    Listen,
+    Listen { start: bool },
     Retranscribe,
     UploadAudio,
     UploadTranscript,
@@ -2293,7 +2293,7 @@ impl NoteView {
             ],
             // Shipping's recording rows follow Listen in its group.
             std::iter::once(
-                MenuItem::new(Listen, listen_icon, listen_label)
+                MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
                     .disabled(self.mode == SessionMode::Finalizing),
             )
             .chain(self.recording_menu_items(cx))
@@ -2844,7 +2844,7 @@ impl NoteView {
         };
         let id = session.summary.id.clone();
         match action {
-            MenuAction::Listen => self.toggle_recording(cx),
+            MenuAction::Listen { start } => self.start_or_stop(start, cx),
             MenuAction::Retranscribe => {
                 let runtime = self.runtime.clone();
                 Uploads::global(cx)
@@ -2882,16 +2882,17 @@ impl NoteView {
         }
     }
 
-    fn toggle_recording(&mut self, cx: &mut Context<Self>) {
+    /// A Start while the note finalizes would be refused as busy, so it stays a no-op Stop.
+    fn start_or_stop(&mut self, start: bool, cx: &mut Context<Self>) {
         if let Some(session) = &self.current {
             let session_id = session.summary.id.clone();
             cx.emit(WorkspaceEvent::Meeting(
-                if self.mode != SessionMode::Inactive {
+                if start && self.mode != SessionMode::Finalizing {
+                    MeetingIntent::Start { session_id }
+                } else {
                     MeetingIntent::Stop {
                         sessions: vec![session_id],
                     }
-                } else {
-                    MeetingIntent::Start { session_id }
                 },
             ));
         }
@@ -3691,7 +3692,7 @@ impl NoteView {
             .cursor_pointer()
             .a11y_button(control.text)
             .a11y_language(control.locale)
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_recording(cx)))
+            .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
             .map(|view| {
                 if recording {
                     view.child(icon("editor/SquareIcon.svg", 12., rgb(RECORD_RED).into()))
@@ -4414,7 +4415,7 @@ impl Render for NoteView {
                             cx.subscribe(&transcript, |this, _, event, cx| match event {
                                 TranscriptEvent::ResumeListening => {
                                     if this.mode == SessionMode::Inactive {
-                                        this.toggle_recording(cx)
+                                        this.start_or_stop(true, cx)
                                     }
                                 }
                                 TranscriptEvent::OpenTranscriptionSettings => {
@@ -5021,6 +5022,107 @@ mod tests {
                 "Meeting info {info:?} opens on the wrong side of {menu:?}"
             );
         }
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// The header's Stop and the ••• menu's Stop listening toggled on click, so a recording that
+    /// ended before the note repainted turned a click on the visible Stop into a new recording,
+    /// and a Record shown before a recording started elsewhere stopped it.
+    #[gpui::test]
+    fn recording_controls_send_the_action_they_show(cx: &mut gpui::TestAppContext) {
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let id = futures::executor::block_on(
+            runtime.create_note("Weekly sync".into()).unwrap().receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        cx.update(crate::ui::theme::UiFonts::init);
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        cx.update(|_, cx| {
+            let sent = sent.clone();
+            cx.subscribe(&note, move |_, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::Meeting(intent) = event {
+                    sent.borrow_mut().push(format!("{intent:?}"));
+                }
+            })
+            .detach();
+        });
+        note.update(cx, |note, cx| note.open(id.clone(), cx));
+        cx.simulate_resize(gpui::size(px(910.), px(600.)));
+        settle(cx, |cx| {
+            note.read_with(cx, |note, _| note.current.is_some())
+        });
+        let start = format!(
+            "{:?}",
+            MeetingIntent::Start {
+                session_id: id.clone()
+            }
+        );
+        let stop = format!(
+            "{:?}",
+            MeetingIntent::Stop {
+                sessions: vec![id.clone()]
+            }
+        );
+        use SessionMode::*;
+        let mut wrong = Vec::new();
+        // A click during Finalizing stays the no-op Stop it always sent.
+        for (shown, clicked, expected) in [
+            (Active, Inactive, &stop),
+            (Active, Finalizing, &stop),
+            (Inactive, Active, &start),
+            (Inactive, Finalizing, &stop),
+            (Active, Active, &stop),
+            (Inactive, Inactive, &start),
+        ] {
+            for in_menu in [false, true] {
+                note.update(cx, |note, cx| {
+                    note.mode = shown;
+                    cx.notify();
+                });
+                settle(cx, |_| true);
+                let more = cx.debug_bounds("note-more").expect("the header shows More");
+                let target = if in_menu {
+                    cx.simulate_click(more.center(), gpui::Modifiers::none());
+                    settle(cx, |cx| cx.debug_bounds("note-actions").is_some());
+                    let menu = cx.debug_bounds("note-actions").unwrap();
+                    let top = note.read_with(cx, |note, cx| {
+                        let items = note.menu_items(cx);
+                        let listen = items
+                            .iter()
+                            .find(|item| matches!(item.action, MenuAction::Listen { .. }))
+                            .map(|item| item.action)
+                            .unwrap();
+                        menu_row_top(&items, listen).unwrap()
+                    });
+                    gpui::point(menu.left() + px(40.), menu.top() + top + px(16.))
+                } else {
+                    // Record and Stop sit just before More.
+                    gpui::point(more.left() - px(24.), more.center().y)
+                };
+                cx.simulate_mouse_down(target, MouseButton::Left, gpui::Modifiers::none());
+                // The recording changes after the press is drawn and before the release is.
+                note.update(cx, |note, _| note.mode = clicked);
+                cx.simulate_mouse_up(target, MouseButton::Left, gpui::Modifiers::none());
+                let got = std::mem::take(&mut *sent.borrow_mut());
+                if got != [expected.clone()] {
+                    let control = if in_menu { "menu" } else { "header" };
+                    wrong.push(format!(
+                        "{control} shown {shown:?}, released {clicked:?}: {got:?}"
+                    ));
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
