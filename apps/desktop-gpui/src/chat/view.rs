@@ -319,7 +319,7 @@ pub fn home_inset(chat: &Entity<ChatView>, cx: &App) -> f32 {
 pub fn overlay(
     chat: &Entity<ChatView>,
     route: &Route,
-    button: Option<AnyElement>,
+    button: Option<Stateful<Div>>,
     window: &Window,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -337,6 +337,17 @@ pub fn overlay(
                 && (mode == ChatMode::FloatingClosed || button.is_some()) =>
         {
             let open = chat.clone();
+            let with_field = mode == ChatMode::FloatingClosed;
+            let with_button = button.is_some();
+            // The bar's outer ends are fully round, so the button and the field read as one pill
+            // split in two; the sides facing each other keep the field's corner.
+            let button = button.map(|button| {
+                if with_field {
+                    button.rounded_l(radius::FULL)
+                } else {
+                    button.rounded(radius::FULL)
+                }
+            });
             let cta = if matches!(route, Route::Task(_)) {
                 crate::i18n::t_resolved("Work on this task", cx)
             } else {
@@ -363,9 +374,11 @@ pub fn overlay(
                             .flex()
                             .gap_1()
                             .children(button)
-                            .when(mode == ChatMode::FloatingClosed, |bar| {
+                            .when(with_field, |bar| {
                                 bar.block_mouse_except_scroll().child(
                                     field(window)
+                                        .rounded_r(radius::FULL)
+                                        .when(!with_button, |field| field.rounded_l(radius::FULL))
                                         .id("chat-cta")
                                         .a11y_button(cta.text)
                                         .a11y_language(cta.locale)

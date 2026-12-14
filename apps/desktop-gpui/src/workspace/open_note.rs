@@ -23,9 +23,9 @@ use desktop_runtime::{
     RuntimeHandle, SessionId,
 };
 use gpui::{
-    AnyElement, AnyView, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla, MouseButton,
-    MouseDownEvent, Pixels, Point, Render, SharedString, Subscription, Task, Window, canvas, div,
-    prelude::*, px, rgb, svg,
+    AnyElement, AnyView, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Task,
+    Window, canvas, div, prelude::*, px, rgb, svg,
 };
 use serde_json::{Value, json};
 
@@ -3661,7 +3661,7 @@ impl NoteView {
         &self,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<Stateful<Div>> {
         let current = self.current.as_ref()?;
         // Like the rest of the note, hidden while the note is locked.
         if crate::application::lock::note_access(&current.summary.id, cx)
@@ -3692,8 +3692,7 @@ impl NoteView {
             .when(!finalizing, |button| {
                 button
                     .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
-            })
-            .into_any_element(),
+            }),
         )
     }
 

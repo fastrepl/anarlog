@@ -370,8 +370,7 @@ impl Render for WorkspaceView {
                     .when_some(on_mic, |button, app| {
                         crate::chat::will_record(button, &app, window, cx)
                     })
-                    .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx)))
-                    .into_any_element(),
+                    .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx))),
             )
         };
         let surface = div()
