@@ -124,11 +124,11 @@ Anarlog can post a line in meeting chat when listening starts. The setting is **
 
 ## Where does Anarlog fit after the bots leave?
 
-**Anarlog captures on the computer already in the call, keeps the canonical record in local SQLite, and does not use Zoom RTMS in the default desktop product.**
+**Anarlog captures on the computer already in the call, keeps notes and transcripts in local SQLite, and does not use Zoom RTMS in the default desktop product.**
 
 The [security page](/security/) states the capture rule: "Nothing in the default product joins a meeting as a participant." Microphone plus system audio on the machine you used to join. Zoom's bot policy and RTMS approval screens do not apply to that path, including when a client hosts. They are Zoom's access-control for Zoom-mediated streams. They are not a substitute for recording consent. Do not use local capture to dodge a host who refused an app.
 
-Notes, transcripts, and recordings live in local SQLite (for example `~/Library/Application Support/anarlog/app.db` on macOS). Audio on disk can be discarded when capture stops, or kept for a day, three days, a week, a month, or indefinitely; IT can pin that choice with `managed_settings.json` ([security](/security/)). Markdown is an export. The database is the store.
+Notes and transcripts sit in local SQLite (for example `~/Library/Application Support/anarlog/app.db` on macOS). Recording audio is a file beside that database, not a blob in it. Audio on disk can be discarded when capture stops, or kept for a day, three days, a week, a month, or indefinitely; IT can pin that choice with `managed_settings.json` ([security](/security/)). Markdown is an export. The database is the store for the note and transcript.
 
 Speech-to-text is a separate choice from summaries:
 
