@@ -8,42 +8,69 @@ the merge commit, so HEAD^1 is the base branch.
 Usage: check_test_waits.py [BASE]   (default HEAD^1)
 """
 
+import re
 import subprocess
 import sys
 
 DESKTOP = "apps/desktop-gpui"
-CHECKS = [
-    ("allow_parking", r"allow_parking", [f"{DESKTOP}/*.rs"]),
-    (
-        "wall-clock waits",
-        r"thread::sleep|tokio::time::sleep|Instant::now|timeout\(",
-        [f"{DESKTOP}/tests/*.rs", f"{DESKTOP}/src/*tests.rs"],
-    ),
-]
+WAITS = r"thread::sleep|tokio::time::sleep|Instant::now|timeout\("
+TEST_FILES = [f"{DESKTOP}/tests/*.rs", f"{DESKTOP}/src/*tests.rs"]
+SOURCE_FILES = [f"{DESKTOP}/src/*.rs", f":!{DESKTOP}/src/*tests.rs"]
+TEST_MODULE = re.compile(
+    r"^(?P<indent> *)#\[cfg\(test\)\]\n(?:(?P=indent)#\[.*\]\n)*(?P=indent)(pub(\(\w+\))? )?mod \w+ \{$",
+    re.M,
+)
+
+
+def git(*args):
+    run = subprocess.run(["git", *args], capture_output=True, text=True)
+    if run.returncode not in (0, 1):
+        sys.exit(f"git {args[0]} failed: {run.stderr.strip()}")
+    return run.stdout
 
 
 def counts(rev, pattern, paths):
     """Matching lines per file at `rev`."""
-    grep = subprocess.run(
-        ["git", "grep", "-c", "-E", pattern, rev, "--", *paths],
-        capture_output=True,
-        text=True,
-    )
-    if grep.returncode not in (0, 1):
-        sys.exit(f"git grep at {rev} failed: {grep.stderr.strip()}")
     found = {}
-    for line in grep.stdout.splitlines():
+    for line in git("grep", "-c", "-E", pattern, rev, "--", *paths).splitlines():
         _, path, count = line.rsplit(":", 2)
         found[path] = int(count)
     return found
 
 
+def inline_test_counts(rev, pattern, paths):
+    """Matching lines inside each file's `#[cfg(test)] mod … { … }` blocks, at `rev`."""
+    found = {}
+    for line in git("grep", "-l", "-E", pattern, rev, "--", *paths).splitlines():
+        path = line.split(":", 1)[1]
+        source = git("show", f"{rev}:{path}")
+        count = 0
+        for module in TEST_MODULE.finditer(source):
+            # rustfmt closes the module at the indentation it opened with.
+            close = "\n" + module["indent"] + "}\n"
+            end = source.find(close, module.end())
+            body = source[module.end() : end if end != -1 else len(source)]
+            count += sum(1 for test_line in body.splitlines() if re.search(pattern, test_line))
+        if count:
+            found[path] = count
+    return found
+
+
+CHECKS = [
+    ("allow_parking", lambda rev: counts(rev, r"allow_parking", [f"{DESKTOP}/*.rs"])),
+    ("wall-clock waits in test files", lambda rev: counts(rev, WAITS, TEST_FILES)),
+    (
+        "wall-clock waits in inline test modules",
+        lambda rev: inline_test_counts(rev, WAITS, SOURCE_FILES),
+    ),
+]
+
+
 def main():
     base = sys.argv[1] if len(sys.argv) > 1 else "HEAD^1"
     grew = False
-    for name, pattern, paths in CHECKS:
-        before = counts(base, pattern, paths)
-        after = counts("HEAD", pattern, paths)
+    for name, measure in CHECKS:
+        before, after = measure(base), measure("HEAD")
         total_before, total_after = sum(before.values()), sum(after.values())
         print(f"{name}: {total_after} (base {total_before})")
         if total_after <= total_before:
@@ -55,7 +82,7 @@ def main():
                     f"::error file={path}::{name} in this file went from "
                     f"{before.get(path, 0)} to {count}, raising the desktop total from "
                     f"{total_before} to {total_after}. Wait on a condition instead "
-                    "(src/test_support.rs wait_until)."
+                    "(see src/test_support.rs)."
                 )
     return 1 if grew else 0
 
