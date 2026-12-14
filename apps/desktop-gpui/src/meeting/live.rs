@@ -465,7 +465,7 @@ pub fn capture_warning(health: &Health, interrupted: bool) -> Option<&'static st
 
 /// Why a recording is transcribed on this device: the setup its chosen provider still needs.
 pub fn on_device_notice(setup: super::config::Setup, cx: &App) -> String {
-    let device = crate::i18n::t("This recording is transcribed on this device.", cx);
+    let device = crate::i18n::t("For now, this recording is transcribed on this device.", cx);
     format!("{} {device}", crate::i18n::t(setup.message(), cx))
 }
 

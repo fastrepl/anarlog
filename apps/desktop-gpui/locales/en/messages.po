@@ -2816,6 +2816,10 @@ msgstr "Food & Drink"
 msgid "For enabled notifications"
 msgstr "For enabled notifications"
 
+#: src/meeting/live.rs
+msgid "For now, this recording is transcribed on this device."
+msgstr "For now, this recording is transcribed on this device."
+
 #: src/settings/general/audio-settings.tsx
 msgid "Forever"
 msgstr "Forever"
@@ -6438,10 +6442,6 @@ msgstr "This Outlook account needs an active cloud mailbox. Ask your Microsoft 3
 #: src/store/zustand/listener/general-live.ts
 msgid "This recording follows your Mac's default microphone. To select a different microphone, stop and start a new recording."
 msgstr "This recording follows your Mac's default microphone. To select a different microphone, stop and start a new recording."
-
-#: src/meeting/live.rs
-msgid "This recording is transcribed on this device."
-msgstr "This recording is transcribed on this device."
 
 #: src/chat/components/session-provider.tsx
 msgid "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."

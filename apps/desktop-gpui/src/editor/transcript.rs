@@ -3073,11 +3073,13 @@ impl Render for TranscriptView {
                         .min_h(px(400.))
                         .pt_2()
                         .flex()
+                        .flex_col()
                         .items_center()
                         .justify_center()
                         .when_some(live.and_then(|live| live.paused), |view, message| {
                             view.child(paused_notice(colors, message))
                         })
+                        .children(on_device)
                         .into_any_element(),
                     Screen::Batch {
                         requested_live: false,
@@ -4653,8 +4655,8 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// A recording transcribed on this device instead of as chosen says why under its Batch or
-    /// live status and under its live words; one transcribed as chosen shows no such line.
+    /// A recording transcribed on this device instead of as chosen says why under its Batch, live
+    /// or paused status and under its live words; one transcribed as chosen shows no such line.
     #[gpui::test]
     fn a_recording_transcribed_on_this_device_says_why_in_its_transcript(
         cx: &mut gpui::TestAppContext,
@@ -4686,6 +4688,9 @@ mod tests {
         assert!(!says_why(&meeting, cx));
         meeting.substituted = Some(crate::meeting::config::Setup::ApiKey);
         assert!(says_why(&meeting, cx), "under the live status");
+        meeting.paused = Some("Live transcription paused.".into());
+        assert!(says_why(&meeting, cx), "under the paused status");
+        meeting.paused = None;
         meeting.capture = CaptureMode::RecordOnly;
         assert!(says_why(&meeting, cx), "under the Batch status");
         meeting.capture = CaptureMode::Live;

@@ -2180,6 +2180,10 @@ msgstr ""
 msgid "Food & Drink"
 msgstr ""
 
+#: src/meeting/live.rs
+msgid "For now, this recording is transcribed on this device."
+msgstr ""
+
 #: src/settings/general/audio-settings.tsx
 msgid "Forever"
 msgstr ""
@@ -4940,10 +4944,6 @@ msgstr ""
 
 #: src/calendar/components/calendar-selection.tsx
 msgid "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
-msgstr ""
-
-#: src/meeting/live.rs
-msgid "This recording is transcribed on this device."
 msgstr ""
 
 #: src/settings/plan-gate.tsx
