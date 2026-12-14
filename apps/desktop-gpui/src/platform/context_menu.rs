@@ -1,6 +1,6 @@
-//! The OS's own context menu for the app's right-click menus: an `NSMenu` on macOS. GPUI's
-//! Linux and Windows windows have none, and test windows have no native handle, so there
-//! [`show`] declines and the caller draws its menu.
+//! The OS's own context menu for the app's right-click menus: an `NSMenu` on macOS and a Win32
+//! popup menu on Windows. GPUI's Linux windows have none, and test windows have no native
+//! handle, so there [`show`] declines and the caller draws its menu.
 
 use futures::channel::oneshot;
 use gpui::{Pixels, Point, SharedString, Window};
@@ -44,7 +44,9 @@ pub fn show(
 ) -> Option<oneshot::Receiver<Option<usize>>> {
     #[cfg(target_os = "macos")]
     return macos::show(window, position, items);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "windows")]
+    return win32::show(window, position, items);
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
         let _ = (window, position, items);
         None
@@ -203,5 +205,123 @@ mod macos {
             CFRunLoopWakeUp(main);
         }
         Some(receiver)
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win32 {
+    use std::cell::RefCell;
+
+    use futures::channel::oneshot;
+    use gpui::{Pixels, Point};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::{
+        Win32::{
+            Foundation::{HWND, LPARAM, POINT, WPARAM},
+            Graphics::Gdi::ClientToScreen,
+            UI::{
+                HiDpi::GetDpiForWindow,
+                WindowsAndMessaging::{
+                    AppendMenuW, CreatePopupMenu, DestroyMenu, KillTimer, MF_GRAYED, MF_SEPARATOR,
+                    MF_STRING, PostMessageW, SetForegroundWindow, SetTimer, TPM_NONOTIFY,
+                    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
+                },
+            },
+        },
+        core::HSTRING,
+    };
+
+    use super::MenuItem;
+
+    struct Pending {
+        hwnd: HWND,
+        at: POINT,
+        items: Vec<MenuItem>,
+        answer: oneshot::Sender<Option<usize>>,
+    }
+
+    thread_local! {
+        static PENDING: RefCell<Option<Pending>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn show(
+        window: &gpui::Window,
+        position: Point<Pixels>,
+        items: &[MenuItem],
+    ) -> Option<oneshot::Receiver<Option<usize>>> {
+        let handle = HasWindowHandle::window_handle(window).ok()?;
+        let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+            return None;
+        };
+        let hwnd = HWND(handle.hwnd.get() as *mut _);
+        // SAFETY: GPUI owns this open HWND on its UI thread.
+        let scale = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.;
+        let mut at = POINT {
+            x: (f32::from(position.x) * scale).round() as i32,
+            y: (f32::from(position.y) * scale).round() as i32,
+        };
+        // SAFETY: as above; `at` is a client point of that window.
+        if !unsafe { ClientToScreen(hwnd, &mut at) }.as_bool() {
+            return None;
+        }
+        let (answer, receiver) = oneshot::channel();
+        PENDING.set(Some(Pending {
+            hwnd,
+            at,
+            items: items.to_vec(),
+            answer,
+        }));
+        // The popup tracks in a modal loop until it closes. Like the macOS menu, it opens from
+        // the message loop, here on a thread timer, rather than inside GPUI's input dispatch or
+        // a task, where it would hold the app borrowed and read as a hang.
+        // SAFETY: a thread timer whose callback runs on this thread's message loop.
+        if unsafe { SetTimer(None, 0, 0, Some(open)) } == 0 {
+            PENDING.take();
+            return None;
+        }
+        Some(receiver)
+    }
+
+    unsafe extern "system" fn open(_: HWND, _: u32, timer: usize, _: u32) {
+        // SAFETY: `timer` is the thread timer `show` set.
+        let _ = unsafe { KillTimer(None, timer) };
+        let Some(pending) = PENDING.take() else {
+            return;
+        };
+        // SAFETY: the window was open when the menu was asked for; Win32 fails cleanly when
+        // it has closed since.
+        let chosen = unsafe { track(pending.hwnd, pending.at, &pending.items) };
+        let _ = pending.answer.send(chosen);
+    }
+
+    unsafe fn track(hwnd: HWND, at: POINT, items: &[MenuItem]) -> Option<usize> {
+        // SAFETY: the caller's HWND, on its UI thread; the menu is destroyed before returning.
+        unsafe {
+            let menu = CreatePopupMenu().ok()?;
+            for (row, item) in items.iter().enumerate() {
+                if item.separator {
+                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+                }
+                let flags = if item.disabled {
+                    MF_STRING | MF_GRAYED
+                } else {
+                    MF_STRING
+                };
+                let _ = AppendMenuW(menu, flags, row + 1, &HSTRING::from(&*item.label));
+            }
+            // A popup's owner must be in the foreground, or a click elsewhere leaves it open.
+            let _ = SetForegroundWindow(hwnd);
+            let chosen = TrackPopupMenuEx(
+                menu,
+                (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY).0,
+                at.x,
+                at.y,
+                hwnd,
+                None,
+            );
+            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
+            let _ = DestroyMenu(menu);
+            usize::try_from(chosen.0).ok()?.checked_sub(1)
+        }
     }
 }
