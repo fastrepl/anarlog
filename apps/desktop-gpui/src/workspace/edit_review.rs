@@ -6,8 +6,8 @@ use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
 use gpui::{
-    App, Context, Div, EventEmitter, Global, Render, SharedString, Stateful, Task, WeakEntity,
-    Window, div, prelude::*, px, rgb,
+    App, Context, Div, EventEmitter, Global, Render, SharedString, Task, WeakEntity, Window, div,
+    prelude::*, px, rgb,
 };
 use serde_json::json;
 
@@ -17,13 +17,14 @@ use super::{
     shell::WorkspaceView,
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     meeting::{
         ai_view::AiViewServices,
         model::failure,
         tools::{Approvals, EditTarget},
     },
-    ui::theme::{MEDIUM, Theme, monospace_font, radius, theme},
+    ui::theme::{MEDIUM, monospace_font, radius, theme},
 };
 
 /// Bumped whenever a proposal is created, applied or declined, so banners refresh at once.
@@ -38,59 +39,6 @@ pub fn bump(cx: &mut App) {
 fn approvals(cx: &App) -> Option<Approvals> {
     cx.try_global::<AiViewServices>()
         .map(|services| services.approvals.clone())
-}
-
-/// A shadcn `Button` at `size="sm"`: outline, or the primary fill.
-pub fn button(
-    id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
-    primary: bool,
-    enabled: bool,
-    colors: &Theme,
-) -> Stateful<Div> {
-    let colors = *colors;
-    div()
-        .id(id.into())
-        .h_7()
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(MEDIUM)
-        .shadow_xs()
-        .map(|button| {
-            if primary {
-                button
-                    .bg(colors.primary)
-                    .text_color(colors.primary_foreground)
-                    .when(enabled, |button| {
-                        button.hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                    })
-            } else {
-                button
-                    .border_1()
-                    .border_color(colors.input)
-                    .bg(colors.background)
-                    .text_color(colors.foreground)
-                    .when(enabled, |button| {
-                        button.hover(move |style| {
-                            style.bg(colors.accent).text_color(colors.accent_foreground)
-                        })
-                    })
-            }
-        })
-        .when(enabled, |button| button.cursor_pointer())
-        .when(!enabled, |button| button.opacity(0.5))
-        .a11y_disabled(!enabled)
-        .map(|button| {
-            let label = label.into();
-            button.a11y_button(label.clone()).child(label)
-        })
 }
 
 /// Shipping's `applyProposalReview` / `declineProposalReview`: updates the proposal, answers a
@@ -383,7 +331,11 @@ impl Render for EditReview {
                             .flex_shrink_0()
                             .gap_2()
                             .child(
-                                button("edit-decline", decline_label, false, !self.busy, &colors)
+                                Button::new("edit-decline", ButtonVariant::Outline, &colors)
+                                    .text_color(colors.foreground)
+                                    .disabled(self.busy)
+                                    .a11y_disabled(self.busy)
+                                    .label(decline_label)
                                     .when(!self.busy, |button| {
                                         button.on_click(
                                             cx.listener(|this, _, _, cx| this.review(false, cx)),
@@ -391,14 +343,15 @@ impl Render for EditReview {
                                     }),
                             )
                             .child(
-                                button("edit-apply", apply_label, true, !self.busy, &colors).when(
-                                    !self.busy,
-                                    |button| {
+                                Button::new("edit-apply", ButtonVariant::Primary, &colors)
+                                    .disabled(self.busy)
+                                    .a11y_disabled(self.busy)
+                                    .label(apply_label)
+                                    .when(!self.busy, |button| {
                                         button.on_click(
                                             cx.listener(|this, _, _, cx| this.review(true, cx)),
                                         )
-                                    },
-                                ),
+                                    }),
                             ),
                     ),
             )
@@ -927,18 +880,16 @@ impl Render for PendingEdits {
                 .child(div().flex().flex_wrap().justify_end().gap_2().children(
                     self.proposals.iter().map(|proposal| {
                         let id = proposal.id.clone();
-                        button(
-                            format!("review-{id}"),
-                            if proposal.memo() {
+                        Button::new(format!("review-{id}"), ButtonVariant::Outline, &colors)
+                            .text_color(colors.foreground)
+                            .label(if proposal.memo() {
                                 crate::i18n::t("Review memo", cx)
                             } else {
                                 crate::i18n::t("Review summary", cx)
-                            },
-                            false,
-                            true,
-                            &colors,
-                        )
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(OpenReview(id.clone()))))
+                            })
+                            .on_click(
+                                cx.listener(move |_, _, _, cx| cx.emit(OpenReview(id.clone()))),
+                            )
                     }),
                 )),
         )

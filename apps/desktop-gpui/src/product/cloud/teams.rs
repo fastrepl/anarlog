@@ -747,12 +747,14 @@ pub mod client {
         if copied.is_ok() {
             return Ok(Delivery::Clipboard);
         }
-        let _ = calls
-            .rpc(
-                "revoke_workspace_invitation",
-                json!({"p_invitation_id": invitation.as_ref()}),
-            )
-            .await;
+        crate::log_err!(
+            calls
+                .rpc(
+                    "revoke_workspace_invitation",
+                    json!({"p_invitation_id": invitation.as_ref()}),
+                )
+                .await
+        );
         Err(failure("Workspace request failed"))
     }
 }

@@ -2539,7 +2539,7 @@ impl Core {
                 }
                 .await;
                 if linked.is_err() {
-                    let _ = self.rpc(lease, "set_session_share_scope", json!({"p_share_id": share, "p_general_scope": "restricted", "p_general_workspace_id": null})).await;
+                    crate::log_err!(self.rpc(lease, "set_session_share_scope", json!({"p_share_id": share, "p_general_scope": "restricted", "p_general_workspace_id": null})).await);
                 }
                 return linked;
             }
@@ -2931,7 +2931,7 @@ impl CloudServices {
         Box::pin(async move {
             uuid(&share_id)?;
             runtime
-                .service(move |_| async move {
+                .abandonable_service(move |_| async move {
                     let lease = this.core.lease(&this.scope()).await?;
                     let rows = this.core.share_comments(&lease, &share_id).await?;
                     let rows = rows
@@ -3383,10 +3383,12 @@ async fn persist_pending_auto_publish(
 }
 
 async fn clear_persisted_auto_publish(pool: &SqlitePool, account_id: &str, session_id: &SessionId) {
-    let _ = sqlx::query("DELETE FROM app_settings WHERE id = ?")
-        .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
-        .execute(pool)
-        .await;
+    crate::log_err!(
+        sqlx::query("DELETE FROM app_settings WHERE id = ?")
+            .bind(pending_auto_publish_key(account_id, session_id.0.as_ref()))
+            .execute(pool)
+            .await
+    );
 }
 
 #[cfg(test)]

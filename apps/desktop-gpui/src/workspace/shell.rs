@@ -9,6 +9,7 @@ use desktop_runtime::{
 };
 use futures::{
     FutureExt,
+    channel::oneshot,
     future::{Either, select},
 };
 use gpui::{
@@ -47,6 +48,23 @@ pub enum WorkspaceAction {
     /// Settings' "Retry" after native services failed to start.
     RetryStartup,
 }
+
+/// Shortcut bindings match only inside this context, which the workspace sets while it takes the
+/// keyboard. macOS menus show an action's binding for this context.
+pub(crate) const KEY_CONTEXT: &str = "Workspace";
+
+gpui::actions!(
+    workspace,
+    [
+        /// Makes a note and starts listening in it.
+        StartMeeting,
+        OpenPicker,
+        ToggleChat,
+        ToggleSidebar,
+        GoBack,
+        GoForward,
+    ]
+);
 
 #[derive(Clone)]
 pub(super) enum Navigate {
@@ -88,9 +106,9 @@ pub struct WorkspaceView {
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
-    /// A New note waiting for the open note's title to save, with whether it records; newer
-    /// navigation replaces it.
-    pending_create: Option<bool>,
+    /// A New note waiting for the open note's title to save, with whether it records and who
+    /// waits for it; newer navigation replaces it.
+    pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>)>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -1565,6 +1583,22 @@ impl WorkspaceView {
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
+        self.create_note(listen, None, cx);
+    }
+
+    /// Makes a note that records, answering with it once it is created and asked to record.
+    pub fn create_meeting(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<SessionId> {
+        let (created, answer) = oneshot::channel();
+        self.create_note(true, Some(created), cx);
+        answer
+    }
+
+    fn create_note(
+        &mut self,
+        listen: bool,
+        created: Option<oneshot::Sender<SessionId>>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.ready {
             return;
         }
@@ -1573,14 +1607,14 @@ impl WorkspaceView {
             && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
         {
             self.pending = None;
-            self.pending_create = Some(listen);
+            self.pending_create = Some((listen, created));
             cx.spawn(async move |this, cx| {
                 let saved = matches!(saved.await, Ok(Ok(())));
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(listen) = this.pending_create.take()
+                    if let Some((listen, created)) = this.pending_create.take()
                         && saved
                     {
-                        this.create(listen, cx);
+                        this.create_note(listen, created, cx);
                     }
                 });
             })
@@ -1615,6 +1649,9 @@ impl WorkspaceView {
                             let id = session.summary.id.clone();
                             let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
                             this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
+                            if let Some(created) = created {
+                                let _ = created.send(id.clone());
+                            }
                             this.auto_start = listen.then_some(id);
                             this.note.update(cx, |note, cx| note.show(session, cx));
                         } else {
@@ -1681,24 +1718,7 @@ impl WorkspaceView {
                 .update(cx, |note, cx| note.find_shortcut(event, window, cx))
         {
             cx.stop_propagation();
-            return;
         }
-        if !modifiers.secondary(cx) || event.prefer_character_input {
-            return;
-        }
-        match event.keystroke.key.as_str() {
-            "k" => self.show_picker(window, cx),
-            "j" => self
-                .chat
-                .update(cx, |chat, cx| chat.event(ChatEvent::Toggle, window, cx)),
-            "n" => self.create(modifiers.shift, cx),
-            "," => self.navigate(Navigate::Open(Route::settings("app"), false), cx),
-            "\\" => self.toggle_sidebar(cx),
-            "[" => self.navigate(Navigate::History(false), cx),
-            "]" => self.navigate(Navigate::History(true), cx),
-            _ => return,
-        }
-        cx.stop_propagation();
     }
 
     pub(crate) fn dismiss_overlay(
@@ -1894,6 +1914,176 @@ mod tests {
         settle(cx, |cx| !home_is_empty(cx));
         execute("UPDATE events SET deleted_at = strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id = 'offsite'".into());
         settle(cx, home_is_empty);
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    /// A ready workspace window with the app's shortcut table bound and the keyboard focus, and
+    /// a flag set once it asks to start a meeting.
+    fn shortcut_workspace<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        directory: &std::path::Path,
+    ) -> (
+        RuntimeHandle,
+        Entity<WorkspaceView>,
+        std::rc::Rc<std::cell::Cell<bool>>,
+        &'a mut gpui::VisualTestContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| cx.bind_keys(crate::native_events::workspace_bindings(cx)));
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.join("library.sqlite"),
+        })
+        .unwrap();
+        let lane = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let (workspace, cx) =
+            cx.add_window_view(|window, cx| WorkspaceView::new(lane, ready, window, cx));
+        let started = std::rc::Rc::new(std::cell::Cell::new(false));
+        let flag = started.clone();
+        cx.update(|_, cx| {
+            cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+                if matches!(event, WorkspaceEvent::Meeting(MeetingIntent::Start { .. })) {
+                    flag.set(true);
+                }
+            })
+            .detach()
+        });
+        settle(cx, |cx| {
+            workspace.read_with(cx, |workspace, _| workspace.ready)
+        });
+        workspace.update_in(cx, |workspace, window, cx| {
+            workspace.focus.focus(window, cx)
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        (runtime, workspace, started, cx)
+    }
+
+    /// The shortcuts moved from a key match in `shortcuts` to bound actions; each still runs from
+    /// the keyboard.
+    #[gpui::test]
+    fn each_workspace_shortcut_runs_its_action(cx: &mut gpui::TestAppContext) {
+        type Ran = fn(&WorkspaceView, bool, &App) -> bool;
+        let rows: [(&str, Ran); 8] = [
+            ("secondary-n", |workspace, _, _| {
+                matches!(workspace.current_route(), Route::Session(_))
+            }),
+            ("secondary-shift-n", |_, started, _| started),
+            ("secondary-k", |workspace, _, _| workspace.picker_open),
+            ("secondary-j", |workspace, _, cx| {
+                workspace.chat.read(cx).is_open()
+            }),
+            ("secondary-,", |workspace, _, _| {
+                workspace.current_route() == Route::settings("app")
+            }),
+            ("secondary-\\", |workspace, _, _| {
+                !workspace.sidebar_expanded()
+            }),
+            // Home keeps no history, so these start from Settings and then Templates.
+            ("secondary-[", |workspace, _, _| {
+                workspace.current_route() == Route::settings("app")
+            }),
+            ("secondary-[ secondary-]", |workspace, _, _| {
+                workspace.current_route() == Route::Templates
+            }),
+        ];
+        for (keys, ran) in rows {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, workspace, started, cx) = shortcut_workspace(cx, directory.path());
+            assert!(workspace.read_with(cx, |workspace, _| workspace.sidebar_expanded()));
+            assert_eq!(
+                workspace.read_with(cx, |w, _| w.current_route()),
+                Route::Home
+            );
+            if keys.starts_with("secondary-[") {
+                workspace.update(cx, |workspace, cx| {
+                    workspace.navigate(Navigate::Open(Route::settings("app"), false), cx);
+                    workspace.navigate(Navigate::Open(Route::Templates, false), cx);
+                });
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            for key in keys.split(' ') {
+                cx.simulate_keystrokes(key);
+                cx.update(|window, cx| window.draw(cx).clear(cx));
+            }
+            crate::test_support::wait_until(cx.executor(), keys, || {
+                workspace.read_with(cx, |workspace, cx| ran(workspace, started.get(), cx))
+            });
+            let _ = futures::executor::block_on(runtime.shutdown());
+        }
+    }
+
+    /// A New meeting's apps are bound to the note it records, so the workspace answers with the
+    /// note it asks to start, also when it first saves the open note's title.
+    #[gpui::test]
+    fn a_new_meeting_answers_with_the_note_it_starts(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let open = |cx: &mut gpui::VisualTestContext| match workspace
+            .read_with(cx, |w, _| w.current_route())
+        {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        settle(cx, |cx| open(cx).is_some());
+        let titled = open(cx).unwrap();
+        workspace.update(cx, |workspace, cx| {
+            workspace.note.update(cx, |note, cx| {
+                note.edit_title_draft("Board offsite".into(), cx)
+            })
+        });
+        let started = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let _started = cx.update(|_, cx| {
+            let started = started.clone();
+            cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::Meeting(MeetingIntent::Start { session_id }) = event {
+                    started.replace(Some(session_id.clone()));
+                }
+            })
+        });
+        assert!(workspace.read_with(cx, |workspace, cx| {
+            workspace.note.read(cx).has_unsaved_title(cx)
+        }));
+        let mut answer = workspace.update(cx, |workspace, cx| workspace.create_meeting(cx));
+        settle(cx, |_| started.borrow().is_some());
+        let started = started.borrow().clone().unwrap();
+        assert_ne!(started, titled);
+        assert_eq!(answer.try_recv(), Ok(Some(started)));
+        let _ = futures::executor::block_on(runtime.shutdown());
+    }
+
+    /// Bound actions run before any key listener. Without turning the shortcuts off, ⌘K would open
+    /// the picker behind the delete confirmation or during a quit drain.
+    #[gpui::test]
+    fn shortcuts_stay_off_under_the_delete_confirmation_and_an_input_block(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let picker_open =
+            |cx: &mut gpui::VisualTestContext| workspace.read_with(cx, |w, _| w.picker_open);
+        let press = |cx: &mut gpui::VisualTestContext| {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.simulate_keystrokes("secondary-k");
+        };
+        workspace.update(cx, |workspace, cx| {
+            workspace.request_delete_selected(Arc::from([SessionId("note".into())]), cx)
+        });
+        press(cx);
+        assert!(!picker_open(cx), "the delete confirmation keeps the keys");
+        workspace.update(cx, |workspace, cx| workspace.close_delete_confirmation(cx));
+        cx.update(|window, cx| {
+            crate::ui::a11y::set_window_input_blocked(window.window_handle(), true, cx)
+        });
+        press(cx);
+        assert!(!picker_open(cx), "an input block keeps the keys");
+        cx.update(|window, cx| {
+            crate::ui::a11y::set_window_input_blocked(window.window_handle(), false, cx)
+        });
+        press(cx);
+        assert!(picker_open(cx));
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 }

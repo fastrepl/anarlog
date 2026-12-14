@@ -96,7 +96,7 @@ impl CloudServices {
         Box::pin(async move {
             this.runtime
                 .clone()
-                .service(move |_| async move {
+                .abandonable_service(move |_| async move {
                     let rows = this
                         .resource_rpc("list_shared_resource_guests", json!({"p_share_id": share}))
                         .await?;

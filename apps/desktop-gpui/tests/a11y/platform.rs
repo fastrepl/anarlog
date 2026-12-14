@@ -37,6 +37,10 @@ pub struct WindowState {
     /// Moves the app handed to the desktop, and where it asked for the window menu.
     pub moves: usize,
     pub window_menu: Option<Point<Pixels>>,
+    /// The app's handler for a light/dark switch, and how often the window asked the desktop
+    /// for a new frame.
+    pub appearance_changed: Option<Box<dyn FnMut()>>,
+    pub frame_wakes: Rc<Cell<usize>>,
 }
 
 pub struct A11yPlatform {
@@ -51,6 +55,7 @@ pub struct A11yPlatform {
     pub quit: std::cell::Cell<bool>,
     /// The desktop's window button layout; None as on platforms without one.
     pub button_layout: Cell<Option<WindowButtonLayout>>,
+    appearance: Rc<Cell<WindowAppearance>>,
     scale_factor: f32,
 }
 
@@ -72,6 +77,7 @@ impl A11yPlatform {
             opened_urls: RefCell::default(),
             quit: Default::default(),
             button_layout: Cell::new(None),
+            appearance: Rc::default(),
             scale_factor,
         })
     }
@@ -83,6 +89,19 @@ impl A11yPlatform {
             .find(|(window, _)| *window == handle)
             .map(|(_, state)| state.clone())
             .expect("window opened on this platform")
+    }
+
+    /// Switches the desktop between light and dark, as the system setting does for every window.
+    pub fn set_appearance(&self, appearance: WindowAppearance) {
+        self.appearance.set(appearance);
+        let windows = self.windows.borrow().clone();
+        for (_, state) in windows {
+            let callback = state.borrow_mut().appearance_changed.take();
+            if let Some(mut callback) = callback {
+                callback();
+                state.borrow_mut().appearance_changed = Some(callback);
+            }
+        }
     }
 }
 
@@ -190,11 +209,12 @@ impl Platform for A11yPlatform {
             state,
             input_handler: None,
             atlas: Arc::new(gpui::HeadlessAtlas::default()),
+            appearance: self.appearance.clone(),
         }))
     }
 
     fn window_appearance(&self) -> WindowAppearance {
-        WindowAppearance::Light
+        self.appearance.get()
     }
 
     fn button_layout(&self) -> Option<WindowButtonLayout> {
@@ -339,6 +359,7 @@ struct Window {
     state: Rc<RefCell<WindowState>>,
     input_handler: Option<PlatformInputHandler>,
     atlas: Arc<dyn PlatformAtlas>,
+    appearance: Rc<Cell<WindowAppearance>>,
 }
 
 impl raw_window_handle::HasWindowHandle for Window {
@@ -383,7 +404,7 @@ impl PlatformWindow for Window {
     }
 
     fn appearance(&self) -> WindowAppearance {
-        WindowAppearance::Light
+        self.appearance.get()
     }
 
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
@@ -479,7 +500,14 @@ impl PlatformWindow for Window {
 
     fn on_close(&self, _: Box<dyn FnOnce()>) {}
 
-    fn on_appearance_changed(&self, _: Box<dyn FnMut()>) {}
+    fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
+        self.state.borrow_mut().appearance_changed = Some(callback);
+    }
+
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let wakes = self.state.borrow().frame_wakes.clone();
+        Some(Rc::new(move || wakes.set(wakes.get() + 1)))
+    }
 
     fn draw(&self, _: &Scene) {}
 
