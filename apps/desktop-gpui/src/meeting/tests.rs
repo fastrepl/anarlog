@@ -908,6 +908,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
     .await
     .unwrap()
     .started;
+    // The second capture must start in a later millisecond than the first.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
 
     let directory =
@@ -6568,6 +6569,7 @@ async fn retention_preserves_different_format_replacement_restored_before_unlink
                 .await
         }
     });
+    // Long enough for cleanup to finish if the lock didn't hold it.
     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
     assert!(
         !cleanup_task.is_finished(),
@@ -7153,6 +7155,7 @@ async fn timed_out_retirement_frees_active_cap_and_still_drains_on_shutdown() {
             }
             runtime_state.changed().await.unwrap();
         }
+        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(
@@ -7342,6 +7345,7 @@ async fn draining_flush_all_retains_and_flushes_admitted_push_across_retirement_
             }
             runtime_state.changed().await.unwrap();
         }
+        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(
@@ -7430,6 +7434,7 @@ async fn flush_all_journals_every_delta_admitted_before_retire() {
             }
             runtime_state.changed().await.unwrap();
         }
+        // Long enough for shutdown to leave Flushing if it didn't wait for the worker.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         assert!(
             matches!(

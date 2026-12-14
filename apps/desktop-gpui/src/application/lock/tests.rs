@@ -1326,6 +1326,7 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
         assert_eq!(note_access(&permanent_session, cx), NoteAccess::Open);
         assert_eq!(note_access(&revealed_session, cx), NoteAccess::Locked);
     });
+    // Toasts time their exit with the wall clock, so let it pass before the exit timer fires.
     std::thread::sleep(Duration::from_millis(100));
     window
         .platform

@@ -1764,6 +1764,7 @@ async fn debounced_auto_publish_coalesces_repeated_saves_and_publishes_once() {
         .mount_as_scoped(&server)
         .await;
 
+    // Reschedule inside the 60 ms debounce window, so the three saves coalesce into one publish.
     cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_millis(60));
     tokio::time::sleep(Duration::from_millis(20)).await;
     cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_millis(60));
@@ -5820,6 +5821,7 @@ async fn same_revision_cache_refresh_preserves_cleared_web_edit_base_and_seriali
     );
     let (reconcile_res, shared_res) =
         tokio::join!(cloud.reconcile_managed_share_snapshot(input), async {
+            // Start the shared reconcile just after the managed one, so the two overlap.
             tokio::time::sleep(Duration::from_millis(15)).await;
             cloud
                 .reconcile_shared_with_paths(paths, CancellationToken::new())
