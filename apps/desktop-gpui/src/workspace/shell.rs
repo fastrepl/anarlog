@@ -109,6 +109,8 @@ pub struct WorkspaceView {
     /// A New note waiting for the open note's title to save, with whether it records and who
     /// waits for it; newer navigation replaces it.
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>)>,
+    /// New's microphone read before it makes the note; newer navigation drops it.
+    dock_create: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -628,6 +630,7 @@ impl WorkspaceView {
             resizing: false,
             pending: None,
             pending_create: None,
+            dock_create: None,
             titles: HashMap::new(),
             title_order: VecDeque::new(),
             dirty: HashSet::new(),
@@ -1151,6 +1154,7 @@ impl WorkspaceView {
 
     pub(super) fn navigate(&mut self, intent: Navigate, cx: &mut Context<Self>) {
         self.pending_create = None;
+        self.dock_create = None;
         if self.note.read(cx).is_versions_busy() {
             self.set_status(
                 "Finish resolving or restoring this note before changing tabs.".into(),
@@ -1596,7 +1600,7 @@ impl WorkspaceView {
             return self.create(false, cx);
         };
         let on_mic = cx.background_spawn(async move { apps.mic_apps().await });
-        cx.spawn(async move |this, cx| {
+        self.dock_create = Some(cx.spawn(async move |this, cx| {
             let listen = match on_mic.await {
                 Ok(apps) => apps.iter().any(|app| policy.tracks(&app.id)),
                 Err(error) => {
@@ -1605,8 +1609,7 @@ impl WorkspaceView {
                 }
             };
             this.update(cx, |this, cx| this.create(listen, cx)).ok();
-        })
-        .detach();
+        }));
     }
 
     /// Makes a note that records, answering with it once it is created and asked to record.
