@@ -3338,6 +3338,9 @@ impl ProviderView {
         {
             self.cancel_subscription_connect(cx);
         }
+        if provider == crate::meeting::antigravity::PROVIDER {
+            self.cancel_antigravity_setup(cx);
+        }
         if self.expanded == Some(provider) {
             self.expanded = None;
             self.restore_card(cx);
@@ -6284,6 +6287,19 @@ mod tests {
                 .view
                 .read_with(cx, |view, _| view.subscription_connect.is_none())
         );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn dropping_an_added_antigravity_card_cancels_its_sign_in(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let cancel = fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.add_provider(crate::meeting::antigravity::PROVIDER, cx);
+            view.antigravity.start_test_sign_in()
+        });
+        fixture.view.update(cx, |view, cx| view.drop_draft(cx));
+        assert!(cancel.is_cancelled());
         fixture.shutdown();
     }
 
