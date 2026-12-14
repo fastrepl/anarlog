@@ -1135,6 +1135,7 @@ impl WorkspaceView {
         if !self.can_navigate(cx) {
             return;
         }
+        self.dock_create = None;
         self.navigation.close(slot);
         if self.navigation.tabs.is_empty() {
             self.navigation.open(Route::Home, true, false);
