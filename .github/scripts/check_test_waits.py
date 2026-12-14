@@ -50,7 +50,9 @@ def inline_test_counts(rev, pattern, paths):
             close = "\n" + module["indent"] + "}\n"
             end = source.find(close, module.end())
             body = source[module.end() : end if end != -1 else len(source)]
-            count += sum(1 for test_line in body.splitlines() if re.search(pattern, test_line))
+            count += sum(
+                1 for test_line in body.splitlines() if re.search(pattern, test_line)
+            )
         if count:
             found[path] = count
     return found
