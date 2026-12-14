@@ -3149,6 +3149,12 @@ fn updates(
     // With automatic updates on, the downloaded update's one toast takes the notice's place.
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-ready-toast");
+    // Restart counts down in its button before the app restarts; clicking it again cancels.
+    click(cx, window, 612., 560.);
+    capture(cx, window, out, "update-restarting");
+    click(cx, window, 612., 560.);
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "update-restart-cancelled");
     open(cx, window, Route::Settings("app".into()));
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "settings-update-ready");
