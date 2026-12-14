@@ -3696,7 +3696,16 @@ impl TranscriptView {
             window,
             cx,
             move |this, index, _, cx| {
-                if let Some((action, ..)) = rows.get(index) {
+                // The rows were fixed when the menu opened; run the pick only if the menu would
+                // still offer it, as a capture or re-transcription may have started meanwhile.
+                let Some((action, ..)) = rows.get(index) else {
+                    return;
+                };
+                if this
+                    .tab_menu_items(cx)
+                    .iter()
+                    .any(|(current, _, disabled)| current == action && !disabled)
+                {
                     this.tab_action(*action, cx);
                 }
             },

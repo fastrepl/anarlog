@@ -968,13 +968,23 @@ impl TemplatesView {
                         cx.stop_propagation();
                         this.select(Selection::Mine(id.clone()), cx);
                         let items = this.context_items(&id, cx);
+                        let pinned = this.template(&id).is_some_and(|template| template.pinned);
                         let chosen = id.clone();
                         if !list::native_context_menu(
                             event.position,
                             &items,
                             window,
                             cx,
-                            move |this, index, _, cx| this.choose_context(chosen, index, cx),
+                            move |this, index, _, cx| {
+                                // The first row toggles: skip it if the favorite flipped while
+                                // the menu showed the old label.
+                                let flipped = this
+                                    .template(&chosen)
+                                    .is_some_and(|template| template.pinned != pinned);
+                                if index != 0 || !flipped {
+                                    this.choose_context(chosen, index, cx)
+                                }
+                            },
                         ) {
                             this.context = Some((event.position, id.clone()));
                         }
