@@ -209,13 +209,9 @@ fn a_failed_locked_notes_read_is_never_applied_as_rows(cx: &mut TestAppContext) 
             move |rows, _| results.borrow_mut().push(rows.is_ok()),
         );
     });
-    for _ in 0..400 {
-        cx.run_until_parked();
-        if !results.borrow().is_empty() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    crate::test_support::wait_until(cx.executor(), "the failed first read", || {
+        !results.borrow().is_empty()
+    });
     cx.run_until_parked();
     assert_eq!(*results.borrow(), [false]);
     block_on(runtime.shutdown()).unwrap();
@@ -231,18 +227,14 @@ struct LockedAppFixture {
 }
 
 fn wait_until(cx: &mut TestAppContext, mut pred: impl FnMut(&mut TestAppContext) -> bool) {
-    use std::time::{Duration, Instant};
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !pred(cx) {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for app lock test condition"
-        );
-        cx.executor().advance_clock(Duration::from_millis(5));
-        cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    let executor = cx.executor();
+    crate::test_support::wait_until(executor.clone(), "the app lock test condition", || {
+        let done = pred(cx);
+        if !done {
+            executor.advance_clock(std::time::Duration::from_millis(5));
+        }
+        done
+    });
 }
 
 fn start_locked_app(cx: &mut TestAppContext) -> LockedAppFixture {
@@ -664,17 +656,16 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
 
     // Minimal local HTTP batch STT server for deferred recovery.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let server_url = format!("http://{}", listener.local_addr().unwrap());
+    let server_address = listener.local_addr().unwrap();
+    let server_url = format!("http://{server_address}");
     let server_stop = Arc::new(AtomicBool::new(false));
     let server_stop_thread = server_stop.clone();
     let server_thread = std::thread::spawn(move || {
-        while !server_stop_thread.load(Ordering::Relaxed) {
-            let Ok((mut stream, _)) = listener.accept() else {
-                std::thread::sleep(Duration::from_millis(5));
-                continue;
-            };
-            let _ = stream.set_nonblocking(false);
+        for stream in listener.incoming() {
+            if server_stop_thread.load(Ordering::SeqCst) {
+                break;
+            }
+            let Ok(mut stream) = stream else { continue };
             let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
             let mut data = Vec::new();
             let mut buffer = [0u8; 8192];
@@ -957,15 +948,9 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         window.platform.dispatcher.run_until_parked();
     };
 
+    let executor = window.app.update(|cx| cx.background_executor().clone());
     let wait_until = |done: &dyn Fn() -> bool| {
-        for _ in 0..1000 {
-            window.platform.dispatcher.run_until_parked();
-            if done() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("timed out waiting for deferred locked-note recovery");
+        crate::test_support::wait_until(executor.clone(), "deferred locked-note recovery", done)
     };
 
     let has_marker = |session: &SessionId| {
@@ -984,15 +969,12 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
 
     let stop_capture = || {
         let _ = block_on(capture.stop().unwrap());
-        for _ in 0..200 {
-            if matches!(
+        crate::test_support::wait_until(executor.clone(), "the capture to stop", || {
+            matches!(
                 capture.take_update(u64::MAX).phase,
                 Phase::Idle | Phase::Failed
-            ) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
+            )
+        });
     };
 
     // 1. Revealing a recoverable locked note resumes recovery, clears the marker, and unblocks Record.
@@ -1058,7 +1040,9 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     block_on(runtime.shutdown()).unwrap();
     access::close(&ok_session.0);
     access::close(&fail_session.0);
-    server_stop.store(true, Ordering::Relaxed);
+    // The accept blocks until a connection arrives, so connect once to let it see the stop.
+    server_stop.store(true, Ordering::SeqCst);
+    let _ = std::net::TcpStream::connect(server_address);
     let _ = server_thread.join();
 }
 
@@ -1297,15 +1281,9 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
             .filter(|node| node.role() == Role::Status)
             .count()
     };
+    let executor = window.app.update(|cx| cx.background_executor().clone());
     let wait_until = |done: &dyn Fn() -> bool| {
-        for _ in 0..1000 {
-            window.platform.dispatcher.run_until_parked();
-            if done() {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        panic!("timed out waiting for app relock recovery toast state");
+        crate::test_support::wait_until(executor.clone(), "the relock recovery toast state", done)
     };
     let has_marker = |session: &SessionId| {
         !sql(
@@ -1526,7 +1504,7 @@ fn an_unreadable_lock_value_acts_as_on_with_and_without_device_auth(cx: &mut Tes
 /// note stayed open to meeting writes.
 #[gpui::test]
 fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut TestAppContext) {
-    use std::{path::PathBuf, time::Duration};
+    use std::path::PathBuf;
 
     use desktop_runtime::Profile;
     use futures::executor::block_on;
@@ -1600,14 +1578,11 @@ fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut Tes
         start_resolver,
     )
     .unwrap();
+    let executor = cx.executor();
     let settle = |done: &dyn Fn(&CaptureService) -> bool| {
-        for _ in 0..500 {
-            if done(&capture) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        panic!("timed out waiting for the capture");
+        crate::test_support::wait_until(executor.clone(), "the capture to settle", || {
+            done(&capture)
+        })
     };
     let records = |session: &SessionId| {
         block_on(capture.start(session.clone()).unwrap())
