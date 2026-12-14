@@ -2359,6 +2359,74 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    #[test]
+    fn a_finish_that_fails_is_reported_from_the_capture_worker() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+
+        let _consent = crate::telemetry::consent_test_guard();
+        crate::telemetry::set_crash_reporting_enabled(true);
+        let captured = crate::telemetry::capture_sanitized(|| {
+            let _subscriber = tracing::subscriber::set_default(
+                tracing_subscriber::registry().with(crate::telemetry::sentry_tracing_layer()),
+            );
+            let executor = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            executor.block_on(async {
+                let directory =
+                    std::env::temp_dir().join(format!("anarlog-capture-{}", uuid::Uuid::new_v4()));
+                std::fs::create_dir(&directory).unwrap();
+                let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                    database: directory.join("db.sqlite"),
+                })
+                .unwrap();
+                ready.receive().await.unwrap();
+                let state = prepare_listening_state(
+                    &runtime,
+                    &SessionId("fixture".into()),
+                    directory.clone(),
+                    "cap-fail",
+                    &Activities::default(),
+                    false,
+                    0,
+                )
+                .await;
+                state.lock().unwrap().exit_after_release = true;
+                let (_meeting_runtime, meeting_router) = test_meeting();
+                let storage: Arc<dyn StorageRuntime> = Arc::new(Storage);
+                let mut finishing = tokio::task::JoinSet::new();
+                let ended = SessionLifecycleEvent::Inactive {
+                    session_id: "fixture".into(),
+                    audio_path: None,
+                    error: None,
+                };
+                dispatch_lifecycle(
+                    &runtime,
+                    &state,
+                    &meeting_router,
+                    &storage,
+                    &mut finishing,
+                    ended,
+                    Some("cap-fail".into()),
+                )
+                .await
+                .unwrap();
+                while finishing.join_next().await.is_some() {}
+                runtime.shutdown().await.unwrap();
+                std::fs::remove_dir_all(directory).unwrap();
+            });
+        });
+        crate::telemetry::set_crash_reporting_enabled(false);
+
+        let fingerprints = crate::telemetry::fingerprints(&captured);
+        assert_eq!(fingerprints.len(), 1, "{fingerprints:?}");
+        assert!(
+            fingerprints[0][0].starts_with("desktop_gpui::meeting::capture:"),
+            "{fingerprints:?}"
+        );
+    }
+
     #[tokio::test]
     async fn inactive_failure_sets_error_incomplete_and_revision_with_failed_phase() {
         let directory =
@@ -6673,16 +6741,18 @@ impl CaptureService {
                         },
                         Some(_) = finishing.join_next(), if !finishing.is_empty() => {}
                         Some((event, capture_id)) = lifecycle.recv() => {
-                            let _ = dispatch_lifecycle(
-                                &runtime,
-                                &shared,
-                                &thread_router,
-                                &adapter.storage,
-                                &mut finishing,
-                                event,
-                                capture_id,
-                            )
-                            .await;
+                            crate::log_err!(
+                                dispatch_lifecycle(
+                                    &runtime,
+                                    &shared,
+                                    &thread_router,
+                                    &adapter.storage,
+                                    &mut finishing,
+                                    event,
+                                    capture_id,
+                                )
+                                .await
+                            );
                         }
                         command = commands.recv() => match command {
                             Some(Command::Start { session, account_id, extension_start, reply }) => {
@@ -6802,7 +6872,16 @@ impl CaptureService {
                                 let _ = reply.send(result);
                             }
                             None => {
-                                let _ = root.call(RootMsg::StopSession, Some(Duration::from_secs(30))).await;
+                                crate::log_err!(
+                                    root.call(RootMsg::StopSession, Some(Duration::from_secs(30)))
+                                        .await
+                                        .map_err(failure)
+                                        .and_then(|stopped| {
+                                            stopped.success_or_else(|| {
+                                                failure("The recording didn't stop before capture shut down.")
+                                            })
+                                        })
+                                );
                                 while finishing.join_next().await.is_some() {}
                                 root.stop(None);
                                 let _ = root_task.await;
@@ -7537,12 +7616,19 @@ async fn start(
                 let root = root.clone();
                 let stop_id = capture_id.clone();
                 tokio::spawn(async move {
-                    let _ = root
-                        .call(
+                    crate::log_err!(
+                        root.call(
                             |reply| RootMsg::StopCaptureIfActive(stop_id, reply),
                             Some(Duration::from_secs(5)),
                         )
-                        .await;
+                        .await
+                        .map_err(failure)
+                        .and_then(|stopped| {
+                            stopped.success_or_else(|| {
+                                failure("The capture whose start timed out didn't stop.")
+                            })
+                        })
+                    );
                 });
                 report_start_failure(
                     "capture_start",
@@ -8139,15 +8225,17 @@ async fn dispatch_lifecycle(
         storage.clone(),
     );
     finishing.spawn(async move {
-        let _ = handle_lifecycle(
-            &runtime,
-            &shared,
-            &meeting_router,
-            &storage,
-            event,
-            capture_id,
-        )
-        .await;
+        crate::log_err!(
+            handle_lifecycle(
+                &runtime,
+                &shared,
+                &meeting_router,
+                &storage,
+                event,
+                capture_id,
+            )
+            .await
+        );
     });
     Ok(())
 }
