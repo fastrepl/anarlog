@@ -468,6 +468,79 @@ async fn start_needing_transcription_setup_uses_on_device_or_records_audio_only(
     fixture.close().await;
 }
 
+/// A start whose chosen transcription needs setup, transcribed by an on-device engine instead,
+/// reports why from its start, so the app can say so. Without an engine it still records audio
+/// only, and a provider that is set up substitutes nothing.
+#[tokio::test]
+async fn a_start_moved_to_on_device_transcription_reports_why() {
+    use super::capture::CaptureEvent;
+    use super::config::{OnDeviceStatus, Setup};
+
+    let _lock = super::capture::CAPTURE_TEST_LOCK.lock().await;
+    let fixture = Fixture::new().await;
+    fixture
+        .setting("current_stt_provider", json!("deepgram"))
+        .await;
+    fixture.setting("current_stt_model", json!("nova-3")).await;
+    let mut services = fixture.providers("http://127.0.0.1:9");
+    let config = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!((config.setup, config.substituted), (None, None));
+
+    services.secret = Arc::new(|_, _| Box::pin(async { Ok(None) }));
+    let config = services.capture(fixture.session.clone()).await.unwrap();
+    assert_eq!(
+        (config.setup, config.substituted),
+        (Some(Setup::ApiKey), None),
+        "with no on-device engine the meeting records audio only, as before"
+    );
+
+    services.on_device = Arc::new(|| {
+        Box::pin(async {
+            OnDeviceStatus {
+                installed_stt_models: ["whisper-small".to_owned()].into(),
+                ..Default::default()
+            }
+        })
+    });
+    let capture = super::capture::CaptureService::spawn(
+        fixture.runtime.clone(),
+        Arc::new(anlg_audio_mock::MockAudio::new(1)),
+        Arc::new(FixtureStorage(fixture.directory.clone())),
+        services.start_resolver(),
+    )
+    .unwrap();
+    let mut events = capture.events().unwrap();
+    capture
+        .start(fixture.session.clone())
+        .unwrap()
+        .await
+        .unwrap()
+        .unwrap();
+    let started = loop {
+        if let CaptureEvent::Started {
+            session,
+            provider,
+            setup,
+            substituted,
+        } = events.next().await.expect("the capture reports its start")
+        {
+            break (session, provider, setup, substituted);
+        }
+    };
+    assert_eq!(
+        started,
+        (
+            fixture.session.clone(),
+            "local_file".into(),
+            None,
+            Some(Setup::ApiKey)
+        )
+    );
+    capture.stop().unwrap().await.unwrap().unwrap();
+    drop(capture);
+    fixture.close().await;
+}
+
 #[tokio::test]
 async fn canonical_context_http_stream_and_tool_approval_persist() {
     let fixture = Fixture::new().await;
@@ -816,6 +889,7 @@ async fn retrying_capture_prepare_replaces_the_lifecycle_marker() {
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -932,6 +1006,7 @@ async fn retrying_after_a_backward_clock_keeps_the_earlier_pending_target() {
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -1710,6 +1785,7 @@ async fn same_millisecond_retry_assigns_distinct_chunk_stamp_and_preserves_earli
         memo: String::new(),
         recovery: None,
         setup: None,
+        substituted: None,
     };
     let first: Arc<str> = uuid::Uuid::new_v4().to_string().into();
     let second: Arc<str> = uuid::Uuid::new_v4().to_string().into();
@@ -8148,6 +8224,7 @@ async fn native_capture_uses_fixture_audio_and_keeps_unresolved_batch_marker() {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         }),

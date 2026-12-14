@@ -2936,6 +2936,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -3097,6 +3098,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });

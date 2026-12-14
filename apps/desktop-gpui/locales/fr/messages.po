@@ -4942,6 +4942,10 @@ msgstr ""
 msgid "This Outlook account needs an active cloud mailbox. Ask your Microsoft 365 administrator to enable Exchange Online, or connect another account."
 msgstr ""
 
+#: src/meeting/live.rs
+msgid "This recording started with on-device transcription."
+msgstr "Cet enregistrement a commencé avec la transcription sur l'appareil."
+
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Pro"
 msgstr ""

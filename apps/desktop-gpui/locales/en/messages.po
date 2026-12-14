@@ -6443,6 +6443,10 @@ msgstr "This recording follows your Mac's default microphone. To select a differ
 msgid "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."
 msgstr "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."
 
+#: src/meeting/live.rs
+msgid "This recording started with on-device transcription."
+msgstr "This recording started with on-device transcription."
+
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Enterprise"
 msgstr "This requires Anarlog Enterprise"

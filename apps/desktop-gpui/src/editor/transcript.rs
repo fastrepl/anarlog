@@ -32,7 +32,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     meeting::{
         MeetingServices,
-        live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
+        live::{CaptureMode, LiveMeeting, LiveState, SessionMode, on_device_notice},
         model::Transcript,
         playback::{Command, State},
         speaker::{self, SelfIdentity},
@@ -2677,6 +2677,12 @@ impl Render for TranscriptView {
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down));
+        let on_device = live.as_ref().and_then(|l| l.substituted).map(|setup| {
+            div()
+                .pt_4()
+                .debug_selector(|| "transcript-on-device".into())
+                .child(paused_notice(colors, on_device_notice(setup, cx).into()))
+        });
         let frame = match screen {
             Screen::Ready => {
                 let paused = live.as_ref().and_then(|live| live.paused.clone());
@@ -3006,6 +3012,7 @@ impl Render for TranscriptView {
                             .when_some(paused, |view, message| {
                                 view.child(div().pt_8().child(paused_notice(colors, message)))
                             })
+                            .children(on_device)
                             .child(
                                 div()
                                     .id("note-transcript-scroll-anchor")
@@ -3065,6 +3072,7 @@ impl Render for TranscriptView {
                             "Transcript will appear here when the first segment arrives.",
                         )
                     }
+                    .children(on_device)
                     .into_any_element(),
                     Screen::Batch {
                         requested_live: true,
@@ -3073,11 +3081,13 @@ impl Render for TranscriptView {
                         .min_h(px(400.))
                         .pt_2()
                         .flex()
+                        .flex_col()
                         .items_center()
                         .justify_center()
                         .when_some(live.and_then(|live| live.paused), |view, message| {
                             view.child(paused_notice(colors, message))
                         })
+                        .children(on_device)
                         .into_any_element(),
                     Screen::Batch {
                         requested_live: false,
@@ -3094,6 +3104,7 @@ impl Render for TranscriptView {
                         "Batch transcription mode",
                         "Recording continues. Your transcript will be generated after you stop.",
                     )
+                    .children(on_device)
                     .into_any_element(),
                     Screen::SetupRequired(setup) => status(
                         colors,
@@ -4712,6 +4723,50 @@ mod tests {
             assert!(view.scroll.is_pinned());
             assert!(view.scroll.is_at_bottom());
         });
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    /// A recording transcribed on this device instead of as chosen says why under its Batch, live
+    /// or paused status and under its live words; one transcribed as chosen shows no such line.
+    #[gpui::test]
+    fn a_recording_transcribed_on_this_device_says_why_in_its_transcript(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        );
+        let live = cx.update(LiveState::install);
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        settle(cx, &|cx| view.read_with(cx, |view, _| view.loaded));
+        let says_why = |meeting: &LiveMeeting, cx: &mut gpui::VisualTestContext| {
+            live.update(cx, |state, cx| state.set(Some(meeting.clone()), cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds("transcript-on-device").is_some()
+        };
+
+        let mut meeting = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
+        assert!(!says_why(&meeting, cx));
+        meeting.substituted = Some(crate::meeting::config::Setup::ApiKey);
+        assert!(says_why(&meeting, cx), "under the live status");
+        meeting.paused = Some("Live transcription paused.".into());
+        assert!(says_why(&meeting, cx), "under the paused status");
+        meeting.paused = None;
+        meeting.capture = CaptureMode::RecordOnly;
+        assert!(says_why(&meeting, cx), "under the Batch status");
+        meeting.capture = CaptureMode::Live;
+        meeting.segments = Arc::from([live_segment("live-1", 0, "First live sentence.")]);
+        assert!(says_why(&meeting, cx), "under the live words");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

@@ -1046,12 +1046,16 @@ impl ApplicationView {
                 session,
                 provider,
                 setup,
+                substituted,
             } => {
                 let provider = serde_json::json!(provider.as_ref());
                 crate::telemetry::track("recording_started", &[("provider", provider)]);
                 if let Some(setup) = *setup {
                     self.recording_without_transcript(setup, cx);
                     self.capture_notice = Some(session.clone());
+                }
+                if let Some(substituted) = *substituted {
+                    toasts::info(crate::meeting::live::on_device_notice(substituted, cx), cx);
                 }
                 return;
             }
@@ -4220,6 +4224,7 @@ mod attachment_pause_tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -4618,6 +4623,7 @@ mod attachment_pause_tests {
                         Box::pin(async { Err(ServiceError::Failed("nothing to repair".into())) })
                     })),
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -4746,6 +4752,94 @@ mod attachment_pause_tests {
         );
         stop_and_settle(&capture);
         crate::meeting::access::close(&app.session_id.0);
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    /// A Record whose chosen transcription needs setup, moved to an on-device engine, says why
+    /// once as it starts, and the mirror keeps why for the note's transcript.
+    #[gpui::test]
+    fn a_recording_moved_to_on_device_transcription_says_why_once(cx: &mut gpui::TestAppContext) {
+        use crate::meeting::config::{OnDeviceStatus, ProviderServices, Setup};
+
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let session = app.session_id.clone();
+        let providers = ProviderServices {
+            runtime: app.runtime.clone(),
+            api_url: "http://127.0.0.1:9".into(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Ok("http://127.0.0.1:9".into()) })),
+            on_device: Arc::new(|| {
+                Box::pin(async {
+                    OnDeviceStatus {
+                        installed_stt_models: ["whisper-small".to_owned()].into(),
+                        ..Default::default()
+                    }
+                })
+            }),
+            secret: Arc::new(|_, _| Box::pin(async { Ok(None) })),
+            secret_write: Arc::new(|_, _, _| Box::pin(async { Ok(()) })),
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let capture = CaptureService::spawn(
+            app.runtime.clone(),
+            Arc::new(anlg_audio_mock::MockAudio::new(1)),
+            Arc::new(ProfileStorage {
+                root: app._profile.path().to_path_buf(),
+                vault: app.vault.clone(),
+            }),
+            providers.start_resolver(),
+        )
+        .unwrap();
+        cx.update(|cx| {
+            app.app_entity.update(cx, |app, _| {
+                app.services.as_mut().unwrap().capture = capture.clone();
+            });
+            cx.global_mut::<MeetingServices>().capture = capture.clone();
+        });
+        let live = cx.read(crate::meeting::live::LiveState::global).unwrap();
+        let reports = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let _reports = cx.update(|cx| {
+            let reports = reports.clone();
+            cx.subscribe(&live, move |_, event: &CaptureEvent, _| {
+                if matches!(event, CaptureEvent::Changed(..)) {
+                    reports.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            })
+        });
+        let notice = cx.read(|cx| crate::meeting::live::on_device_notice(Setup::Provider, cx));
+        let shown = |cx: &mut gpui::TestAppContext| {
+            cx.read(|cx| {
+                let substituted = live.read(cx).session(&session).and_then(|l| l.substituted);
+                (toasts::is_showing(&notice, cx), substituted)
+            })
+        };
+        let wait = |cx: &mut gpui::TestAppContext,
+                    done: &dyn Fn(&mut gpui::TestAppContext) -> bool| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(20);
+            while !done(cx) {
+                assert!(std::time::Instant::now() < deadline, "timed out");
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+
+        futures::executor::block_on(capture.start(session.clone()).unwrap())
+            .unwrap()
+            .unwrap();
+        wait(cx, &|cx| shown(cx) == (true, Some(Setup::Provider)));
+
+        // Later reports of the same recording never show it again.
+        cx.update(|cx| toasts::dismiss(&notice, cx));
+        let seen = reports.load(std::sync::atomic::Ordering::SeqCst);
+        wait(cx, &|_| {
+            reports.load(std::sync::atomic::Ordering::SeqCst) >= seen + 3
+        });
+        assert_eq!(shown(cx), (false, Some(Setup::Provider)));
+
+        stop_and_settle(&capture);
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 }

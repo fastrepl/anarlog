@@ -2015,6 +2015,7 @@ mod tests {
                         memo: String::new(),
                         recovery: Some(recovery),
                         setup: None,
+                        substituted: None,
                     })
                 })
             })

@@ -128,6 +128,7 @@ pub struct LiveMeeting {
     pub paused: Option<SharedString>,
     /// Live segments in time order, partial words included.
     pub segments: Arc<[Arc<LiveTranscriptSegment>]>,
+    pub substituted: Option<super::config::Setup>,
 }
 
 impl LiveMeeting {
@@ -140,6 +141,7 @@ impl LiveMeeting {
             warning: None,
             paused: None,
             segments: Arc::from([]),
+            substituted: None,
         }
     }
 
@@ -156,6 +158,7 @@ pub struct LiveState {
     saving: Vec<SessionId>,
     /// The live segments of the recording in front, whatever its phase.
     segments: BTreeMap<String, Arc<LiveTranscriptSegment>>,
+    substituted: Option<super::config::Setup>,
     /// How the recording note names its voices, for live captions.
     note_speakers: Option<(SessionId, Arc<NoteSpeakers>)>,
     note_speakers_watch: Option<(SessionId, CancellationToken, Task<()>)>,
@@ -219,7 +222,8 @@ impl LiveState {
     fn record(&mut self, event: &CaptureEvent) -> bool {
         match event {
             CaptureEvent::Changed(update, saving) => self.fold(update.clone(), saving.clone()),
-            CaptureEvent::Started { .. } => {
+            CaptureEvent::Started { substituted, .. } => {
+                self.substituted = *substituted;
                 self.segments.clear();
                 false
             }
@@ -429,6 +433,7 @@ impl LiveState {
                 paused_message(update.degraded.as_ref(), &update.provider, online()).into()
             }),
             segments,
+            substituted: self.substituted,
         })
     }
 }
@@ -456,6 +461,12 @@ pub fn capture_warning(health: &Health, interrupted: bool) -> Option<&'static st
             return None;
         };
     Some(warning)
+}
+
+/// Why a recording started on this device: the setup its chosen provider still needed.
+pub fn on_device_notice(setup: super::config::Setup, cx: &App) -> String {
+    let device = crate::i18n::t("This recording started with on-device transcription.", cx);
+    format!("{} {device}", crate::i18n::t(setup.message(), cx))
 }
 
 const LOCAL_PROVIDERS: [&str; 3] = ["soniqo", "apple_speech", "local_file"];
@@ -644,6 +655,7 @@ mod tests {
                         session: session.clone(),
                         provider: "deepgram".into(),
                         setup: None,
+                        substituted: None,
                     },
                     Some(id) => CaptureEvent::Changed(
                         CaptureUpdate {
@@ -685,6 +697,49 @@ mod tests {
         capture.hear("c");
         assert!(capture.poll(&mut state, "t", Phase::Loading).is_empty());
         assert_eq!(capture.poll(&mut state, "t", Phase::Listening), ["c"]);
+    }
+
+    /// A recording transcribed on this device instead of as chosen shows why for as long as it
+    /// is in front, and the next recording, transcribed as chosen, doesn't inherit it.
+    #[test]
+    fn the_mirror_says_why_a_recording_is_transcribed_on_this_device() {
+        let setup = super::super::config::Setup::ApiKey;
+        let mut state = LiveState::default();
+        let started = |session: &str, substituted| CaptureEvent::Started {
+            session: SessionId(session.into()),
+            provider: "local_file".into(),
+            setup: None,
+            substituted,
+        };
+        let status = |session: &str, phase| {
+            let session = Some(SessionId(session.into()));
+            CaptureEvent::Changed(
+                CaptureUpdate {
+                    session,
+                    ..update(phase)
+                },
+                Vec::new(),
+            )
+        };
+        let shown = |state: &LiveState| {
+            let current = state.current();
+            current.map(|live| (live.session.0.to_string(), live.substituted))
+        };
+
+        state.record(&started("s", Some(setup)));
+        state.record(&status("s", Phase::Loading));
+        assert_eq!(shown(&state), None);
+        state.record(&status("s", Phase::Listening));
+        assert_eq!(shown(&state), Some(("s".into(), Some(setup))));
+        state.record(&status("s", Phase::Finalizing));
+        assert_eq!(shown(&state), Some(("s".into(), Some(setup))));
+
+        state.record(&started("t", None));
+        state.record(&status("t", Phase::Listening));
+        assert_eq!(shown(&state), Some(("t".into(), None)));
+        state.record(&started("s", None));
+        state.record(&status("s", Phase::Listening));
+        assert_eq!(shown(&state), Some(("s".into(), None)));
     }
 
     /// The app's capture replaced while the mirror still shows the last one's recording: the
