@@ -10,6 +10,7 @@ use gpui::{
     Pixels, Render, Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
+use super::resource_list::{MenuItem, native_context_menu};
 pub(super) use super::timeline::folder_label;
 use super::timeline::{self, EventWindow, Row, Source, Timeline, local_time};
 use crate::meeting::{
@@ -446,6 +447,19 @@ impl LibraryView {
             self.selection = Selection::default();
             cx.notify();
         }
+    }
+
+    fn open_menu(&mut self, menu: NoteMenu, window: &Window, cx: &mut Context<Self>) {
+        let items: Vec<MenuItem> = menu.labels(cx).into_iter().map(MenuItem::new).collect();
+        let (position, chosen) = (menu.position, menu.clone());
+        if !native_context_menu(position, &items, window, cx, move |this, index, _, cx| {
+            this.menu = Some(chosen);
+            this.menu_action(index, cx);
+        }) {
+            self.menu = Some(menu);
+            self.menu_index = 0;
+        }
+        cx.notify();
     }
 
     fn menu_action(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -898,7 +912,7 @@ impl LibraryView {
                     this.focus.focus(window, cx);
                     let ids = this.selected_ids();
                     let bulk = !ids.is_empty();
-                    this.menu = Some(NoteMenu {
+                    let menu = NoteMenu {
                         position: event.position,
                         ids: if bulk {
                             ids
@@ -910,10 +924,9 @@ impl LibraryView {
                         lock: super::note_lock::menu_row(&session, cx)
                             .filter(|_| !bulk)
                             .map(|(_, label, _)| label),
-                    });
-                    this.menu_index = 0;
+                    };
+                    this.open_menu(menu, window, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }),
             )
         })
@@ -929,16 +942,15 @@ impl LibraryView {
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     this.focus.focus(window, cx);
-                    this.menu = Some(NoteMenu {
+                    let menu = NoteMenu {
                         position: event.position,
                         ids: Arc::from([]),
                         bulk: false,
                         event: Some(event_ids.clone()),
                         lock: None,
-                    });
-                    this.menu_index = 0;
+                    };
+                    this.open_menu(menu, window, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }),
             )
         })

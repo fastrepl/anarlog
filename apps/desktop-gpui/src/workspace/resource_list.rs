@@ -447,6 +447,95 @@ pub fn context_item(
         .child(label)
 }
 
+pub use crate::platform::context_menu::MenuItem;
+
+/// Opens `items` as the OS's own context menu at `position` where it has one, then calls
+/// `on_select` with the chosen row. Returns `false` where the view draws its menu instead.
+pub fn native_context_menu<T: 'static>(
+    position: gpui::Point<gpui::Pixels>,
+    items: &[MenuItem],
+    window: &Window,
+    cx: &mut Context<T>,
+    on_select: impl FnOnce(&mut T, usize, &mut Window, &mut Context<T>) + 'static,
+) -> bool {
+    let factor = crate::zoom::factor(cx);
+    let Some(chosen) =
+        crate::platform::context_menu::show(window, position.map(|value| value * factor), items)
+    else {
+        return false;
+    };
+    cx.spawn_in(window, async move |this, cx| {
+        if let Ok(Some(row)) = chosen.await {
+            let _ = this.update_in(cx, |this, window, cx| on_select(this, row, window, cx));
+        }
+    })
+    .detach();
+    true
+}
+
+/// The drawn context menu where the OS has none of its own (`native_context_menu`), styled
+/// like the timeline's note menu.
+pub fn drawn_context_menu(
+    id: &'static str,
+    position: gpui::Point<gpui::Pixels>,
+    items: impl IntoIterator<Item = MenuItem>,
+    colors: Theme,
+    on_select: impl Fn(&usize, &mut Window, &mut gpui::App) + 'static,
+    on_dismiss: impl Fn(&(), &mut Window, &mut gpui::App) + 'static,
+) -> impl IntoElement {
+    let on_select = std::rc::Rc::new(on_select);
+    gpui::deferred(
+        gpui::anchored().position(position).snap_to_window().child(
+            div()
+                .id(id)
+                .role(gpui::Role::Menu)
+                .w(px(224.))
+                .p_1()
+                .rounded(radius::LG)
+                .bg(colors.card)
+                .border_1()
+                .border_color(colors.border)
+                .shadow_lg()
+                .text_color(colors.popover_foreground)
+                .occlude()
+                .on_mouse_down_out(move |_, window, cx| on_dismiss(&(), window, cx))
+                .children(items.into_iter().enumerate().map(|(index, item)| {
+                    let on_select = on_select.clone();
+                    div()
+                        .when(item.separator, |row| {
+                            row.child(div().my_1().h(px(1.)).bg(colors.border))
+                        })
+                        .child(
+                            div()
+                                .id(index)
+                                .a11y_menu_item(item.label.clone())
+                                .a11y_disabled(item.disabled)
+                                .h(px(30.))
+                                .px_3()
+                                .rounded(radius::FULL)
+                                .flex()
+                                .items_center()
+                                .text_sm()
+                                .map(|row| {
+                                    if item.disabled {
+                                        row.opacity(0.5)
+                                    } else {
+                                        row.cursor_pointer()
+                                            .hover(|style| style.bg(colors.accent))
+                                            .on_click(move |_, window, cx| {
+                                                cx.stop_propagation();
+                                                on_select(&index, window, cx)
+                                            })
+                                    }
+                                })
+                                .child(item.label),
+                        )
+                })),
+        ),
+    )
+    .with_priority(1)
+}
+
 /// Closes whichever dropdown the view has open.
 pub trait MenuOwner {
     fn close_menu(&mut self);
