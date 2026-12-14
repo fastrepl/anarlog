@@ -140,6 +140,10 @@ msgstr "{model} can't transcribe all selected languages together. Try another mo
 msgid "{months} months ago"
 msgstr "{months} months ago"
 
+#: src/meeting/speaker.rs
+msgid "{name} (you)"
+msgstr "{name} (you)"
+
 #: src/settings/stats/insights.tsx
 msgid "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
 msgstr "{peakCount} of {total} conversations ({share}) started on this weekday in the selected period."
@@ -3874,6 +3878,10 @@ msgstr "Move down"
 #: src/calendar/components/event-chip.tsx
 msgid "Move this note"
 msgstr "Move this note"
+
+#: src/workspace/open_note.rs
+msgid "Move to"
+msgstr "Move to"
 
 #: src/templates/sections-editor.tsx
 msgid "Move up"

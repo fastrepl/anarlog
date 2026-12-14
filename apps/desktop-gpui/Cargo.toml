@@ -176,7 +176,7 @@ futures-util = { workspace = true }
 global-hotkey = "=0.8.0"
 # crates.io 0.2.2 predates upstream's AccessKit integration and platform split; pin the
 # official source instead. Bump every revision together with rust-toolchain.toml.
-gpui = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af" }
+gpui = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["profiler"] }
 # Without `font-kit` the macOS backend installs a no-op text system and draws no glyphs.
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["font-kit"] }
 hound = { workspace = true }

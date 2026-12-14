@@ -736,11 +736,19 @@ impl TranscriptView {
             }
             rows.push(header(title).into_any_element());
             for person in people.iter() {
+                let name = if self.self_identity.human_id.as_deref() == Some(person.id.as_str()) {
+                    crate::meeting::speaker::self_display_label(
+                        self.self_identity.name.as_deref(),
+                        cx,
+                    )
+                } else {
+                    person.name.clone()
+                };
                 rows.push(option(
                     format!("speaker-{}", person.id).into(),
                     Choice::Person(person.id.clone()),
                     facehash(&person.name, 28.).into_any_element(),
-                    person.name.clone(),
+                    name,
                     person.email.clone(),
                     cx,
                 ));
@@ -1507,6 +1515,7 @@ mod tests {
                 transcript: None,
                 key: row1.key.clone(),
                 label: row1.label.clone(),
+                is_self: false,
                 start_ms: 0,
                 words: [row1.words[0].clone(), row2.words[0].clone()].into(),
                 text: "Before Resumed".into(),

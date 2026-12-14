@@ -569,7 +569,7 @@ fn run(runtime: RuntimeHandle, shared: Arc<Shared>, mut events: mpsc::Sender<Sav
         if let (Ok(snapshot), Ok(body)) = (&result, &body)
             && let Err(error) = super::tasks::sync(&runtime, snapshot, body)
         {
-            tracing::warn!(%error, "note tasks were not saved");
+            tracing::error!(%error, "note tasks were not saved");
         }
         let event = {
             let mut state = shared.state.lock().expect("editor journal");

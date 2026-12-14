@@ -47,6 +47,31 @@ impl SelfIdentity {
     }
 }
 
+/// How transcript and meeting screens name the local user: "<Name> (you)", or "You" while no
+/// name is known. Stored speaker labels and exports keep the bare name.
+pub fn self_display_label(name: Option<&str>, cx: &gpui::App) -> String {
+    self_display_label_for(crate::i18n::current_locale(cx), name)
+}
+
+/// [`self_display_label`] in `locale`.
+pub fn self_display_label_for(locale: &str, name: Option<&str>) -> String {
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => crate::i18n::tf_for(locale, "{name} (you)", &[("name", name)]),
+        None => crate::i18n::t_static(locale, DEFAULT_SELF_LABEL).to_owned(),
+    }
+}
+
+/// The stored transcript inferred that the microphone owner spoke this unassigned segment.
+pub fn owns_microphone(segment: &RenderedTranscriptSegment) -> bool {
+    segment.provisional_speaker.as_ref().is_some_and(|speaker| {
+        matches!(
+            speaker.reason,
+            SpeakerResolutionReason::PersonalMicrophone
+                | SpeakerResolutionReason::VirtualMeetingMicrophone
+        )
+    })
+}
+
 pub fn parse_self_human_id(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {

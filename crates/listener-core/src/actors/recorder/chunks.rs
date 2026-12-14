@@ -1128,12 +1128,19 @@ pub(crate) fn recover_interrupted_captures_except(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{
+        Condvar, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
 
     static RETAINED_SYNCS: AtomicUsize = AtomicUsize::new(0);
     static BARRIER_SYNCS: AtomicUsize = AtomicUsize::new(0);
     static OUTAGE: AtomicBool = AtomicBool::new(false);
     static FAILED_SYNCS: AtomicUsize = AtomicUsize::new(0);
+    /// Closed until a test opens it; `held_sync` waits on it.
+    static SYNC_GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
+    /// No loaded runner takes this long to write a chunk.
+    const HELD_SYNC: Duration = Duration::from_secs(30);
 
     fn check_ok(_: &Path) -> std::io::Result<DiskSpace> {
         Ok(DiskSpace::Ample)
@@ -1167,8 +1174,13 @@ mod tests {
         Ok(())
     }
 
-    fn slow_sync(file: &File) -> std::io::Result<()> {
-        std::thread::sleep(Duration::from_millis(500));
+    fn held_sync(file: &File) -> std::io::Result<()> {
+        let (open, opened) = &SYNC_GATE;
+        drop(
+            opened
+                .wait_timeout_while(open.lock().unwrap(), HELD_SYNC, |open| !*open)
+                .unwrap(),
+        );
         file.sync_all()
     }
 
@@ -1265,14 +1277,18 @@ mod tests {
     fn slow_chunk_sync_neither_blocks_the_writer_nor_publishes_early() {
         let dir = tempfile::tempdir().unwrap();
         let mut config = test_config();
-        config.sync = slow_sync;
+        config.sync = held_sync;
         config.finish_deadline = Duration::from_secs(2);
         let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let started = Instant::now();
         write_one_chunk(&mut sink);
-        assert!(started.elapsed() < Duration::from_millis(500));
+        // A writer that waited on the sync would sit out the whole hold.
+        assert!(started.elapsed() < HELD_SYNC);
         assert!(list_recovery_chunks(dir.path()).unwrap().is_empty());
         sink.write(&[0.1; 160], &[0.1; 160]).unwrap();
+        let (open, opened) = &SYNC_GATE;
+        *open.lock().unwrap() = true;
+        opened.notify_all();
         sink.finish().unwrap();
         let chunks = list_recovery_chunks(dir.path()).unwrap();
         assert_eq!(chunks.len(), 2);

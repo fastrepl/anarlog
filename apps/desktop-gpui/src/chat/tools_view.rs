@@ -16,6 +16,7 @@ use super::{
     view::{icon, spinner},
 };
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     meeting::ai_view::AiViewServices,
     ui::theme::{MEDIUM, Theme, radius},
@@ -786,29 +787,28 @@ impl ChatView {
                         .px(px(14.))
                         .py(px(10.))
                         .child(
-                            edit_review::button(
+                            Button::new(
                                 format!("chat-edit-decline-{id}"),
-                                crate::i18n::t("Decline", cx),
-                                false,
-                                true,
+                                ButtonVariant::Outline,
                                 colors,
                             )
+                            .text_color(colors.foreground)
+                            .label(crate::i18n::t("Decline", cx))
                             .on_click(cx.listener(
                                 move |this, _, _, cx| this.review_edit(decline.clone(), false, cx),
                             )),
                         )
                         .child(
-                            edit_review::button(
+                            Button::new(
                                 format!("chat-edit-apply-{id}"),
-                                if memo {
-                                    crate::i18n::t("Apply to memo", cx)
-                                } else {
-                                    crate::i18n::t("Apply to summary", cx)
-                                },
-                                true,
-                                true,
+                                ButtonVariant::Primary,
                                 colors,
                             )
+                            .label(if memo {
+                                crate::i18n::t("Apply to memo", cx)
+                            } else {
+                                crate::i18n::t("Apply to summary", cx)
+                            })
                             .on_click(cx.listener(
                                 move |this, _, _, cx| this.review_edit(apply.clone(), true, cx),
                             )),

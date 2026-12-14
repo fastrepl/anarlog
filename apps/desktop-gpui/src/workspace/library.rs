@@ -1,6 +1,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use chrono::{Datelike, Utc};
 use chrono_tz::Tz;
 use desktop_runtime::{LibraryPage, SessionId};
@@ -1337,7 +1338,8 @@ impl LibraryView {
             .justify_center()
             .pt_2()
             .child(
-                super::edit_review::button("open-calendar", label.text, false, true, &colors)
+                Button::new("open-calendar", ButtonVariant::Outline, &colors)
+                    .label(label.text)
                     .a11y_language(label.locale)
                     .child(
                         svg()
@@ -1416,7 +1418,8 @@ impl LibraryView {
             .flex()
             .justify_center()
             .child(
-                super::edit_review::button("timeline-scroll-top", label.text, false, true, &colors)
+                Button::new("timeline-scroll-top", ButtonVariant::Outline, &colors)
+                    .label(label.text)
                     .a11y_language(label.locale)
                     .track_focus(&self.top_focus)
                     .when(self.top_focus.is_focused(window), |button| {

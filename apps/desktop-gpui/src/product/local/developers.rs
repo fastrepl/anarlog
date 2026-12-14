@@ -93,7 +93,7 @@ impl DeveloperTools {
         }
         #[cfg(target_os = "windows")]
         {
-            return match classify_windows(&install_path, &self.bundled_cli) {
+            match classify_windows(&install_path, &self.bundled_cli) {
                 Ok(WindowsCliCheck::Installed) => status(
                     true,
                     CliState::Installed,
@@ -116,7 +116,7 @@ impl DeveloperTools {
                     status(true, CliState::Conflict, Some(&detail), false)
                 }
                 Err(error) => status(true, CliState::Conflict, Some(&error), false),
-            };
+            }
         }
         #[cfg(not(target_os = "windows"))]
         match classify(&install_path, &self.managed_path()) {
@@ -144,7 +144,7 @@ impl DeveloperTools {
             let install_path = self.install_path();
             windows_copy_replace(&self.bundled_cli, &install_path)?;
             windows_cli::add_to_user_path(&install_path)?;
-            return Ok(self.cli_status());
+            Ok(self.cli_status())
         }
         #[cfg(not(target_os = "windows"))]
         {
@@ -207,7 +207,7 @@ impl DeveloperTools {
                 &self.bundled_cli,
                 windows_cli::remove_from_user_path,
             )?;
-            return Ok(self.cli_status());
+            Ok(self.cli_status())
         }
         #[cfg(unix)]
         {
