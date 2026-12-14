@@ -3322,11 +3322,22 @@ impl ProviderView {
         cx.notify();
     }
 
-    /// Drops the provider being added, with what was typed into its card.
+    /// Drops the provider being added, with what was typed into its card and a sign-in started
+    /// from it that isn't saving yet.
     pub fn drop_draft(&mut self, cx: &mut Context<Self>) {
         let Some(provider) = self.adding.take() else {
             return;
         };
+        let twin = (self.kind == ProviderKind::Llm)
+            .then(|| subscription::subscription_twin_id(provider))
+            .flatten();
+        if self
+            .subscription_connect
+            .as_ref()
+            .is_some_and(|flow| flow.provider_id == provider || Some(flow.provider_id) == twin)
+        {
+            self.cancel_subscription_connect(cx);
+        }
         if self.expanded == Some(provider) {
             self.expanded = None;
             self.restore_card(cx);
@@ -6252,6 +6263,27 @@ mod tests {
         assert!(cx.debug_bounds("provider-card-openai").is_some());
         assert!(cx.debug_bounds("provider-card-anthropic").is_none());
         drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn dropping_an_added_card_cancels_the_sign_in_started_from_it(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.add_provider("moonshot", cx);
+            view.start_subscription_connect("kimi_code", cx);
+        });
+        let cancel = fixture.view.read_with(cx, |view, _| {
+            view.subscription_connect.as_ref().unwrap().cancel.clone()
+        });
+        fixture.view.update(cx, |view, cx| view.drop_draft(cx));
+        assert!(cancel.is_cancelled());
+        assert!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_connect.is_none())
+        );
         fixture.shutdown();
     }
 
