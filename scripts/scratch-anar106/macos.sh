@@ -127,9 +127,14 @@ shot macos-ai-draft-provider
 
 click '*' 'Add model'
 sleep 1
-click '*' Whisper prefix || click '*' Parakeet prefix
+if center '*' AssemblyAI; then pointer scroll "$cx" "$cy" -60; fi
+sleep 2
+shot macos-ai-add-model-on-device
+click '*' Whisper prefix || click '*' Parakeet prefix || se 'key code 53'
 away
+sleep 1
 shot macos-ai-draft-model
+se 'key code 53'
 
 click '*' Intelligence
 away

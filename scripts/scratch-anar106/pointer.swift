@@ -3,6 +3,7 @@
 //   pointer.swift double <x> <y>                     two clicks, the second with click state 2
 //   pointer.swift drag <x1> <y1> <x2> <y2> [steps]   down, `steps` drag events, up
 //   pointer.swift move <x> <y>
+//   pointer.swift scroll <x> <y> <lines>             wheel at a point; negative lines scroll down
 //   pointer.swift screen                             each screen's frame and visible frame
 //   pointer.swift display <w> <h>                    lists the main display's modes and switches to w x h
 //   pointer.swift trust                              whether this process may use AX and post events
@@ -64,6 +65,17 @@ case "drag":
     }
     usleep(200_000)
     post(.leftMouseUp, to)
+case "scroll":
+    let at = point(2)
+    let lines = Int32(args[4])!
+    move(at)
+    let step: Int32 = lines < 0 ? -3 : 3
+    for _ in 0..<max(1, abs(Int(lines / step))) {
+        let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: step, wheel2: 0, wheel3: 0)!
+        event.location = at
+        event.post(tap: .cghidEventTap)
+        usleep(40_000)
+    }
 case "move":
     move(point(2))
 case "screen":
