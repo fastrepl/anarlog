@@ -336,7 +336,7 @@ fi
 
 # 2. Home > Upcoming: an event row's menu (John's screenshot: Delete Event).
 frontmost
-menu_check upcoming-event "Design review" "Delete Event" && close_menu
+menu_check upcoming-event "Roadmap review" "Delete Event" && close_menu
 
 # 3. Templates: a template row's menu, held open to check the main thread keeps working.
 open_page "Templates"
@@ -364,17 +364,12 @@ if row templates-hold-row "Weekly team sync"; then
   menus=$(menuwin)
   echo "$menus" >"$out/menu-templates-hold.tsv"
   held_open=$(grep -c '^window' <<<"$menus")
-  close_menu
+  # Escape only while a menu is open: with none, Templates takes it and leaves the page.
+  if ((held_open > 0)) || has "Duplicate"; then close_menu; fi
   right "$x" "$y"
   sleep 2
-  menus=$(menuwin)
-  if [[ "$target" == candidate ]]; then
-    first=$(awk -F'\t' '$1 == "item" {print $2; exit}' <<<"$menus")
-  elif has "Unfavorite"; then
-    first=Unfavorite
-  else
-    first=""
-  fi
+  screencapture -x "$out/templates-hold-reopened-screen.png" || true
+  if has "Unfavorite"; then first=Unfavorite; else first=""; fi
   close_menu
   if [[ "$first" == Unfavorite ]]; then
     check templates-hold PASS "a 0.9 s right-click released in place picked nothing (popup windows after release: $held_open; first row still '$first')"

@@ -166,7 +166,7 @@ if ($row) {
   if ($after -gt $before) { [W]::keybd_event(0x11, 0, 0, [UIntPtr]::Zero); Key 0x57; [W]::keybd_event(0x11, 0, 2, [UIntPtr]::Zero); Start-Sleep -Seconds 2 }
 }
 
-if (Menu-Check 'upcoming-event' 'Design review' 'Delete Event') { Close-Menu }
+if (Menu-Check 'upcoming-event' 'Roadmap review' 'Delete Event') { Close-Menu }
 
 Open-Page 'Templates'
 Shot 'templates'
