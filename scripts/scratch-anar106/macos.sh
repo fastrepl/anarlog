@@ -61,10 +61,14 @@ on run argv
       try
         if theRole is "*" or role of e is theRole then
           set n to ""
+          set d to ""
           try
-            set n to (description of e) as text
+            set n to (name of e) as text
           end try
-          if n is "" or n is "missing value" then set n to (name of e) as text
+          try
+            set d to (description of e) as text
+          end try
+          if n is not theName and not (prefix and n starts with theName) then set n to d
           if n is theName or (prefix and n starts with theName) then
             set p to position of e
             set s to size of e
