@@ -464,6 +464,11 @@ pub fn native_context_menu<T: 'static>(
     else {
         return false;
     };
+    #[cfg(target_os = "macos")]
+    if std::env::var_os("ANARLOG_DIAG_MENU_IN_TASK").is_some() {
+        cx.spawn(async move |_, _| crate::platform::context_menu::diag_run_pending())
+            .detach();
+    }
     cx.spawn_in(window, async move |this, cx| {
         if let Ok(Some(row)) = chosen.await {
             let _ = this.update_in(cx, |this, window, cx| on_select(this, row, window, cx));

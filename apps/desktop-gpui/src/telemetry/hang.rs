@@ -23,7 +23,50 @@ pub(super) fn start(cx: &mut App) {
         frame_budget: THRESHOLD,
         interval: Duration::from_secs(1),
     };
-    crate::log_err!(cx.start_hang_monitor(config, |poll| poll.incidents.iter().for_each(report)));
+    let diag = std::env::var_os("ANARLOG_DIAG_TICKS").is_some();
+    crate::log_err!(cx.start_hang_monitor(config, move |poll| {
+        poll.incidents.iter().for_each(|incident| {
+            if diag {
+                for block in &incident.contributors {
+                    eprintln!(
+                        "diag hang {} {} {} {}ms",
+                        diag_now(),
+                        if incident.trigger == HangTrigger::Threshold {
+                            "threshold"
+                        } else {
+                            "other"
+                        },
+                        name(block),
+                        block.duration().as_millis()
+                    );
+                }
+            }
+            report(incident)
+        })
+    }));
+    if diag {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        std::thread::spawn(move || {
+            while tx.unbounded_send(()).is_ok() {
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        });
+        cx.spawn(async move |cx| {
+            let mut n = 0u64;
+            while futures::StreamExt::next(&mut rx).await.is_some() {
+                n += 1;
+                eprintln!("diag tick {} {n}", diag_now());
+                cx.update(|cx| cx.refresh_windows());
+            }
+        })
+        .detach();
+    }
+}
+
+pub fn diag_now() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |at| at.as_millis())
 }
 
 /// One Sentry issue per cause: the source line that spawned the blocking task, or the action,
