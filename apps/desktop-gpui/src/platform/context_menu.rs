@@ -174,9 +174,13 @@ mod macos {
             autoreleasepool(|_| {
                 // SAFETY: GPUI's view is not flipped, so AppKit's y grows up from its bottom.
                 let bounds: CGRect = unsafe { msg_send![&*view, bounds] };
+                // AppKit puts the first item's top edge at the location. Lowering it by the
+                // menu's top padding leaves the pointer on the menu's corner, as in other Mac
+                // apps, so no item starts highlighted and a held click released in place picks
+                // nothing.
                 let location = CGPoint {
                     x,
-                    y: bounds.size.height - y,
+                    y: bounds.size.height - y - 4.,
                 };
                 ANSWER.set(Some(answer));
                 // SAFETY: a live menu and view on the main thread; no item is pre-positioned.
