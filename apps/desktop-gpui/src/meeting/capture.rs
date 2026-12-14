@@ -2360,70 +2360,98 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
     }
 
     #[test]
-    fn a_finish_that_fails_is_reported_from_the_capture_worker() {
+    fn each_failed_finish_is_reported_to_sentry_once() {
         use tracing_subscriber::layer::SubscriberExt as _;
+
+        fn reports(listener_error: Option<&str>, fail_final_write: bool) -> Vec<Vec<String>> {
+            let captured = crate::telemetry::capture_sanitized(|| {
+                let _subscriber = tracing::subscriber::set_default(
+                    tracing_subscriber::registry().with(crate::telemetry::sentry_tracing_layer()),
+                );
+                let executor = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                executor.block_on(async {
+                    let directory = std::env::temp_dir()
+                        .join(format!("anarlog-capture-{}", uuid::Uuid::new_v4()));
+                    std::fs::create_dir(&directory).unwrap();
+                    let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+                        database: directory.join("db.sqlite"),
+                    })
+                    .unwrap();
+                    ready.receive().await.unwrap();
+                    let state = prepare_listening_state(
+                        &runtime,
+                        &SessionId("fixture".into()),
+                        directory.clone(),
+                        "cap-fail",
+                        &Activities::default(),
+                        false,
+                        0,
+                    )
+                    .await;
+                    if fail_final_write {
+                        runtime
+                            .submit(|services| async move {
+                                services
+                                    .executor
+                                    .execute(
+                                        "CREATE TRIGGER finish_fails BEFORE UPDATE OF ended_at_ms ON transcripts BEGIN SELECT RAISE(ABORT, 'disk I/O error'); END".into(),
+                                        Vec::new(),
+                                    )
+                                    .await
+                                    .map(|_| ())
+                                    .map_err(failure)
+                            })
+                            .unwrap()
+                            .receive()
+                            .await
+                            .unwrap();
+                    }
+                    let (_meeting_runtime, meeting_router) = test_meeting();
+                    let storage: Arc<dyn StorageRuntime> = Arc::new(Storage);
+                    let mut finishing = tokio::task::JoinSet::new();
+                    let ended = SessionLifecycleEvent::Inactive {
+                        session_id: "fixture".into(),
+                        audio_path: None,
+                        error: listener_error.map(str::to_owned),
+                    };
+                    dispatch_lifecycle(
+                        &runtime,
+                        &state,
+                        &meeting_router,
+                        &storage,
+                        &mut finishing,
+                        ended,
+                        Some("cap-fail".into()),
+                    )
+                    .await
+                    .unwrap();
+                    while finishing.join_next().await.is_some() {}
+                    assert_eq!(state.lock().unwrap().lifecycle.phase(), Phase::Failed);
+                    runtime.shutdown().await.unwrap();
+                    std::fs::remove_dir_all(directory).unwrap();
+                });
+            });
+            crate::telemetry::fingerprints(&captured)
+        }
 
         let _consent = crate::telemetry::consent_test_guard();
         crate::telemetry::set_crash_reporting_enabled(true);
-        let captured = crate::telemetry::capture_sanitized(|| {
-            let _subscriber = tracing::subscriber::set_default(
-                tracing_subscriber::registry().with(crate::telemetry::sentry_tracing_layer()),
-            );
-            let executor = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .unwrap();
-            executor.block_on(async {
-                let directory =
-                    std::env::temp_dir().join(format!("anarlog-capture-{}", uuid::Uuid::new_v4()));
-                std::fs::create_dir(&directory).unwrap();
-                let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-                    database: directory.join("db.sqlite"),
-                })
-                .unwrap();
-                ready.receive().await.unwrap();
-                let state = prepare_listening_state(
-                    &runtime,
-                    &SessionId("fixture".into()),
-                    directory.clone(),
-                    "cap-fail",
-                    &Activities::default(),
-                    false,
-                    0,
-                )
-                .await;
-                state.lock().unwrap().exit_after_release = true;
-                let (_meeting_runtime, meeting_router) = test_meeting();
-                let storage: Arc<dyn StorageRuntime> = Arc::new(Storage);
-                let mut finishing = tokio::task::JoinSet::new();
-                let ended = SessionLifecycleEvent::Inactive {
-                    session_id: "fixture".into(),
-                    audio_path: None,
-                    error: None,
-                };
-                dispatch_lifecycle(
-                    &runtime,
-                    &state,
-                    &meeting_router,
-                    &storage,
-                    &mut finishing,
-                    ended,
-                    Some("cap-fail".into()),
-                )
-                .await
-                .unwrap();
-                while finishing.join_next().await.is_some() {}
-                runtime.shutdown().await.unwrap();
-                std::fs::remove_dir_all(directory).unwrap();
-            });
-        });
+        let listener_failed = reports(Some("audio_stream_failed"), false);
+        let final_write_failed = reports(None, true);
         crate::telemetry::set_crash_reporting_enabled(false);
 
-        let fingerprints = crate::telemetry::fingerprints(&captured);
-        assert_eq!(fingerprints.len(), 1, "{fingerprints:?}");
+        assert_eq!(listener_failed.len(), 1, "{listener_failed:?}");
+        assert_eq!(
+            listener_failed[0][0], "transcription",
+            "{listener_failed:?}"
+        );
+        assert_eq!(final_write_failed.len(), 1, "{final_write_failed:?}");
         assert!(
-            fingerprints[0][0].starts_with("desktop_gpui::meeting::capture:"),
-            "{fingerprints:?}"
+            final_write_failed[0][0].starts_with("desktop_gpui::meeting::capture:"),
+            "{final_write_failed:?}"
         );
     }
 
@@ -6741,18 +6769,16 @@ impl CaptureService {
                         },
                         Some(_) = finishing.join_next(), if !finishing.is_empty() => {}
                         Some((event, capture_id)) = lifecycle.recv() => {
-                            crate::log_err!(
-                                dispatch_lifecycle(
-                                    &runtime,
-                                    &shared,
-                                    &thread_router,
-                                    &adapter.storage,
-                                    &mut finishing,
-                                    event,
-                                    capture_id,
-                                )
-                                .await
-                            );
+                            let _ = dispatch_lifecycle(
+                                &runtime,
+                                &shared,
+                                &thread_router,
+                                &adapter.storage,
+                                &mut finishing,
+                                event,
+                                capture_id,
+                            )
+                            .await;
                         }
                         command = commands.recv() => match command {
                             Some(Command::Start { session, account_id, extension_start, reply }) => {
@@ -8225,21 +8251,20 @@ async fn dispatch_lifecycle(
         storage.clone(),
     );
     finishing.spawn(async move {
-        crate::log_err!(
-            handle_lifecycle(
-                &runtime,
-                &shared,
-                &meeting_router,
-                &storage,
-                event,
-                capture_id,
-            )
-            .await
-        );
+        let _ = handle_lifecycle(
+            &runtime,
+            &shared,
+            &meeting_router,
+            &storage,
+            event,
+            capture_id,
+        )
+        .await;
     });
     Ok(())
 }
 
+/// Only a finish fails, and [`finish`] reports its failures, so callers may drop the result.
 async fn handle_lifecycle(
     runtime: &RuntimeHandle,
     shared: &Arc<Mutex<State>>,
@@ -8429,7 +8454,17 @@ async fn finish(
         error,
         &snapshot,
     )
-    .await;
+    .await
+    .map_err(|error| match error {
+        FinishError::Reported(error) => error,
+        FinishError::Unreported(error) => {
+            // A cancelled finish isn't a failure, and quit reports one it interrupted.
+            if !matches!(error, ServiceError::Cancelled | ServiceError::Closed) {
+                tracing::error!(%error, "capture_finish_failed");
+            }
+            error
+        }
+    });
     if let Err(ref error) = result {
         // A capture that fails to finish must not stay busy or retain its activity/persistence leases.
         let ended = shared
@@ -8444,6 +8479,18 @@ async fn finish(
     result
 }
 
+/// A failed finish, and whether `emit_capture_finish_events` already reported it.
+enum FinishError {
+    Reported(ServiceError),
+    Unreported(ServiceError),
+}
+
+impl From<ServiceError> for FinishError {
+    fn from(error: ServiceError) -> Self {
+        Self::Unreported(error)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn finish_inner(
     runtime: &RuntimeHandle,
@@ -8454,7 +8501,7 @@ async fn finish_inner(
     audio_path: Option<String>,
     error: Option<String>,
     snapshot: &FinishSnapshot,
-) -> Result<()> {
+) -> std::result::Result<(), FinishError> {
     // Cancel any in-flight background inherited repair immediately so Stop never waits on slow
     // inherited batch requests; unfinished inherited chunks stay in the marker for later recovery.
     snapshot.repair.inherited_recovery.cancellation.cancel();
@@ -8506,7 +8553,7 @@ async fn finish_inner(
     }
     if let Some(error) = error {
         emit_capture_finish_events(snapshot, Some(("persist", &error, None)));
-        return Err(failure(error));
+        return Err(FinishError::Reported(failure(error)));
     }
     if let Err(TranscriptionError { error, kind }) = repair_capture_once(
         runtime,
@@ -8523,8 +8570,9 @@ async fn finish_inner(
                 "batch_repair"
             };
             emit_capture_finish_events(snapshot, Some((stage, &error.to_string(), kind)));
+            return Err(FinishError::Reported(error));
         }
-        return Err(error);
+        return Err(error.into());
     }
     snapshot.repair.inherited_recovery.stop().await;
     snapshot.repair.recovery.stop().await;
@@ -8552,13 +8600,13 @@ async fn finish_inner(
         let error =
             "Recording stopped with an incomplete transcript; its audio is kept for recovery.";
         emit_capture_finish_events(snapshot, Some(("persist", error, None)));
-        return Err(failure(error));
+        return Err(FinishError::Reported(failure(error)));
     }
     // Without a transcript, the recovery chunks are the only copy until the archive is cataloged.
     if snapshot.transcription.setup().is_some() && !audio_cataloged {
         let error = "Recording stopped before its audio was saved; it is kept for recovery.";
         emit_capture_finish_events(snapshot, Some(("persist", error, None)));
-        return Err(failure(error));
+        return Err(FinishError::Reported(failure(error)));
     }
     release_capture_chunks(shared, &snapshot.capture_id, true).await?;
     #[cfg(test)]
@@ -8567,7 +8615,7 @@ async fn finish_inner(
         .unwrap_or_else(|poison| poison.into_inner())
         .exit_after_release
     {
-        return Err(ServiceError::Closed);
+        return Err(ServiceError::Closed.into());
     }
     let unresolved = inherited_chunks_remain(&snapshot.repair, &snapshot.transcript).await?;
     let inherited: Vec<Arc<str>> = snapshot
@@ -8607,7 +8655,7 @@ async fn finish_inner(
             let error =
                 "Don’t save audio is still waiting for transcription; it is kept for recovery.";
             emit_capture_finish_events(snapshot, Some(("persist", error, None)));
-            return Err(failure(error));
+            return Err(FinishError::Reported(failure(error)));
         }
         if let Some(expected_sha256) = eviction_sha {
             super::upload::finish_session_audio_unlink(runtime, session.clone(), expected_sha256)
