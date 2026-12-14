@@ -2763,6 +2763,52 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         }
     }
 
+    /// Mock audio whose captures open but never deliver a frame, so a recording leaves no chunk
+    /// however long it runs.
+    struct SilentAudio(anlg_audio_mock::MockAudio);
+
+    impl AudioProvider for SilentAudio {
+        fn open_capture(
+            &self,
+            _config: anlg_audio::CaptureConfig,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            Ok(anlg_audio::CaptureStream::new(futures::stream::pending()))
+        }
+        fn open_speaker_capture(
+            &self,
+            _sample_rate: u32,
+            _chunk_size: usize,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            Ok(anlg_audio::CaptureStream::new(futures::stream::pending()))
+        }
+        fn open_mic_capture(
+            &self,
+            _device: Option<String>,
+            _sample_rate: u32,
+            _chunk_size: usize,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            Ok(anlg_audio::CaptureStream::new(futures::stream::pending()))
+        }
+        fn default_device_name(&self) -> String {
+            self.0.default_device_name()
+        }
+        fn list_mic_devices(&self) -> Vec<String> {
+            self.0.list_mic_devices()
+        }
+        fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+            self.0.play_silence()
+        }
+        fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+            self.0.play_bytes(bytes)
+        }
+        fn probe_mic(&self, device: Option<String>) -> std::result::Result<(), anlg_audio::Error> {
+            self.0.probe_mic(device)
+        }
+        fn probe_speaker(&self) -> std::result::Result<(), anlg_audio::Error> {
+            self.0.probe_speaker()
+        }
+    }
+
     fn batch_fixture_resolver() -> StartResolver {
         Arc::new(|session| {
             Box::pin(async move {
@@ -5076,7 +5122,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
         let capture = CaptureService::spawn(
             runtime.clone(),
-            Arc::new(anlg_audio_mock::MockAudio::new(0)),
+            Arc::new(SilentAudio(anlg_audio_mock::MockAudio::new(0))),
             storage.clone(),
             Arc::new(move |session| {
                 let recovery = unused_recovery.clone();
