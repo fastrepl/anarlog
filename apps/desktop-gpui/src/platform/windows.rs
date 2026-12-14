@@ -522,21 +522,27 @@ pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> 
     false
 }
 
-/// The window whose macOS title-bar space the left button went down in. Its next move with that
-/// button held moves the window; any other press or release cancels it.
+/// The native mouse-down of a title-bar press, which the window move starts from.
+#[cfg(target_os = "macos")]
+type PressEvent = Option<objc2::rc::Retained<objc2::runtime::AnyObject>>;
+#[cfg(not(target_os = "macos"))]
+type PressEvent = ();
+
+/// The window whose macOS title-bar space the left button went down in, with that mouse-down.
+/// Its next move with that button held moves the window; any other press or release cancels it.
 #[derive(Default)]
-struct TitleBarPress(Option<gpui::WindowId>);
+struct TitleBarPress(Option<(gpui::WindowId, PressEvent)>);
 
 impl gpui::Global for TitleBarPress {}
 
 fn title_bar_press(cx: &App) -> Option<gpui::WindowId> {
-    cx.try_global::<TitleBarPress>().and_then(|press| press.0)
+    cx.try_global::<TitleBarPress>()
+        .and_then(|press| press.0.as_ref().map(|(id, _)| *id))
 }
 
-fn set_title_bar_press(press: Option<gpui::WindowId>, cx: &mut App) {
-    if title_bar_press(cx) != press {
-        cx.set_global(TitleBarPress(press));
-    }
+fn take_title_bar_press(cx: &mut App) -> Option<(gpui::WindowId, PressEvent)> {
+    title_bar_press(cx)?;
+    cx.global_mut::<TitleBarPress>().0.take()
 }
 
 /// Empty space in a row that stands in for the macOS title bar. The app owns title-bar dragging
@@ -552,8 +558,12 @@ pub fn title_area() -> gpui::Div {
             if title_bar_double_click(event, window) {
                 // Once, however many title areas overlap here.
                 cx.stop_propagation();
-            } else if cfg!(target_os = "macos") {
-                set_title_bar_press(Some(window.window_handle().window_id()), cx);
+            } else {
+                #[cfg(target_os = "macos")]
+                cx.set_global(TitleBarPress(Some((
+                    window.window_handle().window_id(),
+                    macos::left_mouse_down(),
+                ))));
             }
         })
         .when(cfg!(target_os = "macos"), |area| {
@@ -568,22 +578,31 @@ pub fn title_area() -> gpui::Div {
         })
 }
 
-/// Moves the window on the first held move after a press in its title-bar space, wherever the
-/// pointer has gone by then, and drops the press on the window's next press or release.
+/// Moves the window on the first held move after a press in its title-bar space, from where the
+/// press was, so the window keeps up with however far the pointer has gone by then, and drops
+/// the press on the window's next press or release.
 fn follow_title_bar_press(window: &mut Window) {
     let id = window.window_handle().window_id();
     window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
         if phase.capture() {
-            set_title_bar_press(None, cx);
+            take_title_bar_press(cx);
         }
     });
-    window.on_mouse_event(|_: &gpui::MouseUpEvent, _, _, cx| set_title_bar_press(None, cx));
+    window.on_mouse_event(|_: &gpui::MouseUpEvent, _, _, cx| {
+        take_title_bar_press(cx);
+    });
     window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
         if phase.bubble()
             && event.pressed_button == Some(gpui::MouseButton::Left)
             && title_bar_press(cx) == Some(id)
+            && let Some((_, press)) = take_title_bar_press(cx)
         {
-            set_title_bar_press(None, cx);
+            #[cfg(target_os = "macos")]
+            if press.is_some_and(|press| macos::drag_window_from(window, &press)) {
+                return;
+            }
+            #[cfg(not(target_os = "macos"))]
+            let () = press;
             #[cfg(not(test))]
             start_window_move(window);
             #[cfg(test)]
@@ -1578,6 +1597,34 @@ mod macos {
             height,
             corner_radius,
         }
+    }
+
+    /// The left mouse-down AppKit is handling, if that is the event being handled.
+    pub fn left_mouse_down() -> Option<Retained<AnyObject>> {
+        /// `NSEventTypeLeftMouseDown`.
+        const LEFT_MOUSE_DOWN: usize = 1;
+        // SAFETY: `currentEvent` and `type` are plain getters, called on the main thread.
+        unsafe {
+            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let event: *mut AnyObject = msg_send![app, currentEvent];
+            let event = Retained::retain(event)?;
+            let kind: usize = msg_send![&*event, type];
+            (kind == LEFT_MOUSE_DOWN).then_some(event)
+        }
+    }
+
+    /// Starts moving the window from `press`, the mouse-down that began the drag, so the window
+    /// keeps the offset the pointer had then. GPUI starts from the event being handled, which
+    /// would leave the first move's distance behind. False when the window has no native one.
+    pub fn drag_window_from(window: &gpui::Window, press: &AnyObject) -> bool {
+        let Ok(native) = ns_window(window) else {
+            return false;
+        };
+        // SAFETY: `press` is a retained left mouse-down in this window, as the method expects.
+        unsafe {
+            let _: () = msg_send![&*native, performWindowDragWithEvent: press];
+        }
+        true
     }
 
     pub fn ns_window(window: &gpui::Window) -> Result<Retained<AnyObject>> {

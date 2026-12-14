@@ -537,6 +537,11 @@ async fn a_start_moved_to_on_device_transcription_reports_why() {
         )
     );
     capture.stop().unwrap().await.unwrap().unwrap();
+    // The save finishes after Stop replies and writes the audio into the fixture's directory.
+    while !matches!(
+        events.next().await.expect("the capture reports its end"),
+        CaptureEvent::Ended { .. }
+    ) {}
     drop(capture);
     fixture.close().await;
 }

@@ -1,4 +1,7 @@
-import { endMobileCapture } from "@/audio/capture-lifecycle";
+import {
+  endMobileCapture,
+  isMobileSessionCaptureActive,
+} from "@/audio/capture-lifecycle";
 import { isOnDeviceTranscriptionAvailable } from "@/data/on-device-transcription";
 import { captureOperationalError } from "@/lib/error-reporting";
 import {
@@ -109,6 +112,8 @@ export async function runRecordingConsentStart({
       bypass,
     });
     if (!outcome.start || !isMounted()) return false;
+    if (!releaseCaptureIfUnstarted && !isMobileSessionCaptureActive(sessionId))
+      endMobileCapture(sessionId);
     onStart({
       localOnly: outcome.localOnly,
       skipAutoSummary: outcome.skipAutoSummary,

@@ -3177,6 +3177,8 @@ mod tests {
         use anlg_storage::StorageRuntime;
         use futures::channel::oneshot;
 
+        use crate::test_support::wait_until;
+
         struct TempStorage(PathBuf);
         impl StorageRuntime for TempStorage {
             fn global_base(&self) -> std::result::Result<PathBuf, anlg_storage::Error> {
@@ -3251,20 +3253,6 @@ mod tests {
             }
         }
 
-        fn wait_for(
-            cx: &mut gpui::TestAppContext,
-            mut ready: impl FnMut(&mut gpui::TestAppContext) -> bool,
-        ) {
-            for _ in 0..400 {
-                cx.run_until_parked();
-                if ready(cx) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            panic!("condition did not become true in time");
-        }
-
         let _capture_lock = block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
         crate::platform::os::go_headless();
         cx.executor().allow_parking();
@@ -3314,13 +3302,17 @@ mod tests {
             )
         });
         let app_entity = window.update(cx, |_, _, cx| cx.entity()).unwrap();
-        wait_for(cx, |cx| {
-            cx.executor().advance_clock(Duration::from_millis(5));
-            cx.read(|cx| {
-                let app = app_entity.read(cx);
-                app.services.is_some() && app.schedule.started && app.schedule.browser.is_some()
-            })
-        });
+        wait_until(
+            cx.executor(),
+            "the app's services and browser bridge",
+            || {
+                cx.executor().advance_clock(Duration::from_millis(5));
+                cx.read(|cx| {
+                    let app = app_entity.read(cx);
+                    app.services.is_some() && app.schedule.started && app.schedule.browser.is_some()
+                })
+            },
+        );
 
         let resolver: crate::meeting::capture::StartResolver = Arc::new(move |session| {
             Box::pin(async move {
@@ -3360,7 +3352,9 @@ mod tests {
         .unwrap();
         capture.set_account(Some("acct-1".into()));
         let mut ready_rx = capture.devices().unwrap();
-        wait_for(cx, |_| ready_rx.try_recv().is_ok());
+        wait_until(cx.executor(), "the capture devices", || {
+            ready_rx.try_recv().is_ok()
+        });
 
         let (playback, playback_rx) = playback::Playback::test_channel();
         let watermark = anlg_camera_watermark_core::CameraWatermark::new(
@@ -3404,7 +3398,7 @@ mod tests {
                     *result_slot.lock().unwrap() = Some(outcome);
                 });
                 let mut req = None;
-                wait_for(cx, |_| {
+                wait_until(cx.executor(), "the start request", || {
                     tokio_rt.block_on(tokio::task::yield_now());
                     if let Ok(cmd) = bridge_rx.try_recv() {
                         req = Some(cmd);
@@ -3418,7 +3412,7 @@ mod tests {
                 handler_tx.unbounded_send(req).unwrap();
 
                 let mut go = None;
-                wait_for(cx, |_| {
+                wait_until(cx.executor(), "the Go answer", || {
                     tokio_rt.block_on(tokio::task::yield_now());
                     if let Ok(cmd) = bridge_rx.try_recv() {
                         go = Some(cmd);
@@ -3442,7 +3436,7 @@ mod tests {
             let _ = pause_tx.send(pause.await);
         })
         .detach();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the writers pausing", || {
             pause_rx
                 .try_recv()
                 .ok()
@@ -3453,7 +3447,7 @@ mod tests {
         });
 
         handler_tx.unbounded_send(go_paused).unwrap();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the start refused while paused", || {
             tokio_rt.block_on(tokio::task::yield_now());
             result_paused.lock().unwrap().is_some()
         });
@@ -3478,7 +3472,7 @@ mod tests {
         cx.update(|cx| app_entity.update(cx, |app, _| app.closing = true));
 
         handler_tx.unbounded_send(go_closing).unwrap();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the start refused while closing", || {
             tokio_rt.block_on(tokio::task::yield_now());
             result_closing.lock().unwrap().is_some()
         });
@@ -3500,7 +3494,7 @@ mod tests {
         // and starts extension capture.
         let (go_ok, result_ok) = drive_to_go(cx, &bridge, &mut bridge_rx, &handler_tx, &tokio_rt);
         handler_tx.unbounded_send(go_ok).unwrap();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the extension capture", || {
             tokio_rt.block_on(tokio::task::yield_now());
             capture.active_capture().is_some()
         });
@@ -3529,7 +3523,7 @@ mod tests {
                 },
             )
             .unwrap();
-        wait_for(cx, |_| {
+        wait_until(cx.executor(), "the started capture", || {
             tokio_rt.block_on(tokio::task::yield_now());
             result_ok.lock().unwrap().is_some()
         });

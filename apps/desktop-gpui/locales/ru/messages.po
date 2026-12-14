@@ -6255,6 +6255,10 @@ msgstr ""
 msgid "This note"
 msgstr ""
 
+#: src/meeting/capture.rs
+msgid "This note is already recording."
+msgstr "Эта заметка уже записывается."
+
 #: src/session/components/note-conflict-banner.tsx
 msgid "This note was edited on another device at the same time. The later edit was kept."
 msgstr ""

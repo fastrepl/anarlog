@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::{ApplicationView, toasts};
 use crate::{
     contracts::ProductRoute,
-    meeting::config::Setup,
+    meeting::{capture::ALREADY_RECORDING, config::Setup},
     platform::tray::UpdateMenu,
     product::settings::{self, Snapshot},
 };
@@ -837,6 +837,11 @@ impl ApplicationView {
 
     /// A recording that can't start until a setting changes gets a toast that opens it.
     pub(super) fn capture_failed(&mut self, error: &ServiceError, cx: &mut Context<Self>) {
+        if matches!(error, ServiceError::Failed(reason) if reason.as_ref() == ALREADY_RECORDING) {
+            let reason = crate::i18n::t_resolved(ALREADY_RECORDING, cx);
+            let toast = toasts::Toast::error(reason.text).locale(reason.locale);
+            return toasts::show(toast.id(ALREADY_RECORDING), cx);
+        }
         let Some(setup) = Setup::of(error) else {
             return self.status(&error.to_string(), cx);
         };

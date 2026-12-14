@@ -137,6 +137,9 @@ struct RepairContext {
 /// Recordings started without a signed-in library still need one consistent owner.
 const LOCAL_ACCOUNT: &str = "local";
 
+/// Why Record is refused for a note whose recording is starting or listening.
+pub(crate) const ALREADY_RECORDING: &str = "This note is already recording.";
+
 /// Serializes tests that spawn `CaptureService` so `listener-core`'s process-global
 /// `ractor::registry` actor names never collide under parallel `cargo test`.
 #[cfg(test)]
@@ -885,9 +888,13 @@ impl State {
         }
     }
 
-    /// Claims the slot for a recording in `session`. A note that still records or saves is Busy
-    /// before anything moves.
+    /// Claims the slot for a recording in `session`. A note that already records, or still saves
+    /// (Busy), is refused before anything moves.
     fn claim(&mut self, session: &SessionId) -> Result<()> {
+        if self.lifecycle.is_active_session(session) && self.lifecycle.phase() != Phase::Finalizing
+        {
+            return Err(failure(ALREADY_RECORDING));
+        }
         if self.is_active(session) {
             return Err(ServiceError::Busy);
         }
@@ -2111,6 +2118,29 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         assert_eq!(state.lifecycle.phase(), Phase::Loading);
     }
 
+    /// A stale Record for a note that already records said the runtime's queue was full; it now
+    /// says the note is already recording, and the recording carries on.
+    #[test]
+    fn a_same_note_start_while_recording_says_it_is_already_recording() {
+        let (starting, listening) = (Activities::default(), Activities::default());
+        let mut preparing = State::default();
+        preparing.claim(&SessionId("note".into())).unwrap();
+        for mut state in [
+            preparing,
+            state_in(Stage::Starting, &starting),
+            state_in(Stage::Listening, &listening),
+        ] {
+            let phase = state.lifecycle.phase();
+            let refused = state.claim(&SessionId("note".into())).unwrap_err();
+            assert_eq!(
+                refused.to_string(),
+                "This note is already recording.",
+                "{phase:?}"
+            );
+            assert_eq!(state.lifecycle.phase(), phase);
+        }
+    }
+
     /// A quit that waited on a failed background save still sees the failure after the app took
     /// it and other notes saved since; only a later save of the same note clears it.
     #[test]
@@ -2730,6 +2760,52 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         }
         fn probe_speaker(&self) -> std::result::Result<(), anlg_audio::Error> {
             self.inner.probe_speaker()
+        }
+    }
+
+    /// Mock audio whose captures open but never deliver a frame, so a recording leaves no chunk
+    /// however long it runs.
+    struct SilentAudio(anlg_audio_mock::MockAudio);
+
+    impl AudioProvider for SilentAudio {
+        fn open_capture(
+            &self,
+            _config: anlg_audio::CaptureConfig,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            Ok(anlg_audio::CaptureStream::new(futures::stream::pending()))
+        }
+        fn open_speaker_capture(
+            &self,
+            _sample_rate: u32,
+            _chunk_size: usize,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            Ok(anlg_audio::CaptureStream::new(futures::stream::pending()))
+        }
+        fn open_mic_capture(
+            &self,
+            _device: Option<String>,
+            _sample_rate: u32,
+            _chunk_size: usize,
+        ) -> std::result::Result<anlg_audio::CaptureStream, anlg_audio::Error> {
+            Ok(anlg_audio::CaptureStream::new(futures::stream::pending()))
+        }
+        fn default_device_name(&self) -> String {
+            self.0.default_device_name()
+        }
+        fn list_mic_devices(&self) -> Vec<String> {
+            self.0.list_mic_devices()
+        }
+        fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+            self.0.play_silence()
+        }
+        fn play_bytes(&self, bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+            self.0.play_bytes(bytes)
+        }
+        fn probe_mic(&self, device: Option<String>) -> std::result::Result<(), anlg_audio::Error> {
+            self.0.probe_mic(device)
+        }
+        fn probe_speaker(&self) -> std::result::Result<(), anlg_audio::Error> {
+            self.0.probe_speaker()
         }
     }
 
@@ -4891,9 +4967,9 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             .receive()
             .await
             .unwrap();
-        let recovery: RecoveryResolver = Arc::new(|_, _| {
-            Box::pin(async { Err(failure("a short recording has nothing to repair")) })
-        });
+        // A recording that runs long under load has audio to transcribe at Stop.
+        let (provider_url, provider) = serve_transcribing_provider().await;
+        let recovery = deepgram_resolver(provider_url);
         let batch = batch_fixture_resolver();
         let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let capture = CaptureService::spawn(
@@ -4937,6 +5013,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
 
         capture.stop_and_wait_settled_for_test().await;
         drop(capture);
+        provider.abort();
         runtime.shutdown().await.unwrap();
     }
 
@@ -5045,7 +5122,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         let storage: Arc<dyn StorageRuntime> = Arc::new(DirStorage(dir.path().to_path_buf()));
         let capture = CaptureService::spawn(
             runtime.clone(),
-            Arc::new(anlg_audio_mock::MockAudio::new(0)),
+            Arc::new(SilentAudio(anlg_audio_mock::MockAudio::new(0))),
             storage.clone(),
             Arc::new(move |session| {
                 let recovery = unused_recovery.clone();
@@ -5090,18 +5167,22 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
         .await
         .unwrap();
         capture.stop().unwrap().await.unwrap().unwrap();
-        tokio::time::timeout(Duration::from_secs(15), async {
+        let saved = tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let update = capture.take_update(0);
                 assert_ne!(update.phase, Phase::Failed, "{:?}", update.error);
                 if update.phase == Phase::Idle {
-                    break;
+                    break update;
                 }
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         })
         .await
         .unwrap();
+        assert_eq!(
+            saved.audio_stopped_at_ms, None,
+            "a Stop after the 5 s capture watchdog saves as an audio outage instead"
+        );
         let (zero_markers, _) = count_prepared_rows(&runtime, &zero_session_id).await;
         assert_eq!(zero_markers, 0);
         drop(capture);
@@ -5623,6 +5704,60 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                     .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     .await
                     .unwrap();
+            }
+        });
+        (url, task)
+    }
+
+    /// A batch provider that answers every request with a one-word Deepgram transcript.
+    async fn serve_transcribing_provider() -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    request.extend_from_slice(&buffer[..count]);
+                    let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                    let complete = text.find("\r\n\r\n").is_some_and(|end| {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .map_or(0, |value| value.trim().parse::<usize>().unwrap());
+                        request.len() >= end + 4 + length
+                    });
+                    if count == 0 || complete {
+                        break;
+                    }
+                }
+                let body = json!({
+                    "metadata": {},
+                    "results": {
+                        "channels": [{
+                            "alternatives": [{
+                                "transcript": "recovered",
+                                "confidence": 1.0,
+                                "words": [{
+                                    "word": "recovered",
+                                    "start": 0.0,
+                                    "end": 0.2,
+                                    "confidence": 1.0,
+                                    "speaker": 0
+                                }]
+                            }]
+                        }]
+                    }
+                })
+                .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
             }
         });
         (url, task)

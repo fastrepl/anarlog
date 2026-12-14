@@ -88,8 +88,14 @@ const {
   resolveRecordingStart,
   runRecordingConsentStart,
 } = await import("../note/recording-consent.ts");
-const { beginMobileCapture, endMobileCapture, getMobileCaptureActive } =
-  await import("../audio/capture-lifecycle.ts");
+const {
+  beginMobileCapture,
+  endMobileCapture,
+  getMobileCaptureActive,
+  registerMobileCapture,
+  reserveMobileCapture,
+  stopMobileCapture,
+} = await import("../audio/capture-lifecycle.ts");
 
 beforeEach(async () => {
   fixture.providers = {
@@ -633,4 +639,36 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
   assert.equal(getMobileCaptureActive(), false);
   assert.equal(fixture.operationalErrors.length, 1);
   endMobileCapture("shortcut-error");
+});
+
+test("a manual Record on a note whose quick-action stop gave up keeps recording", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => endMobileCapture("reopened"));
+  const stopped = [];
+  const manualStart = (onStart) =>
+    runRecordingConsentStart({
+      sessionId: "reopened",
+      mode: "local",
+      accountId: "account-a",
+      isMounted: () => true,
+      onStart,
+    });
+  reserveMobileCapture("reopened");
+  const stopping = stopMobileCapture();
+  t.mock.timers.tick(60_000);
+  assert.equal(await stopping, false);
+
+  const started = await manualStart(() =>
+    registerMobileCapture("reopened", async () => {
+      stopped.push("reopened");
+    }),
+  );
+  await new Promise(setImmediate);
+  assert.equal(started, true);
+  assert.deepEqual(stopped, []);
+
+  // A manual start never ends a capture that is already registered.
+  await manualStart(() => {});
+  assert.equal(await stopMobileCapture(), true);
+  assert.deepEqual(stopped, ["reopened"]);
 });

@@ -635,7 +635,7 @@ mod tests {
             }
         });
 
-        let app = axum::Router::new().fallback(move || {
+        let app = axum::Router::new().fallback(move |_audio: axum::body::Bytes| {
             let body = deepgram_body.clone();
             async move { axum::Json(body) }
         });
