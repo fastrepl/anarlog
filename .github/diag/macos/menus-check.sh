@@ -27,6 +27,7 @@ check() {
 }
 pointer() { swift "$here/pointer.swift" "$@" 2>>"$out/pointer.err"; }
 right() { swift "$here/right.swift" "$@" 2>>"$out/pointer.err"; }
+menuwin() { swift "$here/menuwin.swift" "$pid" 2>>"$out/pointer.err"; }
 key() { osascript -e "tell application \"System Events\" to $1" 2>>"$out/osascript.err"; }
 now_ms() { python3 -c 'import time; print(int(time.time() * 1000))'; }
 
@@ -206,22 +207,16 @@ row() {
   note "$1: $line"
   read -r _ rx ry rw rh _ <<<"$line"
 }
-# The open system menu's item names, from each place AppKit may list it.
-native_menu() {
-  local found
-  found=$(se 'get name of every menu item of menu 1' | tr -d '\n')
-  [[ -z "$found" ]] && found=$(se "get name of every menu item of menu 1 of $win" | tr -d '\n')
-  echo "$found"
-}
 close_menu() {
   key 'key code 53'
   sleep 1.5
 }
 expected=$([[ "$target" == candidate ]] && echo native || echo drawn)
 # menu_check <name> <row text> <menu item>: right-clicks the row and shoots the open menu, then
-# reports whether it is the system menu or the drawn one. Leaves the menu open.
+# reports whether it is the system menu (a popup-menu window of the app, level 101) or the drawn
+# one (no such window, the item in the window's tree). Leaves the menu open; sets menus.
 menu_check() {
-  local name=$1 label=$2 item=$3 native drawn kind x y
+  local name=$1 label=$2 item=$3 popup items drawn kind x y mx my
   frontmost
   if ! row "$name-row" "$label"; then
     screencapture -x "$out/$name-no-row-screen.png" || true
@@ -233,20 +228,35 @@ menu_check() {
   right "$x" "$y"
   sleep 2
   screencapture -x "$out/$name-screen.png" || true
-  native=$(native_menu)
-  if has "$item"; then drawn=yes; else drawn=no; fi
-  note "$name: system menu items '$native'; '$item' in the window's tree: $drawn"
-  if [[ "$native" == *"$item"* && "$drawn" == no ]]; then
+  menus=$(menuwin)
+  echo "$menus" >"$out/menu-$name.tsv"
+  popup=$(grep -c '^window' <<<"$menus")
+  items=$(awk -F'\t' '$1 == "item" {printf "%s%s%s", sep, $2, ($7 == "false" ? " (disabled)" : ""); sep = ", "}' <<<"$menus")
+  if ((popup > 0)); then
     kind=native
-  elif [[ "$drawn" == yes ]]; then
+    drawn=n/a
+  elif has "$item"; then
     kind=drawn
+    drawn=yes
   else
     kind=none
+    drawn=no
   fi
-  if [[ "$kind" == "$expected" ]]; then
-    check "$name" PASS "right-click at ($x,$y) on '$label' opened the $kind menu (system menu: '$native')"
+  note "$name: $popup popup-menu windows, items '$items', drawn '$item': $drawn"
+  if [[ "$kind" == native && -n "$items" && "$items" != *"$item"* ]]; then
+    check "$name" FAIL "right-click at ($x,$y) on '$label' opened a system menu without '$item': '$items'"
+  elif [[ "$kind" == "$expected" ]]; then
+    check "$name" PASS "right-click at ($x,$y) on '$label' opened the $kind menu${items:+: $items}"
   else
-    check "$name" FAIL "right-click at ($x,$y) on '$label' opened $kind, expected $expected (system menu: '$native', drawn: $drawn)"
+    check "$name" FAIL "right-click at ($x,$y) on '$label' opened $kind, expected $expected (drawn '$item': $drawn)"
+  fi
+  if [[ "$kind" == native ]]; then
+    read -r mx my < <(awk -F'\t' '$1 == "window" {print $2, $3; exit}' <<<"$menus")
+    if ((mx - x <= 8 && x - mx <= 8 && my - y <= 8 && y - my <= 8)); then
+      check "$name-position" PASS "the menu's top-left ($mx,$my) is at the pointer ($x,$y)"
+    else
+      check "$name-position" FAIL "the menu's top-left ($mx,$my) is away from the pointer ($x,$y)"
+    fi
   fi
 }
 open_page() {
@@ -271,7 +281,7 @@ live_check() {
   close_menu
   sleep 4
   verdict=$(python3 -I "$here/live.py" "$app_log" "$t0" "$t1" 2>&1)
-  note "$name: $verdict"
+  note "$name: $verdict" >&2
   echo "$verdict"
 }
 
@@ -301,8 +311,17 @@ if menu_check home-note "Weekly product sync" "Open in New Window"; then
   before=$(se 'count windows')
   right $((rx + rw / 2)) $((ry + rh / 2))
   sleep 2
-  [[ "$target" == candidate ]] && key 'key code 125' && sleep 0.7
-  key 'key code 36'
+  if [[ "$target" == candidate ]]; then
+    # The item under the pointer may already be highlighted, so click the item itself.
+    menus=$(menuwin)
+    at=$(awk -F'\t' '$1 == "item" && $2 == "Open in New Window" {print int($3 + $5 / 2), int($4 + $6 / 2); exit}' <<<"$menus")
+    [[ -z "$at" ]] && at=$(awk -F'\t' '$1 == "window" {print int($2 + $4 / 2), $3 + 16; exit}' <<<"$menus")
+    note "home-note-pick: clicking at ($at)"
+    # shellcheck disable=SC2086
+    pointer click $at
+  else
+    key 'key code 36'
+  fi
   sleep 4
   after=$(se 'count windows')
   screencapture -x "$out/home-note-picked-screen.png" || true
@@ -338,9 +357,16 @@ fi
 open_page "Contacts"
 shot contacts
 menu_check contacts "Northwind Traders" "Delete Organization" && close_menu
+
+# 5. Dark mode: the same Templates menu after a live switch to dark.
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' 2>>"$out/osascript.err"
+sleep 3
+open_page "Templates"
+menu_check templates-dark "Weekly team sync" "Duplicate" && close_menu
+osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' 2>>"$out/osascript.err"
 quit
 
-# 5. Negative control (candidate only): the same menu opened from inside a foreground task.
+# 6. Negative control (candidate only): the same menu opened from inside a foreground task.
 if [[ "$target" == candidate ]]; then
   ANARLOG_DIAG_MENU_IN_TASK=1 launch in-task
   if wait_for 'Hide sidebar' 45 in-task; then
@@ -349,7 +375,11 @@ if [[ "$target" == candidate ]]; then
     place $((vx + 40)) $((vy + 40)) 1200 800
     open_page "Templates"
     # No accessibility queries once the menu is open: they could wait on the stalled app.
-    if row templates-in-task-row "Weekly team sync"; then
+    for _ in 1 2 3 4; do
+      row templates-in-task-row "Weekly team sync" && break
+      sleep 3
+    done
+    if [[ -n "$(python3 -I "$here/find_row.py" "$out/ax-templates-in-task-row.tsv" "Weekly team sync" 2>/dev/null)" ]]; then
       right $((rx + rw / 2)) $((ry + rh / 2))
       sleep 1
       verdict=$(live_check templates-in-task-live "$out/app-in-task.log")
