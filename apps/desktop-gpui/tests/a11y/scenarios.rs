@@ -216,6 +216,7 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
 
 /// New makes its note once it has read the microphone. A newer note or page while the read is
 /// out dropped nothing, so the read then opened a second note over it and recorded the call.
+#[cfg(debug_assertions)]
 #[test]
 fn a_newer_note_or_page_drops_news_pending_microphone_read() {
     use futures::FutureExt as _;
