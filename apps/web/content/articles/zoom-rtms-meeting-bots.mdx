@@ -120,7 +120,7 @@ A later [Hacker News comment](https://news.ycombinator.com/item?id=50843629) (10
 
 Bot-free capture is also not unique to any one vendor. Fireflies documents [how to record meetings without a bot on the Fireflies desktop app](https://guide.fireflies.ai/articles/6666374717-how-to-record-meetings-without-a-bot-on-the-fireflies-desktop-app): it records using the computer's system audio without adding a bot. The interesting split is not "who has a desktop recorder." It is where the audio and the transcript go after the sound leaves the speakers.
 
-Anarlog can post a line in meeting chat when listening starts. The setting is **Post recording disclosure in meeting chat** under Settings, Meetings. It exists on macOS and Linux, not on Windows. The docs are blunt: ["Posting a disclosure does not by itself confirm consent."](https://docs.anarlog.so/automatic-capture) Treat the toggle as a notice aid, not a legal shield.
+Anarlog has a **Post recording disclosure in meeting chat** toggle under Settings, Meetings. Today that line goes only to a native Slack Huddle on macOS. It does not post into Zoom chat, so it will not notify Zoom participants. The docs are blunt: ["Posting a disclosure does not by itself confirm consent."](https://docs.anarlog.so/automatic-capture) Treat the toggle as a notice aid, not a legal shield.
 
 ## Where does Anarlog fit after the bots leave?
 
@@ -128,7 +128,7 @@ Anarlog can post a line in meeting chat when listening starts. The setting is **
 
 The [security page](/security/) states the capture rule: "Nothing in the default product joins a meeting as a participant." Microphone plus system audio on the machine you used to join. Zoom's bot policy and RTMS approval screens do not apply to that path, including when a client hosts. They are Zoom's access-control for Zoom-mediated streams. They are not a substitute for recording consent. Do not use local capture to dodge a host who refused an app.
 
-Notes and transcripts sit in local SQLite (for example `~/Library/Application Support/anarlog/app.db` on macOS). Recording audio is a file in the application data folder, not a blob in the database. Audio on disk can be discarded when capture stops, or kept for a day, three days, a week, a month, or indefinitely; IT can pin that choice with `managed_settings.json` ([security](/security/)). Markdown is an export. The database is the store for the note and transcript.
+Notes and transcripts sit in local SQLite (for example `~/Library/Application Support/anarlog/app.db` on macOS). Recording audio is a file in the application data folder, not a blob in the database. Audio on disk can be dropped after listening ends, but Don't save still holds the file while transcription is unfinished; or it can be kept for a day, three days, a week, a month, or indefinitely. IT can pin that choice with `managed_settings.json` ([security](/security/)). Markdown is an export. The database is the store for the note and transcript.
 
 Speech-to-text is a separate choice from summaries:
 
