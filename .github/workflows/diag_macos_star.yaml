@@ -2,11 +2,14 @@
 # runner, with no secrets and no signing identity, installs it and shoots Home's GitHub star card:
 # the resting Star on GitHub button in light and dark, and a screen recording plus a burst of
 # stills of its hover and click animation. Uploads only the diag artifacts.
+#
+# The shoot job reads the scripts from this branch's head, so after a script fix
+# `gh run rerun <run> --job <shoot job>` reshoots the same build without rebuilding it.
 name: diag_macos_star
 on:
   push:
     branches: [diag/star-anim-verify]
-    paths: [.github/workflows/diag_macos_star.yaml, .github/diag/macos/**]
+    paths: [.github/workflows/diag_macos_star.yaml]
 permissions:
   contents: read
 env:
@@ -15,7 +18,7 @@ env:
   CANDIDATE_REF: 790e886ef9333dbabaf67e460d20312907d18351
 
 jobs:
-  shoot:
+  build:
     runs-on: macos-26
     # desktop_cd's release build of the app takes about 45 minutes cold, and no cache covers it.
     timeout-minutes: 120
@@ -26,6 +29,9 @@ jobs:
       TARGET: aarch64-apple-darwin
       RELEASE_CHANNEL: staging
       BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/aarch64-apple-darwin/release/bundle
+    outputs:
+      sha: ${{ steps.ref.outputs.sha }}
+      short: ${{ steps.ref.outputs.short }}
     steps:
       - id: ref
         env:
@@ -39,9 +45,7 @@ jobs:
           fi
           echo "candidate: $REF -> $sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "EXPECT_SHAS=${sha:0:7}" >> "$GITHUB_ENV"
-          mkdir -p "$RUNNER_TEMP/out"
-          echo "$REF -> $sha" > "$RUNNER_TEMP/out/build.txt"
+          echo "short=${sha:0:7}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.ref.outputs.sha }}
@@ -102,10 +106,56 @@ jobs:
           fi
           shasum -a 256 "${dmgs[0]}"
           echo "path=${dmgs[0]}" >> "$GITHUB_OUTPUT"
-      - env:
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-star-dmg
+          path: ${{ steps.dmg.outputs.path }}
+          retention-days: 3
+
+  shoot:
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXPECT_SHAS: ${{ needs.build.outputs.short }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.build.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: apps/desktop-gpui/tests/screens
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: diag/star-anim-verify
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: .github/diag/macos
+      - run: printf '0.0.0.0 %s\n' us.i.posthog.com us.posthog.com app.posthog.com eu.i.posthog.com i.posthog.com us-assets.i.posthog.com eu-assets.i.posthog.com | sudo tee -a /etc/hosts >/dev/null
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: diag-star-dmg
+          path: ${{ runner.temp }}/dmg
+      - id: dmg
+        env:
+          SHA: ${{ needs.build.outputs.sha }}
+        run: |
+          shopt -s nullglob
+          dmgs=("$RUNNER_TEMP"/dmg/*.dmg)
+          if [[ ${#dmgs[@]} -ne 1 ]]; then
+            echo "::error::Expected one DMG, found ${#dmgs[@]}"
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/out"
+          echo "$CANDIDATE_REF -> $SHA, diag $(git -C .diag rev-parse HEAD)" > "$RUNNER_TEMP/out/build.txt"
+          echo "path=${dmgs[0]}" >> "$GITHUB_OUTPUT"
+      - timeout-minutes: 10
+        env:
           DMG: ${{ steps.dmg.outputs.path }}
         run: bash .diag/.github/diag/macos/star-anim.sh "$DMG" "$RUNNER_TEMP/out" apps/desktop-gpui/tests/screens
-      - if: ${{ !cancelled() }}
+      - if: ${{ always() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: diag-star

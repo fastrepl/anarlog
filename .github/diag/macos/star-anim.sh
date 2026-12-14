@@ -2,7 +2,7 @@
 # Shoots Home's GitHub star card on an installed desktop build: the resting Star on GitHub button
 # in light and dark, then a screen recording of the pointer hovering it, leaving, coming back and
 # clicking it (the star fills in, then pops with small stars before GitHub opens). A second take
-# repeats the hover and click as a burst of stills of the button.
+# repeats the hover and click as a burst of stills of the button, one started every 40 ms.
 #
 #   star-anim.sh <dmg> <out-dir> <fixtures-dir>
 set -uo pipefail
@@ -88,7 +88,16 @@ appearance() {
   osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1" 2>>"$out/osascript.err"
   sleep 3
 }
-grab() { screencapture -x -o -R"$2" "$out/$1.png" || note "screencapture $1 failed"; }
+grab() { screencapture -x -o -R"$2" "$out/$1.png" </dev/null || note "screencapture $1 failed"; }
+# Starts $2 stills of region $3 named $1-NN, one every 40 ms, each in its own screencapture.
+burst() {
+  local i
+  for i in $(seq -w 1 "$2"); do
+    grab "$1-$i" "$3" &
+    sleep 0.04
+  done
+  wait
+}
 pad() { echo "$(($1 - $5)),$(($2 - $5)),$(($3 + 2 * $5)),$(($4 + 2 * $5))"; }
 
 seed() {
@@ -126,6 +135,7 @@ home() {
   sleep 1
 }
 
+note "light appearance"
 appearance false
 launch first
 wait_for 'Start with permissions' 45 first || note "::warning::onboarding not seen on first launch"
@@ -137,10 +147,12 @@ seed
 
 # Take 1: the resting button in light and dark, then a recording of hover, leave, hover, click.
 home recording
+note "resting: light"
 screencapture -x "$out/home-light-screen.png" || true
 grab home-light "$(frame | awk '{print $1","$2","$3","$4}')"
 grab card-light "$(pad "$cx" "$cy" "$cw" "$ch" 8)"
 grab button-light "$(pad "$sx" "$sy" "$sw" "$sh" 10)"
+note "resting: dark"
 appearance true
 grab home-dark "$(frame | awk '{print $1","$2","$3","$4}')"
 grab card-dark "$(pad "$cx" "$cy" "$cw" "$ch" 8)"
@@ -148,7 +160,8 @@ grab button-dark "$(pad "$sx" "$sy" "$sw" "$sh" 10)"
 appearance false
 frontmost
 sleep 1
-screencapture -v -V 9 -x "$out/hover-click.mov" >>"$out/screencapture.log" 2>&1 &
+note "recording: start"
+screencapture -v -V 9 -x "$out/hover-click.mov" </dev/null >>"$out/screencapture.log" 2>&1 &
 recorder=$!
 sleep 2
 note "recording: hover"
@@ -164,8 +177,13 @@ note "recording: click"
 pointer click "$star_x" "$star_y" >/dev/null
 note "recording: clicked"
 for _ in $(seq 1 20); do kill -0 "$recorder" 2>/dev/null || break; sleep 1; done
-kill -INT "$recorder" 2>/dev/null || true
-wait "$recorder"
+if kill -0 "$recorder" 2>/dev/null; then
+  note "recording: screencapture still running, stopping it"
+  kill -INT "$recorder" 2>/dev/null
+  sleep 3
+  kill -9 "$recorder" 2>/dev/null
+fi
+wait "$recorder" 2>/dev/null
 note "recording done: $(ls -la "$out/hover-click.mov" 2>&1)"
 sleep 2
 screencapture -x "$out/after-click-screen.png" || true
@@ -173,20 +191,17 @@ quit
 osascript -e 'tell application "Safari" to quit' 2>>"$out/osascript.err" || true
 
 # Take 2: the same hover and click as a burst of stills of the button.
+note "burst: launch"
 seed
 home burst
 region=$(pad "$sx" "$sy" "$sw" "$sh" 14)
+note "burst: hover"
 pointer move "$star_x" "$star_y" >/dev/null &
-for i in $(seq -w 1 12); do
-  grab "burst-hover-$i" "$region"
-done
-wait
+burst burst-hover 12 "$region"
 sleep 1
-"$bin/pointer" click "$star_x" "$star_y" 2>>"$out/pointer.err" &
-for i in $(seq -w 1 12); do
-  grab "burst-click-$i" "$region"
-done
-wait
+note "burst: click"
+pointer click "$star_x" "$star_y" >/dev/null &
+burst burst-click 16 "$region"
 note "burst done"
 quit
 exit 0
