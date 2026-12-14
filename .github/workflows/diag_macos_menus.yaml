@@ -1,0 +1,137 @@
+# Diagnostic only (diag/native-menus-verify): builds the macOS desktop app from a control and a
+# candidate ref on the runner, with no secrets and no signing identity, installs each build and
+# right-clicks its context menus (fastrepl/anarlog#8869). Uploads only the diag artifacts.
+name: diag_macos_menus
+on:
+  push:
+    branches: [diag/native-menus-verify]
+    paths: [.github/workflows/diag_macos_menus.yaml, .github/diag/macos/**]
+permissions:
+  contents: read
+env:
+  # The candidate build: #8869's head plus the diag logging commit on diag/native-menus-candidate.
+  CANDIDATE_REF: 3f4fb24defeb8873e5bedc1715cad844834abdef
+  # The control build: main f1f9030ee, #8869's base.
+  CONTROL_REF: f1f9030eebc18b3f337ae6b7aa8db6c41ac33c9c
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [control, candidate]
+    runs-on: macos-26
+    # desktop_cd's release build of the app takes about 45 minutes cold, and no cache covers it.
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      SIDE: ${{ matrix.side }}
+      TARGET: aarch64-apple-darwin
+      # Staging keeps its data under its bundle id, where titlebar-check.sh seeds app.db.
+      RELEASE_CHANNEL: staging
+      BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/aarch64-apple-darwin/release/bundle
+    steps:
+      - id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || env.CANDIDATE_REF }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$SIDE ref '$REF' does not resolve to a commit"
+            exit 1
+          fi
+          echo "$SIDE: $REF -> $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "EXPECT_SHAS=${sha:0:7}" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/out"
+          echo "$REF -> $sha" > "$RUNNER_TEMP/out/build.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: .github/diag/macos
+      - run: printf '0.0.0.0 %s\n' us.i.posthog.com us.posthog.com app.posthog.com eu.i.posthog.com i.posthog.com us-assets.i.posthog.com eu-assets.i.posthog.com | sudo tee -a /etc/hosts >/dev/null
+      # desktop_cd.yaml's macOS build, without its secrets, signing identity, notarization and uploads.
+      - uses: $/.github/actions/install_desktop_deps
+        with:
+          target: macos
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: macos
+      # The GPUI workspace pins its own toolchain.
+      - working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      # The newest bundled release notes' version, so What's new shows them without a download.
+      - run: |
+          version=$(ls packages/changelog/content/desktop | sed -n 's/^\([0-9]*\.[0-9]*\.[0-9]*\)\.md$/\1/p' | sort -V | tail -1)
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "APP_VERSION=$version"
+      - run: TARGET_TRIPLE="$TARGET" cargo xtask prepare-binaries
+      # desktop_cd signs the vendored dylib with its Developer ID; this build signs it ad hoc.
+      - env:
+          CLOUDSYNC_DYLIB: crates/cloudsync/vendor/cloudsync/macos/aarch64/cloudsync.dylib
+        run: |
+          codesign --force --sign - "$CLOUDSYNC_DYLIB"
+          codesign --verify --strict --verbose=2 "$CLOUDSYNC_DYLIB"
+      - working-directory: apps/desktop-gpui
+        env:
+          ANARLOG_CHANNEL: ${{ env.RELEASE_CHANNEL }}
+          VITE_APP_URL: "https://anarlog.so"
+          VITE_API_URL: "https://api.anarlog.so"
+        run: VITE_APP_VERSION="$APP_VERSION" cargo build --locked --release --target "$TARGET"
+      # --no-sign: no code or updater signatures. bundle.py still verifies the app with --print-package.
+      - run: |
+          python3 apps/desktop-gpui/packaging/bundle.py bundle \
+            --channel "$RELEASE_CHANNEL" \
+            --target "$TARGET" \
+            --version "$APP_VERSION" \
+            --binary "apps/desktop-gpui/target/$TARGET/release/desktop-gpui" \
+            --bundles app,dmg \
+            --no-sign
+      - id: dmg
+        run: |
+          shopt -s nullglob
+          dmgs=("$BUNDLE_DIR"/dmg/*.dmg)
+          if [[ ${#dmgs[@]} -ne 1 ]]; then
+            echo "::error::Expected one DMG in $BUNDLE_DIR/dmg, found ${#dmgs[@]}"
+            exit 1
+          fi
+          shasum -a 256 "${dmgs[0]}"
+          echo "path=${dmgs[0]}" >> "$GITHUB_OUTPUT"
+      - env:
+          DMG: ${{ steps.dmg.outputs.path }}
+        run: bash .diag/.github/diag/macos/menus-check.sh "$DMG" "$RUNNER_TEMP/out" apps/desktop-gpui/tests/screens "$SIDE"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-menus-${{ matrix.side }}
+          path: ${{ runner.temp }}/out
+          retention-days: 3
+
+  verdict:
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: diag-menus-*
+          path: ${{ runner.temp }}/diag
+      - run: |
+          for side in control candidate; do
+            echo "### $side"
+            sed 's/^/- /' "$RUNNER_TEMP/diag/diag-menus-$side/checks.txt" || echo "- no checks"
+          done | tee -a "$GITHUB_STEP_SUMMARY"
