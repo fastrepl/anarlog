@@ -123,16 +123,77 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// The menu's rows, `None` for its separator: each action, its label and whether it is
+    /// disabled.
+    fn menu_rows(
+        &self,
+        cx: &mut gpui::App,
+    ) -> Vec<Option<(MenuAction, crate::i18n::LocalizedText, bool)>> {
+        let deleting = self
+            .recording
+            .as_ref()
+            .is_none_or(|(_, session)| Uploads::global(cx).read(cx).deleting(session));
+        let state = self.snapshot.state();
+        menu_items(state)
+            .into_iter()
+            .map(|item| {
+                item.map(|(action, label)| {
+                    let localized = match action {
+                        MenuAction::Play if state == State::Paused => {
+                            crate::i18n::t_resolved("Resume", cx)
+                        }
+                        MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
+                        MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
+                        _ => crate::i18n::LocalizedText::english(label),
+                    };
+                    (
+                        action,
+                        localized,
+                        matches!(action, MenuAction::Delete) && deleting,
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn open_menu(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let (mut items, mut actions, mut separator) = (Vec::new(), Vec::new(), false);
+        for row in self.menu_rows(cx) {
+            let Some((action, label, disabled)) = row else {
+                separator = true;
+                continue;
+            };
+            let item = resource_list::MenuItem::new(label.text).disabled(disabled);
+            items.push(if separator {
+                item.after_separator()
+            } else {
+                item
+            });
+            actions.push(action);
+            separator = false;
+        }
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| {
+                if let Some(action) = actions.get(index) {
+                    this.menu_action(*action, cx);
+                }
+            },
+        ) {
+            self.menu = Some(position);
+        }
+        cx.notify();
+    }
+
     fn context_menu(
         &self,
         position: Point<Pixels>,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let deleting = self
-            .recording
-            .as_ref()
-            .is_none_or(|(_, session)| Uploads::global(cx).read(cx).deleting(session));
         gpui::deferred(
             gpui::anchored().position(position).snap_to_window().child(
                 resource_list::context_menu(colors)
@@ -143,61 +204,48 @@ impl PlayerView {
                         this.menu = None;
                         cx.notify();
                     }))
-                    .children({
-                        let state = self.snapshot.state();
-                        menu_items(state)
-                            .into_iter()
-                            .enumerate()
-                            .map(move |(index, item)| {
-                                let Some((action, label)) = item else {
-                                    return div()
-                                        .id(("timeline-menu-separator", index))
-                                        .mx(px(-4.))
-                                        .my_1()
-                                        .h(px(1.))
-                                        .bg(colors.muted)
-                                        .into_any_element();
-                                };
-                                let localized = match action {
-                                    MenuAction::Play if state == State::Paused => {
-                                        crate::i18n::t_resolved("Resume", cx)
-                                    }
-                                    MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
-                                    MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
-                                    _ => crate::i18n::LocalizedText::english(label),
-                                };
-                                let disabled = matches!(action, MenuAction::Delete) && deleting;
-                                crate::i18n::locale_scope(
-                                    ("timeline-menu-locale", index),
-                                    localized.locale,
-                                    div()
-                                        .id(("timeline-menu", index))
-                                        .a11y_menu_item(localized.text)
-                                        .a11y_disabled(disabled)
-                                        .h(px(30.))
-                                        .px_3()
-                                        .rounded(radius::FULL)
-                                        .flex()
-                                        .items_center()
-                                        .text_sm()
-                                        .text_color(colors.foreground)
-                                        .when_else(
-                                            disabled,
-                                            |item| item.opacity(0.5),
-                                            |item| {
-                                                item.cursor_pointer()
-                                                    .hover(move |style| style.bg(colors.accent))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        cx.stop_propagation();
-                                                        this.menu_action(action, cx);
-                                                    }))
-                                            },
-                                        )
-                                        .child(localized.text),
-                                )
-                                .into_any_element()
-                            })
-                    }),
+                    .children(self.menu_rows(cx).into_iter().enumerate().map(
+                        move |(index, row)| {
+                            let Some((action, localized, disabled)) = row else {
+                                return div()
+                                    .id(("timeline-menu-separator", index))
+                                    .mx(px(-4.))
+                                    .my_1()
+                                    .h(px(1.))
+                                    .bg(colors.muted)
+                                    .into_any_element();
+                            };
+                            crate::i18n::locale_scope(
+                                ("timeline-menu-locale", index),
+                                localized.locale,
+                                div()
+                                    .id(("timeline-menu", index))
+                                    .a11y_menu_item(localized.text)
+                                    .a11y_disabled(disabled)
+                                    .h(px(30.))
+                                    .px_3()
+                                    .rounded(radius::FULL)
+                                    .flex()
+                                    .items_center()
+                                    .text_sm()
+                                    .text_color(colors.foreground)
+                                    .when_else(
+                                        disabled,
+                                        |item| item.opacity(0.5),
+                                        |item| {
+                                            item.cursor_pointer()
+                                                .hover(move |style| style.bg(colors.accent))
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.menu_action(action, cx);
+                                                }))
+                                        },
+                                    )
+                                    .child(localized.text),
+                            )
+                            .into_any_element()
+                        },
+                    )),
             ),
         )
         .with_priority(2)
@@ -282,10 +330,9 @@ impl Render for PlayerView {
             .pr_4()
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                    this.menu = Some(event.position);
+                cx.listener(|this, event: &MouseDownEvent, window, cx| {
+                    this.open_menu(event.position, window, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }),
             );
         let menu = self

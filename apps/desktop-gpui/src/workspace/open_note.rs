@@ -2646,6 +2646,43 @@ impl NoteView {
         }
     }
 
+    fn open_tab_menu(
+        &mut self,
+        position: Point<Pixels>,
+        menu: TabMenu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.tab_menu_items(&menu, cx);
+        let items: Vec<_> = rows
+            .iter()
+            .map(|(msgid, disabled, separated)| {
+                let item =
+                    resource_list::MenuItem::new(crate::i18n::t(msgid, cx)).disabled(*disabled);
+                if *separated {
+                    item.after_separator()
+                } else {
+                    item
+                }
+            })
+            .collect();
+        let chosen = menu.clone();
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| {
+                if let Some((msgid, ..)) = rows.get(index) {
+                    this.choose_tab_menu(chosen, msgid, cx);
+                }
+            },
+        ) {
+            self.tab_menu = Some((position, menu));
+        }
+        cx.notify();
+    }
+
     fn choose_tab_menu(&mut self, menu: TabMenu, label: &str, cx: &mut Context<Self>) {
         self.tab_menu = None;
         match (menu, label) {
@@ -3478,11 +3515,10 @@ impl NoteView {
                             };
                             view.on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                     this.picker = None;
-                                    this.tab_menu = Some((event.position, menu.clone()));
+                                    this.open_tab_menu(event.position, menu.clone(), window, cx);
                                     cx.stop_propagation();
-                                    cx.notify();
                                 }),
                             )
                         },
@@ -3508,10 +3544,10 @@ impl NoteView {
                     .when(active && transcript, |view| {
                         view.on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                                 if let Some(transcript) = &this.transcript {
                                     transcript.update(cx, |transcript, cx| {
-                                        transcript.open_tab_menu(event.position, cx)
+                                        transcript.open_tab_menu(event.position, window, cx)
                                     });
                                 }
                                 cx.stop_propagation();

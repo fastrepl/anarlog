@@ -1,4 +1,5 @@
 pub mod app_nap;
+pub mod context_menu;
 pub mod deeplinks;
 pub mod device_auth;
 pub mod dialogs;

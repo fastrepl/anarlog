@@ -1967,7 +1967,7 @@ pub fn frame_window(window: &Window) -> Option<Box<dyn FrameWindow>> {
 }
 
 #[cfg(target_os = "macos")]
-mod appkit {
+pub(crate) mod appkit {
     use objc2::{
         encode::{Encode, Encoding},
         msg_send,
@@ -1980,23 +1980,23 @@ mod appkit {
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub(super) struct CGPoint {
-        pub(super) x: f64,
-        pub(super) y: f64,
+    pub(crate) struct CGPoint {
+        pub(crate) x: f64,
+        pub(crate) y: f64,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub(super) struct CGSize {
-        pub(super) width: f64,
-        pub(super) height: f64,
+    pub(crate) struct CGSize {
+        pub(crate) width: f64,
+        pub(crate) height: f64,
     }
 
     #[repr(C)]
     #[derive(Clone, Copy)]
-    pub(super) struct CGRect {
-        pub(super) origin: CGPoint,
-        pub(super) size: CGSize,
+    pub(crate) struct CGRect {
+        pub(crate) origin: CGPoint,
+        pub(crate) size: CGSize,
     }
 
     // SAFETY: these match CoreGraphics' 64-bit layouts and encodings.

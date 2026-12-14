@@ -2022,6 +2022,15 @@ enum TabAction {
     DeleteRecording,
 }
 
+/// Shipping translates Copy and Re-transcribe in the Transcript tab menu; its other labels are
+/// English.
+fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i18n::LocalizedText {
+    match action {
+        TabAction::Copy | TabAction::Retranscribe => crate::i18n::t_resolved(label, cx),
+        _ => crate::i18n::LocalizedText::english(label),
+    }
+}
+
 /// Shipping's `formatTranscriptExportSegments`.
 fn transcript_text(segments: &[RenderedTranscriptSegment]) -> String {
     segments
@@ -2962,9 +2971,8 @@ impl Render for TranscriptView {
                                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
                                         this.focus.focus(window, cx);
                                         this.tab_menu = None;
-                                        this.text_menu = Some(event.position);
+                                        this.open_text_menu(event.position, window, cx);
                                         cx.stop_propagation();
-                                        cx.notify();
                                     }),
                                 )
                             })
@@ -3668,8 +3676,33 @@ impl TranscriptView {
     }
 
     /// Opens shipping's Transcript tab context menu (`HeaderViewTranscriptActive`).
-    pub fn open_tab_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.tab_menu = Some(position);
+    pub fn open_tab_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.tab_menu_items(cx);
+        let items: Vec<_> = rows
+            .iter()
+            .map(|(action, label, disabled)| {
+                resource_list::MenuItem::new(tab_menu_label(*action, label, cx).text)
+                    .disabled(*disabled)
+            })
+            .collect();
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| {
+                if let Some((action, ..)) = rows.get(index) {
+                    this.tab_action(*action, cx);
+                }
+            },
+        ) {
+            self.tab_menu = Some(position);
+        }
         cx.notify();
     }
 
@@ -3732,12 +3765,7 @@ impl TranscriptView {
                         cx.notify();
                     }))
                     .children(items.into_iter().map(|(action, label, disabled)| {
-                        let resolved = match action {
-                            TabAction::Copy | TabAction::Retranscribe => {
-                                crate::i18n::t_resolved(label, cx)
-                            }
-                            _ => crate::i18n::LocalizedText::english(label),
-                        };
+                        let resolved = tab_menu_label(action, label, cx);
                         crate::i18n::locale_scope(
                             SharedString::from(format!("transcript-tab-menu-locale:{label}")),
                             resolved.locale,
@@ -3774,35 +3802,67 @@ impl TranscriptView {
         .into_any_element()
     }
 
-    /// Copy for a selection, and Select All.
+    /// Copy for a selection, and Select All: each row's element id and label.
+    fn text_menu_rows(copy: bool, cx: &App) -> Vec<(&'static str, &'static str)> {
+        copy.then(|| ("transcript-text-copy", crate::i18n::t("Copy", cx)))
+            .into_iter()
+            .chain([(
+                "transcript-text-select-all",
+                crate::i18n::t("Select All", cx),
+            )])
+            .collect()
+    }
+
+    fn open_text_menu(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let copy = self.text_selection.has_selection();
+        let items: Vec<_> = Self::text_menu_rows(copy, cx)
+            .into_iter()
+            .map(|(_, label)| resource_list::MenuItem::new(label))
+            .collect();
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| this.text_menu_action(copy, index, cx),
+        ) {
+            self.text_menu = Some(position);
+        }
+        cx.notify();
+    }
+
+    fn text_menu_action(&mut self, copy: bool, index: usize, cx: &mut Context<Self>) {
+        self.text_menu = None;
+        if copy && index == 0 {
+            if let Some(text) = self.text_selection.selected_text() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        } else {
+            self.text_selection.select_all();
+        }
+        cx.notify();
+    }
+
     fn text_menu_view(
         &self,
         position: Point<Pixels>,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let copy = self.text_selection.has_selection().then(|| {
-            resource_list::context_item("transcript-text-copy", crate::i18n::t("Copy", cx), colors)
-                .debug_selector(|| "transcript-text-copy".into())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.text_menu = None;
-                    if let Some(text) = this.text_selection.selected_text() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    }
-                    cx.notify();
-                }))
-        });
-        let select_all = resource_list::context_item(
-            "transcript-text-select-all",
-            crate::i18n::t("Select All", cx),
-            colors,
-        )
-        .debug_selector(|| "transcript-text-select-all".into())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.text_menu = None;
-            this.text_selection.select_all();
-            cx.notify();
-        }));
+        let copy = self.text_selection.has_selection();
+        let rows =
+            Self::text_menu_rows(copy, cx)
+                .into_iter()
+                .enumerate()
+                .map(|(index, (id, label))| {
+                    resource_list::context_item(id, label, colors)
+                        .debug_selector(move || id.into())
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.text_menu_action(copy, index, cx)
+                            }),
+                        )
+                });
         gpui::deferred(
             gpui::anchored().position(position).snap_to_window().child(
                 resource_list::context_menu(colors)
@@ -3819,8 +3879,7 @@ impl TranscriptView {
                         }
                         cx.notify();
                     }))
-                    .children(copy)
-                    .child(select_all),
+                    .children(rows),
             ),
         )
         .with_priority(2)

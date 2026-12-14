@@ -49,6 +49,7 @@ use crate::{
         input::{InputEvent, TextInput, TitleToEditorAction},
         theme::theme,
     },
+    workspace::resource_list::{MenuItem, native_context_menu},
 };
 
 const REMOTELY_DELETED_MESSAGE: &str =
@@ -424,6 +425,7 @@ fn spell_row_key(row: &surface::Row) -> Option<SpellRowKey> {
     })
 }
 
+#[derive(Clone)]
 pub(super) struct SpellMenu {
     pub(super) doc_range: Range<usize>,
     pub(super) revision: u64,
@@ -1191,7 +1193,12 @@ impl EditorPane {
             .collect()
     }
 
-    fn open_spell_menu(&mut self, click: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+    fn open_spell_menu(
+        &mut self,
+        click: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.spell_menu = None;
         if self.read_only {
             return false;
@@ -1236,14 +1243,35 @@ impl EditorPane {
         } else {
             gpui::point(px(12.), px(40.))
         };
-        self.spell_menu = Some(SpellMenu {
+        let menu = SpellMenu {
             doc_range: doc_start..doc_end,
             revision,
             word,
             suggestions,
             position,
             selected: 0,
-        });
+        };
+        let mut items: Vec<_> = menu
+            .suggestions
+            .iter()
+            .map(|suggestion| MenuItem::new(suggestion.clone()))
+            .collect();
+        if items.is_empty() {
+            items.push(MenuItem::new("No suggestions").disabled(true));
+        }
+        items.push(MenuItem::new("Ignore Spelling").after_separator());
+        items.push(MenuItem::new("Add to Dictionary"));
+        let chosen = menu.clone();
+        if !native_context_menu(click, &items, window, cx, move |this, index, window, cx| {
+            let placeholder = usize::from(chosen.suggestions.is_empty());
+            this.spell_menu = Some(SpellMenu {
+                selected: index.saturating_sub(placeholder),
+                ..chosen
+            });
+            this.activate_spell_menu_selection(window, cx);
+        }) {
+            self.spell_menu = Some(menu);
+        }
         cx.notify();
         true
     }
@@ -6764,8 +6792,8 @@ impl Render for EditorPane {
             })
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                    if this.open_spell_menu(event.position, cx) {
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    if this.open_spell_menu(event.position, window, cx) {
                         cx.stop_propagation();
                     }
                 }),
