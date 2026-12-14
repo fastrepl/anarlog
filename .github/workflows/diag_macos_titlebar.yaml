@@ -17,8 +17,8 @@ jobs:
           - target: control
             run: "48990314966"
             artifact: anarlog-gpui-stable-macos-silicon
-          - target: rc2
-            run: "49094283213"
+          - target: rc216
+            run: "49208991577"
             artifact: anarlog-gpui-staging-macos-silicon
     runs-on: macos-26
     timeout-minutes: 40
