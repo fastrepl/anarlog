@@ -1,6 +1,6 @@
 use std::{
     io::{Read, Write},
-    net::TcpListener,
+    net::{TcpListener, TcpStream},
     sync::Arc,
     time::Duration,
 };
@@ -776,6 +776,29 @@ fn folder_material_commands_copy_checksum_and_soft_delete_the_catalog_entry() {
     });
 }
 
+/// Accepts the next connection on a nonblocking `listener` as a blocking stream, failing naming
+/// `what` after fifteen seconds.
+fn accept_within(listener: &TcpListener, what: &str) -> TcpStream {
+    let started = std::time::Instant::now();
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                // Windows accepts inherit the listener's nonblocking mode.
+                stream.set_nonblocking(false).unwrap();
+                return stream;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                assert!(
+                    started.elapsed() < Duration::from_secs(15),
+                    "never saw {what} within 15s"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
 fn provider_fixture(
     responses: Vec<(&'static str, u16, Value)>,
 ) -> (String, std::thread::JoinHandle<Vec<Value>>) {
@@ -785,22 +808,7 @@ fn provider_fixture(
     let worker = std::thread::spawn(move || {
         let mut bodies = Vec::new();
         for (expected, status, response) in responses {
-            let started = std::time::Instant::now();
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(
-                            started.elapsed() < Duration::from_secs(15),
-                            "Fixture did not receive {expected}"
-                        );
-                        std::thread::park_timeout(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("{error}"),
-                }
-            };
-            // Windows accepts inherit the listener's nonblocking mode.
-            stream.set_nonblocking(false).unwrap();
+            let mut stream = accept_within(&listener, &format!("a request for {expected}"));
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
@@ -1004,17 +1012,7 @@ fn a_slow_automation_destination_does_not_hold_the_database_queue() {
         )
         .unwrap();
         let run = super::automation_runner::run(&runtime, id, session, Some(client)).unwrap();
-        let started = std::time::Instant::now();
-        let stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(started.elapsed() < Duration::from_secs(15));
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("{error}"),
-            }
-        };
+        let stream = accept_within(&listener, "the automation request");
         // Note opens and saves queue behind this barrier; it must not wait for the request.
         let barrier = runtime.flush().unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
@@ -1061,18 +1059,7 @@ fn an_automation_that_finishes_while_quitting_records_its_run() {
         .unwrap();
         listener.set_nonblocking(true).unwrap();
         let run = super::automation_runner::run(&runtime, id, session, Some(client)).unwrap();
-        let started = std::time::Instant::now();
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(started.elapsed() < Duration::from_secs(15));
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("{error}"),
-            }
-        };
-        stream.set_nonblocking(false).unwrap();
+        let mut stream = accept_within(&listener, "the automation request");
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -1165,18 +1152,7 @@ fn an_automation_crossing_shutdown_grace_records_error_and_preserves_replay_guar
         let run =
             super::automation_runner::run(&runtime, id.clone(), session.clone(), Some(client))
                 .unwrap();
-        let started = std::time::Instant::now();
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(started.elapsed() < Duration::from_secs(15));
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("{error}"),
-            }
-        };
-        stream.set_nonblocking(false).unwrap();
+        let mut stream = accept_within(&listener, "the automation request");
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
@@ -1318,18 +1294,7 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
         let unexpected_requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let unexpected_count = unexpected_requests.clone();
         let server = std::thread::spawn(move || {
-            let started = std::time::Instant::now();
-            let mut stream = loop {
-                match listener.accept() {
-                    Ok((stream, _)) => break stream,
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        assert!(started.elapsed() < Duration::from_secs(15));
-                        std::thread::sleep(Duration::from_millis(5));
-                    }
-                    Err(error) => panic!("{error}"),
-                }
-            };
-            stream.set_nonblocking(false).unwrap();
+            let mut stream = accept_within(&listener, "the starter request");
             stream
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
