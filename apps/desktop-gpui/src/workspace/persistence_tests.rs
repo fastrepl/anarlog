@@ -4800,6 +4800,7 @@ fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
         )
         .unwrap();
         paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The brief expires by the wall clock, so let its start pass while the commit is paused.
         while chrono::Utc::now().timestamp_millis() <= soon_start_ms + 30 {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -4865,6 +4866,7 @@ fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
             })
         };
         save_paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        // The brief expires by the wall clock, so let its start pass while the save is paused.
         while chrono::Utc::now().timestamp_millis() <= existing_soon_ms + 30 {
             std::thread::sleep(Duration::from_millis(10));
         }

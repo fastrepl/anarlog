@@ -5713,6 +5713,7 @@ async fn session_audio_restore_publication_waits_for_session_audio_lock() {
         .await
         .unwrap()
         .unwrap();
+    // Long enough for the restore to commit if the retention lock didn't hold it.
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert!(
         !restore_task.is_finished(),
@@ -6071,6 +6072,7 @@ async fn delete_guard_cancels_server_delete_and_preserves_backup_when_retention_
             .await
             .unwrap();
     }
+    // Long enough for the delete to commit if the retention lock didn't hold it.
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert!(
         !delete_task.is_finished(),
@@ -6666,6 +6668,7 @@ async fn delete_guard_recovers_retention_evicted_audio_on_cancel_too_late() {
                 .await
                 .unwrap()
                 .unwrap();
+            // Long enough for the retry to finish if the audio lock didn't hold it.
             tokio::time::sleep(Duration::from_millis(80)).await;
             assert!(
                 !retry_task.is_finished(),
