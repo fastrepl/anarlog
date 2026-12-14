@@ -1683,10 +1683,10 @@ pub fn reauth_error_message(provider: &str, detail: Option<&str>) -> String {
     let name = provider_display_name(provider);
     match detail.map(str::trim).filter(|value| !value.is_empty()) {
         Some(detail) => format!(
-            "Your {name} subscription session expired ({detail}). Reconnect {name} in Settings → AI → Summaries and chat."
+            "Your {name} subscription session expired ({detail}). Reconnect {name} in Settings → AI → Intelligence."
         ),
         None => format!(
-            "Your {name} subscription session expired. Reconnect {name} in Settings → AI → Summaries and chat."
+            "Your {name} subscription session expired. Reconnect {name} in Settings → AI → Intelligence."
         ),
     }
 }

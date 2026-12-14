@@ -7,6 +7,7 @@ pub mod scroll;
 pub mod selectable_text;
 pub mod text;
 pub mod theme;
+pub mod tooltip;
 
 use gpui::{App, FocusHandle, Window};
 

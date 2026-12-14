@@ -746,10 +746,10 @@ fn settings_pages(
             click(cx, window, 774., chrome + 238.);
             capture(cx, window, out, "settings-provider-search-focused");
             click(cx, window, 600., chrome + 23.);
-            // AI's Summaries and chat tab, below the toolbar beside Transcription.
+            // AI's Intelligence tab, below the header beside Transcription.
             click(cx, window, 400., chrome + 85.);
-            capture(cx, window, out, "settings-ai-summaries");
-            // Advanced, the on-device models list, after Summaries and chat.
+            capture(cx, window, out, "settings-ai-intelligence");
+            // Advanced, the on-device models list, after Intelligence.
             click(cx, window, 560., chrome + 85.);
             capture(cx, window, out, "settings-ai-advanced");
             click(cx, window, 290., chrome + 85.);

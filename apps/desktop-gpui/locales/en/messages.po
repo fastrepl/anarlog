@@ -6148,10 +6148,6 @@ msgstr "Suggested from your corrections"
 msgid "Suggested templates"
 msgstr "Suggested templates"
 
-#: src/product/mod.rs
-msgid "Summaries and chat"
-msgstr "Summaries and chat"
-
 #: src/contacts/details.tsx
 #: src/edit/tab-content.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
@@ -6863,6 +6859,14 @@ msgstr "Use work email"
 #: src/onboarding/permissions.tsx
 msgid "Use your microphone to capture your voice"
 msgstr "Use your microphone to capture your voice"
+
+#: src/product/navigation.rs
+msgid "Used for dictation and meetings."
+msgstr "Used for dictation and meetings."
+
+#: src/product/navigation.rs
+msgid "Used for summaries and chat."
+msgstr "Used for summaries and chat."
 
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"

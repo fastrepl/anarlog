@@ -117,7 +117,6 @@ pub const PAGES: &[Page] = &[
         "product/SparkleIcon.svg",
         &[
             "Transcription",
-            "Summaries and chat",
             "Intelligence",
             "Model",
             "Model being used",
@@ -402,18 +401,18 @@ const ADVANCED: &[(&str, &[&str])] = &[
 pub enum AiTab {
     #[default]
     Transcription,
-    Summaries,
+    Intelligence,
     /// On-device models, to download, start or delete them.
     Advanced,
 }
 
 impl AiTab {
-    pub const ALL: [Self; 3] = [Self::Transcription, Self::Summaries, Self::Advanced];
+    pub const ALL: [Self; 3] = [Self::Transcription, Self::Intelligence, Self::Advanced];
 
     pub fn id(self) -> &'static str {
         match self {
             Self::Transcription => "ai-tab-transcription",
-            Self::Summaries => "ai-tab-summaries",
+            Self::Intelligence => "ai-tab-intelligence",
             Self::Advanced => "ai-tab-advanced",
         }
     }
@@ -421,15 +420,24 @@ impl AiTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::Transcription => "Transcription",
-            Self::Summaries => "Summaries and chat",
+            Self::Intelligence => "Intelligence",
             Self::Advanced => "Advanced",
+        }
+    }
+
+    /// What the tab's models are used for, shown on hover.
+    pub fn tooltip(self) -> &'static str {
+        match self {
+            Self::Transcription => "Used for dictation and meetings.",
+            Self::Intelligence => "Used for summaries and chat.",
+            Self::Advanced => "On-device models",
         }
     }
 
     pub fn icon(self) -> &'static str {
         match self {
             Self::Transcription => "editor/TranscriptAudioIcon.svg",
-            Self::Summaries => "editor/SparkleIcon.svg",
+            Self::Intelligence => "editor/SparkleIcon.svg",
             Self::Advanced => "product/Download01Icon.svg",
         }
     }
@@ -443,7 +451,7 @@ impl AiTab {
                 "Dictionary",
                 "Add names, jargon, or product terms to prefer",
             ],
-            Self::Summaries => &["Summaries and chat", "Intelligence", "Reasoning effort"],
+            Self::Intelligence => &["Intelligence", "Summaries", "Reasoning effort"],
             Self::Advanced => &[
                 "Advanced",
                 "Local models",
