@@ -184,22 +184,23 @@ impl MeetingAutomation {
             platform.start(Arc::new(move |signal| {
                 let _ = send.unbounded_send(signal);
             }));
+            let apps = crate::meeting::schedule::apps::installed(cx);
             tasks.push(cx.spawn(async move |this, cx| {
+                // The detector signals only changes, so the apps already on the microphone are
+                // read first; its signals then apply after them, in order.
+                if let Some(apps) = apps
+                    && let Ok(on_mic) = cx
+                        .background_spawn(async move { apps.mic_apps().await })
+                        .await
+                {
+                    this.update(cx, |this, cx| this.add_on_mic(on_mic, cx)).ok();
+                }
                 while let Some(signal) = signals.next().await {
                     if this.update(cx, |this, cx| this.signal(signal, cx)).is_err() {
                         break;
                     }
                 }
             }));
-            // The detector signals only changes, so apps already on the microphone are read once.
-            if let Some(apps) = crate::meeting::schedule::apps::installed(cx) {
-                tasks.push(cx.spawn(async move |this, cx| {
-                    let on_mic = cx.background_spawn(async move { apps.mic_apps().await });
-                    if let Ok(on_mic) = on_mic.await {
-                        this.update(cx, |this, cx| this.add_on_mic(on_mic, cx)).ok();
-                    }
-                }));
-            }
             tasks.push(cx.spawn(async move |this, cx| {
                 loop {
                     let reminders = this.update(cx, |this, _| this.reminder_query());
