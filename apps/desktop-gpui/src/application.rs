@@ -4352,6 +4352,7 @@ mod attachment_pause_tests {
         assert!(capture.active_capture().is_none());
 
         // The Mac sleeps while the note's capture is still being prepared.
+        let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
         cx.update(|cx| {
             let window = cx
                 .windows()
@@ -4359,9 +4360,8 @@ mod attachment_pause_tests {
                 .find(|window| window.downcast::<ApplicationView>().is_some())
                 .unwrap();
             cx.update_window(window, |_, window, cx| {
-                app.app_entity.update(cx, |app, cx| {
-                    app.automation_request(&crate::meeting::automation::Request::Stop, window, cx)
-                })
+                app.app_entity
+                    .update(cx, |app, cx| app.automation_request(&slept, window, cx))
             })
             .unwrap()
         });
@@ -4407,6 +4407,7 @@ mod attachment_pause_tests {
         let next = capture.start(later.clone()).unwrap();
 
         // The Mac sleeps while the first note is still being prepared, and its start then fails.
+        let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
         cx.update(|cx| {
             let window = cx
                 .windows()
@@ -4414,9 +4415,8 @@ mod attachment_pause_tests {
                 .find(|window| window.downcast::<ApplicationView>().is_some())
                 .unwrap();
             cx.update_window(window, |_, window, cx| {
-                app.app_entity.update(cx, |app, cx| {
-                    app.automation_request(&crate::meeting::automation::Request::Stop, window, cx)
-                })
+                app.app_entity
+                    .update(cx, |app, cx| app.automation_request(&slept, window, cx))
             })
             .unwrap()
         });
@@ -4424,6 +4424,77 @@ mod attachment_pause_tests {
         drop(release);
         assert!(futures::executor::block_on(starting).unwrap().is_err());
         futures::executor::block_on(next).unwrap().unwrap();
+        futures::executor::block_on(capture.devices().unwrap())
+            .unwrap()
+            .unwrap();
+
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later)));
+        futures::executor::block_on(capture.stop().unwrap())
+            .unwrap()
+            .unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !matches!(
+            capture.take_update(u64::MAX).phase,
+            Phase::Idle | Phase::Failed
+        ) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the recording never finished saving"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let _ = futures::executor::block_on(app.runtime.shutdown());
+    }
+
+    #[gpui::test]
+    fn a_sleep_stop_that_lands_after_the_recording_moved_spares_the_next_one(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _capture_lock =
+            futures::executor::block_on(crate::meeting::capture::CAPTURE_TEST_LOCK.lock());
+        let app = start_pause_test_app(cx);
+        let (release, gate) = oneshot::channel::<()>();
+        let capture = install_capture(&app, Some(gate), cx);
+        let later = futures::executor::block_on(
+            app.runtime
+                .create_note("Later meeting".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap()
+        .summary
+        .id;
+        let starting = capture.start(app.session_id.clone()).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while capture.take_update(u64::MAX).session.as_ref() != Some(&app.session_id) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the start never began"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let next = capture.start(later.clone()).unwrap();
+
+        // The Mac sleeps while the first note's capture starts, so that is the recording the sleep
+        // request saw. Its start fails, and the next note's start runs before the app handles it.
+        let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
+        drop(release);
+        assert!(futures::executor::block_on(starting).unwrap().is_err());
+        futures::executor::block_on(next).unwrap().unwrap();
+        assert_eq!(settled(&capture), (Phase::Listening, Some(later.clone())));
+        cx.update(|cx| {
+            let window = cx
+                .windows()
+                .into_iter()
+                .find(|window| window.downcast::<ApplicationView>().is_some())
+                .unwrap();
+            cx.update_window(window, |_, window, cx| {
+                app.app_entity
+                    .update(cx, |app, cx| app.automation_request(&slept, window, cx))
+            })
+            .unwrap()
+        });
+        cx.run_until_parked();
         futures::executor::block_on(capture.devices().unwrap())
             .unwrap()
             .unwrap();

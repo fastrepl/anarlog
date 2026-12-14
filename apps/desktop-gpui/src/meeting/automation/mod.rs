@@ -109,7 +109,8 @@ pub enum Request {
     /// A new note that starts listening; the host hands it these meeting apps once it's created.
     NewMeeting(Vec<String>),
     OpenSettings(&'static str),
-    Stop,
+    /// Ends this note's recording, and never another note's.
+    Stop(SessionId),
 }
 
 pub struct MeetingAutomation {
@@ -316,8 +317,8 @@ impl MeetingAutomation {
             }
             Signal::Sleep(asleep) => {
                 cx.emit(Observed::Sleep(asleep));
-                if asleep && self.capturing(cx) {
-                    cx.emit(Request::Stop);
+                if asleep && let Some(session) = self.capturing(cx) {
+                    cx.emit(Request::Stop(session));
                 }
             }
             Signal::Notification(key, action) => self.notification_action(key, action, cx),
@@ -362,12 +363,12 @@ impl MeetingAutomation {
         Some((update.phase, update.session))
     }
 
-    /// Listening, or starting for a note (shipping's active or loading-with-session state).
-    fn capturing(&self, cx: &App) -> bool {
-        matches!(
-            Self::capture(cx),
-            Some((Phase::Listening, _)) | Some((Phase::Loading, Some(_)))
-        )
+    /// The note listening, or starting (shipping's active or loading-with-session state).
+    fn capturing(&self, cx: &App) -> Option<SessionId> {
+        match Self::capture(cx)? {
+            (Phase::Listening | Phase::Loading, session) => session,
+            _ => None,
+        }
     }
 
     /// Hands the triggers to `session`'s recording, dropping another note's first.
@@ -402,7 +403,7 @@ impl MeetingAutomation {
             apps: detected.clone(),
         });
         let ignorable = apps::ignorable(&detected);
-        if self.capturing(cx) {
+        if self.capturing(cx).is_some() {
             self.capture_triggers(&ignorable, cx);
             return;
         }
@@ -431,7 +432,7 @@ impl MeetingAutomation {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.prompting = false;
-                if this.capturing(cx) {
+                if this.capturing(cx).is_some() {
                     this.capture_triggers(&ignorable, cx);
                 } else {
                     this.post(notification);
