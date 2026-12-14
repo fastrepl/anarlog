@@ -7,8 +7,8 @@ use desktop_runtime::{Result, RuntimeHandle};
 use futures::future::BoxFuture;
 use gpui::{
     Animation, AnimationExt, AnyElement, ClipboardItem, Context, Div, ElementId, Entity,
-    EventEmitter, Global, Render, SharedString, Stateful, Subscription, Transformation, Window,
-    div, img, percentage, prelude::*, px, rgb, svg,
+    EventEmitter, Global, Render, SharedString, Subscription, Transformation, Window, div, img,
+    percentage, prelude::*, px, rgb, svg,
 };
 use sqlx::SqlitePool;
 
@@ -19,6 +19,7 @@ use super::{
 };
 use crate::i18n;
 use crate::ui::a11y::Accessible;
+use crate::ui::components::{Button, ButtonVariant};
 use crate::{
     application::toasts,
     product::{
@@ -84,13 +85,6 @@ enum Load<T> {
     Pending,
     Ready(T),
     Failed(String),
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Variant {
-    Primary,
-    Outline,
-    Ghost,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -663,51 +657,6 @@ enum WebhookAction {
     Test,
 }
 
-fn button(
-    id: impl Into<ElementId>,
-    variant: Variant,
-    enabled: bool,
-    colors: &Theme,
-) -> Stateful<Div> {
-    let (primary, accent) = (colors.primary, colors.accent);
-    div()
-        .id(id)
-        .h(px(28.))
-        .px_3()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .rounded(radius::FULL)
-        .text_xs()
-        .line_height(px(16.))
-        .font_weight(MEDIUM)
-        .whitespace_nowrap()
-        .map(|button| match variant {
-            Variant::Primary => button
-                .bg(primary)
-                .text_color(colors.primary_foreground)
-                .shadow_xs()
-                .when(enabled, |button| {
-                    button.hover(move |style| style.bg(primary.opacity(0.9)))
-                }),
-            Variant::Outline => button
-                .border_1()
-                .border_color(colors.input)
-                .bg(colors.background)
-                .shadow_xs()
-                .when(enabled, |button| {
-                    button.hover(move |style| style.bg(accent))
-                }),
-            Variant::Ghost => button.when(enabled, |button| {
-                button.hover(move |style| style.bg(accent))
-            }),
-        })
-        .when(!enabled, |button| button.opacity(0.5))
-        .when(enabled, |button| button.cursor_pointer())
-}
-
 fn spinner(id: &'static str, size: f32, color: gpui::Hsla) -> AnyElement {
     controls::icon("product/LoaderCircleIcon.svg", size, color)
         .with_animation(
@@ -901,32 +850,28 @@ impl DevelopersView {
                         }),
                 )
                 .children(detail),
-            button(
-                "install-cli",
-                Variant::Primary,
-                can_install && !self.installing,
-                colors,
-            )
-            .map(|button| {
-                if self.installing {
-                    button.child(spinner("cli-installing", 14., colors.primary_foreground))
-                } else if replace_with_backup {
-                    button.child(i18n::t("Replace (keep backup)", cx))
-                } else if mcp_ready {
-                    button.child(i18n::t("Reinstall", cx))
-                } else {
-                    button.child(i18n::t("Install", cx))
-                }
-            })
-            .when(can_install && !self.installing, |button| {
-                button.on_click(cx.listener(move |this, _, _, cx| {
-                    if replace_with_backup {
-                        this.replace_cli_keeping_backup(cx);
+            Button::new("install-cli", ButtonVariant::Primary, colors)
+                .disabled(!(can_install && !self.installing))
+                .map(|button| {
+                    if self.installing {
+                        button.child(spinner("cli-installing", 14., colors.primary_foreground))
+                    } else if replace_with_backup {
+                        button.child(i18n::t("Replace (keep backup)", cx))
+                    } else if mcp_ready {
+                        button.child(i18n::t("Reinstall", cx))
                     } else {
-                        this.install_cli(cx);
+                        button.child(i18n::t("Install", cx))
                     }
-                }))
-            }),
+                })
+                .when(can_install && !self.installing, |button| {
+                    button.on_click(cx.listener(move |this, _, _, cx| {
+                        if replace_with_backup {
+                            this.replace_cli_keeping_backup(cx);
+                        } else {
+                            this.install_cli(cx);
+                        }
+                    }))
+                }),
         );
         let configuration = super::developers::mcp_configuration(
             status
@@ -943,7 +888,8 @@ impl DevelopersView {
         let copy_config = i18n::t_resolved("Copy config", cx);
         let mcp = row(
             label(i18n::t("MCP server", cx)),
-            button("copy-mcp", Variant::Outline, mcp_ready, colors)
+            Button::new("copy-mcp", ButtonVariant::Outline, colors)
+                .disabled(!mcp_ready)
                 .a11y_button(copy_config.text)
                 .a11y_language(copy_config.locale)
                 .child(controls::icon(
@@ -971,7 +917,7 @@ impl DevelopersView {
                     .gap_4()
                     .child(controls::section_title(i18n::t("CLI & MCP", cx)))
                     .child(
-                        button("developers-guide", Variant::Outline, true, colors)
+                        Button::new("developers-guide", ButtonVariant::Outline, colors)
                             .a11y_button(guide.text)
                             .a11y_language(guide.locale)
                             .child(guide.text)
@@ -997,7 +943,8 @@ impl DevelopersView {
     fn skills_row(&mut self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let enabled = !self.agents.is_empty() && !self.adding_skill;
         let add_skill_to = i18n::t_resolved("Add skill to…", cx);
-        let trigger = button("add-skill", Variant::Outline, enabled, colors)
+        let trigger = Button::new("add-skill", ButtonVariant::Outline, colors)
+            .disabled(!enabled)
             .a11y_button(add_skill_to.text)
             .a11y_language(add_skill_to.locale)
             .map(|button| {
@@ -1167,7 +1114,7 @@ impl DevelopersView {
                             .gap_1()
                             .child(code(value.clone(), colors, cx))
                             .child(
-                                button(id, Variant::Ghost, true, colors)
+                                Button::new(id, ButtonVariant::Ghost, colors)
                                     .size(px(28.))
                                     .p_0()
                                     .child(controls::icon(
@@ -1304,7 +1251,7 @@ impl DevelopersView {
                     .gap_2()
                     .child(code(value.clone(), colors, cx))
                     .child(
-                        button(id, Variant::Ghost, true, colors)
+                        Button::new(id, ButtonVariant::Ghost, colors)
                             .a11y_button(copy.text)
                             .a11y_language(copy.locale)
                             .child(controls::icon(
@@ -1349,7 +1296,8 @@ impl DevelopersView {
                     .gap_2()
                     .child(input_box(self.key_name.clone(), 256., colors))
                     .child(
-                        button("create-key", Variant::Outline, !self.creating_key, colors)
+                        Button::new("create-key", ButtonVariant::Outline, colors)
+                            .disabled(self.creating_key)
                             .a11y_button(create_key.text)
                             .a11y_language(create_key.locale)
                             .child(create_key.text)
@@ -1404,10 +1352,9 @@ impl DevelopersView {
                                     .gap_2()
                                     .child(small(colors).child(when))
                                     .child(
-                                        button(
+                                        Button::new(
                                             SharedString::from(format!("revoke-{}", key.id)),
-                                            Variant::Ghost,
-                                            true,
+                                            ButtonVariant::Ghost,
                                             colors,
                                         )
                                         .text_color(colors.destructive)
@@ -1438,21 +1385,14 @@ impl DevelopersView {
                             .gap_2()
                             .child(input_box(self.webhook_url.clone(), 448., colors))
                             .child(
-                                button(
-                                    "add-webhook",
-                                    Variant::Outline,
-                                    !self.creating_webhook,
-                                    colors,
-                                )
-                                .child(i18n::t("Add webhook", cx))
-                                .when(
-                                    !self.creating_webhook,
-                                    |button| {
+                                Button::new("add-webhook", ButtonVariant::Outline, colors)
+                                    .disabled(self.creating_webhook)
+                                    .child(i18n::t("Add webhook", cx))
+                                    .when(!self.creating_webhook, |button| {
                                         button.on_click(
                                             cx.listener(|this, _, _, cx| this.create_webhook(cx)),
                                         )
-                                    },
-                                ),
+                                    }),
                             ),
                     )
                     .when_some(self.created_secret.clone(), |view, secret| {
@@ -1534,7 +1474,7 @@ impl DevelopersView {
                     .items_center()
                     .gap_1()
                     .child(
-                        button(key("toggle"), Variant::Ghost, true, colors)
+                        Button::new(key("toggle"), ButtonVariant::Ghost, colors)
                             .a11y_button(toggle_label.text)
                             .a11y_language(toggle_label.locale)
                             .child(toggle_label.text)
@@ -1550,7 +1490,8 @@ impl DevelopersView {
                             })),
                     )
                     .child(
-                        button(key("test"), Variant::Ghost, !self.testing, colors)
+                        Button::new(key("test"), ButtonVariant::Ghost, colors)
+                            .disabled(self.testing)
                             .a11y_button(test_label.text)
                             .a11y_language(test_label.locale)
                             .child(test_label.text)
@@ -1562,7 +1503,7 @@ impl DevelopersView {
                             }),
                     )
                     .child(
-                        button(key("delete"), Variant::Ghost, true, colors)
+                        Button::new(key("delete"), ButtonVariant::Ghost, colors)
                             .child(controls::icon(
                                 "sharing/TrashIcon.svg",
                                 14.,

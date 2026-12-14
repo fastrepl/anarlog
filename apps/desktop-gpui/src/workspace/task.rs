@@ -216,7 +216,7 @@ struct PublicGithub(RuntimeHandle);
 
 impl Github for PublicGithub {
     fn get(&self, path: String) -> BoxFuture<'static, Result<Value>> {
-        let reply = self.0.service(move |_| async move {
+        let reply = self.0.abandonable_service(move |_| async move {
             let failed = |error: reqwest::Error| ServiceError::Failed(error.to_string().into());
             let response = reqwest::Client::new()
                 .get(format!("https://api.github.com{path}"))

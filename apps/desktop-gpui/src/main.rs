@@ -82,7 +82,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::telemetry::set_telemetry_enabled(telemetry);
         desktop_gpui::telemetry::set_crash_reporting_enabled(crash);
     }
-    let _sentry_guard = desktop_gpui::telemetry::init_sentry(storage.channel);
+    let sentry_guard = desktop_gpui::telemetry::init_sentry(storage.channel);
     let fmt_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
     let sentry_filter = tracing_subscriber::EnvFilter::try_from_default_env()
@@ -112,7 +112,7 @@ fn main() -> anyhow::Result<()> {
         desktop_gpui::platform::updater::cleanup_stale_installers();
     }
     let managed_settings = database.with_file_name("managed_settings.json");
-    // An update an earlier run downloaded but didn't install as it quit installs now, before the
+    // An update an earlier run downloaded installs now, before the
     // library opens or any window shows, and the new version starts instead. A launch that
     // carries links opens them first; the next launch installs it. macOS hands links over only
     // once the app runs, so there it waits for them (below).
@@ -185,6 +185,7 @@ fn main() -> anyhow::Result<()> {
             cx.quit();
             return;
         }
+        desktop_gpui::telemetry::start_hang_detection(cx);
         let ids = AppIds::current();
         cx.set_app_identity(ids.app_user_model_id, ids.name);
         cx.set_global(zoom);
@@ -230,6 +231,15 @@ fn main() -> anyhow::Result<()> {
         match result {
             Ok(main) => {
                 desktop_gpui::startup_timing::mark("window_opened");
+                events.route_quits(cx, move |cx| {
+                    let _ = main.update(cx, |view, window, cx| {
+                        view.native_event(
+                            desktop_gpui::native_events::NativeEvent::Quit,
+                            window,
+                            cx,
+                        )
+                    });
+                });
                 let mut dock = desktop_gpui::platform::dock::DockIndicator::default();
                 // The tray also follows the app lock at once instead of on the next tick.
                 let (lock_changed, mut lock_changes) = futures::channel::mpsc::unbounded();
@@ -293,11 +303,16 @@ fn main() -> anyhow::Result<()> {
             }
             Err(error) => {
                 tracing::error!(%error, "native window could not open");
+                std::thread::spawn(|| {
+                    desktop_gpui::telemetry::close_sentry(std::time::Duration::from_secs(2))
+                });
                 cx.quit();
             }
         }
         cx.activate(true);
     });
+    // Dropping the guard would wait on Sentry's flush; quit never waits on telemetry.
+    std::mem::forget(sentry_guard);
     // The replacement serves this profile's launches next.
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     drop(instance);

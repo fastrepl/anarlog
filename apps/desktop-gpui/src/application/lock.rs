@@ -599,7 +599,7 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
             }
             Ok(None) => {}
             Err(error) => {
-                tracing::warn!(
+                tracing::error!(
                     session_id = %session.0,
                     %error,
                     "deferred interrupted capture recovery failed"

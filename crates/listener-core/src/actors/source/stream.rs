@@ -6,7 +6,7 @@ use crate::actors::ChannelMode;
 use anlg_audio::{AudioProvider, CaptureConfig, CaptureEvent, CaptureStream};
 use anlg_audio_utils::chunk_size_for_stt;
 
-use super::{SourceFrame, SourceMsg, SourceState};
+use super::{SourceFrame, SourceMsg, SourceState, Stream};
 
 const CAPTURE_FRAME_QUEUE_CAPACITY: usize = 32;
 
@@ -29,9 +29,8 @@ pub(super) async fn start_source_loop(
     let mic_swapped = st.mic_device.is_none() && st.active_mic_device.is_some();
     let capture = capture_settings(mic_swapped);
     st.capture_mic_isolated = capture.mic_isolated;
-    let result = start_streams(myself, st, capture).await;
-
-    result.map(|()| capture)
+    st.stream = Some(start_streams(myself, st, capture));
+    Ok(capture)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,47 +104,36 @@ pub fn active_mic_device(explicit: Option<String>, audio: &dyn AudioProvider) ->
     active
 }
 
-async fn start_streams(
+fn start_streams(
     myself: &ActorRef<SourceMsg>,
-    st: &mut SourceState,
+    st: &SourceState,
     capture: CaptureSettings,
-) -> Result<(), ActorProcessingErr> {
-    let mode = st.current_mode;
-    let myself2 = myself.clone();
-    let mic_muted = st.mic_muted.clone();
-    let mic_device = st.active_mic_device.clone();
-    let audio = st.audio.clone();
-    let (frame_tx, frame_rx) = tokio::sync::mpsc::channel(CAPTURE_FRAME_QUEUE_CAPACITY);
+) -> Stream {
+    let (frame_tx, frames) = tokio::sync::mpsc::channel(CAPTURE_FRAME_QUEUE_CAPACITY);
     let wake_pending = st.capture_wake_pending.clone();
     wake_pending.store(false, Ordering::Release);
-    st.capture_frames = Some(frame_rx);
-
-    let stream_cancel_token = CancellationToken::new();
-    st.stream_cancel_token = Some(stream_cancel_token.clone());
-
-    let (retry_tx, retry_rx) = tokio::sync::mpsc::unbounded_channel();
-    st.capture_retry = Some(retry_tx);
-    let (output_tx, output_rx) = tokio::sync::mpsc::unbounded_channel();
-    st.capture_output = Some(output_tx);
-    let handle = tokio::spawn(async move {
-        let ctx = StreamContext {
-            actor: myself2,
-            cancel_token: stream_cancel_token,
-            mic_muted,
-            mic_device,
-            enable_aec: capture.enable_aec,
-            audio,
-            frame_tx,
-            wake_pending,
-            retry_rx,
-            output_rx,
-        };
-
-        run_stream_loop(ctx, mode).await;
-    });
-
-    st.run_task = Some(handle);
-    Ok(())
+    let cancel = CancellationToken::new();
+    let (retry, retry_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (output, output_rx) = tokio::sync::mpsc::unbounded_channel();
+    let ctx = StreamContext {
+        actor: myself.clone(),
+        cancel_token: cancel.clone(),
+        mic_muted: st.mic_muted.clone(),
+        mic_device: st.active_mic_device.clone(),
+        enable_aec: capture.enable_aec,
+        audio: st.audio.clone(),
+        frame_tx,
+        wake_pending,
+        retry_rx,
+        output_rx,
+    };
+    Stream {
+        task: tokio::spawn(run_stream_loop(ctx, st.current_mode)),
+        cancel,
+        frames,
+        retry,
+        output,
+    }
 }
 
 struct StreamContext {

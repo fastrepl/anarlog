@@ -58,6 +58,23 @@ fn note_editor_and_title_expose_their_text_and_caret() {
     assert!(runs.iter().any(|run| run.id == selection.focus.node));
 }
 
+/// On macOS the open sidebar's top row sat inside the workspace's 4px padding, so the toggle
+/// moved right when the sidebar opened.
+#[test]
+fn the_sidebar_toggle_stays_put_as_the_sidebar_opens_and_closes() {
+    let app = Harness::start();
+    let bounds = |name| {
+        app.tree()
+            .find(Role::Button, name)
+            .raw()
+            .bounds()
+            .expect("a laid-out button")
+    };
+    let open = bounds("Hide sidebar");
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    assert_eq!(bounds("Show sidebar"), open);
+}
+
 #[test]
 fn sidebar_names_its_controls_and_lists_the_timeline() {
     let app = Harness::start();
@@ -152,10 +169,31 @@ fn new_note_sits_before_ask_anything_and_makes_a_note() {
         "{:?}",
         current_route(&app)
     );
+
+    // A note page doesn't offer New note: Ask anything takes the whole bar, and ⌘N still makes
+    // a note there.
+    let tree = app.tree();
+    assert!(tree.try_find(Role::Button, "New note").is_none());
+    let ask_on_note = tree
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out button");
+    assert!(
+        ((ask_on_note.x1 - ask_on_note.x0) - (ask.x1 - new_note.x0)).abs() < 2.,
+        "{ask_on_note:?} {new_note:?} {ask:?}"
+    );
+    let notes = note_count(&app);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
+    assert_eq!(note_count(&app), notes + 1);
 }
 
-/// New note on a note whose title is still being saved waits for the save; leaving for Home
-/// before it lands cancels it, so no note is created and Home stays open.
+/// ⌘N on a note whose title is still being saved waits for the save; leaving for Home before it
+/// lands cancels it, so no note is created and Home stays open.
 #[test]
 fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
     let app = Harness::start();
@@ -174,7 +212,11 @@ fn going_home_while_new_note_waits_on_the_title_save_creates_no_note() {
             Ok(())
         })
         .unwrap();
-    app.press(app.tree().find(Role::Button, "New note").id);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
     app.open(Route::Home);
     release.send(()).unwrap();
     futures::executor::block_on(hold.receive()).unwrap();
@@ -815,19 +857,20 @@ fn note_header_has_view_tabs_folder_and_a_more_menu() {
             .selected(),
         Some(true)
     );
-    assert!(
-        tree.root()
-            .items(Role::ComboBox)
-            .iter()
-            .any(|combo| combo.label().starts_with("Folder: ") || combo.label() == "Select folder")
-    );
 
     app.press(tree.find(Role::Button, "More").id);
     let tree = app.tree();
     assert_eq!(tree.find(Role::Button, "More").expanded(), Some(true));
     let menu = tree.find(Role::Menu, "More");
     assert_eq!(menu.id, tree.focus, "the open menu takes focus");
-    for item in ["Meeting info", "Version history", "Export", "Delete"] {
+    // The note's folder is picked from Move to, beside Meeting info.
+    for item in [
+        "Meeting info",
+        "Move to",
+        "Version history",
+        "Export",
+        "Delete",
+    ] {
         menu.find(Role::MenuItem, item);
     }
     menu.find(Role::MenuItemCheckBox, "Always on Top");
@@ -1401,6 +1444,47 @@ fn a_standalone_note_window_locks_with_the_app() {
     let tree = app.window_tree(note);
     tree.find(Role::Heading, "Anarlog is Locked");
     assert!(!title(&tree), "{}", tree.outline());
+}
+
+/// GPUI records a live light/dark switch without asking the desktop for a frame, so pages and
+/// standalone notes kept the old theme until something else redrew them.
+#[test]
+fn every_window_redraws_when_the_desktop_turns_dark() {
+    let app = Harness::start();
+    app.settle();
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |root, _, cx| {
+                root.workspace().clone().update(cx, |_, cx| {
+                    cx.emit(desktop_gpui::workspace::WorkspaceAction::OpenNoteWindow(
+                        SessionId("s-sync".into()),
+                    ))
+                })
+            })
+            .unwrap()
+    });
+    app.settle();
+    let main: gpui::AnyWindowHandle = app.window.into();
+    let note = app
+        .app
+        .update(|cx| cx.windows().into_iter().find(|window| *window != main))
+        .expect("the note window");
+    // The harness draws only the main window on its own.
+    app.window_tree(note);
+    let wakes = |window| app.platform.window(window).borrow().frame_wakes.get();
+    let (main_before, note_before) = (wakes(main), wakes(note));
+
+    app.platform.set_appearance(gpui::WindowAppearance::Dark);
+    app.platform.dispatcher.run_until_parked();
+
+    assert!(
+        wakes(main) > main_before,
+        "the main window asks for a frame"
+    );
+    assert!(
+        wakes(note) > note_before,
+        "the note window asks for a frame"
+    );
 }
 
 #[test]
