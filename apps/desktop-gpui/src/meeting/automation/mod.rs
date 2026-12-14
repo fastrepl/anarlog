@@ -191,6 +191,15 @@ impl MeetingAutomation {
                     }
                 }
             }));
+            // The detector signals only changes, so apps already on the microphone are read once.
+            if let Some(apps) = crate::meeting::schedule::apps::installed(cx) {
+                tasks.push(cx.spawn(async move |this, cx| {
+                    let on_mic = cx.background_spawn(async move { apps.mic_apps().await });
+                    if let Ok(on_mic) = on_mic.await {
+                        this.update(cx, |this, cx| this.add_on_mic(on_mic, cx)).ok();
+                    }
+                }));
+            }
             tasks.push(cx.spawn(async move |this, cx| {
                 loop {
                     let reminders = this.update(cx, |this, _| this.reminder_query());
@@ -244,6 +253,15 @@ impl MeetingAutomation {
 
     pub fn prefs(&self) -> Prefs<'_> {
         Prefs(self.preferences.as_deref())
+    }
+
+    fn add_on_mic(&mut self, apps: Vec<MicApp>, cx: &mut Context<Self>) {
+        for app in apps {
+            if !self.on_mic.iter().any(|on| on.id == app.id) {
+                self.on_mic.push(app);
+            }
+        }
+        cx.notify();
     }
 
     /// The first app on the microphone now that meeting detection watches.
@@ -319,12 +337,7 @@ impl MeetingAutomation {
                 let policy = self.prefs().detection();
                 self.detection.mic_started(&apps, &policy, Instant::now());
                 self.schedule_detection(cx);
-                for app in apps {
-                    if !self.on_mic.iter().any(|on| on.id == app.id) {
-                        self.on_mic.push(app);
-                    }
-                }
-                cx.notify();
+                self.add_on_mic(apps, cx);
             }
             Signal::MicStopped(apps) => {
                 self.on_mic
