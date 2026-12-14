@@ -1595,7 +1595,7 @@ impl WorkspaceView {
         let Some((policy, apps)) = policy.zip(crate::meeting::schedule::apps::installed(cx)) else {
             return self.create(false, cx);
         };
-        let on_mic = apps.mic_apps();
+        let on_mic = cx.background_spawn(async move { apps.mic_apps().await });
         cx.spawn(async move |this, cx| {
             let listen = match on_mic.await {
                 Ok(apps) => apps.iter().any(|app| policy.tracks(&app.id)),

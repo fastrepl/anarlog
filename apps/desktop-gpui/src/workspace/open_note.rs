@@ -3662,7 +3662,13 @@ impl NoteView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.current.as_ref()?;
+        let current = self.current.as_ref()?;
+        // Like the rest of the note, hidden while the note is locked.
+        if crate::application::lock::note_access(&current.summary.id, cx)
+            != crate::application::lock::NoteAccess::Open
+        {
+            return None;
+        }
         let recording = self.mode == SessionMode::Active;
         let finalizing = self.mode == SessionMode::Finalizing;
         let label = crate::i18n::t_resolved(
@@ -5122,6 +5128,14 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+
+        // Locked, the note hides its dock button with the rest of it.
+        cx.update(|_, cx| {
+            crate::application::lock::install_for_test(runtime.clone(), [id.clone()].into(), cx)
+        });
+        note.update(cx, |_, cx| cx.notify());
+        settle(cx, |cx| cx.debug_bounds("note-more").is_none());
+        assert!(cx.debug_bounds("record-note").is_none());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

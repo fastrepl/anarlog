@@ -202,6 +202,16 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
     );
     new_note();
     assert_eq!(note_count(&app), notes + 2);
+
+    // With chat in the right panel the dock keeps the note's Record.
+    app.chat(|chat, window, cx| {
+        chat.event(
+            desktop_gpui::chat::state::ChatEvent::OpenRightPanel,
+            window,
+            cx,
+        )
+    });
+    app.tree().find(Role::Button, "Record");
 }
 
 /// ⌘N on a note whose title is still being saved waits for the save; leaving for Home before it

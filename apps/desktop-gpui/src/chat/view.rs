@@ -331,7 +331,11 @@ pub fn overlay(
         px(0.)
     };
     match mode {
-        ChatMode::FloatingClosed if state::shows_cta(route) => {
+        // With chat in the right panel the dock keeps its button, so a note's Stop stays in reach.
+        ChatMode::FloatingClosed | ChatMode::RightPanelOpen
+            if state::shows_cta(route)
+                && (mode == ChatMode::FloatingClosed || button.is_some()) =>
+        {
             let open = chat.clone();
             let cta = if matches!(route, Route::Task(_)) {
                 crate::i18n::t_resolved("Work on this task", cx)
@@ -347,8 +351,9 @@ pub fn overlay(
                     .justify_end()
                     .items_center()
                     .child(
-                        // The bar and the margin around it keep clicks from the list or note
-                        // beneath; the wheel still scrolls it.
+                        // With the field, the bar and the margin around it keep clicks from the
+                        // list or note beneath; the wheel still scrolls it. A lone button keeps
+                        // only its own.
                         div()
                             .w_full()
                             .max_w(px(CTA_MAX_WIDTH + 32.))
@@ -357,34 +362,35 @@ pub fn overlay(
                             .pb(px(FLOATING_BOTTOM) + lift)
                             .flex()
                             .gap_1()
-                            .block_mouse_except_scroll()
                             .children(button)
-                            .child(
-                                field(window)
-                                    .id("chat-cta")
-                                    .a11y_button(cta.text)
-                                    .a11y_language(cta.locale)
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .items_center()
-                                    .pr_4()
-                                    .shadow(vec![shadow(
-                                        6.,
-                                        20.,
-                                        if dark(window) { 0.32 } else { 0.1 },
-                                    )])
-                                    .cursor_text()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .text_color(colors.muted_foreground)
-                                    .on_click(move |_, window, cx| {
-                                        open.update(cx, |chat, cx| {
-                                            chat.event(ChatEvent::Open, window, cx)
+                            .when(mode == ChatMode::FloatingClosed, |bar| {
+                                bar.block_mouse_except_scroll().child(
+                                    field(window)
+                                        .id("chat-cta")
+                                        .a11y_button(cta.text)
+                                        .a11y_language(cta.locale)
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .pr_4()
+                                        .shadow(vec![shadow(
+                                            6.,
+                                            20.,
+                                            if dark(window) { 0.32 } else { 0.1 },
+                                        )])
+                                        .cursor_text()
+                                        .text_sm()
+                                        .line_height(px(20.))
+                                        .text_color(colors.muted_foreground)
+                                        .on_click(move |_, window, cx| {
+                                            open.update(cx, |chat, cx| {
+                                                chat.event(ChatEvent::Open, window, cx)
+                                            })
                                         })
-                                    })
-                                    .child(div().flex_1().min_w_0().truncate().child(cta.text)),
-                            ),
+                                        .child(div().flex_1().min_w_0().truncate().child(cta.text)),
+                                )
+                            }),
                     )
                     .into_any_element(),
             )
