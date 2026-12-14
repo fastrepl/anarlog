@@ -817,23 +817,24 @@ impl desktop_gpui::meeting::upload::Files for NoFiles {
 }
 
 /// Hold the fake model's brief and summary halfway until their streaming captures are taken.
-static BRIEF_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static SUMMARY_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BRIEF_GATE: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(false));
+static SUMMARY_GATE: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(false));
 
 fn gated(
     first: &'static str,
     rest: &'static str,
-    gate: &'static std::sync::atomic::AtomicBool,
+    gate: &'static tokio::sync::watch::Sender<bool>,
 ) -> futures::stream::BoxStream<
     'static,
     desktop_runtime::Result<desktop_gpui::meeting::ai::ProviderEvent>,
 > {
     use desktop_gpui::meeting::ai::ProviderEvent;
     use futures::StreamExt;
+    let mut open = gate.subscribe();
     let rest = futures::stream::once(async move {
-        while !gate.load(std::sync::atomic::Ordering::Acquire) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let _ = open.wait_for(|open| *open).await;
         Ok(ProviderEvent::Text(rest.into()))
     });
     futures::stream::iter([Ok(ProviderEvent::Text(first.into()))])
@@ -937,7 +938,7 @@ fn ai_features(
     type_text(cx, window, &["escape"]);
     click(cx, window, BRIEF.0, BRIEF.1);
     capture(cx, window, out, "ai-brief-streaming");
-    BRIEF_GATE.store(true, std::sync::atomic::Ordering::Release);
+    BRIEF_GATE.send_replace(true);
     settle(cx);
     capture(cx, window, out, "ai-brief");
 
@@ -1000,7 +1001,7 @@ fn ai_features(
     settle(cx);
     settle(cx);
     capture(cx, window, out, "ai-upload-summary");
-    SUMMARY_GATE.store(true, std::sync::atomic::Ordering::Release);
+    SUMMARY_GATE.send_replace(true);
     let saved = || {
         let reply = runtime
             .submit(|services| async move {
@@ -1812,7 +1813,6 @@ fn processing_choice(
         }) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
     }
     capture(cx, window, out, "processing-trial-started");
     click(cx, window, 455., 371.);
