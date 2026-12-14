@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Shoots the bottom dock of an installed desktop build in light and dark appearance: Home, a new
-# note's page idle, and that note recording (started from its Record control, wherever the build
-# puts it), then stops the recording. Grants the app microphone and system-audio access first so
-# Record can start. Writes checks.txt and exits with dock-verdict.py's judgement for the target.
+# Shoots the bottom dock of an installed desktop build in light and dark appearance: Home, Home
+# while another process holds the microphone (and the dock's first button hovered), what that
+# button makes then, a new note's page idle, and that note recording (started from its Record
+# control, wherever the build puts it), then stops the recording. Grants the app microphone and
+# system-audio access first so Record can start. Writes checks.txt and exits with
+# dock-verdict.py's judgement for the target.
 #
-#   dock-check.sh <dmg> <out-dir> <fixtures-dir> <control|candidate>
+#   dock-check.sh <dmg> <out-dir> <fixtures-dir> <control|variant-a|candidate>
 set -uo pipefail
 
 dmg=$1
@@ -127,6 +129,30 @@ shot_themes() {
   shot "$1-dark"
   appearance false
 }
+# Shots the window as <name> with the pointer resting on the centre of the box "x y w h" in $2,
+# in light and dark appearance.
+hover_shots() {
+  local name=$1 x y w h rect
+  read -r x y w h <<<"$2"
+  for theme in light dark; do
+    [[ $theme == dark ]] && appearance true
+    frontmost
+    pointer move $((vx + 5)) $((vy + 5)) >/dev/null
+    sleep 1
+    pointer move $((x + w / 2)) $((y + h / 2)) >/dev/null
+    sleep 3
+    rect=$(se "get {position, size} of $win" | tr -d ' ')
+    local file=$name
+    [[ $theme == dark ]] && file=$name-dark
+    [[ -n "$rect" ]] && screencapture -x -o -R"$rect" "$out/$file.png" || true
+  done
+  appearance false
+  park
+}
+# The box "x y w h" of the first control named $1 in locate-$2.txt.
+box() {
+  sed -n "s/^$1 at \([0-9-]*\),\([0-9-]*\) \([0-9]*\)x\([0-9]*\).*/\1 \2 \3 \4/p" "$out/locate-$2.txt" | head -1
+}
 # Presses (AXPress) the first element of the window whose name or description is $1.
 ax_press() {
   osascript <<EOF 2>>"$out/osascript.err"
@@ -214,17 +240,43 @@ shot_themes home
 check home PASS "Home shot in light and dark"
 
 # Another process on the microphone, as a call app holds it.
-swift "$here/hold-mic.swift" 40 >"$out/hold-mic.txt" 2>&1 &
+swift "$here/hold-mic.swift" 150 >"$out/hold-mic.txt" 2>&1 &
 holder=$!
 sleep 8
 note "hold-mic: $(tr '\n' ' ' <"$out/hold-mic.txt")"
 if kill -0 "$holder" 2>/dev/null; then
   shot_themes home-mic
   check home-mic PASS "Home shot while another process holds the microphone"
+  locate home-mic "New" "New note"
+  button=$(box New home-mic)
+  [[ -n "$button" ]] || button=$(box "New note" home-mic)
+  if [[ -n "$button" ]]; then
+    hover_shots home-mic-hover "$button"
+    check home-mic-hover PASS "the dock's first button hovered at $button while the microphone is held"
+  else
+    check home-mic-hover SKIP "no New or New note button to hover"
+  fi
+  # What the dock's first button makes while another process holds the microphone.
+  pressed=$(ax_press "New")
+  [[ $pressed == "not found" ]] && pressed=$(ax_press "New note")
+  note "AX press New while the microphone is held: $pressed"
+  if wait_for 'Stop' 20 home-mic-new; then
+    sleep 3
+    locate home-mic-new "Stop" "Record" "Ask anything"
+    shot_themes home-mic-new
+    check home-mic-new PASS "the dock's first button made a note that records ($pressed)"
+    stopped=$(ax_press "Stop")
+    note "AX press Stop: $stopped"
+    wait_for 'Record\|Share' 30 home-mic-new-stopped || true
+  else
+    shot home-mic-new
+    check home-mic-new SKIP "the dock's first button made no recording note ($pressed)"
+  fi
 else
   check home-mic SKIP "no process could hold the microphone"
 fi
 kill "$holder" 2>/dev/null || true
+sleep 3
 
 # A new note, made with Cmd-N so it starts without recording.
 frontmost

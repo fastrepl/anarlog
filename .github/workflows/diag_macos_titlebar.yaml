@@ -10,8 +10,10 @@ permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # ANAR-96: feat/dock-record-button (a WIP commit on diag/dock-record-wip), pinned so build_sha.py checks it.
-  CANDIDATE_REF: f0e77f4c5f5a327a85aea94b34ee75da7dca2b81
+  # ANAR-96: feat/dock-record-button with the will-record mark (option b), pinned so build_sha.py checks it.
+  CANDIDATE_REF: 7ec4d7e11477dbad458ac986963a1c07fefb816e
+  # ANAR-96: the dock change alone, New unmarked while the microphone is held (option a).
+  VARIANT_A_REF: 37dd88cbade2ce30a6628f2c9b482fd76f0ca82a
   # The control build: main 06442d5f9.
   CONTROL_REF: 06442d5f9d835916654647c0c6cfc3a9ae9ecfd9
 
@@ -20,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [control, candidate]
+        side: [control, variant-a, candidate]
     runs-on: macos-26
     # desktop_cd's release build of the app takes about 45 minutes cold, and no cache covers it.
     timeout-minutes: 120
@@ -37,7 +39,7 @@ jobs:
       - id: ref
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || env.CANDIDATE_REF }}
+          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || matrix.side == 'variant-a' && env.VARIANT_A_REF || env.CANDIDATE_REF }}
         run: |
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
           if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -135,4 +137,4 @@ jobs:
         with:
           pattern: diag-dock-*
           path: ${{ runner.temp }}/diag
-      - run: python3 -I .github/diag/macos/dock-verdict.py ab "$RUNNER_TEMP/diag/diag-dock-control" "$RUNNER_TEMP/diag/diag-dock-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python3 -I .github/diag/macos/dock-verdict.py table "$RUNNER_TEMP/diag/diag-dock-control" "$RUNNER_TEMP/diag/diag-dock-variant-a" "$RUNNER_TEMP/diag/diag-dock-candidate" | tee -a "$GITHUB_STEP_SUMMARY"

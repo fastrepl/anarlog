@@ -1,10 +1,11 @@
 """Judges dock-check.sh's checks.txt.
 
-  dock-verdict.py target <control|candidate> <checks.txt>   the target's verdict; exit 1 unless all pass
-  dock-verdict.py ab <control-dir> <candidate-dir>           a Markdown A/B table; exit 1 unless both pass
+  dock-verdict.py target <side> <checks.txt>   the target's verdict; exit 1 unless all pass
+  dock-verdict.py table <dir>...               a Markdown table of each diag-dock-<side> dir; exit 1 unless all pass
 
-ANAR-96 dock run: the control is main 06442d5f9 and the candidate is feat/dock-record-button. Both
-must reach every shot: Home, a new note's page idle, and that note recording.
+ANAR-96 dock run: the control is main 06442d5f9, variant-a is the dock change alone and the
+candidate adds the will-record mark. Each must reach every shot: Home, a new note's page idle, and
+that note recording.
 """
 
 import pathlib
@@ -12,7 +13,8 @@ import sys
 
 CHECKS = ["build-sha", "home", "note-idle", "note-recording"]
 # Reported without judging: whether the runner let another process hold the microphone.
-INFO = ["home-mic"]
+# and what the dock's first button made then.
+INFO = ["home-mic", "home-mic-hover", "home-mic-new"]
 
 
 def load(path):
@@ -48,20 +50,20 @@ def main():
         for line in deviations:
             print(f"  deviation {line}")
         sys.exit(1 if deviations else 0)
-    control_dir, candidate_dir = map(pathlib.Path, sys.argv[2:4])
-    control = load(control_dir / "checks.txt")
-    candidate = load(candidate_dir / "checks.txt")
-    heads = [judge("control", control), judge("candidate", candidate)]
-    ok = not heads[0][1] and not heads[1][1]
-    print(f"## Dock A/B: {'as expected' if ok else 'NOT as expected'}")
+    dirs = [pathlib.Path(arg) for arg in sys.argv[2:]]
+    sides = [d.name.removeprefix("diag-dock-") for d in dirs]
+    results = [load(d / "checks.txt") for d in dirs]
+    heads = [judge(side, result) for side, result in zip(sides, results)]
+    ok = all(not deviations for _, deviations in heads)
+    print(f"## Dock: {'as expected' if ok else 'NOT as expected'}")
     print()
     for headline, _ in heads:
         print(f"- **{headline}**")
     print()
-    print("| check | control | candidate |")
-    print("| --- | --- | --- |")
+    print("| check | " + " | ".join(sides) + " |")
+    print("| --- |" + " --- |" * len(sides))
     for name in CHECKS + INFO:
-        print(f"| {name} | {control.get(name, 'MISSING')} | {candidate.get(name, 'MISSING')} |")
+        print(f"| {name} | " + " | ".join(r.get(name, "MISSING") for r in results) + " |")
     sys.exit(0 if ok else 1)
 
 
