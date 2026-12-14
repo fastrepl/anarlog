@@ -73,6 +73,7 @@ pub(super) async fn spawn_source(
             runtime: ctx.runtime.clone(),
             audio: ctx.audio.clone(),
             session_id: ctx.params.session_id.clone(),
+            capture_id: ctx.capture_id.clone(),
             listener_routing,
             recorder,
         },
