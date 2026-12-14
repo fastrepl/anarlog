@@ -409,7 +409,7 @@ pub fn note_lock_known(cx: &App) -> bool {
 
 /// One prompt at a time; resolves to whether the owner approved what `prompt` opens.
 fn authenticate_then(reason: &'static str, prompt: Prompt, cx: &mut App) -> Task<bool> {
-    if !update(cx, |lock| lock.on(Event::Prompt(prompt.clone()))) {
+    if authenticating(cx) || !update(cx, |lock| lock.on(Event::Prompt(prompt.clone()))) {
         return Task::ready(false);
     }
     let reply = device_auth::authenticate(reason, cx);
