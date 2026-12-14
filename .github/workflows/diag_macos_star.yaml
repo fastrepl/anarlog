@@ -12,7 +12,7 @@ permissions:
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
   # ANAR-100: feat/star-button-animation (fastrepl/anarlog#8875), pinned so build_sha.py checks it.
-  CANDIDATE_REF: 365f8a2c1bb71b8a107f6d4e5315b8888c6a9bb4
+  CANDIDATE_REF: 790e886ef9333dbabaf67e460d20312907d18351
 
 jobs:
   shoot:
