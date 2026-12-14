@@ -1,0 +1,68 @@
+# Diagnostic only (diag/native-menus-verify): builds the Windows desktop app from a control and a
+# candidate ref on the runner, with no secrets and no signing, runs each build and right-clicks
+# its context menus (fastrepl/anarlog#8871). Uploads only the diag artifacts.
+name: diag_windows_menus
+on:
+  push:
+    branches: [diag/native-menus-verify]
+    paths: [.github/workflows/diag_windows_menus.yaml, .github/diag/windows/**]
+permissions:
+  contents: read
+env:
+  # The candidate build: #8871's head plus the diag logging commit on
+  # diag/native-menus-windows-candidate.
+  CANDIDATE_REF: 0051935edb49dd3d97488c1b3043dd9c2188fb65
+  # The control build: main f1f9030ee, the stack's base.
+  CONTROL_REF: f1f9030eebc18b3f337ae6b7aa8db6c41ac33c9c
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [control, candidate]
+    runs-on: windows-latest
+    timeout-minutes: 150
+    env:
+      SIDE: ${{ matrix.side }}
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.side == 'control' && env.CONTROL_REF || env.CANDIDATE_REF }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: .github/diag
+      - name: Block telemetry
+        shell: pwsh
+        run: |
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $block = @('us.i.posthog.com','us.posthog.com','app.posthog.com','eu.i.posthog.com','i.posthog.com','us-assets.i.posthog.com','eu-assets.i.posthog.com')
+          Add-Content -Path $hosts -Value ("`r`n" + (($block | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n"))
+          ipconfig /flushdns | Out-Null
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: windows
+      - shell: bash
+        working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - shell: bash
+        working-directory: apps/desktop-gpui
+        env:
+          ANARLOG_CHANNEL: staging
+          VITE_APP_URL: https://anarlog.so
+          VITE_API_URL: https://api.anarlog.so
+        run: cargo build --locked --release --target "$TARGET"
+      - shell: pwsh
+        run: ./.diag/.github/diag/windows/menus-check.ps1 -Exe "$env:GITHUB_WORKSPACE\apps\desktop-gpui\target\$env:TARGET\release\desktop-gpui.exe" -Out "$env:RUNNER_TEMP\out" -Fixtures "$env:GITHUB_WORKSPACE\apps\desktop-gpui\tests\screens" -Target $env:SIDE
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-windows-menus-${{ matrix.side }}
+          path: ${{ runner.temp }}/out
+          retention-days: 3
