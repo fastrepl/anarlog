@@ -364,4 +364,14 @@ else
   check note-recording FAIL "no Stop after pressing Record ($pressed)"
 fi
 
+# The Ask field opens the composer, focused; a typed question shows its text against the field.
+pressed=$(ax_press "Ask anything")
+note "AX press Ask anything: $pressed"
+sleep 2
+frontmost
+key 'keystroke "What did we decide about the renewal?"'
+sleep 1
+shot_themes note-ask
+check note-ask PASS "the Ask field opened the composer and took a typed question ($pressed)"
+
 finish

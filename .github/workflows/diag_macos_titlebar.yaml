@@ -10,10 +10,10 @@ permissions:
   contents: read
 env:
   # The candidate build: any branch, tag or commit of fastrepl/anarlog. Edit this line and push.
-  # ANAR-96: feat/dock-record-button's head after John's notes (split-pill ends, a level in New's mic), pinned so build_sha.py checks it.
-  CANDIDATE_REF: 24ccd9d5421f4a6259f8f0349d9452f01988a98d
-  # ANAR-96: the side named variant-a is now the previous head a76dea9f4 (red dot, 8px ends), for before and after.
-  VARIANT_A_REF: a76dea9f4fc12d7bc3e7dd1a1a8a9db047885b43
+  # ANAR-96: feat/dock-record-button's head after John's 12-14 evening notes (raised Ask field, centred level, filled Stop), pinned so build_sha.py checks it.
+  CANDIDATE_REF: 12bfd2cc0a82fbfa090466e3bde1698fd0cf63d9
+  # ANAR-96: the side named variant-a is now the previous head 24ccd9d54, for before and after.
+  VARIANT_A_REF: 24ccd9d5421f4a6259f8f0349d9452f01988a98d
   # The control build: main 06442d5f9.
   CONTROL_REF: 06442d5f9d835916654647c0c6cfc3a9ae9ecfd9
 
@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        side: [candidate]
+        side: [control, variant-a, candidate]
     runs-on: macos-26
     # desktop_cd's release build of the app takes about 45 minutes cold, and no cache covers it.
     timeout-minutes: 120
@@ -137,4 +137,4 @@ jobs:
         with:
           pattern: diag-dock-*
           path: ${{ runner.temp }}/diag
-      - run: python3 -I .github/diag/macos/dock-verdict.py table "$RUNNER_TEMP/diag/diag-dock-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: python3 -I .github/diag/macos/dock-verdict.py table "$RUNNER_TEMP/diag/diag-dock-control" "$RUNNER_TEMP/diag/diag-dock-variant-a" "$RUNNER_TEMP/diag/diag-dock-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
