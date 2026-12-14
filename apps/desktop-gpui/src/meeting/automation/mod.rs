@@ -188,12 +188,16 @@ impl MeetingAutomation {
             tasks.push(cx.spawn(async move |this, cx| {
                 // The detector signals only changes, so the apps already on the microphone are
                 // read first; its signals then apply after them, in order.
-                if let Some(apps) = apps
-                    && let Ok(on_mic) = cx
+                if let Some(apps) = apps {
+                    match cx
                         .background_spawn(async move { apps.mic_apps().await })
                         .await
-                {
-                    this.update(cx, |this, cx| this.add_on_mic(on_mic, cx)).ok();
+                    {
+                        Ok(on_mic) => {
+                            this.update(cx, |this, cx| this.add_on_mic(on_mic, cx)).ok();
+                        }
+                        Err(error) => tracing::warn!(%error, "failed to read microphone usage"),
+                    }
                 }
                 while let Some(signal) = signals.next().await {
                     if this.update(cx, |this, cx| this.signal(signal, cx)).is_err() {
