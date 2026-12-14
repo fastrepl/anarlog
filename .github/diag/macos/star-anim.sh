@@ -163,6 +163,8 @@ sleep 1.0
 note "recording: click"
 pointer click "$star_x" "$star_y" >/dev/null
 note "recording: clicked"
+for _ in $(seq 1 20); do kill -0 "$recorder" 2>/dev/null || break; sleep 1; done
+kill -INT "$recorder" 2>/dev/null || true
 wait "$recorder"
 note "recording done: $(ls -la "$out/hover-click.mov" 2>&1)"
 sleep 2
