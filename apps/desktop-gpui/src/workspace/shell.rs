@@ -9,6 +9,7 @@ use desktop_runtime::{
 };
 use futures::{
     FutureExt,
+    channel::oneshot,
     future::{Either, select},
 };
 use gpui::{
@@ -105,9 +106,9 @@ pub struct WorkspaceView {
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
-    /// A New note waiting for the open note's title to save, with whether it records; newer
-    /// navigation replaces it.
-    pending_create: Option<bool>,
+    /// A New note waiting for the open note's title to save, with whether it records and who
+    /// waits for it; newer navigation replaces it.
+    pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>)>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -1582,6 +1583,22 @@ impl WorkspaceView {
     }
 
     pub fn create(&mut self, listen: bool, cx: &mut Context<Self>) {
+        self.create_note(listen, None, cx);
+    }
+
+    /// Makes a note that records, answering with it once it is created and asked to record.
+    pub fn create_meeting(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<SessionId> {
+        let (created, answer) = oneshot::channel();
+        self.create_note(true, Some(created), cx);
+        answer
+    }
+
+    fn create_note(
+        &mut self,
+        listen: bool,
+        created: Option<oneshot::Sender<SessionId>>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.ready {
             return;
         }
@@ -1590,14 +1607,14 @@ impl WorkspaceView {
             && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
         {
             self.pending = None;
-            self.pending_create = Some(listen);
+            self.pending_create = Some((listen, created));
             cx.spawn(async move |this, cx| {
                 let saved = matches!(saved.await, Ok(Ok(())));
                 let _ = this.update(cx, |this, cx| {
-                    if let Some(listen) = this.pending_create.take()
+                    if let Some((listen, created)) = this.pending_create.take()
                         && saved
                     {
-                        this.create(listen, cx);
+                        this.create_note(listen, created, cx);
                     }
                 });
             })
@@ -1632,6 +1649,9 @@ impl WorkspaceView {
                             let id = session.summary.id.clone();
                             let new_slot = this.navigation.current().is_none_or(|tab| tab.route != Route::Home);
                             this.pending = Some(Navigate::Open(Route::Session(id.clone()), new_slot));
+                            if let Some(created) = created {
+                                let _ = created.send(id.clone());
+                            }
                             this.auto_start = listen.then_some(id);
                             this.note.update(cx, |note, cx| note.show(session, cx));
                         } else {
@@ -1992,6 +2012,46 @@ mod tests {
             });
             let _ = futures::executor::block_on(runtime.shutdown());
         }
+    }
+
+    /// A New meeting's apps are bound to the note it records, so the workspace answers with the
+    /// note it asks to start, also when it first saves the open note's title.
+    #[gpui::test]
+    fn a_new_meeting_answers_with_the_note_it_starts(cx: &mut gpui::TestAppContext) {
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, cx) = shortcut_workspace(cx, directory.path());
+        let open = |cx: &mut gpui::VisualTestContext| match workspace
+            .read_with(cx, |w, _| w.current_route())
+        {
+            Route::Session(id) => Some(id),
+            _ => None,
+        };
+        workspace.update(cx, |workspace, cx| workspace.create(false, cx));
+        settle(cx, |cx| open(cx).is_some());
+        let titled = open(cx).unwrap();
+        workspace.update(cx, |workspace, cx| {
+            workspace.note.update(cx, |note, cx| {
+                note.edit_title_draft("Board offsite".into(), cx)
+            })
+        });
+        let started = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let _started = cx.update(|_, cx| {
+            let started = started.clone();
+            cx.subscribe(&workspace, move |_, event: &WorkspaceEvent, _| {
+                if let WorkspaceEvent::Meeting(MeetingIntent::Start { session_id }) = event {
+                    started.replace(Some(session_id.clone()));
+                }
+            })
+        });
+        assert!(workspace.read_with(cx, |workspace, cx| {
+            workspace.note.read(cx).has_unsaved_title(cx)
+        }));
+        let mut answer = workspace.update(cx, |workspace, cx| workspace.create_meeting(cx));
+        settle(cx, |_| started.borrow().is_some());
+        let started = started.borrow().clone().unwrap();
+        assert_ne!(started, titled);
+        assert_eq!(answer.try_recv(), Ok(Some(started)));
+        let _ = futures::executor::block_on(runtime.shutdown());
     }
 
     /// Bound actions run before any key listener. Without turning the shortcuts off, ⌘K would open

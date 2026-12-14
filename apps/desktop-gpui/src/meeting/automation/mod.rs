@@ -106,8 +106,8 @@ pub enum Request {
         session: SessionId,
         listen: bool,
     },
-    /// A new note that starts listening.
-    NewMeeting,
+    /// A new note that starts listening; the host hands it these meeting apps once it's created.
+    NewMeeting(Vec<String>),
     OpenSettings(&'static str),
     Stop,
 }
@@ -165,8 +165,8 @@ impl MeetingAutomation {
                     // A capture that starts answers every pending prompt.
                     platform.clear();
                 }
-                // A recording's triggers end with it, and so do a new meeting's that no recording
-                // took. Apps a notification bound to its own note outlive the last one's save.
+                // A recording's triggers end with it, and so do any no note owns. Apps a
+                // notification bound to its own note outlive the last one's save.
                 if live.is_none() && (this.triggers_for.is_none() || this.triggers_for == this.live)
                 {
                     this.triggers.clear();
@@ -587,11 +587,7 @@ impl MeetingAutomation {
         cx: &mut Context<Self>,
     ) {
         let Some(event) = event else {
-            if !triggers.is_empty() {
-                self.triggers = triggers;
-                self.triggers_for = None;
-            }
-            cx.emit(Request::NewMeeting);
+            cx.emit(Request::NewMeeting(triggers));
             return;
         };
         let runtime = self.runtime.clone();
@@ -614,23 +610,8 @@ impl MeetingAutomation {
             .await;
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    // The apps go to the note this opens, beside those its capture under way
-                    // already has, never over another note's capture, and nowhere when the note
-                    // fails to open.
                     Ok((session, listen)) => {
-                        let capturing = match Self::capture(cx) {
-                            Some((Phase::Listening | Phase::Loading, capturing)) => capturing,
-                            _ => None,
-                        };
-                        let ours = capturing.as_ref() == Some(&session);
-                        if !triggers.is_empty() && (capturing.is_none() || ours) {
-                            if !ours || this.triggers_for.as_ref() != Some(&session) {
-                                this.triggers.clear();
-                            }
-                            this.triggers.retain(|app| !triggers.contains(app));
-                            this.triggers.extend(triggers);
-                            this.triggers_for = Some(session.clone());
-                        }
+                        this.bind_triggers(&session, triggers, cx);
                         cx.emit(Request::OpenSession { session, listen })
                     }
                     Err(error) => tracing::warn!(%error, "notification note not opened"),
@@ -641,6 +622,24 @@ impl MeetingAutomation {
             });
         })
         .detach();
+    }
+
+    /// Gives a notification's apps to the note it opened, beside those that note's capture under
+    /// way already has, and never over another note's capture.
+    pub fn bind_triggers(&mut self, session: &SessionId, triggers: Vec<String>, cx: &App) {
+        let capturing = match Self::capture(cx) {
+            Some((Phase::Listening | Phase::Loading, capturing)) => capturing,
+            _ => None,
+        };
+        let ours = capturing.as_ref() == Some(session);
+        if !triggers.is_empty() && (capturing.is_none() || ours) {
+            if !ours || self.triggers_for.as_ref() != Some(session) {
+                self.triggers.clear();
+            }
+            self.triggers.retain(|app| !triggers.contains(app));
+            self.triggers.extend(triggers);
+            self.triggers_for = Some(session.clone());
+        }
     }
 
     fn open_meeting(&self, event: String, cx: &mut Context<Self>) {
@@ -1462,6 +1461,95 @@ mod tests {
         settled(|phase| matches!(phase, Phase::Idle | Phase::Failed));
         drop(cx.update(|_, cx| cx.remove_global::<MeetingServices>()));
         drop(capture);
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_new_meeting_accepted_during_a_save_keeps_its_triggers_on_its_note(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::meeting::live::{LiveMeeting, SessionMode};
+        use futures::executor::block_on;
+
+        cx.executor().allow_parking();
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let live = cx.update(LiveState::install);
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        let automation = cx.update(|window, cx| {
+            cx.new(|cx| MeetingAutomation::new(runtime.clone(), None, window, cx))
+        });
+        // The host binds a New meeting's apps once it has created the note.
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let _asked = cx.update(|_, cx| {
+            let asked = asked.clone();
+            cx.subscribe(&automation, move |_, request: &Request, _| {
+                if let Request::NewMeeting(triggers) = request {
+                    asked.lock().unwrap().push(triggers.clone());
+                }
+            })
+        });
+        let created = |session: &SessionId, cx: &mut gpui::VisualTestContext| {
+            let triggers = asked.lock().unwrap().pop().expect("a New meeting");
+            automation.update(cx, |automation, cx| {
+                automation.bind_triggers(session, triggers, cx)
+            });
+        };
+        let new_meeting = |app: &str, cx: &mut gpui::VisualTestContext| {
+            automation.update(cx, |automation, cx| {
+                automation.listen(None, vec![app.into()], Some(true), false, cx)
+            });
+            cx.run_until_parked();
+        };
+        let set =
+            |session: &SessionId, mode: Option<SessionMode>, cx: &mut gpui::VisualTestContext| {
+                let meeting = mode.map(|mode| LiveMeeting::new(session.clone(), mode));
+                live.update(cx, |live, cx| live.set(meeting, cx));
+                cx.run_until_parked();
+            };
+        let triggers = |cx: &mut gpui::VisualTestContext| {
+            automation.read_with(cx, |automation, _| automation.trigger_apps().to_vec())
+        };
+
+        // A New meeting is accepted while the last recording saves. Its note is created, starts
+        // loading, which moves that save behind it, and then listens.
+        let last = SessionId("s-last".into());
+        set(&last, Some(SessionMode::Active), cx);
+        set(&last, Some(SessionMode::Finalizing), cx);
+        new_meeting("us.zoom.xos", cx);
+        let next = SessionId("s-next".into());
+        created(&next, cx);
+        set(&last, None, cx);
+        set(&next, Some(SessionMode::Active), cx);
+        assert_eq!(triggers(cx), ["us.zoom.xos"]);
+
+        // The same holds when the save ends before the host has created the note, and the apps
+        // still end with that note's recording.
+        set(&next, Some(SessionMode::Finalizing), cx);
+        new_meeting("com.microsoft.teams2", cx);
+        set(&next, None, cx);
+        let after = SessionId("s-after".into());
+        created(&after, cx);
+        set(&after, Some(SessionMode::Active), cx);
+        assert_eq!(triggers(cx), ["com.microsoft.teams2"]);
+        set(&after, Some(SessionMode::Finalizing), cx);
+        set(&after, None, cx);
+        assert!(triggers(cx).is_empty());
+
+        // A New meeting the host refuses hands its apps to no recording, even with none to end.
+        new_meeting("us.zoom.xos", cx);
+        asked.lock().unwrap().clear();
+        let manual = SessionId("s-manual".into());
+        set(&manual, Some(SessionMode::Active), cx);
+        assert!(
+            triggers(cx).is_empty(),
+            "a recording starts without the apps of a New meeting the host refused"
+        );
+
         block_on(runtime.shutdown()).unwrap();
     }
 }
