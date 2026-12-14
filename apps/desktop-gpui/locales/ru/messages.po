@@ -6271,6 +6271,10 @@ msgstr "Для этой записи используется микрофон M
 msgid "This recording is using batch transcription, so the transcript isn't available to chat yet. Ask again after transcription finishes, or switch to a Pro model for live transcription."
 msgstr "Эта запись распознаётся после завершения, поэтому транскрипция пока недоступна в чате. Спросите снова после распознавания или перейдите на модель Pro для распознавания в реальном времени."
 
+#: src/meeting/live.rs
+msgid "This recording started with on-device transcription."
+msgstr "Эта запись началась с расшифровкой на устройстве."
+
 #: src/settings/plan-gate.tsx
 msgid "This requires Anarlog Enterprise"
 msgstr "Требуется Anarlog Enterprise"

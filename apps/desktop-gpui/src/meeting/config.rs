@@ -426,20 +426,22 @@ impl ProviderServices {
     pub async fn capture(&self, session: SessionId) -> Result<CaptureConfig> {
         let preferences = preferences(&self.runtime).await?;
         let retention = Retention::from_setting(preferences.value("audio_retention"))?;
-        let (connection, setup) = match self
+        let (connection, setup, substituted) = match self
             .connection(&preferences, ProviderKind::Stt, false)
             .await
         {
-            Ok(connection) => (connection, None),
+            Ok(connection) => (connection, None, None),
             Err(error) => {
                 let Some(setup) = Setup::of(&error) else {
                     return Err(error);
                 };
                 match self.ready_on_device(&preferences, false).await {
-                    Some(connection) => (connection, None),
+                    Some(connection) => (connection, None, Some(setup)),
                     // Like 1.x, record the meeting anyway and transcribe its saved audio once
                     // setup is fixed. With "Don't save audio" there would be nothing to transcribe.
-                    None if retention != Retention::Never => (Connection::default(), Some(setup)),
+                    None if retention != Retention::Never => {
+                        (Connection::default(), Some(setup), None)
+                    }
                     None => return Err(error),
                 }
             }
@@ -498,6 +500,7 @@ impl ProviderServices {
             memo,
             recovery: setup.is_none().then(|| self.recovery_resolver()),
             setup,
+            substituted,
         })
     }
 

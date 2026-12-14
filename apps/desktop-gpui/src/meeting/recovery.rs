@@ -1304,9 +1304,9 @@ async fn catalog_retained_archive(
     {
         Ok(validated) => validated,
         Err(validation_error) => {
-            tracing::warn!(
+            tracing::error!(
                 session_id = %session.0,
-                %validation_error,
+                error = %validation_error,
                 "ignoring invalid or symlinked recovered audio path"
             );
             None

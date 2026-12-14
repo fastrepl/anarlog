@@ -4589,6 +4589,7 @@ mod tests {
             session: session.clone(),
             provider: "deepgram".into(),
             setup: Some(Setup::Provider),
+            substituted: None,
         };
         fixture
             .app_entity
@@ -4629,6 +4630,7 @@ mod tests {
             session: session.clone(),
             provider: "deepgram".into(),
             setup: Some(Setup::Provider),
+            substituted: None,
         };
         fixture
             .app_entity
@@ -4673,6 +4675,7 @@ mod tests {
                 session: session.clone(),
                 provider: "deepgram".into(),
                 setup: Some(Setup::Provider),
+                substituted: None,
             },
             CaptureEvent::Ended {
                 session: session.clone(),

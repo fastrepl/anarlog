@@ -32,7 +32,7 @@ use crate::ui::a11y::Accessible;
 use crate::{
     meeting::{
         MeetingServices,
-        live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
+        live::{CaptureMode, LiveMeeting, LiveState, SessionMode, on_device_notice},
         model::Transcript,
         playback::{Command, State},
         speaker::{self, SelfIdentity},
@@ -2022,6 +2022,15 @@ enum TabAction {
     DeleteRecording,
 }
 
+/// Shipping translates Copy and Re-transcribe in the Transcript tab menu; its other labels are
+/// English.
+fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i18n::LocalizedText {
+    match action {
+        TabAction::Copy | TabAction::Retranscribe => crate::i18n::t_resolved(label, cx),
+        _ => crate::i18n::LocalizedText::english(label),
+    }
+}
+
 /// Shipping's `formatTranscriptExportSegments`.
 fn transcript_text(segments: &[RenderedTranscriptSegment]) -> String {
     segments
@@ -2668,6 +2677,12 @@ impl Render for TranscriptView {
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key_down));
+        let on_device = live.as_ref().and_then(|l| l.substituted).map(|setup| {
+            div()
+                .pt_4()
+                .debug_selector(|| "transcript-on-device".into())
+                .child(paused_notice(colors, on_device_notice(setup, cx).into()))
+        });
         let frame = match screen {
             Screen::Ready => {
                 let paused = live.as_ref().and_then(|live| live.paused.clone());
@@ -2962,9 +2977,8 @@ impl Render for TranscriptView {
                                     cx.listener(|this, event: &MouseDownEvent, window, cx| {
                                         this.focus.focus(window, cx);
                                         this.tab_menu = None;
-                                        this.text_menu = Some(event.position);
+                                        this.open_text_menu(event.position, window, cx);
                                         cx.stop_propagation();
-                                        cx.notify();
                                     }),
                                 )
                             })
@@ -2998,6 +3012,7 @@ impl Render for TranscriptView {
                             .when_some(paused, |view, message| {
                                 view.child(div().pt_8().child(paused_notice(colors, message)))
                             })
+                            .children(on_device)
                             .child(
                                 div()
                                     .id("note-transcript-scroll-anchor")
@@ -3057,6 +3072,7 @@ impl Render for TranscriptView {
                             "Transcript will appear here when the first segment arrives.",
                         )
                     }
+                    .children(on_device)
                     .into_any_element(),
                     Screen::Batch {
                         requested_live: true,
@@ -3065,11 +3081,13 @@ impl Render for TranscriptView {
                         .min_h(px(400.))
                         .pt_2()
                         .flex()
+                        .flex_col()
                         .items_center()
                         .justify_center()
                         .when_some(live.and_then(|live| live.paused), |view, message| {
                             view.child(paused_notice(colors, message))
                         })
+                        .children(on_device)
                         .into_any_element(),
                     Screen::Batch {
                         requested_live: false,
@@ -3086,6 +3104,7 @@ impl Render for TranscriptView {
                         "Batch transcription mode",
                         "Recording continues. Your transcript will be generated after you stop.",
                     )
+                    .children(on_device)
                     .into_any_element(),
                     Screen::SetupRequired(setup) => status(
                         colors,
@@ -3668,8 +3687,33 @@ impl TranscriptView {
     }
 
     /// Opens shipping's Transcript tab context menu (`HeaderViewTranscriptActive`).
-    pub fn open_tab_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.tab_menu = Some(position);
+    pub fn open_tab_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.tab_menu_items(cx);
+        let items: Vec<_> = rows
+            .iter()
+            .map(|(action, label, disabled)| {
+                resource_list::MenuItem::new(tab_menu_label(*action, label, cx).text)
+                    .disabled(*disabled)
+            })
+            .collect();
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| {
+                if let Some((action, ..)) = rows.get(index) {
+                    this.choose_tab_action(*action, cx);
+                }
+            },
+        ) {
+            self.tab_menu = Some(position);
+        }
         cx.notify();
     }
 
@@ -3732,12 +3776,7 @@ impl TranscriptView {
                         cx.notify();
                     }))
                     .children(items.into_iter().map(|(action, label, disabled)| {
-                        let resolved = match action {
-                            TabAction::Copy | TabAction::Retranscribe => {
-                                crate::i18n::t_resolved(label, cx)
-                            }
-                            _ => crate::i18n::LocalizedText::english(label),
-                        };
+                        let resolved = tab_menu_label(action, label, cx);
                         crate::i18n::locale_scope(
                             SharedString::from(format!("transcript-tab-menu-locale:{label}")),
                             resolved.locale,
@@ -3774,35 +3813,67 @@ impl TranscriptView {
         .into_any_element()
     }
 
-    /// Copy for a selection, and Select All.
+    /// Copy for a selection, and Select All: each row's element id and label.
+    fn text_menu_rows(copy: bool, cx: &App) -> Vec<(&'static str, &'static str)> {
+        copy.then(|| ("transcript-text-copy", crate::i18n::t("Copy", cx)))
+            .into_iter()
+            .chain([(
+                "transcript-text-select-all",
+                crate::i18n::t("Select All", cx),
+            )])
+            .collect()
+    }
+
+    fn open_text_menu(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+        let copy = self.text_selection.has_selection();
+        let items: Vec<_> = Self::text_menu_rows(copy, cx)
+            .into_iter()
+            .map(|(_, label)| resource_list::MenuItem::new(label))
+            .collect();
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| this.text_menu_action(copy, index, cx),
+        ) {
+            self.text_menu = Some(position);
+        }
+        cx.notify();
+    }
+
+    fn text_menu_action(&mut self, copy: bool, index: usize, cx: &mut Context<Self>) {
+        self.text_menu = None;
+        if copy && index == 0 {
+            if let Some(text) = self.text_selection.selected_text() {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        } else {
+            self.text_selection.select_all();
+        }
+        cx.notify();
+    }
+
     fn text_menu_view(
         &self,
         position: Point<Pixels>,
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let copy = self.text_selection.has_selection().then(|| {
-            resource_list::context_item("transcript-text-copy", crate::i18n::t("Copy", cx), colors)
-                .debug_selector(|| "transcript-text-copy".into())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.text_menu = None;
-                    if let Some(text) = this.text_selection.selected_text() {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    }
-                    cx.notify();
-                }))
-        });
-        let select_all = resource_list::context_item(
-            "transcript-text-select-all",
-            crate::i18n::t("Select All", cx),
-            colors,
-        )
-        .debug_selector(|| "transcript-text-select-all".into())
-        .on_click(cx.listener(|this, _, _, cx| {
-            this.text_menu = None;
-            this.text_selection.select_all();
-            cx.notify();
-        }));
+        let copy = self.text_selection.has_selection();
+        let rows =
+            Self::text_menu_rows(copy, cx)
+                .into_iter()
+                .enumerate()
+                .map(|(index, (id, label))| {
+                    resource_list::context_item(id, label, colors)
+                        .debug_selector(move || id.into())
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.text_menu_action(copy, index, cx)
+                            }),
+                        )
+                });
         gpui::deferred(
             gpui::anchored().position(position).snap_to_window().child(
                 resource_list::context_menu(colors)
@@ -3819,12 +3890,23 @@ impl TranscriptView {
                         }
                         cx.notify();
                     }))
-                    .children(copy)
-                    .child(select_all),
+                    .children(rows),
             ),
         )
         .with_priority(2)
         .into_any_element()
+    }
+
+    /// Runs a row picked in the native tab menu only if the menu would still offer it: its rows
+    /// were fixed when it opened, and a capture or re-transcription may have started since.
+    fn choose_tab_action(&mut self, action: TabAction, cx: &mut Context<Self>) {
+        if self
+            .tab_menu_items(cx)
+            .iter()
+            .any(|(current, _, disabled)| *current == action && !disabled)
+        {
+            self.tab_action(action, cx);
+        }
     }
 
     fn tab_action(&mut self, action: TabAction, cx: &mut Context<Self>) {
@@ -4644,6 +4726,50 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
+    /// A recording transcribed on this device instead of as chosen says why under its Batch, live
+    /// or paused status and under its live words; one transcribed as chosen shows no such line.
+    #[gpui::test]
+    fn a_recording_transcribed_on_this_device_says_why_in_its_transcript(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        sql(
+            &runtime,
+            "INSERT INTO sessions (id, title) VALUES ('s', 'Sync')",
+        );
+        let live = cx.update(LiveState::install);
+        let runtime_view = runtime.clone();
+        let (view, cx) = cx
+            .add_window_view(|_, cx| TranscriptView::new(runtime_view, SessionId("s".into()), cx));
+        settle(cx, &|cx| view.read_with(cx, |view, _| view.loaded));
+        let says_why = |meeting: &LiveMeeting, cx: &mut gpui::VisualTestContext| {
+            live.update(cx, |state, cx| state.set(Some(meeting.clone()), cx));
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.debug_bounds("transcript-on-device").is_some()
+        };
+
+        let mut meeting = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
+        assert!(!says_why(&meeting, cx));
+        meeting.substituted = Some(crate::meeting::config::Setup::ApiKey);
+        assert!(says_why(&meeting, cx), "under the live status");
+        meeting.paused = Some("Live transcription paused.".into());
+        assert!(says_why(&meeting, cx), "under the paused status");
+        meeting.paused = None;
+        meeting.capture = CaptureMode::RecordOnly;
+        assert!(says_why(&meeting, cx), "under the Batch status");
+        meeting.capture = CaptureMode::Live;
+        meeting.segments = Arc::from([live_segment("live-1", 0, "First live sentence.")]);
+        assert!(says_why(&meeting, cx), "under the live words");
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
     #[gpui::test]
     fn tab_menu_offers_clear_transcript_when_idle(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, view, cx, _) = editing(cx);
@@ -4663,6 +4789,12 @@ mod tests {
             view.read_with(cx, |view, _| view.segments.is_empty() && !view.deleting)
         });
         assert_eq!(clear_item(cx), Some((TabAction::ClearTranscript, true)));
+        // A native menu keeps the rows it opened with: a Clear picked from it after the menu
+        // stopped offering Clear does nothing.
+        view.update(cx, |view, cx| {
+            view.choose_tab_action(TabAction::ClearTranscript, cx)
+        });
+        assert!(!view.read_with(cx, |view, _| view.deleting));
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

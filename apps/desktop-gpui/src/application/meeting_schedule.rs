@@ -1737,7 +1737,7 @@ async fn persist_chat(
         let statement =
             capture::consent_statement(&session.0, message.sender.as_deref(), consent, &now_iso());
         if let Err(error) = transact(runtime, vec![statement]).await {
-            tracing::warn!(%error, "failed to persist participant consent");
+            tracing::error!(%error, "failed to persist participant consent");
         }
     }
     Ok(declined)
@@ -1752,7 +1752,7 @@ async fn record_disclosure(
 ) {
     let statement = capture::disclosure_statement(&session.0, &now_iso(), target, delivery, reason);
     if let Err(error) = transact(runtime, vec![statement]).await {
-        tracing::warn!(%error, "failed to persist disclosure attempt");
+        tracing::error!(%error, "failed to persist disclosure attempt");
     }
 }
 
@@ -3347,6 +3347,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
@@ -5030,6 +5031,7 @@ mod tests {
                     memo: String::new(),
                     recovery: None,
                     setup: None,
+                    substituted: None,
                 })
             })
         });
