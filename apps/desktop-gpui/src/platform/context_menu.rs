@@ -221,14 +221,14 @@ mod win32 {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use windows::{
         Win32::{
-            Foundation::{HWND, LPARAM, POINT, WPARAM},
+            Foundation::{HWND, POINT},
             Graphics::Gdi::ClientToScreen,
             UI::{
                 HiDpi::GetDpiForWindow,
                 WindowsAndMessaging::{
-                    AppendMenuW, CreatePopupMenu, DestroyMenu, KillTimer, MF_GRAYED, MF_SEPARATOR,
-                    MF_STRING, PostMessageW, SetForegroundWindow, SetTimer, TPM_NONOTIFY,
-                    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_NULL,
+                    AppendMenuW, CreatePopupMenu, DestroyMenu, GetForegroundWindow, HMENU,
+                    KillTimer, MF_GRAYED, MF_SEPARATOR, MF_STRING, SetTimer, TPM_RETURNCMD,
+                    TPM_RIGHTBUTTON, TrackPopupMenuEx,
                 },
             },
         },
@@ -240,7 +240,7 @@ mod win32 {
     struct Pending {
         hwnd: HWND,
         at: POINT,
-        items: Vec<MenuItem>,
+        menu: HMENU,
         answer: oneshot::Sender<Option<usize>>,
     }
 
@@ -268,22 +268,53 @@ mod win32 {
         if !unsafe { ClientToScreen(hwnd, &mut at) }.as_bool() {
             return None;
         }
+        let menu = build(items)?;
         let (answer, receiver) = oneshot::channel();
-        PENDING.set(Some(Pending {
+        let pending = Pending {
             hwnd,
             at,
-            items: items.to_vec(),
+            menu,
             answer,
-        }));
+        };
+        if let Some(stale) = PENDING.replace(Some(pending)) {
+            // SAFETY: the superseded request's menu was never shown.
+            let _ = unsafe { DestroyMenu(stale.menu) };
+        }
         // The popup tracks in a modal loop until it closes. Like the macOS menu, it opens from
         // the message loop, here on a thread timer, rather than inside GPUI's input dispatch or
         // a task, where it would hold the app borrowed and read as a hang.
         // SAFETY: a thread timer whose callback runs on this thread's message loop.
         if unsafe { SetTimer(None, 0, 0, Some(open)) } == 0 {
-            PENDING.take();
+            if let Some(pending) = PENDING.take() {
+                // SAFETY: the menu was never shown.
+                let _ = unsafe { DestroyMenu(pending.menu) };
+            }
             return None;
         }
         Some(receiver)
+    }
+
+    fn build(items: &[MenuItem]) -> Option<HMENU> {
+        // SAFETY: a new popup menu, destroyed here unless every row was added.
+        unsafe {
+            let menu = CreatePopupMenu().ok()?;
+            for (row, item) in items.iter().enumerate() {
+                let flags = if item.disabled {
+                    MF_STRING | MF_GRAYED
+                } else {
+                    MF_STRING
+                };
+                // Win32 reads `&` in menu text as a mnemonic marker and `&&` as a literal one.
+                let label = HSTRING::from(item.label.replace('&', "&&").as_str());
+                let added = (!item.separator || AppendMenuW(menu, MF_SEPARATOR, 0, None).is_ok())
+                    && AppendMenuW(menu, flags, row + 1, &label).is_ok();
+                if !added {
+                    let _ = DestroyMenu(menu);
+                    return None;
+                }
+            }
+            Some(menu)
+        }
     }
 
     unsafe extern "system" fn open(_: HWND, _: u32, timer: usize, _: u32) {
@@ -292,40 +323,25 @@ mod win32 {
         let Some(pending) = PENDING.take() else {
             return;
         };
-        // SAFETY: the window was open when the menu was asked for; Win32 fails cleanly when
-        // it has closed since.
-        let chosen = unsafe { track(pending.hwnd, pending.at, &pending.items) };
-        let _ = pending.answer.send(chosen);
-    }
-
-    unsafe fn track(hwnd: HWND, at: POINT, items: &[MenuItem]) -> Option<usize> {
-        // SAFETY: the caller's HWND, on its UI thread; the menu is destroyed before returning.
-        unsafe {
-            let menu = CreatePopupMenu().ok()?;
-            for (row, item) in items.iter().enumerate() {
-                if item.separator {
-                    let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-                }
-                let flags = if item.disabled {
-                    MF_STRING | MF_GRAYED
-                } else {
-                    MF_STRING
-                };
-                let _ = AppendMenuW(menu, flags, row + 1, &HSTRING::from(&*item.label));
-            }
-            // A popup's owner must be in the foreground, or a click elsewhere leaves it open.
-            let _ = SetForegroundWindow(hwnd);
-            let chosen = TrackPopupMenuEx(
-                menu,
-                (TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY).0,
-                at.x,
-                at.y,
-                hwnd,
-                None,
-            );
-            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-            let _ = DestroyMenu(menu);
-            usize::try_from(chosen.0).ok()?.checked_sub(1)
-        }
+        // The right-clicked window must still be in the foreground: a menu opened after a
+        // switch to another window would pull the focus back to a stale owner.
+        // SAFETY: plain Win32 calls on this UI thread; the menu is destroyed before returning.
+        let chosen = unsafe {
+            let live = !pending.answer.is_canceled() && GetForegroundWindow() == pending.hwnd;
+            let chosen = live.then(|| {
+                TrackPopupMenuEx(
+                    pending.menu,
+                    (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
+                    pending.at.x,
+                    pending.at.y,
+                    pending.hwnd,
+                    None,
+                )
+            });
+            let _ = DestroyMenu(pending.menu);
+            chosen
+        };
+        let row = chosen.and_then(|chosen| usize::try_from(chosen.0).ok()?.checked_sub(1));
+        let _ = pending.answer.send(row);
     }
 }
