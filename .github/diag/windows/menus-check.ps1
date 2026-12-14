@@ -70,8 +70,14 @@ function Elements($hwnd) {
 }
 function Has-Name($hwnd, $text) { [bool](Elements $hwnd | Where-Object { $_.Current.Name -eq $text } | Select-Object -First 1) }
 # The largest row-sized element whose name contains $text: x y w h in screen pixels.
+# Only rows whose centre is on screen inside the window, so a click never lands on the taskbar.
 function Find-Row($hwnd, $text) {
-  $rows = @(Elements $hwnd | Where-Object { $_.Current.Name -like "*$text*" } | ForEach-Object { $_.Current.BoundingRectangle } | Where-Object { $_.Width -gt 0 -and $_.Height -ge 12 -and $_.Height -le 120 })
+  $win = [W]::Bounds($hwnd)
+  $work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $rows = @(Elements $hwnd | Where-Object { $_.Current.Name -like "*$text*" } | ForEach-Object { $_.Current.BoundingRectangle } | Where-Object { $_.Width -gt 0 -and $_.Height -ge 12 -and $_.Height -le 120 } | Where-Object {
+    $cx = $_.X + $_.Width / 2; $cy = $_.Y + $_.Height / 2
+    $cx -gt $win.L -and $cx -lt $win.R -and $cy -gt $win.T -and $cy -lt $win.B -and $cy -lt $work.Bottom -and $cx -lt $work.Right
+  })
   if ($rows.Count -eq 0) { return $null }
   $rows | Sort-Object { - ($_.Width * $_.Height) } | Select-Object -First 1
 }
@@ -139,7 +145,8 @@ Start-Sleep -Seconds 2
 Front $main
 Shot 'home'
 
-$row = Menu-Check 'home-note' 'Weekly product sync' 'Open in New Window'
+# Today's note: the runner's 1024x768 screen leaves Yesterday's rows under the taskbar.
+$row = Menu-Check 'home-note' 'Design standup' 'Open in New Window'
 if ($row) {
   Close-Menu
   $before = @(Windows-Of $proc.Id | Where-Object { [W]::Cls($_) -ne '#32768' }).Count
@@ -175,6 +182,22 @@ if (Menu-Check 'templates' 'Weekly team sync' 'Duplicate') {
 Open-Page 'Contacts'
 Shot 'contacts'
 if (Menu-Check 'contacts' 'Northwind Traders' 'Delete Organization') { Close-Menu }
+Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 3
+
+# Dark mode: the app follows the system theme; a Win32 popup menu keeps the classic light look.
+$personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+if (-not (Test-Path $personalize)) { New-Item -Path $personalize | Out-Null }
+Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 0 -Type DWord
+$proc = Launch 'dark' $false
+$main = Wait-Main $proc 90
+if ($main) {
+  Start-Sleep -Seconds 10
+  [void][W]::SetWindowPos($main, [IntPtr]::Zero, 40, 40, 1200, 800, 0x4)
+  Start-Sleep -Seconds 2
+  Open-Page 'Templates'
+  if (Menu-Check 'templates-dark' 'Weekly team sync' 'Duplicate') { Close-Menu }
+} else { Check templates-dark SKIP 'no main window in dark mode' }
 Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
 
 Add-Content $env:GITHUB_STEP_SUMMARY "### $Target`n"
