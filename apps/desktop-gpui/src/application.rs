@@ -397,6 +397,13 @@ impl ApplicationView {
                     this.workspace.update(cx, |workspace, cx| {
                         workspace.restore_pinned(&routes, cx);
                         workspace.set_pin_persistence(true);
+                        // SCRATCH (ANAR-106): open a settings page for the platform screenshots.
+                        if let Some(page) = std::env::var("ANLG_SCRATCH_SETTINGS")
+                            .ok()
+                            .filter(|page| !page.is_empty())
+                        {
+                            workspace.open_route(Route::Settings(page.into()), false, cx);
+                        }
                     });
                 }
                 Err(error) => this.status(&error.to_string(), cx),
