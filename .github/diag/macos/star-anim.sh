@@ -90,13 +90,15 @@ appearance() {
 }
 grab() { screencapture -x -o -R"$2" "$out/$1.png" </dev/null || note "screencapture $1 failed"; }
 # Starts $2 stills of region $3 named $1-NN, one every 40 ms, each in its own screencapture.
+# The app runs as a background job too, so this waits only for its own stills.
 burst() {
-  local i
+  local i pids=()
   for i in $(seq -w 1 "$2"); do
     grab "$1-$i" "$3" &
+    pids+=($!)
     sleep 0.04
   done
-  wait
+  wait "${pids[@]}"
 }
 pad() { echo "$(($1 - $5)),$(($2 - $5)),$(($3 + 2 * $5)),$(($4 + 2 * $5))"; }
 
@@ -197,11 +199,15 @@ home burst
 region=$(pad "$sx" "$sy" "$sw" "$sh" 14)
 note "burst: hover"
 pointer move "$star_x" "$star_y" >/dev/null &
+mover=$!
 burst burst-hover 12 "$region"
+wait "$mover"
 sleep 1
 note "burst: click"
 pointer click "$star_x" "$star_y" >/dev/null &
+clicker=$!
 burst burst-click 16 "$region"
+wait "$clicker"
 note "burst done"
 quit
 exit 0
