@@ -2682,6 +2682,9 @@ pub(crate) fn is_quit_shortcut(keystroke: &gpui::Keystroke) -> bool {
 
 impl Render for ApplicationView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::env::var_os("ANARLOG_DIAG_TICKS").is_some() {
+            eprintln!("diag render {}", crate::telemetry::hang::diag_now());
+        }
         crate::startup_timing::mark_after_frame(window, "first_frame");
         let colors = theme(window);
         let _ = &self.subscriptions;

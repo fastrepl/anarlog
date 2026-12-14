@@ -54,6 +54,9 @@ pub fn show(
 }
 
 #[cfg(target_os = "macos")]
+pub use macos::diag_run_pending;
+
+#[cfg(target_os = "macos")]
 mod macos {
     use std::{
         cell::{Cell, RefCell},
@@ -84,6 +87,16 @@ mod macos {
             block: &Block<dyn Fn()>,
         );
         fn CFRunLoopWakeUp(run_loop: *mut c_void);
+    }
+
+    thread_local! {
+        static DIAG_PENDING: RefCell<Option<RcBlock<dyn Fn()>>> = const { RefCell::new(None) };
+    }
+
+    pub fn diag_run_pending() {
+        if let Some(open) = DIAG_PENDING.take() {
+            open.call(());
+        }
     }
 
     thread_local! {
@@ -185,6 +198,7 @@ mod macos {
                     y: bounds.size.height - y - 4.,
                 };
                 ANSWER.set(Some(answer));
+                eprintln!("diag menu-open {}", crate::telemetry::hang::diag_now());
                 // SAFETY: a live menu and view on the main thread; no item is pre-positioned.
                 let chosen: Bool = unsafe {
                     msg_send![
@@ -194,6 +208,7 @@ mod macos {
                         inView: &*view
                     ]
                 };
+                eprintln!("diag menu-closed {}", crate::telemetry::hang::diag_now());
                 // A chosen row's action answers; a dismissed menu answers nothing.
                 if !chosen.as_bool()
                     && let Some(answer) = ANSWER.take()
@@ -202,6 +217,10 @@ mod macos {
                 }
             });
         });
+        if std::env::var_os("ANARLOG_DIAG_MENU_IN_TASK").is_some() {
+            DIAG_PENDING.set(Some(open));
+            return Some(receiver);
+        }
         // SAFETY: the main run loop copies the block and runs it once, on the main thread.
         unsafe {
             let main = CFRunLoopGetMain();
