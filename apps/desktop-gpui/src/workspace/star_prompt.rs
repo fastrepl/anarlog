@@ -5,8 +5,8 @@
 use std::{f32::consts::PI, time::Duration};
 
 use gpui::{
-    Animation, AnimationExt, App, Context, FocusHandle, Hsla, KeyDownEvent, Svg, Transformation,
-    Window, div, prelude::*, px, rgb, size, svg,
+    Animation, AnimationExt, App, Context, FocusHandle, Hsla, KeyDownEvent, Svg, Task,
+    Transformation, Window, div, prelude::*, px, rgb, size, svg,
 };
 use serde_json::json;
 
@@ -57,8 +57,8 @@ pub(super) struct StarPrompt {
     /// replays the fill-in.
     hovered: bool,
     hovers: usize,
-    /// Star on GitHub was pressed and its animation plays before GitHub opens.
-    starring: bool,
+    /// Star on GitHub was pressed: its animation plays, then this stars.
+    starring: Option<Task<()>>,
     star: FocusHandle,
     dismiss: FocusHandle,
     pub(super) watch: desktop_runtime::CancellationToken,
@@ -72,7 +72,7 @@ impl StarPrompt {
             capturing: false,
             hovered: false,
             hovers: 0,
-            starring: false,
+            starring: None,
             star: cx.focus_handle().tab_stop(true),
             dismiss: cx.focus_handle().tab_stop(true),
             watch: Default::default(),
@@ -122,20 +122,18 @@ impl WorkspaceView {
 
     /// Plays the starring animation, then stars. With reduced motion it stars at once.
     fn star(&mut self, cx: &mut Context<Self>) {
-        if self.star_prompt.starring {
+        if self.star_prompt.starring.is_some() {
             return;
         }
         if cx.reduce_motion() {
             self.answer_star_prompt(true, cx);
             return;
         }
-        self.star_prompt.starring = true;
-        cx.notify();
-        cx.spawn(async move |this, cx| {
+        self.star_prompt.starring = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(STARRING).await;
             let _ = this.update(cx, |this, cx| this.answer_star_prompt(true, cx));
-        })
-        .detach();
+        }));
+        cx.notify();
     }
 
     fn hover_star(&mut self, hovered: bool, cx: &mut Context<Self>) {
@@ -232,6 +230,11 @@ impl WorkspaceView {
         {
             return None;
         }
+        // Hover only reports changes, so a card coming back after a capture or another page starts
+        // unhovered, as its new hover listener does.
+        if !self.star_prompt.star.is_rendered(window) {
+            self.star_prompt.hovered = false;
+        }
         if !self.star_prompt.shown {
             self.star_prompt.shown = true;
             crate::telemetry::track("github_star_prompt_shown", &[]);
@@ -305,7 +308,7 @@ impl WorkspaceView {
                         .border_1()
                         .border_color(
                             if self.star_prompt.star.is_focused(window)
-                                && !self.star_prompt.starring
+                                && self.star_prompt.starring.is_none()
                             {
                                 colors.ring
                             } else {
@@ -377,11 +380,9 @@ impl WorkspaceView {
     /// GPUI shows straight away while motion is reduced.
     fn star_icon(&self, rest: Hsla, window: &Window) -> gpui::AnyElement {
         let StarPrompt {
-            hovered,
-            hovers,
-            starring,
-            ..
+            hovered, hovers, ..
         } = self.star_prompt;
+        let starring = self.star_prompt.starring.is_some();
         // The button inverts the theme, so the lighter amber sits on the dark button.
         let amber: Hsla = if is_dark(window) {
             rgb(0xd97706)
@@ -687,13 +688,17 @@ mod tests {
         }
     }
 
-    /// Star on GitHub plays its starring animation before GitHub opens, and opens it at once
-    /// while motion is reduced.
+    /// Star on GitHub plays its starring animation before GitHub opens, opens it at once while
+    /// motion is reduced, and a dismissal during the animation keeps GitHub closed.
     #[gpui::test]
-    fn star_prompt_stars_after_its_animation_unless_motion_is_reduced(cx: &mut TestAppContext) {
+    fn star_prompt_stars_after_its_animation_unless_dismissed_or_motion_is_reduced(
+        cx: &mut TestAppContext,
+    ) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        for reduce_motion in [false, true] {
+        // The dismissal first: the test platform keeps the last opened URL.
+        for (reduce_motion, dismiss) in [(false, true), (false, false), (true, false)] {
+            let case = format!("reduce_motion: {reduce_motion}, dismiss: {dismiss}");
             cx.update(|cx| cx.set_reduce_motion(reduce_motion));
             let directory = tempfile::tempdir().unwrap();
             let (runtime, ready) = start(directory.path());
@@ -707,13 +712,17 @@ mod tests {
             if !reduce_motion {
                 assert!(card(cx), "the card stays while the star animates");
                 assert_eq!(cx.opened_url(), None);
+                if dismiss {
+                    let bounds = cx.debug_bounds("github-star-prompt-dismiss").unwrap();
+                    cx.simulate_click(bounds.center(), Modifiers::none());
+                }
                 finish_starring(cx);
             }
-            assert!(!card(cx), "reduce_motion: {reduce_motion}");
+            assert!(!card(cx), "{case}");
             assert_eq!(
                 cx.opened_url().as_deref(),
-                Some(REPOSITORY),
-                "reduce_motion: {reduce_motion}"
+                (!dismiss).then_some(REPOSITORY),
+                "{case}"
             );
             shut_down(&runtime, cx);
         }
