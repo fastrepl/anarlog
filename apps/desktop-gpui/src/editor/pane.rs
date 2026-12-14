@@ -346,27 +346,6 @@ struct PendingAttachmentBackupFocus {
     remaining_frames: u8,
 }
 
-struct AttachmentTooltip {
-    label: SharedString,
-    colors: crate::ui::theme::Theme,
-}
-
-impl Render for AttachmentTooltip {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .px_2()
-            .py_1()
-            .rounded(crate::ui::theme::radius::MD)
-            .border_1()
-            .border_color(self.colors.border)
-            .bg(self.colors.popover)
-            .text_xs()
-            .text_color(self.colors.popover_foreground)
-            .shadow_md()
-            .child(self.label.clone())
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 enum EditorDragMode {
     #[default]
@@ -4196,11 +4175,7 @@ impl EditorPane {
                         )
                 },
             )
-            .tooltip(move |window, cx| {
-                let colors = theme(window);
-                let label = tooltip_text.clone();
-                cx.new(move |_| AttachmentTooltip { label, colors }).into()
-            })
+            .tooltip(crate::ui::tooltip::Tooltip::text(tooltip_text))
             .child(
                 gpui::svg()
                     .path(icon_path)
