@@ -540,7 +540,7 @@ impl ProductPane {
             // Use, Start and Delete can change the saved model, so the pickers reload.
             cx.subscribe(&view, |this, _, _: &local::view::ModelsChanged, cx| {
                 for view in &this.providers {
-                    view.update(cx, |view, cx| view.refresh(cx));
+                    view.update(cx, |view, cx| view.reload_saved(cx));
                 }
             }),
         ];

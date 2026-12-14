@@ -1098,6 +1098,20 @@ impl ProviderView {
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
+    /// Reloads the saved choice after something else saved it, such as an on-device model's
+    /// Use, keeping what is typed into a card.
+    pub fn reload_saved(&mut self, cx: &mut Context<Self>) {
+        if self.dirty_choice
+            || self.queued
+            || self.downloading.is_some()
+            || self.model.read(cx).buffer.marked.is_some()
+        {
+            self.refresh_on_device(cx);
+        } else {
+            self.reload(ReloadRestore::PreserveDirtyCard, cx);
+        }
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         // A model picked to download keeps its provider on screen until the download ends.
         if !self.has_unsaved(cx) && self.downloading.is_none() {
@@ -6759,6 +6773,14 @@ mod tests {
         };
         settle(cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        // A key typed into a card stays while the saved choice reloads.
+        transcription.update(cx, |view, cx| {
+            view.expanded = Some("assemblyai");
+            view.secret
+                .update(cx, |input, cx| input.set_text("typed-key".into(), cx));
+            view.dirty_card = true;
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
 
         // The on-device list's Use saves the transcription choice itself.
         let use_model = cx
@@ -6773,8 +6795,11 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert_eq!(
-            transcription.read_with(cx, |view, _| view.provider()),
-            "deepgram"
+            transcription.read_with(cx, |view, cx| (
+                view.provider(),
+                view.secret.read(cx).buffer.text.to_string()
+            )),
+            ("deepgram".to_owned(), "typed-key".to_owned())
         );
 
         drop(pane);
