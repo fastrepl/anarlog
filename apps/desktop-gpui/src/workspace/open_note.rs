@@ -3630,7 +3630,7 @@ impl NoteView {
             .flex_shrink_0()
             .child(
                 div()
-                    .id("record-note")
+                    .id("share-note")
                     .a11y_button(share.text)
                     .a11y_language(share.locale)
                     .aria_expanded(open)
