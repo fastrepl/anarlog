@@ -42,6 +42,7 @@ pub enum SourceMsg {
     RetryCapture(Option<String>),
     InputChanged,
     OutputChanged,
+    OpenFailed(String),
     StreamFailed(String),
 }
 
@@ -98,6 +99,7 @@ pub struct SourceArgs {
     pub runtime: Arc<dyn ListenerRuntime>,
     pub audio: Arc<dyn AudioProvider>,
     pub session_id: String,
+    pub capture_id: Option<String>,
     pub listener_routing: ListenerRouting,
     pub recorder: Option<ActorRef<RecMsg>>,
 }
@@ -106,6 +108,7 @@ pub struct SourceState {
     pub(super) runtime: Arc<dyn ListenerRuntime>,
     pub(super) audio: Arc<dyn AudioProvider>,
     pub(super) session_id: String,
+    capture_id: Option<String>,
     /// The user's explicit choice; `None` defers to the system default.
     pub(super) mic_device: Option<String>,
     /// The device the current stream actually opened. Differs from `mic_device` when a Bluetooth
@@ -367,6 +370,7 @@ impl Actor for SourceActor {
                 runtime: args.runtime,
                 audio: args.audio,
                 session_id: args.session_id,
+                capture_id: args.capture_id,
                 mic_device,
                 active_mic_device: None,
                 onboarding: args.onboarding,
@@ -559,7 +563,17 @@ impl Actor for SourceActor {
                         .into());
                     }
                 }
-                SourceMsg::StreamFailed(reason) => {
+                SourceMsg::OpenFailed(reason)
+                    if st
+                        .capture_id
+                        .as_deref()
+                        .is_some_and(|capture| !st.runtime.capture_is_current(capture)) =>
+                {
+                    // Stop ended the recording before its stream opened, so no audio was lost.
+                    tracing::info!(%reason, "source_open_failed_after_capture_ended");
+                    myself.stop(Some(reason));
+                }
+                SourceMsg::OpenFailed(reason) | SourceMsg::StreamFailed(reason) => {
                     tracing::warn!(%reason, "source_stream_failed_stopping");
                     st.runtime.emit_error(SessionErrorEvent::AudioError {
                         session_id: st.session_id.clone(),
@@ -823,6 +837,7 @@ mod tests {
                 }),
                 audio: audio.clone(),
                 session_id: "test-session".to_string(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -878,6 +893,7 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "no-frames".into(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -894,6 +910,119 @@ mod tests {
         assert!(progress_rx.try_recv().is_err());
         actor.stop(None);
         handle.await.unwrap();
+    }
+
+    /// A runtime whose capture has ended, as it has once Stop begins.
+    struct EndedCapture(TestRuntime);
+
+    impl anlg_storage::StorageRuntime for EndedCapture {
+        fn global_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            self.0.global_base()
+        }
+
+        fn vault_base(&self) -> Result<PathBuf, anlg_storage::Error> {
+            self.0.vault_base()
+        }
+    }
+
+    impl ListenerRuntime for EndedCapture {
+        fn capture_is_current(&self, _capture_id: &str) -> bool {
+            false
+        }
+
+        fn emit_lifecycle(&self, _event: SessionLifecycleEvent) {}
+
+        fn emit_progress(&self, event: SessionProgressEvent) {
+            self.0.emit_progress(event);
+        }
+
+        fn emit_error(&self, event: SessionErrorEvent) {
+            self.0.emit_error(event);
+        }
+
+        fn emit_data(&self, _event: SessionDataEvent) {}
+    }
+
+    /// Audio that refuses to open, as the meeting router does for a capture that has ended.
+    struct RefusedAudio;
+
+    impl AudioProvider for RefusedAudio {
+        fn open_capture(&self, _config: CaptureConfig) -> Result<CaptureStream, Error> {
+            Err(Error::MeetingCaptureFailed(
+                "this recording is no longer current".into(),
+            ))
+        }
+
+        fn open_speaker_capture(
+            &self,
+            _sample_rate: u32,
+            _chunk_size: usize,
+        ) -> Result<CaptureStream, Error> {
+            unreachable!()
+        }
+
+        fn open_mic_capture(
+            &self,
+            _device: Option<String>,
+            _sample_rate: u32,
+            _chunk_size: usize,
+        ) -> Result<CaptureStream, Error> {
+            unreachable!()
+        }
+
+        fn default_device_name(&self) -> String {
+            "system-default".to_string()
+        }
+
+        fn list_mic_devices(&self) -> Vec<String> {
+            vec![]
+        }
+
+        fn play_silence(&self) -> std::sync::mpsc::Sender<()> {
+            std::sync::mpsc::channel().0
+        }
+
+        fn play_bytes(&self, _bytes: &'static [u8]) -> std::sync::mpsc::Sender<()> {
+            std::sync::mpsc::channel().0
+        }
+
+        fn probe_mic(&self, _device: Option<String>) -> Result<(), Error> {
+            Ok(())
+        }
+
+        fn probe_speaker(&self) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn an_open_refused_after_its_capture_ended_reports_no_audio_error() {
+        let (progress_tx, _progress_rx) = mpsc::unbounded_channel();
+        let (error_tx, mut error_rx) = mpsc::unbounded_channel();
+        let (_actor, handle) = Actor::spawn(
+            None,
+            SourceActor,
+            SourceArgs {
+                mic_device: None,
+                onboarding: false,
+                runtime: Arc::new(EndedCapture(TestRuntime {
+                    progress_tx,
+                    error_tx: Some(error_tx),
+                })),
+                audio: Arc::new(RefusedAudio),
+                session_id: "stopped-before-open".into(),
+                capture_id: Some("stopped-capture".into()),
+                listener_routing: ListenerRouting::Dropped,
+                recorder: None,
+            },
+        )
+        .await
+        .unwrap();
+        handle.await.unwrap();
+        assert!(
+            error_rx.try_recv().is_err(),
+            "a stream that Stop ended before it opened lost no audio"
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -922,6 +1051,7 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "paused".into(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -1019,6 +1149,7 @@ mod tests {
                     output_tx: Some(output_tx),
                 }),
                 session_id: "output-change".into(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -1080,6 +1211,7 @@ mod tests {
                 }),
                 audio,
                 session_id: "finite-stream".to_string(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Dropped,
                 recorder: None,
             },
@@ -1166,6 +1298,7 @@ mod tests {
                     output_tx: None,
                 }),
                 session_id: "partial-audio".into(),
+                capture_id: None,
                 listener_routing: ListenerRouting::Attached(listener.clone()),
                 recorder: Some(recorder.clone()),
             },
@@ -1266,6 +1399,7 @@ mod tests {
                 output_tx: None,
             }),
             session_id: session_id.into(),
+            capture_id: None,
             mic_device: Some("requested mic".into()),
             active_mic_device: Some("requested mic".into()),
             onboarding: false,
@@ -1521,6 +1655,7 @@ mod tests {
                             }),
                             audio,
                             session_id: "span-test".to_string(),
+                            capture_id: None,
                             listener_routing: ListenerRouting::Dropped,
                             recorder: Some(recorder.clone()),
                         },
