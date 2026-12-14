@@ -1267,26 +1267,39 @@ impl EditorPane {
         items.push(MenuItem::new("Add to Dictionary"));
         let chosen = menu.clone();
         if !native_context_menu(click, &items, window, cx, move |this, index, window, cx| {
-            // A document edited or replaced while the menu was open has a new root, and a
-            // replaced one restarts its revision, so only the root shows the range still holds.
-            if !this
-                .model
-                .as_ref()
-                .is_some_and(|model| Arc::ptr_eq(&model.document.root, &root))
-            {
-                return;
-            }
-            let placeholder = usize::from(chosen.suggestions.is_empty());
-            this.spell_menu = Some(SpellMenu {
-                selected: index.saturating_sub(placeholder),
-                ..chosen
-            });
-            this.activate_spell_menu_selection(window, cx);
+            this.choose_native_spelling(chosen, &root, index, window, cx)
         }) {
             self.spell_menu = Some(menu);
         }
         cx.notify();
         true
+    }
+
+    /// Runs a row picked in the native spelling menu, which has a placeholder row when there
+    /// are no suggestions.
+    pub(super) fn choose_native_spelling(
+        &mut self,
+        menu: SpellMenu,
+        root: &super::document::NodeRef,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A document edited or replaced while the menu was open has a new root, and a replaced
+        // one restarts its revision, so only the root shows the range still holds.
+        if !self
+            .model
+            .as_ref()
+            .is_some_and(|model| Arc::ptr_eq(&model.document.root, root))
+        {
+            return;
+        }
+        let placeholder = usize::from(menu.suggestions.is_empty());
+        self.spell_menu = Some(SpellMenu {
+            selected: index.saturating_sub(placeholder),
+            ..menu
+        });
+        self.activate_spell_menu_selection(window, cx);
     }
 
     pub(super) fn activate_spell_menu_selection(

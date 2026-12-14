@@ -1278,6 +1278,55 @@ fn windows_altgr_text_is_typed_instead_of_running_ctrl_shortcuts(cx: &mut TestAp
     assert_eq!(body(&editor, cx)["content"][0]["type"], "paragraph");
 }
 
+/// A native spelling menu stays open across a shared-note update, which replaces the document
+/// and restarts its revision, so the old range passed the revision check and overwrote text.
+#[gpui::test]
+fn native_spelling_pick_after_document_replacement_is_dropped(cx: &mut TestAppContext) {
+    let shared = |text: &str| {
+        let value = json!({"type": "doc", "content": [paragraph(text)]});
+        Document::parse(value.to_string().into()).unwrap()
+    };
+    let (fixture, cx) = fixture(cx, vec![paragraph("Fix speling")]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |e, cx| {
+        e.replace_external_document(shared("Fix speling"), false, cx)
+    });
+    let stub = std::sync::Arc::new(StubSpellChecker::new(&["speling"]));
+    editor.update(cx, |e, cx| e.set_spell_checker(stub.clone(), cx));
+    let para_id = editor.read_with(cx, |e, _| {
+        e.model
+            .as_ref()
+            .unwrap()
+            .document
+            .root
+            .children
+            .get(0)
+            .unwrap()
+            .id
+    });
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| e.row_misspellings(para_id).len() == 1)
+    });
+    let target = editor.read_with(cx, |e, _| {
+        e.layouts.get(&para_id).unwrap().byte_rects(4..11)[0].center()
+    });
+    cx.simulate_mouse_down(target, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(target, MouseButton::Right, Modifiers::none());
+    let (menu, root) = editor.read_with(cx, |e, _| {
+        let model = e.model.as_ref().unwrap();
+        (
+            e.spell_menu.clone().expect("spell menu"),
+            model.document.root.clone(),
+        )
+    });
+    assert_eq!(menu.revision, 0);
+    editor.update_in(cx, |e, window, cx| {
+        e.replace_external_document(shared("Unrelated shared text"), false, cx);
+        e.choose_native_spelling(menu, &root, 0, window, cx);
+    });
+    assert_eq!(texts(&editor, cx), ["Unrelated shared text"]);
+}
+
 #[gpui::test]
 fn spellcheck_discards_stale_menu_and_invalidates_on_formatting_and_generation(
     cx: &mut TestAppContext,
