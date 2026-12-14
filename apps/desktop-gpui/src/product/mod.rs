@@ -131,7 +131,7 @@ impl ProductPane {
         let search = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Search settings...", cx), cx)
                 .inline()
-                .label("Search settings")
+                .label(crate::i18n::t("Search settings", cx))
         });
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed | InputEvent::Rejected) {
@@ -732,6 +732,7 @@ impl ProductPane {
                             )
                             .a11y_language(page_label.locale)
                             .group(group.clone())
+                            .flex_shrink_0()
                             .w_full()
                             .px_3()
                             .py_2()
@@ -757,7 +758,7 @@ impl ProductPane {
                                         style.text_color(colors.foreground)
                                     }),
                             )
-                            .child(div().flex_1().min_w_0().truncate().child(page_label.text))
+                            .child(div().flex_1().min_w_0().child(page_label.text))
                             .when(locked, |view| {
                                 view.child(
                                     controls::icon("product/LockPasswordIcon.svg", 14., tint)

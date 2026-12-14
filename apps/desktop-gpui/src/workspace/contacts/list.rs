@@ -81,7 +81,7 @@ impl ContactsList {
         let search = cx.new(|cx| {
             TextInput::new(crate::i18n::t("Search contacts...", cx), cx)
                 .inline()
-                .label("Search contacts")
+                .label(crate::i18n::t("Search contacts", cx))
         });
         let subscription = cx.observe(&search, |_, _, cx| cx.notify());
         let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
@@ -234,13 +234,15 @@ impl ContactsList {
         let is_hovered = self.hovered.as_ref() == Some(&(kind, id.clone()));
         let is_pressing_pin = self.pressing_pin.as_ref() == Some(&(kind, id.clone()));
         let show_pin = pinned || is_hovered || is_pressing_pin;
-        let pin_label: SharedString = match (kind, pinned) {
-            (Kind::Human, true) => "Unpin contact",
-            (Kind::Human, false) => "Pin contact",
-            (Kind::Organization, true) => "Unpin organization",
-            (Kind::Organization, false) => "Pin organization",
-        }
-        .into();
+        let pin_label = crate::i18n::t_shared(
+            match (kind, pinned) {
+                (Kind::Human, true) => "Unpin contact",
+                (Kind::Human, false) => "Pin contact",
+                (Kind::Organization, true) => "Unpin organization",
+                (Kind::Organization, false) => "Pin organization",
+            },
+            cx,
+        );
         let pin_color = if pinned {
             rgb(BLUE_600).into()
         } else {
@@ -637,7 +639,7 @@ impl ContactsList {
                     })
                     .child(
                         icon_button("contacts-add", "workspace/PlusIcon.svg", 16., colors)
-                            .a11y_button("Add contact")
+                            .a11y_button(crate::i18n::t("Add contact", cx))
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     ),
             )

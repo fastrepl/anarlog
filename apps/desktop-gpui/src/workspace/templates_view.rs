@@ -870,7 +870,7 @@ impl TemplatesView {
                                 list::empty_list(
                                     "BookOpenTextIcon",
                                     if searching {
-                                        "No templates found"
+                                        crate::i18n::t("No templates found", cx)
                                     } else {
                                         crate::i18n::t("No templates yet", cx)
                                     },
@@ -880,13 +880,16 @@ impl TemplatesView {
                                     empty.child(
                                         div()
                                             .id("create-first-template")
-                                            .a11y_button("Create my first template")
+                                            .a11y_button(crate::i18n::t(
+                                                "Create my first template",
+                                                cx,
+                                            ))
                                             .mt_3()
                                             .text_sm()
                                             .underline()
                                             .cursor_pointer()
                                             .hover(|style| style.text_color(colors.foreground))
-                                            .child("Create my first template")
+                                            .child(crate::i18n::t("Create my first template", cx))
                                             .on_click(
                                                 cx.listener(|this, _, _, cx| this.create(cx)),
                                             ),
@@ -1038,7 +1041,10 @@ impl TemplatesView {
     fn context_items(&self, id: &str, cx: &gpui::App) -> Vec<list::MenuItem> {
         let pinned = self.template(id).is_some_and(|template| template.pinned);
         vec![
-            list::MenuItem::new(if pinned { "Unfavorite" } else { "Favorite" }),
+            list::MenuItem::new(crate::i18n::t(
+                if pinned { "Unfavorite" } else { "Favorite" },
+                cx,
+            )),
             list::MenuItem::new(crate::i18n::t("Duplicate", cx)).after_separator(),
             list::MenuItem::new(crate::i18n::t("Delete", cx)),
         ]
@@ -1419,7 +1425,7 @@ impl TemplatesView {
                 None => row.child(
                     chip()
                         .id("add-tag")
-                        .a11y_button("Add tag")
+                        .a11y_button(crate::i18n::t("Add tag", cx))
                         .text_color(colors.muted_foreground)
                         .cursor_pointer()
                         .hover(|style| style.bg(colors.muted.opacity(0.8)))
@@ -1428,7 +1434,7 @@ impl TemplatesView {
                             this.start_tag(window, cx);
                         }))
                         .child(icon("PlusIcon", 12., colors.muted_foreground))
-                        .child("Add tag"),
+                        .child(crate::i18n::t("Add tag", cx)),
                 ),
             })
             .into_any_element()
@@ -1584,7 +1590,7 @@ impl TemplatesView {
                     div().flex().child(
                         div()
                             .id("add-section")
-                            .a11y_button("Add Section")
+                            .a11y_button(crate::i18n::t("Add Section", cx))
                             .px_4()
                             .py(px(10.))
                             .flex()
@@ -1605,7 +1611,7 @@ impl TemplatesView {
                                 cx.listener(move |this, _, _, cx| this.insert_section(total, cx)),
                             )
                             .child(icon("PlusIcon", 16., colors.foreground))
-                            .child("Add Section"),
+                            .child(crate::i18n::t("Add Section", cx)),
                     ),
                 )
             })
@@ -1800,7 +1806,7 @@ impl TemplatesView {
                                     .truncate()
                                     .text_sm()
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .child("Auto"),
+                                    .child(crate::i18n::t("Auto",cx)),
                             ),
                     )
                     .children(crate::platform::windows::title_bar_space())

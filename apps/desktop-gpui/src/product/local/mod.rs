@@ -252,39 +252,45 @@ impl LocalServices {
                         }
                         _ => false,
                     };
-                    let progress = match &state.progress {
+                    let locale = crate::i18n::active_locale();
+                    let status = state.unavailable.unwrap_or(if state.installed {
+                        "Downloaded"
+                    } else {
+                        "Not downloaded"
+                    });
+                    let mut details = vec![
+                        crate::i18n::t_for(locale, &model.description()).into_owned(),
+                        crate::i18n::t_static(locale, status).to_owned(),
+                    ];
+                    let activity = if in_process && state.in_use {
+                        Some("In use")
+                    } else if in_process && state.installed && selected {
+                        Some("Active")
+                    } else if state.running {
+                        Some("Running")
+                    } else {
+                        None
+                    };
+                    if let Some(activity) = activity {
+                        details.push(crate::i18n::t_static(locale, activity).to_owned());
+                    }
+                    match &state.progress {
                         Some(anlg_model_downloader::DownloadStatus::Downloading(percent)) => {
-                            format!(" · Downloading {percent}%")
+                            details.push(crate::i18n::tf_for(
+                                locale,
+                                "Downloading {percent}%",
+                                &[("percent", &percent.to_string())],
+                            ));
                         }
                         Some(anlg_model_downloader::DownloadStatus::Failed(error)) => {
-                            format!(" · {error}")
+                            details.push(crate::i18n::t_for(locale, error).into_owned());
                         }
-                        _ => String::new(),
-                    };
+                        _ => {}
+                    }
                     rows.push(row(
                         id,
-                        &model.display_name(),
-                        &format!(
-                            "{} · {}{}{}",
-                            model.description(),
-                            if let Some(reason) = state.unavailable {
-                                reason
-                            } else if state.installed {
-                                "Downloaded"
-                            } else {
-                                "Not downloaded"
-                            },
-                            if in_process && state.in_use {
-                                " · In use"
-                            } else if in_process && state.installed && selected {
-                                " · Active"
-                            } else if state.running {
-                                " · Running"
-                            } else {
-                                ""
-                            },
-                            progress
-                        ),
+                        &crate::i18n::t_for(locale, &model.display_name()),
+                        &details.join(" · "),
                     ));
                     let mut available = Vec::new();
                     if state.running {

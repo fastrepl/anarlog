@@ -91,6 +91,25 @@ pub fn compact_days(start: NaiveDate) -> Vec<NaiveDate> {
         .collect()
 }
 
+fn calendar_date(day: NaiveDate, cx: &App) -> String {
+    let pattern = if crate::i18n::current_locale(cx) == "ru" {
+        "%d.%m.%Y"
+    } else {
+        "%b %-d, %Y"
+    };
+    day.format(pattern).to_string()
+}
+
+fn calendar_day(day: NaiveDate, cx: &App) -> String {
+    let locale = crate::i18n::current_locale(cx);
+    if locale == "ru" {
+        let weekday = crate::i18n::t_for(locale, &day.format("%A").to_string());
+        format!("{weekday}, {}", day.format("%d.%m"))
+    } else {
+        day.format("%A, %B %-d").to_string()
+    }
+}
+
 fn weekend(day: NaiveDate) -> bool {
     matches!(day.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)
 }
@@ -152,8 +171,8 @@ impl Clock {
         .to_string()
     }
 
-    fn date_time(&self, at: NaiveDateTime) -> String {
-        format!("{} {}", at.format("%b %-d, %Y"), self.time(at))
+    fn date_time(&self, at: NaiveDateTime, cx: &App) -> String {
+        format!("{} {}", calendar_date(at.date(), cx), self.time(at))
     }
 }
 
@@ -2168,7 +2187,7 @@ impl CalendarView {
             self.auto_add_view(item, colors, cx)
         } else if item.note {
             let created =
-                parse_instant(&item.start).map(|at| self.clock.date_time(self.clock.local(at)));
+                parse_instant(&item.start).map(|at| self.clock.date_time(self.clock.local(at), cx));
             div()
                 .flex()
                 .flex_col()
@@ -2193,18 +2212,24 @@ impl CalendarView {
                     )
                 })
                 .child(
-                    primary_button("calendar-open-note", "Open note", false, colors).on_click(open),
+                    primary_button(
+                        "calendar-open-note",
+                        crate::i18n::t("Open note", cx),
+                        false,
+                        colors,
+                    )
+                    .on_click(open),
                 )
         } else {
             let when = parse_instant(&item.start).map(|start| {
                 let start = self.clock.local(start);
-                let mut text = self.clock.date_time(start);
+                let mut text = self.clock.date_time(start, cx);
                 if let Some(end) = parse_instant(&item.end).map(|end| self.clock.local(end)) {
                     text.push_str(" to ");
                     text.push_str(&if end.date() == start.date() {
                         self.clock.time(end)
                     } else {
-                        self.clock.date_time(end)
+                        self.clock.date_time(end, cx)
                     });
                 }
                 text
@@ -2255,13 +2280,15 @@ impl CalendarView {
                             .gap_2()
                             .child(muted_row("workspace/Video01Icon.svg").child(
                                 div().min_w_0().truncate().child(
-                                    meeting_domain(&link).unwrap_or_else(|| "Meeting link".into()),
+                                    meeting_domain(&link).unwrap_or_else(|| {
+                                        crate::i18n::t("Meeting link", cx).into()
+                                    }),
                                 ),
                             ))
                             .child(
                                 div()
                                     .id("calendar-join")
-                                    .a11y_button("Join")
+                                    .a11y_button(crate::i18n::t("Join", cx))
                                     .h(px(28.))
                                     .px_3()
                                     .rounded(radius::FULL)
@@ -2274,7 +2301,7 @@ impl CalendarView {
                                     .font_weight(crate::ui::theme::MEDIUM)
                                     .cursor_pointer()
                                     .hover(move |style| style.bg(colors.primary.opacity(0.9)))
-                                    .child("Join")
+                                    .child(crate::i18n::t("Join", cx))
                                     .on_click(move |_, _, cx: &mut App| cx.open_url(&target)),
                             ),
                     )
@@ -2302,8 +2329,13 @@ impl CalendarView {
                     view.child(self.template_button(item, colors, cx))
                 })
                 .child(
-                    primary_button("calendar-open-note", "Open note", self.opening, colors)
-                        .on_click(open),
+                    primary_button(
+                        "calendar-open-note",
+                        crate::i18n::t("Open note", cx),
+                        self.opening,
+                        colors,
+                    )
+                    .on_click(open),
                 )
         };
         div()
@@ -2701,7 +2733,7 @@ impl CalendarView {
             .collect::<Vec<_>>();
         div()
             .id("calendar-more-popover")
-            .a11y_dialog(day.format("%A, %B %-d").to_string())
+            .a11y_dialog(calendar_day(day, cx))
             .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.dismiss_popover(cx)))
             .child(floating(
@@ -2719,7 +2751,7 @@ impl CalendarView {
                             .line_height(px(20.))
                             .font_weight(crate::ui::theme::MEDIUM)
                             .text_color(colors.foreground)
-                            .child(day.format("%b %-d, %Y").to_string()),
+                            .child(calendar_date(day, cx)),
                     )
                     .child(div().flex().flex_col().gap(px(CHIP_GAP)).children(rows)),
             ))
@@ -2757,9 +2789,9 @@ impl CalendarView {
             .a11y_group(
                 gpui::Role::Group,
                 if today {
-                    format!("Today, {}", day.format("%A, %B %-d"))
+                    crate::i18n::tf("Today, {date}", &[("date", &calendar_day(day, cx))], cx)
                 } else {
-                    day.format("%A, %B %-d").to_string()
+                    calendar_day(day, cx)
                 },
             )
             .flex_1()
@@ -2813,7 +2845,11 @@ impl CalendarView {
                         list.child(
                             div()
                                 .id(SharedString::from(format!("calendar-more:{day}")))
-                                .a11y_button(format!("{hidden} more"))
+                                .a11y_button(crate::i18n::tf(
+                                    "{count} more",
+                                    &[("count", &hidden.to_string())],
+                                    cx,
+                                ))
                                 .relative()
                                 .flex_shrink_0()
                                 .pl_1()
@@ -2821,7 +2857,11 @@ impl CalendarView {
                                 .line_height(px(16.))
                                 .text_color(colors.muted_foreground)
                                 .cursor_pointer()
-                                .child(format!("+{hidden} more"))
+                                .child(crate::i18n::tf(
+                                    "+{count} more",
+                                    &[("count", &hidden.to_string())],
+                                    cx,
+                                ))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.toggle_popover(popover.clone(), window, cx)
                                 }))
@@ -2881,7 +2921,7 @@ impl CalendarView {
                         if self.showing_refresh || self.sync.read(cx).status() != SyncStatus::Idle {
                             div()
                                 .id("calendar-syncing")
-                                .a11y_status("Syncing calendars", false)
+                                .a11y_status(crate::i18n::t("Syncing calendars", cx), false)
                                 .size(px(24.))
                                 .flex()
                                 .items_center()
@@ -3027,12 +3067,14 @@ impl CalendarView {
         id: gpui::ElementId,
         weekday_index: usize,
         colors: Theme,
+        cx: &App,
     ) -> gpui::Stateful<gpui::Div> {
         let weekday_index = weekday_index % 7;
+        let day = crate::i18n::t_resolved(WEEKDAYS[weekday_index], cx);
         div()
             .id(id)
-            .a11y_text(WEEKDAYS[weekday_index])
-            .a11y_language(crate::i18n::SOURCE_LOCALE)
+            .a11y_text(day.text)
+            .a11y_language(day.locale)
             .py_2()
             .flex()
             .justify_center()
@@ -3044,7 +3086,7 @@ impl CalendarView {
             } else {
                 colors.foreground
             })
-            .child(WEEKDAYS[weekday_index])
+            .child(day.text)
     }
 
     fn month_view(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
@@ -3064,7 +3106,7 @@ impl CalendarView {
                     .border_b_1()
                     .border_color(colors.border)
                     .children(weekdays.enumerate().map(|(index, weekday)| {
-                        self.weekday_label(("calendar-weekday", index).into(), weekday, colors)
+                        self.weekday_label(("calendar-weekday", index).into(), weekday, colors, cx)
                             .flex_1()
                             .min_w_0()
                             .when(index < 6, |label| {
@@ -3122,6 +3164,7 @@ impl CalendarView {
                                     ("calendar-compact-weekday", index).into(),
                                     day.weekday().num_days_from_sunday() as usize,
                                     colors,
+                                    cx,
                                 )
                                 .flex_shrink_0()
                                 .border_r_1()
@@ -3170,11 +3213,16 @@ impl Render for CalendarView {
             self.scroll_compact_to(self.compact_start);
             self.compact_recentre = false;
         }
-        let title = if self.columns == 7 {
-            self.month.format("%B %Y").to_string()
+        let month = if self.columns == 7 {
+            self.month
         } else {
-            self.compact_visible_start().format("%B %Y").to_string()
+            self.compact_visible_start()
         };
+        let name = crate::i18n::t_for(
+            crate::i18n::current_locale(cx),
+            &month.format("%B").to_string(),
+        );
+        let title = format!("{name} {}", month.format("%Y"));
         div()
             .relative()
             .size_full()

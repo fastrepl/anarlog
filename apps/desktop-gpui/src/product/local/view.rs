@@ -340,7 +340,10 @@ impl LocalSettingsView {
                         div()
                             .id(SharedString::from(format!("permission-{id}")))
                             .a11y_button(format!("{title_text}, {}", action_label.text))
-                            .aria_description(if granted { "Granted" } else { "Not granted" })
+                            .aria_description(i18n::t(
+                                if granted { "Granted" } else { "Not granted" },
+                                cx,
+                            ))
                             .a11y_disabled_language(busy || operation.is_none(), button_locale)
                             .size(px(32.))
                             .flex_shrink_0()
@@ -462,10 +465,10 @@ impl Render for LocalSettingsView {
                 view.child(
                     div()
                         .id("local-settings-loading")
-                        .a11y_status("Loading…", false)
+                        .a11y_status(i18n::t("Loading…", cx), false)
                         .text_sm()
                         .text_color(colors.muted_foreground)
-                        .child("Loading…"),
+                        .child(i18n::t("Loading…", cx)),
                 )
             });
         if let Some(panel) = self.panel.clone() {
@@ -510,7 +513,7 @@ impl Render for LocalSettingsView {
                     let enabled = !busy && operation.disabled_reason.is_none();
                     line = line.child(crate::product::controls::outline_button(
                         SharedString::from(operation.id.clone()),
-                        operation.label.to_string(),
+                        i18n::tf(&operation.label, &[], cx),
                         enabled,
                         &colors,
                         Some(Box::new(cx.listener(move |this, _, _, cx| {
@@ -556,6 +559,7 @@ impl Render for LocalSettingsView {
                     ("summary", "Include summary"),
                     ("transcript", "Include transcript"),
                 ] {
+                    let label = i18n::t(label, cx);
                     let selected = self.fields.get(key).is_some_and(|v| v.as_ref() == "true");
                     view = view.child(
                         div()
@@ -600,14 +604,14 @@ impl Render for LocalSettingsView {
                             let enabled = !busy && operation.disabled_reason.is_none();
                             div()
                                 .id(SharedString::from(operation.id.clone()))
-                                .a11y_button(operation.label.to_string())
+                                .a11y_button(i18n::tf(&operation.label, &[], cx))
                                 .a11y_disabled(!enabled)
                                 .px_3()
                                 .py_2()
                                 .rounded(radius::FULL)
                                 .bg(colors.accent)
                                 .text_sm()
-                                .child(operation.label.to_string())
+                                .child(i18n::tf(&operation.label, &[], cx))
                                 .when(enabled, |button| {
                                     button.cursor_pointer().on_click(cx.listener(
                                         move |this, _, _, cx| this.choose(operation.clone(), cx),

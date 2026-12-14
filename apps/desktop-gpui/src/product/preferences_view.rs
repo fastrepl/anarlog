@@ -48,15 +48,24 @@ pub struct SelectOption {
     pub value: SharedString,
     pub label: SharedString,
     pub detail: Option<SharedString>,
+    pub(super) search_alias: Option<&'static str>,
     pub locale: &'static str,
 }
 
 impl SelectOption {
+    pub fn translated(value: &'static str, source: &'static str, cx: &gpui::App) -> Self {
+        Self {
+            search_alias: Some(source),
+            ..Self::localized(value, crate::i18n::t_resolved(source, cx))
+        }
+    }
+
     pub fn new(value: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
         Self {
             value: value.into(),
             label: label.into(),
             detail: None,
+            search_alias: None,
             locale: crate::i18n::SOURCE_LOCALE,
         }
     }
@@ -66,6 +75,7 @@ impl SelectOption {
             value: value.into(),
             label: label.text.into(),
             detail: None,
+            search_alias: None,
             locale: label.locale,
         }
     }
@@ -1158,10 +1168,10 @@ impl PreferencesView {
         let selected_option = options
             .iter()
             .find(|option| option.value.as_ref() == selected);
-        let trigger_locale = if placeholder.text.is_empty() {
-            crate::i18n::SOURCE_LOCALE
+        let trigger_label = if placeholder.text.is_empty() {
+            crate::i18n::t_resolved("Select", cx)
         } else {
-            placeholder.locale
+            placeholder
         };
         let label = selected_option.map(|option| match &option.detail {
             Some(detail) if searchable => format!("{} ({detail})", option.label).into(),
@@ -1170,11 +1180,7 @@ impl PreferencesView {
         self.close_disabled_menu(id, enabled, window, cx);
         let open = enabled && self.menu == Some(id);
         let trigger = controls::select_trigger(id, label, placeholder.text, enabled, &colors)
-            .aria_label(if placeholder.text.is_empty() {
-                "Select"
-            } else {
-                placeholder.text
-            })
+            .aria_label(trigger_label.text)
             .aria_expanded(open)
             .when(enabled, |view| {
                 view.on_click(cx.listener(move |this, _, _, cx| {
@@ -1191,7 +1197,7 @@ impl PreferencesView {
             });
         let trigger = crate::i18n::locale_scope(
             SharedString::from(format!("locale:{id}-trigger")),
-            trigger_locale,
+            trigger_label.locale,
             trigger,
         );
         let on_select: OnSelect = Rc::new(on_select);
@@ -1202,6 +1208,9 @@ impl PreferencesView {
                 .filter(|option| {
                     !searchable
                         || query.trim().is_empty()
+                        || option
+                            .search_alias
+                            .is_some_and(|alias| alias.to_lowercase().contains(query.trim()))
                         || format!(
                             "{} {}",
                             option.label,

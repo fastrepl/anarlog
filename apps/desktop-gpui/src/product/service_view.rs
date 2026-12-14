@@ -388,9 +388,9 @@ impl Render for ServiceView {
             view = view.child(
                 div()
                     .id("discard-form-edits")
-                    .a11y_button("Discard form edits")
+                    .a11y_button(crate::i18n::t("Discard form edits", cx))
                     .cursor_pointer()
-                    .child("Discard form edits")
+                    .child(crate::i18n::t("Discard form edits", cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.inputs.clear();
                         this.confirmation = None;
@@ -402,9 +402,9 @@ impl Render for ServiceView {
             view = view.child(
                 div()
                     .id("cancel-pending-operation")
-                    .a11y_button("Cancel operation")
+                    .a11y_button(crate::i18n::t("Cancel operation", cx))
                     .cursor_pointer()
-                    .child("Cancel operation")
+                    .child(crate::i18n::t("Cancel operation", cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.gate.next(this.scope.clone());
                         this.status =

@@ -123,7 +123,12 @@ pub fn additional_spoken(main: &str, stored: &str) -> Vec<String> {
 
 /// Languages offered while typing in the spoken-language field: names containing `query`,
 /// without the main language or ones already chosen.
-pub fn spoken_matches(query: &str, main: &str, selected: &[String]) -> Vec<&'static str> {
+pub fn spoken_matches(
+    query: &str,
+    main: &str,
+    selected: &[String],
+    display_locale: &str,
+) -> Vec<&'static str> {
     let query = query.trim().to_lowercase();
     if query.is_empty() {
         return Vec::new();
@@ -134,7 +139,10 @@ pub fn spoken_matches(query: &str, main: &str, selected: &[String]) -> Vec<&'sta
         .filter(|(code, name)| {
             *code != main
                 && !selected.iter().any(|chosen| chosen == code)
-                && name.to_lowercase().contains(&query)
+                && (name.to_lowercase().contains(&query)
+                    || crate::i18n::t_static(display_locale, name)
+                        .to_lowercase()
+                        .contains(&query))
         })
         .map(|(code, _)| *code)
         .collect()
@@ -239,10 +247,11 @@ mod tests {
             ["ko", "tl"]
         );
         assert!(additional_spoken("en", "not json").is_empty());
-        assert_eq!(spoken_matches(" KOR ", "en-US", &[]), ["ko"]);
-        assert!(spoken_matches("kor", "en", &["ko".into()]).is_empty());
-        assert!(spoken_matches("eng", "en-US", &[]).is_empty());
-        assert!(spoken_matches("  ", "en", &[]).is_empty());
+        assert_eq!(spoken_matches(" KOR ", "en-US", &[], "ru"), ["ko"]);
+        assert!(spoken_matches("корей", "en", &["ko".into()], "ru").is_empty());
+        assert!(spoken_matches("eng", "en-US", &[], "en").is_empty());
+        assert!(spoken_matches("  ", "en", &[], "en").is_empty());
+        assert_eq!(spoken_matches(" КОРЕЙ ", "en", &[], "ru"), ["ko"]);
         assert_eq!(language_name("ko-KR"), "Korean");
         assert_eq!(language_name("xx"), "xx");
     }

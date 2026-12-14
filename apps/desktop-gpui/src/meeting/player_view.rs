@@ -144,7 +144,7 @@ impl PlayerView {
                         }
                         MenuAction::Pause => crate::i18n::t_resolved("Pause", cx),
                         MenuAction::Stop => crate::i18n::t_resolved("Stop", cx),
-                        _ => crate::i18n::LocalizedText::english(label),
+                        _ => crate::i18n::t_resolved(label, cx),
                     };
                     (
                         action,
@@ -397,7 +397,7 @@ impl Render for PlayerView {
         let transport = if playing {
             crate::i18n::t_resolved("Pause", cx)
         } else {
-            crate::i18n::LocalizedText::english("Play")
+            crate::i18n::t_resolved("Play", cx)
         };
         row.child(
             div()
@@ -460,7 +460,10 @@ impl Render for PlayerView {
                     .child(
                         div()
                             .id("playback-rate")
-                            .a11y_button(format!("Playback speed, {current_label}"))
+                            .a11y_button(format!(
+                                "{}, {current_label}",
+                                crate::i18n::t("Playback speed", cx)
+                            ))
                             .aria_expanded(self.rates_open)
                             .h_6()
                             .px_2()
@@ -496,7 +499,10 @@ impl Render for PlayerView {
                                         .child(
                                             div()
                                                 .id("playback-rate-menu")
-                                                .a11y_group(gpui::Role::Menu, "Playback speed")
+                                                .a11y_group(
+                                                    gpui::Role::Menu,
+                                                    crate::i18n::t("Playback speed", cx),
+                                                )
                                                 .occlude()
                                                 .p_1()
                                                 .overflow_hidden()
@@ -564,7 +570,7 @@ impl Render for PlayerView {
                 .id("waveform")
                 // A seek slider in seconds; VoiceOver's increment and decrement step 5 s.
                 .role(gpui::Role::Slider)
-                .aria_label("Playback position")
+                .aria_label(crate::i18n::t("Playback position", cx))
                 .aria_numeric_value(position.into())
                 .aria_min_numeric_value(0.)
                 .aria_max_numeric_value(duration.into())

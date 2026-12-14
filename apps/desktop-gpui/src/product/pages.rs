@@ -86,7 +86,7 @@ impl PreferencesView {
             .unwrap_or(main);
         let languages = locale::LANGUAGES
             .iter()
-            .map(|(code, name)| SelectOption::new(*code, *name))
+            .map(|(code, name)| SelectOption::translated(code, name, cx))
             .collect();
         let timezone = Some(self.text("timezone"))
             .filter(|zone| !zone.is_empty())
@@ -94,10 +94,8 @@ impl PreferencesView {
         let timezones = locale::TIMEZONES
             .iter()
             .map(|(zone, label, detail)| SelectOption {
-                value: (*zone).into(),
-                label: (*label).into(),
                 detail: Some((*detail).into()),
-                locale: i18n::SOURCE_LOCALE,
+                ..SelectOption::translated(zone, label, cx)
             })
             .collect();
         let week_start = Some(self.text("week_start"))
@@ -426,7 +424,7 @@ impl PreferencesView {
         let writable = self.writable("spoken_languages");
         let query = self.spoken_input.read(cx).buffer.text.clone();
         let focused = self.spoken_input.focus_handle(cx).is_focused(window);
-        let matches = locale::spoken_matches(&query, &main, &selected);
+        let matches = locale::spoken_matches(&query, &main, &selected, i18n::current_locale(cx));
         let open = focused && !query.trim().is_empty();
         let field = div()
             .id("spoken-languages")
@@ -454,12 +452,14 @@ impl PreferencesView {
                 this.spoken_key(event.keystroke.key.as_str(), cx)
             }))
             .children(selected.iter().map(|code| {
+                let (name, language) = i18n::tf_resolved(&locale::language_name(code), &[], cx);
                 let remaining = selected
                     .iter()
                     .filter(|other| *other != code)
                     .cloned()
                     .collect::<Vec<_>>();
                 div()
+                    .id(SharedString::from(format!("spoken-language-{code}")))
                     .debug_selector(|| format!("spoken-language-{code}"))
                     .h(px(24.))
                     .px_2()
@@ -468,13 +468,11 @@ impl PreferencesView {
                     .gap_1()
                     .rounded(radius::FULL)
                     .bg(colors.muted)
-                    .child(locale::language_name(code))
+                    .a11y_language(language)
+                    .child(name.clone())
                     .child({
-                        let (remove_label, remove_locale) = i18n::tf_resolved(
-                            "Remove {0}",
-                            &[("0", &locale::language_name(code))],
-                            cx,
-                        );
+                        let (remove_label, remove_locale) =
+                            i18n::tf_resolved("Remove {0}", &[("0", &name)], cx);
                         i18n::locale_scope(
                             SharedString::from(format!("locale:remove-language-{code}")),
                             remove_locale,
@@ -564,14 +562,13 @@ impl PreferencesView {
                     })
                     .children(matches.iter().enumerate().map(|(index, code)| {
                         let code = *code;
+                        let (name, language) =
+                            i18n::tf_resolved(&locale::language_name(code), &[], cx);
                         let hover = colors.accent;
                         div()
                             .id(SharedString::from(format!("language-option-{code}")))
-                            .a11y_option(
-                                locale::language_name(code),
-                                self.spoken_index == Some(index),
-                            )
-                            .a11y_language(i18n::SOURCE_LOCALE)
+                            .a11y_option(name.clone(), self.spoken_index == Some(index))
+                            .a11y_language(language)
                             .w_full()
                             .px_3()
                             .py_2()
@@ -582,7 +579,7 @@ impl PreferencesView {
                             .when(self.spoken_index == Some(index), |view| view.bg(hover))
                             .hover(move |style| style.bg(hover))
                             .on_click(cx.listener(move |this, _, _, cx| this.push_spoken(code, cx)))
-                            .child(locale::language_name(code))
+                            .child(name)
                     })),
             )
             .with_priority(1)
@@ -607,7 +604,7 @@ impl PreferencesView {
         let main = self.text("ai_language");
         let selected = locale::additional_spoken(&main, &self.text("spoken_languages"));
         let query = self.spoken_input.read(cx).buffer.text.clone();
-        let matches = locale::spoken_matches(&query, &main, &selected);
+        let matches = locale::spoken_matches(&query, &main, &selected, i18n::current_locale(cx));
         match key {
             "backspace" if query.is_empty() && !selected.is_empty() => {
                 self.set_spoken(selected[..selected.len() - 1].to_vec(), cx);
@@ -636,7 +633,7 @@ impl PreferencesView {
         let main = self.text("ai_language");
         let selected = locale::additional_spoken(&main, &self.text("spoken_languages"));
         let query = self.spoken_input.read(cx).buffer.text.clone();
-        let matches = locale::spoken_matches(&query, &main, &selected);
+        let matches = locale::spoken_matches(&query, &main, &selected, i18n::current_locale(cx));
         if let Some(code) = self.spoken_index.and_then(|index| matches.get(index)) {
             self.push_spoken(code, cx);
         }

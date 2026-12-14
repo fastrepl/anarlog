@@ -3007,12 +3007,14 @@ impl ProviderView {
 
     /// Whether the provider list shows `info`: every match while searching, otherwise the
     /// providers in use or being set up until "Add a provider" opens the rest.
-    fn listed(&self, info: &ProviderInfo, query: &str) -> bool {
+    fn listed(&self, info: &ProviderInfo, query: &str, cx: &gpui::App) -> bool {
         if info.built_in {
             return false;
         }
         if !query.is_empty() {
-            return info.name.to_lowercase().contains(query) || info.id.contains(query);
+            return info.name.to_lowercase().contains(query)
+                || info.id.contains(query)
+                || crate::i18n::t(info.name, cx).to_lowercase().contains(query);
         }
         if folded(self.kind, info.id) {
             return false;
@@ -3059,7 +3061,7 @@ impl ProviderView {
         let query = self.search.read(cx).buffer.text.trim().to_lowercase();
         catalog(self.kind)
             .iter()
-            .any(|info| info.id == expanded_id && self.listed(info, &query))
+            .any(|info| info.id == expanded_id && self.listed(info, &query, cx))
     }
 
     fn render_reauth_banner(
@@ -3465,7 +3467,7 @@ impl ProviderView {
                                     .text_color(colors.muted_foreground)
                                     .hover(|style| style.text_color(colors.foreground))
                                     .cursor_pointer()
-                                    .child("Having trouble? Paste the redirect URL")
+                                    .child(crate::i18n::t("Having trouble? Paste the redirect URL", cx))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if let Some(active) = this.subscription_connect.as_mut()
                                             && let ConnectPhase::AwaitingCode {
@@ -3656,7 +3658,7 @@ impl ProviderView {
                             .text_color(colors.muted_foreground)
                             .hover(|style| style.text_color(colors.foreground))
                             .cursor_pointer()
-                            .child("How to get a Kimi Code key")
+                            .child(crate::i18n::t("How to get a Kimi Code key", cx))
                             .on_click(move |_, _, cx| cx.open_url(docs)),
                     )
                     .when_some(flow.error.clone(), |view, err| {
@@ -3839,17 +3841,26 @@ impl ProviderView {
                             } else if let Some(reason) = unavailable {
                                 Some(reason)
                             } else if needs_download {
-                                Some("Download a model in Manage local models to use.".into())
+                                Some(
+                                    crate::i18n::t(
+                                        "Download a model in Manage local models to use.",
+                                        cx,
+                                    )
+                                    .into(),
+                                )
                             } else if self.kind == ProviderKind::Stt {
-                                provider_catalog::stt_description(id).map(str::to_owned)
+                                provider_catalog::stt_description(id)
+                                    .map(|text| crate::i18n::t(text, cx).to_owned())
                             } else {
                                 None
                             };
                             controls::select_item(
                                 SharedString::from(format!("provider-option-{id}")),
                                 match note.as_deref() {
-                                    Some(note) => format!("{}, {note}", info.name).into(),
-                                    None => info.name.into(),
+                                    Some(note) => {
+                                        format!("{}, {note}", crate::i18n::t(info.name, cx)).into()
+                                    }
+                                    None => crate::i18n::t(info.name, cx).into(),
                                 },
                                 id == current,
                                 colors,
@@ -3874,7 +3885,7 @@ impl ProviderView {
                                                     .justify_center()
                                                     .child(provider_logo(info, 12., colors)),
                                             )
-                                            .child(info.name),
+                                            .child(crate::i18n::t(info.name, cx)),
                                     )
                                     .when_some(note, |view, note| {
                                         view.child(
@@ -3943,7 +3954,7 @@ impl ProviderView {
             .child(
                 div()
                     .id(SharedString::from(format!("provider-header-{id}")))
-                    .a11y_button(info.name)
+                    .a11y_button(crate::i18n::t(info.name, cx))
                     .aria_expanded(open)
                     .px_4()
                     .py_4()
@@ -3965,7 +3976,7 @@ impl ProviderView {
                             .text_sm()
                             .line_height(px(20.))
                             .font_weight(crate::ui::theme::MEDIUM)
-                            .child(info.name),
+                            .child(crate::i18n::t(info.name, cx)),
                     )
                     .when_some(info.badge, |view, badge| {
                         view.child(
@@ -3988,7 +3999,7 @@ impl ProviderView {
                                 .border_color(colors.destructive.opacity(0.5))
                                 .text_xs()
                                 .text_color(colors.destructive)
-                                .child("Reconnect"),
+                                .child(crate::i18n::t("Reconnect", cx)),
                         )
                     })
                     .when(sub_cleanup_required && !sub_needs_reauth, |view| {
@@ -4000,7 +4011,7 @@ impl ProviderView {
                                 .border_color(colors.destructive.opacity(0.5))
                                 .text_xs()
                                 .text_color(colors.destructive)
-                                .child("Cleanup required"),
+                                .child(crate::i18n::t("Cleanup required", cx)),
                         )
                     })
                     .when(sub_connected && !sub_needs_reauth, |view| {
@@ -4012,7 +4023,7 @@ impl ProviderView {
                                 .border_color(colors.border)
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
-                                .child("Connected"),
+                                .child(crate::i18n::t("Connected", cx)),
                         )
                     })
                     .child(div().flex_1())
@@ -4055,7 +4066,10 @@ impl ProviderView {
                             view.child(field(crate::i18n::t("API Key", cx), self.secret.clone()))
                         })
                         .when(!info.subscription, |view| {
-                            view.child(controls::description("Press Return to save.", colors))
+                            view.child(controls::description(
+                                crate::i18n::t("Press Return to save.", cx),
+                                colors,
+                            ))
                         })
                         .when_some(twin, |view, twin_info| {
                             view.child(
@@ -4068,7 +4082,7 @@ impl ProviderView {
                                         div()
                                             .text_xs()
                                             .text_color(colors.muted_foreground)
-                                            .child("or"),
+                                            .child(crate::i18n::t("or", cx)),
                                     )
                                     .child(div().h(px(1.)).flex_1().bg(colors.border)),
                             )
@@ -4312,7 +4326,7 @@ impl ProviderView {
                     pill(colors)
                         .id("model-select")
                         .role(gpui::Role::ComboBox)
-                        .aria_label("Model")
+                        .aria_label(crate::i18n::t("Model", cx))
                         .aria_value(display.clone())
                         .a11y_disabled(true)
                         .flex_1()
@@ -4367,13 +4381,13 @@ impl ProviderView {
                         view.child(
                             div()
                                 .id("model-presets")
-                                .a11y_button("Choose from model list")
+                                .a11y_button(crate::i18n::t("Choose from model list", cx))
                                 .cursor_pointer()
                                 .px_1()
                                 .text_xs()
                                 .text_color(colors.muted_foreground)
                                 .hover(|style| style.text_color(colors.foreground))
-                                .child("List")
+                                .child(crate::i18n::t("List", cx))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.manual_model = false;
                                     this.model_menu = true;
@@ -4425,7 +4439,7 @@ impl ProviderView {
                                 .text_size(px(11.))
                                 .font_weight(crate::ui::theme::MEDIUM)
                                 .text_color(muted)
-                                .child("RECOMMENDED"),
+                                .child(crate::i18n::t("RECOMMENDED", cx)),
                         )
                     })
                     .children(models.into_iter().map(|(model, label, disabled_reason)| {
@@ -4468,7 +4482,7 @@ impl ProviderView {
                         view.child(
                             controls::menu_item(
                                 "model-custom",
-                                "Enter custom model ID…",
+                                crate::i18n::t("Enter custom model ID…", cx),
                                 None,
                                 false,
                                 colors,
@@ -4487,7 +4501,7 @@ impl ProviderView {
                 pill(colors)
                     .id("model-select")
                     .role(gpui::Role::ComboBox)
-                    .aria_label("Model")
+                    .aria_label(crate::i18n::t("Model", cx))
                     .aria_value(display.clone().unwrap_or_else(|| select_model.into()))
                     .aria_expanded(self.model_menu)
                     .justify_between()
@@ -4649,18 +4663,18 @@ impl Render for ProviderView {
         let provider = self.provider();
         let provider_info = catalog(self.kind).iter().find(|info| info.id == provider);
         let provider_name = provider_info
-            .map(|info| SharedString::from(info.name))
+            .map(|info| crate::i18n::t_shared(info.name, cx))
             .or_else(|| (!provider.is_empty()).then(|| provider.clone().into()));
         let query = self.search.read(cx).buffer.text.trim().to_lowercase();
         let cards = catalog(self.kind)
             .iter()
-            .filter(|info| self.listed(info, &query))
+            .filter(|info| self.listed(info, &query, cx))
             .collect::<Vec<_>>();
         let empty = cards.is_empty() && !query.is_empty();
         let more = query.is_empty()
             && !self.all_providers
             && catalog(self.kind).iter().any(|info| {
-                !info.built_in && !folded(self.kind, info.id) && !self.listed(info, "")
+                !info.built_in && !folded(self.kind, info.id) && !self.listed(info, "", cx)
             });
         let reauth_banner = (self.kind == ProviderKind::Llm)
             .then(|| subscription_info(&provider))
@@ -4775,7 +4789,7 @@ impl Render for ProviderView {
                                         pill(&colors)
                                             .id("provider-select")
                                             .role(gpui::Role::ComboBox)
-                                            .aria_label("Provider")
+                                            .aria_label(crate::i18n::t("Provider", cx))
                                             .aria_expanded(self.menu && !provider_locked)
                                             .a11y_disabled(provider_locked)
                                             .justify_between()

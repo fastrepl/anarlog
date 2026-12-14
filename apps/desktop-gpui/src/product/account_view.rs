@@ -1711,7 +1711,7 @@ impl ProductPane {
                                 .text_xs()
                                 .line_height(px(20.))
                                 .text_color(colors.muted_foreground)
-                                .child(tier.description),
+                                .child(crate::i18n::t(tier.description, cx)),
                         )
                         .child(div().flex().flex_col().gap(px(6.)).children(
                             tier.features.iter().map(|feature| {
@@ -1733,7 +1733,7 @@ impl ProductPane {
                                             .min_h(px(16.))
                                             .text_xs()
                                             .line_height(px(16.))
-                                            .child(*feature),
+                                            .child(crate::i18n::t(feature, cx)),
                                     )
                             }),
                         ))
@@ -1784,14 +1784,20 @@ impl ProductPane {
                                 div()
                                     .flex()
                                     .items_baseline()
-                                    .child(div().text_xl().line_height(px(28.)).child(tier.price))
+                                    .child(div().text_xl().line_height(px(28.)).child(
+                                        if tier.id == Tier::Enterprise {
+                                            crate::i18n::t("Custom pricing", cx)
+                                        } else {
+                                            tier.price
+                                        },
+                                    ))
                                     .when(!tier.period.is_empty(), |view| {
                                         view.child(
                                             div()
                                                 .ml_1()
                                                 .text_sm()
                                                 .line_height(px(20.))
-                                                .child(tier.period),
+                                                .child(crate::i18n::t(tier.period, cx)),
                                         )
                                     }),
                             )
@@ -1801,7 +1807,7 @@ impl ProductPane {
                                         .mt(px(2.))
                                         .text_xs()
                                         .line_height(px(16.))
-                                        .child(subtitle),
+                                        .child(crate::i18n::t(subtitle, cx)),
                                 )
                             }),
                     )
