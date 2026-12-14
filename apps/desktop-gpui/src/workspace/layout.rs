@@ -358,8 +358,18 @@ impl Render for WorkspaceView {
             } else {
                 label
             };
+            let on_mic =
+                crate::meeting::automation::MeetingAutomation::global(cx).and_then(|automation| {
+                    let automation = automation.read(cx);
+                    automation
+                        .app_on_mic()
+                        .map(crate::meeting::automation::apps::display_name)
+                });
             Some(
                 crate::chat::dock_button("chat-new-note", label, false, true, window)
+                    .when_some(on_mic, |button, app| {
+                        crate::chat::will_record(button, &app, window, cx)
+                    })
                     .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx)))
                     .into_any_element(),
             )

@@ -130,6 +130,8 @@ pub struct MeetingAutomation {
     cloudsync: Option<(Arc<str>, Task<()>)>,
     profile: Option<PathBuf>,
     installed: Option<Arc<[MicApp]>>,
+    /// Apps on the microphone now, from the OS's start and stop signals.
+    on_mic: Vec<MicApp>,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -226,6 +228,7 @@ impl MeetingAutomation {
             cloudsync: None,
             profile,
             installed: None,
+            on_mic: Vec::new(),
             _tasks: tasks,
             _subscriptions: subscriptions,
         }
@@ -241,6 +244,14 @@ impl MeetingAutomation {
 
     pub fn prefs(&self) -> Prefs<'_> {
         Prefs(self.preferences.as_deref())
+    }
+
+    /// The first app on the microphone now that meeting detection watches.
+    pub fn app_on_mic(&self) -> Option<&MicApp> {
+        let policy = self.prefs().detection();
+        self.on_mic
+            .iter()
+            .find(|app| policy.enabled && policy.tracks(&app.id))
     }
 
     /// Apps whose call the current capture belongs to (shipping's `triggerAppIds`).
@@ -308,8 +319,17 @@ impl MeetingAutomation {
                 let policy = self.prefs().detection();
                 self.detection.mic_started(&apps, &policy, Instant::now());
                 self.schedule_detection(cx);
+                for app in apps {
+                    if !self.on_mic.iter().any(|on| on.id == app.id) {
+                        self.on_mic.push(app);
+                    }
+                }
+                cx.notify();
             }
             Signal::MicStopped(apps) => {
+                self.on_mic
+                    .retain(|on| apps.iter().all(|app| app.id != on.id));
+                cx.notify();
                 self.detection.mic_stopped(&apps);
                 self.schedule_detection(cx);
                 cx.emit(Observed::MicStopped(apps));

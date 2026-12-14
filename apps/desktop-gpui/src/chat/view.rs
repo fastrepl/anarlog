@@ -175,6 +175,61 @@ pub fn dock_button(
         .child(label.text)
 }
 
+/// Marks a dock button that will record: a red dot on its microphone and a tooltip naming the
+/// app on the microphone.
+pub fn will_record(button: Stateful<Div>, app: &str, window: &Window, cx: &App) -> Stateful<Div> {
+    let hint: SharedString = crate::i18n::tf(
+        "{0} is using the mic. Click to start recording.",
+        &[("0", app)],
+        cx,
+    )
+    .into();
+    let ring = if dark(window) {
+        rgb(0xedc671)
+    } else {
+        rgb(0xfde4a0)
+    };
+    button
+        .relative()
+        .tooltip(move |window, cx| {
+            let hint = hint.clone();
+            let colors = theme(window);
+            cx.new(move |_| Hint { hint, colors }).into()
+        })
+        .child(
+            div()
+                .absolute()
+                .top(px(9.))
+                .left(px(25.))
+                .size(px(8.))
+                .rounded(radius::FULL)
+                .border_1()
+                .border_color(ring)
+                .bg(rgb(0xef4444)),
+        )
+}
+
+struct Hint {
+    hint: SharedString,
+    colors: Theme,
+}
+
+impl Render for Hint {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded(radius::MD)
+            .border_1()
+            .border_color(self.colors.border)
+            .bg(self.colors.popover)
+            .text_xs()
+            .text_color(self.colors.popover_foreground)
+            .shadow_md()
+            .child(self.hint.clone())
+    }
+}
+
 pub(super) fn icon(path: &'static str, size: f32, color: Hsla) -> Svg {
     svg()
         .path(path)

@@ -61,6 +61,11 @@ msgstr "{0} in use"
 msgid "{0} is ready to use"
 msgstr "{0} is ready to use"
 
+#. placeholder {0}: the app on the microphone
+#: src/chat/view.rs
+msgid "{0} is using the mic. Click to start recording."
+msgstr "{0} is using the mic. Click to start recording."
+
 #. placeholder {0}: number.format(stats.medianMinutes)
 #: src/settings/stats/insights.tsx
 msgid "{0} min"
