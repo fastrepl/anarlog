@@ -1162,6 +1162,10 @@ mod tests {
         for (query, expected) in [
             ("reasoning effort", navigation::AiTab::Intelligence),
             ("vocabulary", navigation::AiTab::Transcription),
+            // The tab's earlier name still finds it.
+            ("summaries", navigation::AiTab::Intelligence),
+            ("vocabulary", navigation::AiTab::Transcription),
+            ("chat", navigation::AiTab::Intelligence),
         ] {
             pane.update(cx, |pane, cx| {
                 pane.search

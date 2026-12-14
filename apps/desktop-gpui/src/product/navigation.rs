@@ -118,6 +118,7 @@ pub const PAGES: &[Page] = &[
         &[
             "Transcription",
             "Intelligence",
+            "Summaries and chat",
             "Model",
             "Model being used",
             "Your own providers",
@@ -441,7 +442,7 @@ impl AiTab {
                 "Dictionary",
                 "Add names, jargon, or product terms to prefer",
             ],
-            Self::Intelligence => &["Intelligence", "Summaries", "Reasoning effort"],
+            Self::Intelligence => &["Intelligence", "Summaries and chat", "Reasoning effort"],
         }
     }
 }
