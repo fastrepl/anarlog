@@ -8475,9 +8475,9 @@ async fn finish_inner(
         {
             Ok(validated) => Some(validated),
             Err(validation_error) => {
-                tracing::warn!(
+                tracing::error!(
                     session_id = %session.0,
-                    %validation_error,
+                    error = %validation_error,
                     "ignoring finalized audio path outside resolved session directory"
                 );
                 None
@@ -8497,9 +8497,9 @@ async fn finish_inner(
         .await
         {
             Ok(()) => audio_cataloged = true,
-            Err(catalog_error) => tracing::warn!(
+            Err(catalog_error) => tracing::error!(
                 session_id = %session.0,
-                %catalog_error,
+                error = %catalog_error,
                 "failed to catalog recorded audio"
             ),
         }

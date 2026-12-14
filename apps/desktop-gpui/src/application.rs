@@ -2447,12 +2447,12 @@ impl ApplicationView {
                     quit_drained(cx);
                 }
                 Err(error) if draining && !finalized => {
-                    tracing::warn!(%error, "quit before the recording finalized; the next launch recovers it");
+                    tracing::error!(%error, "quit before the recording finalized; the next launch recovers it");
                     this.drain_timed_out = true;
                     let runtime = this.runtime.clone();
                     cx.spawn(async move |this, cx| {
                         if let Err(error) = runtime.shutdown().await {
-                            tracing::warn!(%error, "shutdown drain ended with an error");
+                            tracing::error!(%error, "shutdown drain ended with an error");
                         }
                         let _ = this.update(cx, |this, cx| {
                             if !this.drained {
