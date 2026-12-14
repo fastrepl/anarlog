@@ -1377,6 +1377,11 @@ pub const NATIVE_MENU_OVERLAY: &[(&str, &[(&str, &str)])] = &[
     (
         "ru",
         &[
+            ("Screen recording", "Запись экрана"),
+            (
+                "Shared screen capture needs Screen Recording permission in Settings",
+                "Чтобы сохранять демонстрацию экрана, откройте раздел «Разрешения» в настройках и разрешите запись экрана.",
+            ),
             (
                 "Anarlog {0} is ready to install",
                 "Anarlog {0} готов к установке",

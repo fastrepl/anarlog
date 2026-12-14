@@ -6,6 +6,8 @@ use desktop_runtime::{Result, ServiceError};
 pub enum Permission {
     Microphone,
     SystemAudio,
+    #[cfg(target_os = "macos")]
+    ScreenRecording,
     Accessibility,
     Calendar,
 }
@@ -45,6 +47,8 @@ impl NativePermissions {
         match permission {
             Permission::Microphone => self.microphone(),
             Permission::SystemAudio => self.system_audio(),
+            #[cfg(target_os = "macos")]
+            Permission::ScreenRecording => screen_recording_status(),
             Permission::Accessibility => accessibility(false),
             Permission::Calendar => calendar(false),
         }
@@ -89,6 +93,14 @@ impl NativePermissions {
         match permission {
             #[cfg(target_os = "macos")]
             Permission::Microphone => request_microphone(),
+            #[cfg(target_os = "macos")]
+            Permission::ScreenRecording => {
+                if anlg_tcc::request_screen_capture_permission() {
+                    Status::Granted
+                } else {
+                    screen_recording_status()
+                }
+            }
             // Shipping's `request_system_audio`: opening the speaker tap while something plays
             // is what shows the system audio prompt. The silence stops even if the probe fails.
             Permission::SystemAudio => {
@@ -166,6 +178,10 @@ fn settings_url(permission: Permission) -> &'static str {
             Permission::SystemAudio => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture"
             }
+            #[cfg(target_os = "macos")]
+            Permission::ScreenRecording => {
+                "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+            }
             Permission::Accessibility => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
             }
@@ -182,6 +198,44 @@ fn settings_url(permission: Permission) -> &'static str {
     } else {
         "settings://privacy"
     }
+}
+
+#[cfg(target_os = "macos")]
+pub fn screen_recording_granted() -> bool {
+    #[link(name = "CoreGraphics", kind = "framework")]
+    unsafe extern "C" {
+        fn CGPreflightScreenCaptureAccess() -> bool;
+    }
+    // SAFETY: this preflight takes no arguments and never prompts.
+    unsafe { CGPreflightScreenCaptureAccess() }
+}
+
+#[cfg(target_os = "macos")]
+fn screen_recording_status() -> Status {
+    if screen_recording_granted() {
+        return Status::Granted;
+    }
+    match anlg_tcc::screen_capture_permission_status() {
+        anlg_tcc::DENIED | anlg_tcc::GRANTED => {
+            Status::Denied("Enable Screen Recording for Anarlog in System Settings".into())
+        }
+        _ => Status::Denied(NOT_REQUESTED.into()),
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn enable_screen_recording() -> Result<()> {
+    if !super::os::headless()
+        && let Status::Denied(reason) = screen_recording_status()
+    {
+        if reason == NOT_REQUESTED {
+            anlg_tcc::request_screen_capture_permission();
+        } else {
+            super::os::open(settings_url(Permission::ScreenRecording))
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
