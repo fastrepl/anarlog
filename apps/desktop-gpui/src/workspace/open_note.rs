@@ -3687,7 +3687,9 @@ impl NoteView {
                 label,
                 recording || finalizing,
                 !finalizing,
+                None,
                 window,
+                cx,
             )
             .when(!finalizing, |button| {
                 button

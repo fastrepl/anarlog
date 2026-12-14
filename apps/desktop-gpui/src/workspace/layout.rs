@@ -366,11 +366,16 @@ impl Render for WorkspaceView {
                         .map(crate::meeting::automation::apps::display_name)
                 });
             Some(
-                crate::chat::dock_button("chat-new-note", label, false, true, window)
-                    .when_some(on_mic, |button, app| {
-                        crate::chat::will_record(button, &app, window, cx)
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx))),
+                crate::chat::dock_button(
+                    "chat-new-note",
+                    label,
+                    false,
+                    true,
+                    on_mic.as_deref(),
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx))),
             )
         };
         let surface = div()

@@ -69,13 +69,17 @@ fn field(window: &Window) -> Div {
 }
 
 /// The dock's button before Ask anything, as tall as it: our yellow, raised by a gradient, or
-/// recording red while `live`. A disabled one is dimmed and takes no hover or press.
+/// recording red while `live`. A disabled one is dimmed and takes no hover or press. `on_mic`
+/// names the app using the microphone when a click will record: a level then rises and falls in
+/// the button's microphone, and a tooltip names the app.
 pub fn dock_button(
     id: &'static str,
     label: crate::i18n::LocalizedText,
     live: bool,
     enabled: bool,
+    on_mic: Option<&str>,
     window: &Window,
+    cx: &App,
 ) -> Stateful<Div> {
     let dark = dark(window);
     let gradient = |top: u32, bottom: u32| {
@@ -171,42 +175,59 @@ pub fn dock_button(
                 button.opacity(0.5)
             }
         })
-        .child(icon(glyph, size, text))
-        .child(label.text)
-}
-
-/// Marks a dock button that will record: a red dot on its microphone and a tooltip naming the
-/// app on the microphone.
-pub fn will_record(button: Stateful<Div>, app: &str, window: &Window, cx: &App) -> Stateful<Div> {
-    let hint: SharedString = crate::i18n::tf(
-        "{0} is using the mic. Click to start recording.",
-        &[("0", app)],
-        cx,
-    )
-    .into();
-    let ring = if dark(window) {
-        rgb(0xedc671)
-    } else {
-        rgb(0xfde4a0)
-    };
-    button
-        .relative()
-        .tooltip(move |window, cx| {
-            let hint = hint.clone();
-            let colors = theme(window);
-            cx.new(move |_| Hint { hint, colors }).into()
-        })
         .child(
             div()
-                .absolute()
-                .top(px(9.))
-                .left(px(25.))
-                .size(px(8.))
-                .rounded(radius::FULL)
-                .border_1()
-                .border_color(ring)
-                .bg(rgb(0xef4444)),
+                .relative()
+                .size(px(size))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon(glyph, size, text))
+                .when(on_mic.is_some(), |glyph| glyph.child(level(text, cx))),
         )
+        .child(label.text)
+        .when_some(on_mic, |button, app| {
+            let hint: SharedString = crate::i18n::tf(
+                "{0} is using the mic. Click to start recording.",
+                &[("0", app)],
+                cx,
+            )
+            .into();
+            button.tooltip(move |window, cx| {
+                let hint = hint.clone();
+                let colors = theme(window);
+                cx.new(move |_| Hint { hint, colors }).into()
+            })
+        })
+}
+
+/// A level rising and falling inside the 16px microphone's capsule, whose inside runs from 5.2 to
+/// 10.2px across and 1.8 to 10.2px down. It's decorative and reads no audio; with reduced motion
+/// it holds still.
+fn level(color: Hsla, cx: &App) -> AnyElement {
+    const LOW: f32 = 1.5;
+    const HIGH: f32 = 6.3;
+    let fill = div()
+        .absolute()
+        .left(px(6.17))
+        .bottom(px(6.83))
+        .w(px(3.))
+        .rounded(radius::FULL)
+        .bg(color);
+    if cx.reduce_motion() {
+        return fill.h(px(LOW + (HIGH - LOW) * 0.6)).into_any_element();
+    }
+    fill.with_animation(
+        "dock-mic-level",
+        Animation::new(Duration::from_millis(1600)).repeat(),
+        |fill, delta| {
+            let swell = 0.5 - 0.5 * (std::f32::consts::TAU * delta).cos();
+            let flutter = (3. * std::f32::consts::PI * delta).sin().powi(2);
+            fill.h(px(LOW + (HIGH - LOW) * (0.6 * swell + 0.4 * flutter)))
+        },
+    )
+    .into_any_element()
 }
 
 struct Hint {
