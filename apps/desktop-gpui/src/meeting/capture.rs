@@ -4891,9 +4891,9 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
             .receive()
             .await
             .unwrap();
-        let recovery: RecoveryResolver = Arc::new(|_, _| {
-            Box::pin(async { Err(failure("a short recording has nothing to repair")) })
-        });
+        // A recording that runs long under load has audio to transcribe at Stop.
+        let (provider_url, provider) = serve_transcribing_provider().await;
+        let recovery = deepgram_resolver(provider_url);
         let batch = batch_fixture_resolver();
         let starts = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let capture = CaptureService::spawn(
@@ -4937,6 +4937,7 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
 
         capture.stop_and_wait_settled_for_test().await;
         drop(capture);
+        provider.abort();
         runtime.shutdown().await.unwrap();
     }
 
@@ -5623,6 +5624,60 @@ AudioOnlyLost + AudioBack -> AudioOnly { setup: Provider, lost: None }, repair c
                     .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                     .await
                     .unwrap();
+            }
+        });
+        (url, task)
+    }
+
+    /// A batch provider that answers every request with a one-word Deepgram transcript.
+    async fn serve_transcribing_provider() -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let task = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = Vec::new();
+                let mut buffer = [0; 4096];
+                loop {
+                    let count = stream.read(&mut buffer).await.unwrap();
+                    request.extend_from_slice(&buffer[..count]);
+                    let text = String::from_utf8_lossy(&request).to_ascii_lowercase();
+                    let complete = text.find("\r\n\r\n").is_some_and(|end| {
+                        let length = text[..end]
+                            .lines()
+                            .find_map(|line| line.strip_prefix("content-length:"))
+                            .map_or(0, |value| value.trim().parse::<usize>().unwrap());
+                        request.len() >= end + 4 + length
+                    });
+                    if count == 0 || complete {
+                        break;
+                    }
+                }
+                let body = json!({
+                    "metadata": {},
+                    "results": {
+                        "channels": [{
+                            "alternatives": [{
+                                "transcript": "recovered",
+                                "confidence": 1.0,
+                                "words": [{
+                                    "word": "recovered",
+                                    "start": 0.0,
+                                    "end": 0.2,
+                                    "confidence": 1.0,
+                                    "speaker": 0
+                                }]
+                            }]
+                        }]
+                    }
+                })
+                .to_string();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
             }
         });
         (url, task)
