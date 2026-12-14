@@ -134,7 +134,7 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
     // With a call app on the microphone, Home's New makes a note and starts recording it.
     app.app.update(|cx| {
         cx.set_global(desktop_gpui::meeting::schedule::apps::InstalledMeetingApps(
-            Arc::new(InCall),
+            Arc::new(InCall(None)),
         ))
     });
     app.press(tree.find(Role::Button, "Go home").id);
@@ -345,15 +345,19 @@ fn until_transcribed(app: &Harness) {
     });
 }
 
-/// Microsoft Teams on the microphone, as in a call; the other meeting-app reads find nothing.
-struct InCall;
+/// Microsoft Teams on the microphone, as in a call, answered once the gate opens; the other
+/// meeting-app reads find nothing.
+pub(crate) struct InCall(pub(crate) Option<Shared<oneshot::Receiver<()>>>);
 
 impl desktop_gpui::meeting::schedule::apps::MeetingApps for InCall {
     fn mic_apps(&self) -> Reply<Vec<MicApp>> {
-        futures::future::ready(Ok(vec![MicApp::new(
-            "com.microsoft.teams2",
-            "Microsoft Teams",
-        )]))
+        let gate = self.0.clone();
+        async move {
+            if let Some(gate) = gate {
+                let _ = gate.await;
+            }
+            Ok(vec![MicApp::new("com.microsoft.teams2", "Microsoft Teams")])
+        }
         .boxed()
     }
 

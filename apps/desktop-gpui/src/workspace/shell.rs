@@ -109,7 +109,7 @@ pub struct WorkspaceView {
     /// A New note waiting for the open note's title to save, with whether it records and who
     /// waits for it; newer navigation replaces it.
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>)>,
-    /// New's microphone read before it makes the note; newer navigation drops it.
+    /// New's microphone read before it makes the note; a newer page or note drops it.
     dock_create: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
@@ -1629,6 +1629,7 @@ impl WorkspaceView {
         if !self.ready {
             return;
         }
+        self.dock_create = None;
         // A title not yet committed is saved first, as leaving the note does.
         if !self.creating
             && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))

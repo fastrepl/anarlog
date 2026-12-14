@@ -214,6 +214,48 @@ fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
     app.tree().find(Role::Button, "Record");
 }
 
+/// New makes its note once it has read the microphone. A newer note or page while the read is
+/// out dropped nothing, so the read then opened a second note over it and recorded the call.
+#[test]
+fn a_newer_note_or_page_drops_news_pending_microphone_read() {
+    use futures::FutureExt as _;
+    let app = Harness::start();
+    let hold = || {
+        let (release, held) = futures::channel::oneshot::channel::<()>();
+        app.app.update(|cx| {
+            cx.set_global(desktop_gpui::meeting::schedule::apps::InstalledMeetingApps(
+                std::sync::Arc::new(crate::journey::InCall(Some(held.shared()))),
+            ))
+        });
+        release
+    };
+    let notes = note_count(&app);
+
+    let release = hold();
+    app.press(app.tree().find(Role::Button, "New").id);
+    app.keys(&[if cfg!(target_os = "macos") {
+        "cmd-n"
+    } else {
+        "ctrl-n"
+    }]);
+    let plain = current_route(&app);
+    assert_eq!(note_count(&app), notes + 1);
+    release.send(()).unwrap();
+    app.settle();
+    assert_eq!(note_count(&app), notes + 1);
+    assert_eq!(current_route(&app), plain);
+    assert!(app.tree().try_find(Role::Button, "Stop").is_none());
+
+    let release = hold();
+    app.open(Route::Home);
+    app.press(app.tree().find(Role::Button, "New").id);
+    app.open(Route::Folder("f-northwind".into()));
+    release.send(()).unwrap();
+    app.settle();
+    assert_eq!(note_count(&app), notes + 1);
+    assert_eq!(current_route(&app), Route::Folder("f-northwind".into()));
+}
+
 /// ⌘N on a note whose title is still being saved waits for the save; leaving for Home before it
 /// lands cancels it, so no note is created and Home stays open.
 #[test]
