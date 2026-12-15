@@ -39,7 +39,7 @@ fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::S
 }
 
 /// A navigation row: the active fill, or a hover fill, behind its icon and label.
-fn nav_item(
+pub(crate) fn nav_item(
     id: impl Into<gpui::ElementId>,
     active: bool,
     colors: Theme,

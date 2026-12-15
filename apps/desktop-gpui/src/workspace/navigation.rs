@@ -35,15 +35,14 @@ impl Route {
             "automations" => Self::Automations,
             "folders" => Self::Folders,
             "audio" => Self::Settings("meetings".into()),
-            "transcription" | "intelligence" | "dictionary" | "personalization" => {
-                Self::Settings("ai".into())
+            "ai" | "voice" | "dictionary" | "personalization" => {
+                Self::Settings("transcription".into())
             }
             "data" => Self::Settings("imports".into()),
             "account" | "billing" | "stats" | "insights" | "app" | "meetings" | "appearance"
             | "sync" | "team" | "notifications" | "imports" | "developers" | "privacy"
-            | "permissions" | "ai" | "dictation" | "todo" | "referrals" | "crm" => {
-                Self::Settings(section.into())
-            }
+            | "permissions" | "transcription" | "intelligence" | "dictation" | "todo"
+            | "referrals" | "crm" => Self::Settings(section.into()),
             _ => Self::Settings("app".into()),
         }
     }
@@ -675,14 +674,16 @@ mod tests {
         assert_eq!(nav.current().unwrap().return_to.as_ref().unwrap().0, note);
         nav.close(note);
         assert!(nav.current().unwrap().return_to.is_none());
-        for old in [
-            "transcription",
-            "intelligence",
-            "dictionary",
-            "personalization",
-        ] {
-            assert_eq!(Route::settings(old), Route::Settings("ai".into()));
+        for old in ["ai", "voice", "dictionary", "personalization"] {
+            assert_eq!(
+                Route::settings(old),
+                Route::Settings("transcription".into())
+            );
         }
+        assert_eq!(
+            Route::settings("intelligence"),
+            Route::Settings("intelligence".into())
+        );
         assert_eq!(Route::settings("folders"), Route::Folders);
         assert_eq!(Route::settings("removed"), Route::Settings("app".into()));
         assert_eq!(
