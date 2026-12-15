@@ -336,7 +336,10 @@ impl FolderPicker {
             .gap_2()
             .px_3()
             .py(px(6.))
-            .rounded(radius::FULL)
+            .rounded(radius::nested(
+                radius::nested(radius::FLOATING, radius::FLOATING_INSET),
+                px(9.),
+            ))
             .text_sm()
             .line_height(px(20.))
             .text_color(colors.foreground)
@@ -371,7 +374,7 @@ impl Render for FolderPicker {
             .capture_key_down(cx.listener(Self::key))
             .child(
                 div()
-                    .rounded(radius::LG)
+                    .rounded(radius::nested(radius::FLOATING, radius::FLOATING_INSET))
                     .border_1()
                     .border_color(colors.app_floating_border)
                     .bg(colors.app_floating_panel)
@@ -446,7 +449,7 @@ impl Render for FolderPicker {
                     .gap_1()
                     .px_3()
                     .py(px(6.))
-                    .rounded_b(radius::LG)
+                    .rounded_b(radius::nested(radius::FLOATING, radius::FLOATING_INSET))
                     .text_xs()
                     .line_height(px(16.))
                     .font_weight(crate::ui::theme::MEDIUM)

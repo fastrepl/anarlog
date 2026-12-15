@@ -78,7 +78,7 @@ pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
     div()
         .w(px(width))
         .p(px(2.))
-        .rounded(radius::XL)
+        .rounded(radius::FLOATING)
         .border_1()
         .border_color(colors.app_floating_border)
         .bg(colors.app_floating_chrome)
@@ -88,7 +88,7 @@ pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
 pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
     div()
         .p(px(6.))
-        .rounded(radius::LG)
+        .rounded(radius::nested(radius::FLOATING, radius::FLOATING_INSET))
         .border_1()
         .border_color(colors.app_floating_border)
         .bg(colors.app_floating_panel)

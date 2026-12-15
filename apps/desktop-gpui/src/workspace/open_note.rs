@@ -4031,7 +4031,7 @@ impl NoteView {
             .w(px(NOTE_MENU_WIDTH))
             .occlude()
             .p(px(2.))
-            .rounded(radius::XL)
+            .rounded(radius::FLOATING)
             .border_1()
             .border_color(colors.app_floating_border)
             .bg(colors.app_floating_chrome)
@@ -4085,7 +4085,7 @@ impl NoteView {
             .child(
                 div()
                     .p(px(6.))
-                    .rounded(radius::LG)
+                    .rounded(radius::nested(radius::FLOATING, radius::FLOATING_INSET))
                     .border_1()
                     .border_color(colors.app_floating_border)
                     .bg(colors.app_floating_panel)
@@ -4122,7 +4122,10 @@ impl NoteView {
                             .gap_2()
                             .px_3()
                             .py(px(6.))
-                            .rounded(radius::FULL)
+                            .rounded(radius::nested(
+                                radius::nested(radius::FLOATING, radius::FLOATING_INSET),
+                                px(7.),
+                            ))
                             .text_sm()
                             .line_height(px(20.))
                             .when(destructive, |view| view.text_color(red))
@@ -4204,7 +4207,7 @@ impl NoteView {
                         .w_full()
                         .occlude()
                         .p(px(2.))
-                        .rounded(radius::XL)
+                        .rounded(radius::FLOATING)
                         .border_1()
                         .border_color(colors.app_floating_border)
                         .bg(colors.app_floating_chrome)

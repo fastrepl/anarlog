@@ -21,6 +21,19 @@ pub mod radius {
     /// Single-line interactive controls (buttons, icon buttons, inputs/search, selects, segmented
     /// controls, chips/badges), single-line nav/menu rows, pills, indicators and circular avatars.
     pub const FULL: Pixels = px(9999.);
+    /// The chrome ring of floating menus and popovers.
+    pub const FLOATING: Pixels = px(16.);
+    /// The chrome ring's padding and border, between it and the panel inside.
+    pub const FLOATING_INSET: Pixels = px(3.);
+
+    /// Continuous corners for every rounded shape, close to Apple's.
+    pub const SMOOTHING: f32 = 0.6;
+
+    /// The radius of a shape `inset` inside one whose corners have radius `outer`, so both
+    /// corners share a center, but never below [`SM`].
+    pub fn nested(outer: Pixels, inset: Pixels) -> Pixels {
+        (outer - inset).max(SM)
+    }
 
     /// Clamps a uniform radius to half the quad's shorter side for raw `Window::paint_quad`
     /// calls, which do not clamp `corner_radii` automatically.

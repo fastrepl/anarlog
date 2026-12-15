@@ -62,6 +62,14 @@ fn main() {
     // The runtime answers from its own threads, so the dispatcher must wait for real I/O.
     cx.allow_parking();
     cx.update(UiFonts::init);
+    cx.update(|cx| {
+        cx.set_corner_smoothing(
+            std::env::var("ANLG_CORNER_SMOOTHING")
+                .ok()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(desktop_gpui::ui::theme::radius::SMOOTHING),
+        )
+    });
     cx.update(|cx| cx.bind_keys(desktop_gpui::native_events::workspace_bindings(cx)));
     cx.update(|cx| {
         cx.set_global(Zoom::load(profile.path().join("zoom.json")));
