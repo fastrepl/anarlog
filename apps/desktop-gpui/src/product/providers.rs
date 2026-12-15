@@ -6922,6 +6922,16 @@ mod tests {
             let button = cx.debug_bounds("add-model").expect("Add model");
             cx.simulate_click(button.center(), gpui::Modifiers::none());
             cx.update(|window, cx| window.draw(cx).clear(cx));
+            // On-device models follow the providers, below the list's fold.
+            let list = cx
+                .debug_bounds("add-model-options")
+                .expect("the Add model list");
+            cx.simulate_event(gpui::ScrollEvent {
+                position: list.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10_000.))),
+                ..Default::default()
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
             let model = cx
                 .debug_bounds("add-model-parakeet")
                 .expect("the transcription model in Add model");

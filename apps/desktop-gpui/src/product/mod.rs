@@ -1149,6 +1149,7 @@ impl ProductPane {
             .child(
                 div()
                     .id("add-model-options")
+                    .debug_selector(|| "add-model-options".into())
                     .max_h(px(320.))
                     .overflow_y_scroll()
                     .flex()
