@@ -283,7 +283,9 @@ async fn zoom_scribe_fast_uploads_beyond_documented_limit_and_preserves_gateway_
         let server = MockServer::start().await;
         let response = if status == 200 {
             ResponseTemplate::new(status).set_body_json(json!({
-                "result": {"text_display": "Large recording.", "segments": []}
+                "result": {"text_display": "Large recording.", "segments": [
+                    {"start": 0.0, "end": 1.0, "text": "Large recording.", "speaker": "Speaker 1"}
+                ]}
             }))
         } else {
             ResponseTemplate::new(status).set_body_raw(
@@ -608,7 +610,7 @@ async fn zoom_scribe_fast_does_not_label_a_silent_chunk_as_synthetic_text() {
 }
 
 #[tokio::test]
-async fn zoom_scribe_fast_does_not_report_unattributed_stereo_text_as_silence() {
+async fn zoom_scribe_fast_rejects_display_text_without_segments() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
     let server = MockServer::start().await;
     Mock::given(method("POST"))
@@ -620,16 +622,21 @@ async fn zoom_scribe_fast_does_not_report_unattributed_stereo_text_as_silence() 
         .await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), b"RIFF\0\0\0\0WAVE").unwrap();
-    let error = BatchClient::<ZoomScribeAdapter>::builder()
-        .api_base(server.uri())
-        .api_key("test-key")
-        .params(ListenParams {
-            channels: 2,
-            ..Default::default()
-        })
-        .build()
-        .transcribe_file(file.path())
-        .await
-        .unwrap_err();
-    assert!(matches!(error, crate::Error::ProviderFailure { .. }));
+    for channels in [1, 2] {
+        let error = BatchClient::<ZoomScribeAdapter>::builder()
+            .api_base(server.uri())
+            .api_key("test-key")
+            .params(ListenParams {
+                channels,
+                ..Default::default()
+            })
+            .build()
+            .transcribe_file(file.path())
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, crate::Error::ProviderFailure { .. }),
+            "{channels} channel(s)"
+        );
+    }
 }

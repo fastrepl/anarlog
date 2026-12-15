@@ -187,6 +187,12 @@ struct FastWord {
 }
 
 fn convert(response: FastResponse, params: &ListenParams) -> Result<Response, Error> {
+    if response.result.segments.is_empty() && !response.result.text_display.trim().is_empty() {
+        return Err(Error::provider_failure(
+            "Zoom Scribe returned text without segments",
+            false,
+        ));
+    }
     let channels = params.channels;
     let selected_model = super::resolve_model(params.model.as_deref());
     let mut alternatives: Vec<_> = (0..channels)
@@ -233,15 +239,6 @@ fn convert(response: FastResponse, params: &ListenParams) -> Result<Response, Er
     }
     if channels == 1 && !response.result.text_display.is_empty() {
         alternatives[0].transcript = response.result.text_display;
-    } else if alternatives
-        .iter()
-        .all(|alternative| alternative.transcript.is_empty())
-        && !response.result.text_display.trim().is_empty()
-    {
-        return Err(Error::provider_failure(
-            "Zoom Scribe returned text without channel segments",
-            false,
-        ));
     }
     let mut result = Response {
         metadata: json!({
