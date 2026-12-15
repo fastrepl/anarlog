@@ -131,7 +131,8 @@ for page in Voice Intelligence; do
     if click '*' 'Add model'; then
       away
       shot "macos-settings-$name-add-model"
-      se 'key code 53'
+      click '*' Cancel || se 'key code 53'
+      away
       sleep 1
     fi
   fi
