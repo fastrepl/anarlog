@@ -104,10 +104,13 @@ fn local_day(now_ms: i64) -> Option<NaiveDate> {
 }
 
 fn next_local_midnight(now_ms: i64) -> Option<i64> {
-    let midnight = local_day(now_ms)?.succ_opt()?.and_hms_opt(0, 0, 0)?;
-    Local
-        .from_local_datetime(&midnight)
-        .earliest()
+    let day = local_day(now_ms)?.succ_opt()?;
+    (0..=2)
+        .find_map(|hour| {
+            Local
+                .from_local_datetime(&day.and_hms_opt(hour, 0, 0)?)
+                .earliest()
+        })
         .map(|time| time.timestamp_millis())
 }
 
