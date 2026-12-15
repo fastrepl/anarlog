@@ -121,7 +121,7 @@ wait_for 'Search settings' 60 settings || echo "::warning::settings: Settings di
 front
 shot macos-settings-general
 
-click '*' Team && away && shot macos-settings-team
+click '*' Team prefix && away && shot macos-settings-team
 click '*' AI && away && shot macos-settings-ai
 for page in Voice Intelligence; do
   name=$(tr '[:upper:]' '[:lower:]' <<<"$page")
