@@ -57,8 +57,6 @@ create_status=$(curl \
     "$base_url/v1/workspaces/workspace-a/capture-jobs/job-a")
 test "$create_status" = 201
 
-# Appending events requires an active worker lease, so claim the job first
-# and thread the returned lease identity through the append payload.
 claim_response=$(curl \
     --connect-timeout 3 \
     --max-time 10 \

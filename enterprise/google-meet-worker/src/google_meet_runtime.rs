@@ -36,17 +36,12 @@ pub struct GoogleMeetRuntime<S> {
     media: MediaState,
 }
 
-// Media lifecycle as one tagged state: retry artifacts (the frozen capture
-// duration) exist only in the variant that can use them, so field
-// combinations that do not describe a valid lifecycle are unrepresentable.
 enum MediaState {
     Idle,
     Open {
         capture: BrowserCapture,
         started_at: tokio::time::Instant,
     },
-    // Sink finalization failed retryably; the duration is frozen from the
-    // first attempt so retries stay idempotent.
     Finalizing {
         capture_duration: Duration,
     },
