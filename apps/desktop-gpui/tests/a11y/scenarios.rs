@@ -1213,6 +1213,27 @@ fn settings_navigation_and_controls_are_named() {
             .count(),
         1
     );
+
+    app.open(Route::Settings("intelligence".into()));
+    app.tree().find(Role::TextInput, "Model");
+    app.open(Route::Settings("ai".into()));
+    app.press(app.tree().find(Role::Button, "Add model").id);
+    let dialog = app
+        .tree()
+        .find(Role::Dialog, "Add model")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll_at(center(dialog), -5000.);
+    app.press(
+        app.tree()
+            .find(Role::Dialog, "Add model")
+            .find(Role::Button, "Custom")
+            .id,
+    );
+    let tree = app.tree();
+    tree.find(Role::TextInput, "Base URL");
+    tree.find(Role::PasswordInput, "API Key");
 }
 
 /// Controls a screen reader can land on must say what they are.
