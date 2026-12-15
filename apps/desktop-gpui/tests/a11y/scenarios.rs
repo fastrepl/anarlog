@@ -1,6 +1,6 @@
 use desktop_gpui::workspace::navigation::Route;
 use desktop_runtime::SessionId;
-use gpui::Role;
+use gpui::{Role, TouchPhase};
 
 use crate::Harness;
 
@@ -758,18 +758,27 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
             .map(|node| node.id)
     };
     assert!(open_calendar(&app).is_none());
-    app.wheel(notes, 20.);
+    app.wheel(notes, 100.);
     assert!(
         open_calendar(&app).is_none(),
-        "a nudge past the top isn't enough"
+        "a scroll on past the top isn't a firm pull"
     );
     app.wheel(notes, 20.);
-    app.press(open_calendar(&app).expect("Open calendar after a pull past the top"));
+    app.press(open_calendar(&app).expect("Open calendar after a firm pull past the top"));
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(current_route(&app), Route::Home);
     assert!(open_calendar(&app).is_none());
-    app.wheel(notes, 60.);
+    // A flick's coast into the top doesn't count, only distance pulled with the fingers down.
+    app.swipe(notes, 40., TouchPhase::Started);
+    app.swipe(notes, 0., TouchPhase::Ended);
+    app.wheel(notes, 400.);
+    assert!(
+        open_calendar(&app).is_none(),
+        "a flick coasting past the top doesn't pop it"
+    );
+    app.swipe(notes, 0., TouchPhase::Started);
+    app.wheel(notes, 120.);
     assert!(open_calendar(&app).is_some());
     app.wheel(notes, -20.);
     assert!(open_calendar(&app).is_none(), "scrolling down hides it");
