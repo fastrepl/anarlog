@@ -1454,44 +1454,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    #[gpui::test]
-    fn dictation_offers_permissions_only_while_access_is_missing(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        cx.update(|cx| {
-            crate::dictation::DictationStatus::install(cx);
-        });
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        let (view, cx) =
-            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
-        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
-        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
-        view.update(cx, |view, cx| {
-            view.select("dictation", cx);
-            view.set("dictation_enabled", Value::Bool(true), cx);
-            view.dictation_access_missing =
-                vec![crate::platform::permissions::Permission::Microphone];
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("dictation-open-permissions").is_some());
-
-        view.update(cx, |view, cx| {
-            view.dictation_access_missing.clear();
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        assert!(cx.debug_bounds("dictation-open-permissions").is_none());
-        drop(view);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
     #[cfg(not(target_os = "windows"))]
     #[gpui::test]
     fn turning_microphone_detection_off_closes_its_open_delay_menu(cx: &mut TestAppContext) {

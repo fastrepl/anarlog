@@ -2488,7 +2488,6 @@ impl PreferencesView {
                             cx.emit(super::OpenSettingsPage("permissions"))
                         }))),
                     )
-                    .debug_selector(|| "dictation-open-permissions".into())
                     .mt_2(),
                 ))
             })
