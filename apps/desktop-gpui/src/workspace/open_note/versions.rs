@@ -203,6 +203,8 @@ struct Viewing {
     body: Option<(Conflict, Entity<EditorPane>)>,
     /// The version whose Copy was pressed last.
     copied: Option<Arc<str>>,
+    focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
 }
 
 struct History {
@@ -399,6 +401,7 @@ impl NoteView {
     /// Opens the newest kept title and body in place of the memo.
     pub(super) fn view_kept_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select_tab(super::NoteTab::Memos, cx);
+        let memo = self.memo();
         let title = self
             .versions
             .kept()
@@ -416,8 +419,16 @@ impl NoteView {
                             runtime: self.runtime.clone(),
                         };
                         let return_focus = cx.focus_handle();
-                        let preview = cx.new(|cx| {
-                            EditorPane::external(context, document, true, return_focus, window, cx)
+                        let preview = cx.new(|cx| match &memo {
+                            Some(memo) => EditorPane::preview_of(memo, document, window, cx),
+                            None => EditorPane::external(
+                                context,
+                                document,
+                                true,
+                                return_focus,
+                                window,
+                                cx,
+                            ),
                         });
                         Some((conflict, preview))
                     }
@@ -428,13 +439,27 @@ impl NoteView {
                 }
             });
         if title.is_some() || body.is_some() {
+            let focus = cx.focus_handle();
             self.versions.viewing = Some(Viewing {
                 title,
                 body,
                 copied: None,
+                focus: focus.clone(),
+                return_focus: window.focused(cx),
             });
+            focus.focus(window, cx);
         }
         cx.notify();
+    }
+
+    /// The version view's × and Escape: focus goes back where it was before View.
+    fn dismiss_kept_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(viewing) = self.versions.viewing.take() {
+            if let Some(focus) = viewing.return_focus {
+                focus.focus(window, cx);
+            }
+            cx.notify();
+        }
     }
 
     pub(super) fn close_kept_version(&mut self, cx: &mut Context<Self>) {
@@ -928,7 +953,9 @@ impl NoteView {
                             .rounded(radius::FULL)
                             .cursor_pointer()
                             .hover(|style| style.bg(colors.accent))
-                            .on_click(cx.listener(|this, _, _, cx| this.close_kept_version(cx)))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dismiss_kept_version(window, cx)
+                            }))
                             .child(icon("editor/XIcon.svg", 14., colors.foreground)),
                     ),
             );
@@ -1002,12 +1029,13 @@ impl NoteView {
             div()
                 .id("kept-version")
                 .a11y_group(gpui::Role::Group, label)
+                .track_focus(&viewing.focus)
                 .size_full()
                 .flex()
                 .flex_col()
-                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                     if event.keystroke.key == "escape" {
-                        this.close_kept_version(cx);
+                        this.dismiss_kept_version(window, cx);
                         cx.stop_propagation();
                     }
                 }))

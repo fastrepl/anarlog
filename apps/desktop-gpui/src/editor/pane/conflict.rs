@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use desktop_runtime::{DocumentSnapshot, ServiceError};
-use gpui::{Context, Task};
+use gpui::{Context, Entity, Task, Window};
 
 use super::{DocumentLifecycle, EditorPane, SyncState, normalize_stored_prosemirror, with_title};
 use crate::editor::{
@@ -179,6 +179,37 @@ impl EditorPane {
     /// version of the note.
     pub fn stored_document(body: Arc<str>, format: &str) -> Result<Document, String> {
         Document::parse(stored_prosemirror(body, format)?)
+    }
+
+    /// `document` read-only, as another version of `memo`'s note: its images and files resolve
+    /// through the memo's attachments.
+    pub fn preview_of(
+        memo: &Entity<EditorPane>,
+        document: Document,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (context, init, attachments) = {
+            let memo = memo.read(cx);
+            (
+                memo.context.clone(),
+                memo.init.clone(),
+                memo.attachment_service.clone(),
+            )
+        };
+        let mut preview = Self::external(
+            context,
+            document,
+            true,
+            init.return_focus.clone(),
+            window,
+            cx,
+        );
+        preview.init.session_id = init.session_id;
+        preview.init.document.id = init.document.id;
+        preview.init.document.session_id = init.document.session_id;
+        preview.attachment_service = attachments;
+        preview
     }
 
     /// Copies the whole document, as Select All then Copy would.
