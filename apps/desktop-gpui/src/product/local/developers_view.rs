@@ -3,7 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use desktop_runtime::{Result, RuntimeHandle};
+use desktop_runtime::{Result, RuntimeHandle, ServiceError};
 use futures::future::BoxFuture;
 use gpui::{
     Animation, AnimationExt, AnyElement, ClipboardItem, Context, Div, ElementId, Entity,
@@ -27,6 +27,7 @@ use crate::{
         account_view::plan_gate,
         cloud::cloud_api::{CloudApi, CloudApiKey},
         controls,
+        sharing::SharingCloud,
     },
     ui::{
         input::{InputEvent, TextInput},
@@ -104,6 +105,7 @@ pub struct DevelopersView {
     settings: Load<bool>,
     settings_requested: bool,
     toggling: bool,
+    signing_in: bool,
     keys: Vec<CloudApiKey>,
     created_key: Option<String>,
     creating_key: bool,
@@ -155,6 +157,7 @@ impl DevelopersView {
             settings: Load::Pending,
             settings_requested: false,
             toggling: false,
+            signing_in: false,
             keys: Vec::new(),
             created_key: None,
             creating_key: false,
@@ -443,6 +446,28 @@ impl DevelopersView {
                     }
                 }
                 Err(error) => this.settings = Load::Failed(error.to_string()),
+            },
+            cx,
+        );
+    }
+
+    fn sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            return;
+        };
+        self.signing_in = true;
+        self.run(
+            cloud.sign_in(),
+            |this, result, cx| {
+                this.signing_in = false;
+                match result {
+                    Ok(()) | Err(ServiceError::Cancelled | ServiceError::Closed) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, "sign-in from Cloud API did not start");
+                        let failed = i18n::t_resolved("Couldn't open sign-in. Try again.", cx);
+                        this.toast_resolved(Tone::Error, failed.text, failed.locale, cx);
+                    }
+                }
             },
             cx,
         );
@@ -1147,6 +1172,36 @@ impl DevelopersView {
 
     fn cloud_section(&mut self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let current = account::current(cx);
+        let signed_out = cx
+            .try_global::<account::Account>()
+            .is_some_and(|account| !account.signed_in());
+        if signed_out {
+            let action = i18n::t_resolved(
+                if self.signing_in {
+                    "Opening…"
+                } else {
+                    "Sign in"
+                },
+                cx,
+            );
+            return div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_4()
+                .child(Self::cloud_heading(None, colors, cx))
+                .child(
+                    Button::new("cloud-api-sign-in", ButtonVariant::Outline, colors)
+                        .disabled(self.signing_in)
+                        .a11y_button(action.text)
+                        .a11y_language(action.locale)
+                        .when(!self.signing_in, |button| {
+                            button.on_click(cx.listener(|this, _, _, cx| this.sign_in(cx)))
+                        })
+                        .child(action.text),
+                )
+                .into_any_element();
+        }
         if current.claims.is_none() {
             return div()
                 .flex()
