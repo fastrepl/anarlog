@@ -162,6 +162,10 @@ fn main() {
         navigation(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("list-sidebars") {
+        list_sidebars(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
         toasts(&mut cx, window, &out);
         return;
@@ -471,6 +475,25 @@ fn navigation(
     capture(cx, window, out, "nav-home-no-upcoming");
     open(cx, window, Route::settings("app"));
     capture(cx, window, out, "nav-settings");
+}
+
+/// The list sidebars of Folders, Templates, Automations and Contacts after the main window's
+/// navigation sidebar, to compare their rows, search fields and back arrows with it.
+fn list_sidebars(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    for (name, route) in [
+        ("list-sidebar-main", Route::Home),
+        ("list-sidebar-folders", Route::Folders),
+        ("list-sidebar-templates", Route::Templates),
+        ("list-sidebar-automations", Route::Automations),
+        ("list-sidebar-contacts", Route::Contacts),
+    ] {
+        open(cx, window, route);
+        capture(cx, window, out, name);
+    }
 }
 
 /// Settings → General's spoken-languages field: its placeholder, one chip, a chip beside typed
