@@ -6,7 +6,10 @@ use desktop_runtime::{DocumentSnapshot, ServiceError};
 use gpui::{Context, Task};
 
 use super::{DocumentLifecycle, EditorPane, SyncState, normalize_stored_prosemirror, with_title};
-use crate::editor::{document::Document, model::EditorModel};
+use crate::editor::{
+    document::Document,
+    model::{EditorModel, Selection},
+};
 
 impl EditorPane {
     /// A save that lost to another revision of the note, once that revision has loaded.
@@ -154,6 +157,23 @@ impl EditorPane {
         })
     }
 
+    /// A stored body as the editor opens it, for a read-only `external` preview such as another
+    /// device's version of the note.
+    pub fn stored_document(body: Arc<str>, format: &str) -> Result<Document, String> {
+        Document::parse(stored_prosemirror(body, format)?)
+    }
+
+    /// Copies the whole document, as Select All then Copy would.
+    pub fn copy_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(model) = &mut self.model {
+            model.selection = Selection {
+                anchor: 0,
+                head: model.document.units(),
+            };
+        }
+        self.copy(false, cx);
+    }
+
     fn parse_stored(
         &self,
         body: Arc<str>,
@@ -162,11 +182,7 @@ impl EditorPane {
     ) -> Task<Result<Document, String>> {
         let title = self.title.clone();
         cx.background_executor().spawn(async move {
-            let body: Arc<str> = match format.as_ref() {
-                "prosemirror_json" => normalize_stored_prosemirror(body),
-                "markdown" => anlg_tiptap::md_to_tiptap_json(&body)?.to_string().into(),
-                format => return Err(format!("Unsupported stored format: {format}")),
-            };
+            let body = stored_prosemirror(body, &format)?;
             Document::parse(with_title(body, title.as_deref()))
         })
     }
@@ -201,6 +217,14 @@ impl EditorPane {
         self.invalidate_spellcheck();
         self.record_share_source_edit(cx);
         Ok(())
+    }
+}
+
+fn stored_prosemirror(body: Arc<str>, format: &str) -> Result<Arc<str>, String> {
+    match format {
+        "prosemirror_json" => Ok(normalize_stored_prosemirror(body)),
+        "markdown" => Ok(anlg_tiptap::md_to_tiptap_json(&body)?.to_string().into()),
+        format => Err(format!("Unsupported stored format: {format}")),
     }
 }
 

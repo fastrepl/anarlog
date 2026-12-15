@@ -4531,6 +4531,10 @@ impl Render for NoteView {
             ),
             (body, _) => body,
         };
+        let body = ready
+            .then(|| self.kept_version_view(colors, cx))
+            .flatten()
+            .or(body);
         let target = ready.then(|| self.find_target(&current)).flatten();
         let searchable = target.is_some();
         self.find.update(cx, |find, cx| {

@@ -485,6 +485,10 @@ msgstr ""
 msgid "Already taken"
 msgstr ""
 
+#: src/workspace/open_note/versions.rs
+msgid "Also edited on another device"
+msgstr ""
+
 #: src/session/components/outer-header/overflow/always-on-top.tsx
 msgid "Always on Top"
 msgstr ""
@@ -4975,6 +4979,10 @@ msgstr ""
 msgid "Tip: The Anarlog team loves our users!"
 msgstr ""
 
+#: src/workspace/open_note/versions.rs
+msgid "Title"
+msgstr ""
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "Today"
 msgstr ""
@@ -5280,6 +5288,10 @@ msgstr ""
 msgid "Use this domain for links shared from this workspace."
 msgstr ""
 
+#: src/workspace/open_note/versions.rs
+msgid "Use this title"
+msgstr ""
+
 #: src/lock/screen.tsx
 msgid "Use Touch ID or enter your password to view."
 msgstr ""
@@ -5294,6 +5306,10 @@ msgstr ""
 
 #: src/settings/team/index.tsx
 msgid "Verify domain"
+msgstr ""
+
+#: src/workspace/open_note/versions.rs
+msgid "Version from another device"
 msgstr ""
 
 #: src/session/components/outer-header/overflow/index.tsx
@@ -5573,6 +5589,10 @@ msgstr ""
 #: src/settings/referrals.tsx
 msgid "Your trial or paid subscription is extended by one month. No payment from your friend is required."
 msgstr "내 체험 또는 유료 구독 기간이 한 달 연장돼요. 친구가 결제할 필요는 없어요."
+
+#: src/workspace/open_note/versions.rs
+msgid "Your version from this device"
+msgstr ""
 
 #: src/settings/stats/insights.tsx
 msgid "Your week at a glance"

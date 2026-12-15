@@ -1830,22 +1830,12 @@ impl SyncView {
 /// `SyncHealthSection`: shown only when something needs attention.
 fn health(state: &SyncState, colors: &Theme) -> Option<Div> {
     let health = &state.health;
-    if health.conflicted_notes == 0 && health.pending_update == 0 && health.too_large == 0 {
+    if health.pending_update == 0 && health.too_large == 0 {
         return None;
     }
     let plural =
         |count: u32, one: &str, many: String| if count == 1 { one.to_owned() } else { many };
     let mut lines = Vec::new();
-    if health.conflicted_notes > 0 {
-        lines.push(plural(
-            health.conflicted_notes,
-            "1 note has a version from another device",
-            format!(
-                "{} notes have a version from another device",
-                health.conflicted_notes
-            ),
-        ));
-    }
     if health.pending_update > 0 {
         lines.push(plural(
             health.pending_update,
