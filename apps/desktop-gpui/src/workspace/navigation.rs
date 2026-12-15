@@ -35,6 +35,7 @@ impl Route {
             "automations" => Self::Automations,
             "folders" => Self::Folders,
             "audio" => Self::Settings("meetings".into()),
+            "keyboard" | "hotkeys" => Self::Settings("shortcuts".into()),
             "ai" | "voice" | "dictionary" | "personalization" => {
                 Self::Settings("transcription".into())
             }
@@ -686,6 +687,9 @@ mod tests {
             Route::settings("intelligence"),
             Route::Settings("intelligence".into())
         );
+        for old in ["keyboard", "hotkeys"] {
+            assert_eq!(Route::settings(old), Route::Settings("shortcuts".into()));
+        }
         assert_eq!(Route::settings("folders"), Route::Folders);
         assert_eq!(Route::settings("removed"), Route::Settings("app".into()));
         assert_eq!(
