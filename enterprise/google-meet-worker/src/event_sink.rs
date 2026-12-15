@@ -1,13 +1,11 @@
 use std::{collections::VecDeque, time::Duration};
 
-use anlg_meeting_capture::{CaptureEvent, CaptureWorkerCheckpoint};
-// The exact capture wire contract is owned by the shared MIT-layer module;
-// this sink only adds HTTP, retries, and validation on top of it.
 pub use anlg_meeting_capture::wire::CaptureJobLease as WorkerLease;
 use anlg_meeting_capture::wire::{
     AppendCaptureEventRequest, CaptureJobCheckpoint, CaptureJobLeaseIdentity,
     ClaimCaptureJobRequest, RenewCaptureJobLeaseRequest,
 };
+use anlg_meeting_capture::{CaptureEvent, CaptureWorkerCheckpoint};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use reqwest::StatusCode;

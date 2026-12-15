@@ -1,4 +1,3 @@
-// Source-informed adaptation of Vexa v0.12.18 gmeet-capture.ts and pcm-capture.ts.
 // Licensed under Apache-2.0; see ../THIRD_PARTY_NOTICES.md and ../third-party/VEXA-LICENSE.
 
 use std::collections::HashMap;

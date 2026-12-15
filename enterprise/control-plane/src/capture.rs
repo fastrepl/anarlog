@@ -1,10 +1,8 @@
-use anlg_meeting_capture::{BotState, CaptureProviderKind, MeetingReference};
-// The exact capture wire contract is owned by the shared MIT-layer module and
-// used unchanged by the control plane and every capture worker.
 pub use anlg_meeting_capture::wire::{
     AppendCaptureEventRequest, CaptureJob, CaptureJobCheckpoint, CaptureJobLease,
     CaptureJobLeaseIdentity, ClaimCaptureJobRequest, RenewCaptureJobLeaseRequest,
 };
+use anlg_meeting_capture::{BotState, CaptureProviderKind, MeetingReference};
 use anlg_session_ingest::SessionIngestEnvelope;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
