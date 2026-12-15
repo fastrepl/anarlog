@@ -396,8 +396,9 @@ impl NoteView {
         }
     }
 
-    /// Opens the newest kept title and body in place of the note's body.
+    /// Opens the newest kept title and body in place of the memo.
     pub(super) fn view_kept_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_tab(super::NoteTab::Memos, cx);
         let title = self
             .versions
             .kept()
@@ -436,9 +437,14 @@ impl NoteView {
         cx.notify();
     }
 
-    fn close_kept_version(&mut self, cx: &mut Context<Self>) {
-        self.versions.viewing = None;
-        cx.notify();
+    pub(super) fn close_kept_version(&mut self, cx: &mut Context<Self>) {
+        if self.versions.viewing.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn is_viewing_kept_version(&self) -> bool {
+        self.versions.viewing.is_some()
     }
 
     fn copy_kept_version(&mut self, title: bool, cx: &mut Context<Self>) {
