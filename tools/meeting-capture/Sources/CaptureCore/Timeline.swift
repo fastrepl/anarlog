@@ -2,6 +2,7 @@ import Foundation
 
 public enum CaptureError: Error, LocalizedError {
   case invalid(String)
+  /// A refusal Anarlog acts on by `code`, such as `microphone_not_default`.
   case refused(code: String, message: String)
 
   public var errorDescription: String? {
@@ -18,6 +19,8 @@ public enum CaptureError: Error, LocalizedError {
   }
 }
 
+/// All sources use the Core Media host clock, never wall time or callback arrival time.
+/// Pauses remain silence in the files so metadata timestamps never need rebasing.
 public struct CaptureTimeline {
   public let origin: Double
   private var windows: [(start: Double, end: Double?)]
@@ -32,6 +35,7 @@ public struct CaptureTimeline {
 
   public var paused: Bool { windows.last?.end != nil }
 
+  /// Reject a slow UI read that began before the most recent resume boundary.
   public func acceptsObservation(startedAt time: Double) -> Bool {
     !ended && !paused && time.isFinite && time >= windows.last!.start
   }
@@ -72,6 +76,7 @@ public struct CaptureTimeline {
       let low = max(start, window.start)
       let high = min(end, window.end ?? end)
       guard high > low else { return nil }
+      // Include only samples whose entire interval is inside a recording window.
       let first = max(0, min(frames, Int(ceil((low - start) * rate - 0.00001))))
       let last = max(0, min(frames, Int(floor((high - start) * rate + 0.00001))))
       return first < last ? first..<last : nil

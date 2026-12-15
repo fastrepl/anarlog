@@ -1,3 +1,5 @@
+// The brand logos are Iconify's `logos:*` set as shipping renders them; `MarkdownMark` is
+// `apps/desktop/public/assets/markdown-mark.svg`.
 import {
   ArrowDown01Icon,
   ArrowRight02Icon,

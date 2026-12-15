@@ -1,6 +1,8 @@
 import ApplicationServices
 import Foundation
 
+/// One reader per selected process. No global tree, permission prompt, or AX mutation.
+/// Read it on a dedicated queue, never on audio callbacks or the audio writer queue.
 public final class MeetingAXReader {
   private let application: AXUIElement
   private let bundleID: String
@@ -40,6 +42,7 @@ public final class MeetingAXReader {
     func text(_ element: AXUIElement, _ attribute: String) -> String {
       let value = read(element, attribute)
       let string = (value as? String) ?? (value as? URL)?.absoluteString ?? ""
+      // Do not turn truncated names into confident participant labels.
       guard string.utf8.count <= 512 else {
         complete = false
         return ""
@@ -56,6 +59,7 @@ public final class MeetingAXReader {
       guard visited.insert(element).inserted else { return }
       let role = text(element, kAXRoleAttribute)
       let url = role == "AXWebArea" ? text(element, "AXURL") : ""
+      // Do not descend into unrelated browser pages.
       if role == "AXWebArea" {
         let allowed =
           bundleID == "com.microsoft.teams2"
@@ -66,7 +70,9 @@ public final class MeetingAXReader {
       let description = text(element, kAXDescriptionAttribute)
       if title == "Message List" || description == "Message List" { return }
       let identifier = text(element, kAXIdentifierAttribute)
+      // Webex's meeting chat history.
       if identifier == "MessagesView" { return }
+      // Only static labels are read; never editable values, passwords, or chat input.
       let value = role == "AXStaticText" ? text(element, kAXValueAttribute) : ""
       let label = value.isEmpty ? title : value
       let identityLabel = label + "\n" + description + "\n" + url
@@ -84,6 +90,7 @@ public final class MeetingAXReader {
         .init(
           id: id, parentID: parent, role: role, title: label, description: description,
           identifier: identifier, url: url))
+      // Editable controls cannot contain meeting controls or roster rows.
       if ["AXTextField", "AXTextArea", "AXSecureTextField"].contains(role) { return }
       guard let children = read(element, kAXChildrenAttribute) as? [AXUIElement] else { return }
       for child in children {
@@ -91,7 +98,9 @@ public final class MeetingAXReader {
         if !complete { break }
       }
     }
+    // Windows only: exclude application menus and unrelated background processes.
     if var windows = read(application, kAXWindowsAttribute) as? [AXUIElement] {
+      // An app on another Space can list no windows while its main window still answers.
       if windows.isEmpty {
         for attribute in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
           if let window = read(application, attribute),
@@ -102,6 +111,7 @@ public final class MeetingAXReader {
         }
       }
       for window in windows {
+        // Do not traverse Zoom's Home/chat windows, or Webex's main window with its messages.
         let identifier = text(window, kAXIdentifierAttribute)
         let isCallWindow =
           switch bundleID {

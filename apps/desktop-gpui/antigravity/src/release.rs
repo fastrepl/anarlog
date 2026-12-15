@@ -1,3 +1,6 @@
+//! Google's `antigravity-acp` agent as the ACP registry publishes it, pinned by size and SHA-256.
+//! https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json
+
 pub const VERSION: &str = "1.5.2";
 
 pub struct Asset {

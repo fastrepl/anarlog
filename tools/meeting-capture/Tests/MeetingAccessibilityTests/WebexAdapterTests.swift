@@ -3,6 +3,7 @@ import MeetingAccessibility
 import XCTest
 
 final class WebexAdapterTests: XCTestCase {
+  // Webex 46.11, a solo meeting observed Nov 16, 2026, with sanitized names.
   func snapshot(inCall: Bool = true) -> MeetingAXSnapshot {
     var nodes: [MeetingAXNode] = [
       .init(id: "window", role: "AXWindow", title: "Alex's meeting", identifier: "PopOutWindow"),
@@ -59,6 +60,7 @@ final class WebexAdapterTests: XCTestCase {
     XCTAssertEqual(meeting.speakers, [])
   }
 
+  /// The helper sends this line to Anarlog's adapter, which reads these keys and no others.
   func testEncodesTheRosterAnarlogReads() throws {
     guard
       case .meeting(let meeting) = MeetingAXAdapter.project(
@@ -78,6 +80,7 @@ final class WebexAdapterTests: XCTestCase {
   }
 
   func testASecondGroupLeavesTheCallUncounted() {
+    // A lobby's own group would count people the call's rows don't hold.
     var nodes = snapshot().nodes
     nodes += [
       .init(id: "lobby-row", parentID: "list", role: "AXRow"),

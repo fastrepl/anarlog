@@ -2,6 +2,13 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// AVAudioEngine reports many failures by raising an Objective-C exception, which Swift cannot
+/// catch: the process aborts. A device change can make any of these calls raise, for example a
+/// Bluetooth headset switching profiles between reading the input format and installing the tap.
+/// Each call here catches the exception and returns it as an NSError, so Swift sees a throw.
+///
+/// Each call has its own method instead of one block-taking wrapper: an exception must never
+/// unwind through Swift frames, which skips their releases and cleanup.
 FOUNDATION_EXPORT NSErrorDomain const AnarlogAudioEngineErrorDomain;
 
 @interface AVAudioEngine (AnarlogGuarded)
@@ -37,10 +44,13 @@ FOUNDATION_EXPORT NSErrorDomain const AnarlogAudioEngineErrorDomain;
 @end
 
 @interface AVAudioInputNode (AnarlogGuarded)
+/// Turns voice processing on or off. On, it also turns off its gain control and keeps its ducking
+/// of other audio to the minimum; `advancedDucking` lets that ducking follow voice activity.
 - (BOOL)anlg_setVoiceProcessing:(BOOL)enabled
                 advancedDucking:(BOOL)advancedDucking
                           error:(NSError **)error
     NS_SWIFT_NAME(guardedSetVoiceProcessing(_:advancedDucking:));
+/// Reads back the ducking and gain control the voice processing unit applies, for the journal.
 - (BOOL)anlg_readVoiceProcessingDucking:
             (AVAudioVoiceProcessingOtherAudioDuckingConfiguration *)ducking
                                     agc:(BOOL *)agc

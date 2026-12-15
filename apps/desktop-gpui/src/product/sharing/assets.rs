@@ -7,6 +7,7 @@ macro_rules! icons {
     };
 }
 
+// SlackLogo is the multicolor `logos:slack-icon` that shipping loads through Iconify.
 icons!(
     "AddTeamIcon",
     "AlertCircleIcon",
