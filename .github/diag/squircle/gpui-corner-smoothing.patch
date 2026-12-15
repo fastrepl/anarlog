@@ -1,0 +1,867 @@
+diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
+index 64a79c7942..04f27a5973 100644
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -975,6 +975,7 @@ pub struct App {
+     pub(crate) mode: GpuiMode,
+     pub(crate) cursor_hide_mode: CursorHideMode,
+     pub(crate) reduce_motion: bool,
++    pub(crate) corner_smoothing: f32,
+     /// Origin of the shared clock that phase-locks synced repeating animations.
+     pub(crate) synced_animation_epoch: Instant,
+     power_mode: PowerMode,
+@@ -1094,6 +1095,7 @@ impl App {
+                 quitting: false,
+                 cursor_hide_mode: CursorHideMode::default(),
+                 reduce_motion: false,
++                corner_smoothing: 0.,
+                 synced_animation_epoch,
+                 power_mode,
+                 accessibility_force_disabled: false,
+@@ -1422,6 +1424,20 @@ impl App {
+         }
+     }
+ 
++    /// The smoothing of rounded corners for elements that don't set their own, see
++    /// [`crate::PaintQuad::corner_smoothing`].
++    pub fn corner_smoothing(&self) -> f32 {
++        self.corner_smoothing
++    }
++
++    /// Sets the smoothing of rounded corners for elements that don't set their own.
++    pub fn set_corner_smoothing(&mut self, corner_smoothing: f32) {
++        if self.corner_smoothing != corner_smoothing {
++            self.corner_smoothing = corner_smoothing;
++            self.refresh_windows();
++        }
++    }
++
+     /// Schedules all windows in the application to be redrawn. This can be called
+     /// multiple times in an update cycle and still result in a single redraw.
+     pub fn refresh_windows(&mut self) {
+diff --git a/crates/gpui/src/debug_overlay.rs b/crates/gpui/src/debug_overlay.rs
+index 0cca543ea5..158dcb218d 100644
+--- a/crates/gpui/src/debug_overlay.rs
++++ b/crates/gpui/src/debug_overlay.rs
+@@ -225,6 +225,8 @@ fn solid_quad(
+         border_color: transparent_black(),
+         corner_radii: Corners::default(),
+         border_widths: Edges::default(),
++        corner_smoothing: 0.,
++        pad: [0; 3],
+     }
+ }
+ 
+diff --git a/crates/gpui/src/scene.rs b/crates/gpui/src/scene.rs
+index b2104e5402..2c57881b6c 100644
+--- a/crates/gpui/src/scene.rs
++++ b/crates/gpui/src/scene.rs
+@@ -749,6 +749,10 @@ pub struct Quad {
+     pub border_color: Hsla,
+     pub corner_radii: Corners<ScaledPixels>,
+     pub border_widths: Edges<ScaledPixels>,
++    /// How far each rounded corner's continuous curve extends past its radius along the
++    /// sides, as a fraction of the radius. 0 draws circular corners.
++    pub corner_smoothing: f32,
++    pub pad: [u32; 3], // align to 16 bytes
+ }
+ 
+ impl From<Quad> for Primitive {
+@@ -789,7 +793,8 @@ pub struct Shadow {
+     pub shape_bounds: Bounds<ScaledPixels>,
+     pub shape_corner_radii: Corners<ScaledPixels>,
+     pub inset: PaddedBool32,
+-    pub pad: u32, // align to 8 bytes
++    /// The [`Quad::corner_smoothing`] of the shape and the element.
++    pub corner_smoothing: f32,
+ }
+ 
+ impl From<Shadow> for Primitive {
+diff --git a/crates/gpui/src/style.rs b/crates/gpui/src/style.rs
+index 323c79e004..983fc7982a 100644
+--- a/crates/gpui/src/style.rs
++++ b/crates/gpui/src/style.rs
+@@ -288,6 +288,10 @@ pub struct Style {
+     #[refineable]
+     pub corner_radii: Corners<AbsoluteLength>,
+ 
++    /// The smoothing of this element's rounded corners, see [`crate::PaintQuad::corner_smoothing`].
++    /// `None` uses [`App::corner_smoothing`].
++    pub corner_smoothing: Option<f32>,
++
+     /// Box shadow of the element
+     pub box_shadow: Vec<BoxShadow>,
+ 
+@@ -708,7 +712,8 @@ impl Style {
+             .to_pixels(rem_size)
+             .clamp_radii_for_quad_size(bounds.size);
+ 
+-        window.paint_drop_shadows(bounds, corner_radii, &self.box_shadow);
++        let corner_smoothing = self.corner_smoothing.unwrap_or(cx.corner_smoothing());
++        window.paint_drop_shadows(bounds, corner_radii, corner_smoothing, &self.box_shadow);
+ 
+         let background_color = self.background.as_ref().and_then(Fill::color);
+         if background_color.is_some_and(|color| !color.is_transparent()) {
+@@ -727,17 +732,20 @@ impl Style {
+                 None => Hsla::default(),
+             };
+             border_color.a = 0.;
+-            window.paint_quad(quad(
+-                bounds,
+-                corner_radii,
+-                background_color.unwrap_or_default(),
+-                Edges::default(),
+-                border_color,
+-                self.border_style,
+-            ));
++            window.paint_quad(
++                quad(
++                    bounds,
++                    corner_radii,
++                    background_color.unwrap_or_default(),
++                    Edges::default(),
++                    border_color,
++                    self.border_style,
++                )
++                .corner_smoothing(corner_smoothing),
++            );
+         }
+ 
+-        window.paint_inset_shadows(bounds, corner_radii, &self.box_shadow);
++        window.paint_inset_shadows(bounds, corner_radii, corner_smoothing, &self.box_shadow);
+ 
+         continuation(window, cx);
+ 
+@@ -745,14 +753,17 @@ impl Style {
+             let border_widths = self.border_widths.to_pixels(rem_size);
+             let mut background = self.border_color.unwrap_or_default();
+             background.a = 0.;
+-            window.paint_quad(quad(
+-                bounds,
+-                corner_radii,
+-                background,
+-                border_widths,
+-                self.border_color.unwrap_or_default(),
+-                self.border_style,
+-            ));
++            window.paint_quad(
++                quad(
++                    bounds,
++                    corner_radii,
++                    background,
++                    border_widths,
++                    self.border_color.unwrap_or_default(),
++                    self.border_style,
++                )
++                .corner_smoothing(corner_smoothing),
++            );
+         }
+ 
+         #[cfg(debug_assertions)]
+@@ -805,6 +816,7 @@ impl Default for Style {
+             border_color: None,
+             border_style: BorderStyle::default(),
+             corner_radii: Corners::default(),
++            corner_smoothing: None,
+             box_shadow: Default::default(),
+             text: TextStyleRefinement::default(),
+             mouse_cursor: None,
+diff --git a/crates/gpui/src/styled.rs b/crates/gpui/src/styled.rs
+index aa77a20a44..807814888a 100644
+--- a/crates/gpui/src/styled.rs
++++ b/crates/gpui/src/styled.rs
+@@ -742,6 +742,13 @@ pub trait Styled: Sized {
+         self
+     }
+ 
++    /// Sets the smoothing of this element's rounded corners, see
++    /// [`crate::PaintQuad::corner_smoothing`].
++    fn corner_smoothing(mut self, corner_smoothing: f32) -> Self {
++        self.style().corner_smoothing = Some(corner_smoothing);
++        self
++    }
++
+     /// Sets the opacity of this element and its children.
+     fn opacity(mut self, opacity: f32) -> Self {
+         self.style().opacity = Some(opacity);
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 9432b5db09..021e2af338 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -4926,6 +4926,7 @@ impl Window {
+         &mut self,
+         bounds: Bounds<Pixels>,
+         corner_radii: Corners<Pixels>,
++        corner_smoothing: f32,
+         shadows: &[BoxShadow],
+     ) {
+         self.invalidator.debug_assert_paint();
+@@ -4954,7 +4955,7 @@ impl Window {
+                 shape_bounds,
+                 shape_corner_radii: corner_radii.scale(scale_factor),
+                 inset: false.into(),
+-                pad: 0,
++                corner_smoothing,
+             });
+         }
+     }
+@@ -4966,6 +4967,7 @@ impl Window {
+         &mut self,
+         bounds: Bounds<Pixels>,
+         corner_radii: Corners<Pixels>,
++        corner_smoothing: f32,
+         shadows: &[BoxShadow],
+     ) {
+         self.invalidator.debug_assert_paint();
+@@ -4999,7 +5001,7 @@ impl Window {
+                 shape_bounds: self.cover_bounds(hole),
+                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
+                 inset: true.into(),
+-                pad: 0,
++                corner_smoothing,
+             });
+         }
+     }
+@@ -5025,7 +5027,16 @@ impl Window {
+             )
+         };
+ 
+-        let radii = &quad.corner_radii;
++        // A smoothed corner's curve stays outside the circular arc of its full extent.
++        let extent = |radius: ScaledPixels| {
++            if quad.corner_smoothing > 0. {
++                let room = size.width.max(size.height) / 2.;
++                (radius * (1. + quad.corner_smoothing)).min(room).max(radius)
++            } else {
++                radius
++            }
++        };
++        let radii = &quad.corner_radii.map(|radius| extent(*radius));
+         let widths = &quad.border_widths;
+         let top_left = corner_inset(radii.top_left, widths.left, widths.top);
+         let top_right = corner_inset(radii.top_right, widths.right, widths.top);
+@@ -5070,6 +5081,8 @@ impl Window {
+             corner_radii: quad.corner_radii.scale(self.scale_factor()),
+             border_widths: snapped_border_widths,
+             border_style: quad.border_style,
++            corner_smoothing: quad.corner_smoothing.max(0.),
++            pad: [0; 3],
+         };
+         self.insert_quad(quad);
+     }
+@@ -8257,9 +8270,21 @@ pub struct PaintQuad {
+     pub border_color: Hsla,
+     /// The style of the quad's borders.
+     pub border_style: BorderStyle,
++    /// How far each rounded corner's continuous curve extends past its radius along the sides,
++    /// as a fraction of the radius. 0 draws circular corners; about 0.6 matches the system's
++    /// continuous corners on Apple platforms.
++    pub corner_smoothing: f32,
+ }
+ 
+ impl PaintQuad {
++    /// Sets the corner smoothing of the quad. See [`PaintQuad::corner_smoothing`].
++    pub fn corner_smoothing(self, corner_smoothing: f32) -> Self {
++        PaintQuad {
++            corner_smoothing,
++            ..self
++        }
++    }
++
+     /// Sets the corner radii of the quad.
+     pub fn corner_radii(self, corner_radii: impl Into<Corners<Pixels>>) -> Self {
+         PaintQuad {
+@@ -8309,6 +8334,7 @@ pub fn quad(
+         border_widths: border_widths.into(),
+         border_color: border_color.into(),
+         border_style,
++        corner_smoothing: 0.,
+     }
+ }
+ 
+@@ -8321,6 +8347,7 @@ pub fn fill(bounds: impl Into<Bounds<Pixels>>, background: impl Into<Background>
+         border_widths: (0.).into(),
+         border_color: transparent_black(),
+         border_style: BorderStyle::default(),
++        corner_smoothing: 0.,
+     }
+ }
+ 
+@@ -8337,6 +8364,7 @@ pub fn outline(
+         border_widths: (1.).into(),
+         border_color: border_color.into(),
+         border_style,
++        corner_smoothing: 0.,
+     }
+ }
+ 
+diff --git a/crates/gpui_apple/src/shaders.metal b/crates/gpui_apple/src/shaders.metal
+index 680842f890..a99f8ed0dc 100644
+--- a/crates/gpui_apple/src/shaders.metal
++++ b/crates/gpui_apple/src/shaders.metal
+@@ -39,6 +39,18 @@ float pick_corner_radius(float2 center_to_point, Corners_ScaledPixels corner_rad
+ float quad_sdf(float2 point, Bounds_ScaledPixels bounds,
+                Corners_ScaledPixels corner_radii);
+ float quad_sdf_impl(float2 center_to_point, float corner_radius);
++float quad_sdf_smooth(float2 point, Bounds_ScaledPixels bounds,
++                      Corners_ScaledPixels corner_radii, float corner_smoothing);
++
++struct SmoothCorner {
++  float2 extent;
++  float exponent;
++};
++
++SmoothCorner smooth_corner(float corner_radius, float corner_smoothing,
++                           float2 half_size);
++float smooth_corner_sdf(float2 corner_center_to_point, float2 extent,
++                        float exponent);
+ float4 over(float4 below, float4 above);
+ float radians(float degrees);
+ 
+@@ -130,6 +142,18 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+   // Radius of the nearest corner
+   float corner_radius = pick_corner_radius(center_to_point, quad.corner_radii);
+ 
++  // How far the nearest corner's curve reaches along each side, and the
++  // superellipse exponent of a smoothed corner.
++  bool smoothed = quad.corner_smoothing > 0.0 && corner_radius > 0.0;
++  float2 corner_extent = float2(corner_radius);
++  float corner_exponent = 2.0;
++  if (smoothed) {
++    SmoothCorner corner =
++        smooth_corner(corner_radius, quad.corner_smoothing, half_size);
++    corner_extent = corner.extent;
++    corner_exponent = corner.exponent;
++  }
++
+   // Width of the nearest borders
+   float2 border = float2(
+     center_to_point.x < 0.0 ? quad.border_widths.left : quad.border_widths.right,
+@@ -148,7 +172,7 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+ 
+   // Vector from the point to the center of the rounded corner's circle, also
+   // mirrored into bottom right quadrant.
+-  float2 corner_center_to_point = corner_to_point + corner_radius;
++  float2 corner_center_to_point = corner_to_point + corner_extent;
+ 
+   // Whether the nearest point on the border is rounded
+   bool is_near_rounded_corner =
+@@ -179,7 +203,10 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+   }
+ 
+   // Signed distance of the point to the outside edge of the quad's border
+-  float outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++  float outer_sdf =
++      smoothed ? smooth_corner_sdf(corner_center_to_point, corner_extent,
++                                 corner_exponent)
++             : quad_sdf_impl(corner_center_to_point, corner_radius);
+ 
+   // Approximate signed distance of the point to the inside edge of the quad's
+   // border. It is negative outside this edge (within the border), and
+@@ -200,6 +227,10 @@ fragment float4 quad_fragment(QuadFragmentInput input [[stage_in]],
+   } else if (reduced_border.x == reduced_border.y) {
+     // Fast path for circular inner edge.
+     inner_sdf = -(outer_sdf + reduced_border.x);
++  } else if (smoothed) {
++    float2 inner_extent = max(float2(0.001), corner_extent - reduced_border);
++    inner_sdf =
++        -smooth_corner_sdf(corner_center_to_point, inner_extent, corner_exponent);
+   } else {
+     float2 ellipse_radii = max(float2(0.0), float2(corner_radius) - reduced_border);
+     inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
+@@ -585,8 +616,9 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
+ 
+   float alpha;
+   if (shadow.blur_radius == 0.) {
+-    float distance = quad_sdf(input.position.xy, shadow.shape_bounds,
+-                              shadow.shape_corner_radii);
++    float distance = quad_sdf_smooth(input.position.xy, shadow.shape_bounds,
++                                     shadow.shape_corner_radii,
++                                     shadow.corner_smoothing);
+     alpha = saturate(0.5 - distance);
+   } else {
+     float2 origin = float2(shadow.shape_bounds.origin.x, shadow.shape_bounds.origin.y);
+@@ -602,7 +634,8 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
+     // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
+     alpha = 1. - alpha;
+     float element_distance =
+-        quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
++        quad_sdf_smooth(input.position.xy, shadow.bounds, shadow.corner_radii,
++                        shadow.corner_smoothing);
+     alpha *= saturate(0.5 - element_distance);
+   }
+ 
+@@ -1145,6 +1178,54 @@ float quad_sdf(float2 point, Bounds_ScaledPixels bounds,
+     return quad_sdf_impl(corner_center_to_point, corner_radius);
+ }
+ 
++// `quad_sdf` for corners smoothed by `corner_smoothing`.
++float quad_sdf_smooth(float2 point, Bounds_ScaledPixels bounds,
++                      Corners_ScaledPixels corner_radii, float corner_smoothing) {
++    float2 half_size = float2(bounds.size.width, bounds.size.height) / 2.0;
++    float2 center = float2(bounds.origin.x, bounds.origin.y) + half_size;
++    float2 center_to_point = point - center;
++    float corner_radius = pick_corner_radius(center_to_point, corner_radii);
++    float2 corner_to_point = fabs(center_to_point) - half_size;
++    if (corner_smoothing <= 0.0 || corner_radius == 0.0) {
++        return quad_sdf_impl(corner_to_point + corner_radius, corner_radius);
++    }
++    SmoothCorner corner = smooth_corner(corner_radius, corner_smoothing, half_size);
++    return smooth_corner_sdf(corner_to_point + corner.extent, corner.extent,
++                             corner.exponent);
++}
++
++// A smoothed corner's curve starts `1 + corner_smoothing` times its radius
++// from the corner, as far as each side has room, and is a superellipse through
++// the point the circular corner passes at 45 degrees. Its curvature rises from
++// zero at the sides instead of jumping to 1 / radius.
++SmoothCorner smooth_corner(float corner_radius, float corner_smoothing,
++                           float2 half_size) {
++    float2 extent = max(float2(corner_radius),
++                        min(float2(corner_radius * (1.0 + corner_smoothing)),
++                            half_size));
++    float midpoint = (1.0 - M_SQRT1_2_F) * corner_radius /
++                     sqrt(extent.x * extent.y);
++    SmoothCorner corner;
++    corner.extent = extent;
++    corner.exponent = M_LN2_F / -log(1.0 - midpoint);
++    return corner;
++}
++
++// Signed distance to a superellipse corner whose center is at the origin, with
++// `extent` as its semi-axes. Near the edge, the implicit function's value is
++// divided by its gradient's length to give a distance in pixels.
++float smooth_corner_sdf(float2 corner_center_to_point, float2 extent,
++                        float exponent) {
++    if (corner_center_to_point.x <= 0.0 || corner_center_to_point.y <= 0.0) {
++        return max(corner_center_to_point.x - extent.x,
++                   corner_center_to_point.y - extent.y);
++    }
++    float2 q = corner_center_to_point / extent;
++    float f = pow(pow(q.x, exponent) + pow(q.y, exponent), 1.0 / exponent);
++    float2 gradient = pow(q / f, float2(exponent - 1.0)) / extent;
++    return (f - 1.0) / length(gradient);
++}
++
+ // Implementation of quad signed distance field
+ float quad_sdf_impl(float2 corner_center_to_point, float corner_radius) {
+     if (corner_radius == 0.0) {
+diff --git a/crates/gpui_platform/benches/primitives.rs b/crates/gpui_platform/benches/primitives.rs
+index 422dbd4bd7..2ac646ecbf 100644
+--- a/crates/gpui_platform/benches/primitives.rs
++++ b/crates/gpui_platform/benches/primitives.rs
+@@ -225,6 +225,7 @@ fn paint(rectangle: &Rectangle, window: &mut Window, cx: &mut App) {
+         Kind::Shadow => window.paint_drop_shadows(
+             rectangle.bounds,
+             Corners::all(px(4.)),
++            0.,
+             &[BoxShadow {
+                 color: rectangle.color,
+                 offset: point(px(0.), px(2.)),
+@@ -315,6 +316,7 @@ fn insert_primitives(scene: &mut Scene, rectangles: &[Rectangle]) {
+                 border_color: Default::default(),
+                 corner_radii: Default::default(),
+                 border_widths: Default::default(),
++                ..Default::default()
+             }),
+             Kind::Shadow => scene.insert_primitive(gpui::Shadow {
+                 order: 0,
+@@ -326,7 +328,7 @@ fn insert_primitives(scene: &mut Scene, rectangles: &[Rectangle]) {
+                 shape_bounds: bounds,
+                 shape_corner_radii: Corners::all(gpui::ScaledPixels(4.)),
+                 inset: false.into(),
+-                pad: 0,
++                corner_smoothing: 0.,
+             }),
+             Kind::Underline => scene.insert_primitive(gpui::Underline {
+                 order: 0,
+diff --git a/crates/gpui_wgpu/src/shaders.wgsl b/crates/gpui_wgpu/src/shaders.wgsl
+index 8dd2d02232..2d82fb4680 100644
+--- a/crates/gpui_wgpu/src/shaders.wgsl
++++ b/crates/gpui_wgpu/src/shaders.wgsl
+@@ -101,6 +101,8 @@ struct GammaParams {
+ @group(2) @binding(1) var s_sprite: sampler;
+ 
+ const M_PI_F: f32 = 3.1415926;
++const M_SQRT1_2_F: f32 = 0.70710678;
++const M_LN2_F: f32 = 0.69314718;
+ const GRAYSCALE_FACTORS: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
+ 
+ const SIMPLE_PRIMITIVE_FLAG: u32 = 0x80000000u;
+@@ -366,6 +368,49 @@ fn quad_sdf(point: vec2<f32>, bounds: Bounds, corner_radii: Corners) -> f32 {
+     return quad_sdf_impl(corner_center_to_point, corner_radius);
+ }
+ 
++// `quad_sdf` for corners smoothed by `corner_smoothing`.
++fn quad_sdf_smooth(point: vec2<f32>, bounds: Bounds, corner_radii: Corners, corner_smoothing: f32) -> f32 {
++    let half_size = bounds.size / 2.0;
++    let center = bounds.origin + half_size;
++    let center_to_point = point - center;
++    let corner_radius = pick_corner_radius(center_to_point, corner_radii);
++    let corner_to_point = abs(center_to_point) - half_size;
++    if (corner_smoothing <= 0.0 || corner_radius == 0.0) {
++        return quad_sdf_impl(corner_to_point + corner_radius, corner_radius);
++    }
++    let corner = smooth_corner(corner_radius, corner_smoothing, half_size);
++    return smooth_corner_sdf(corner_to_point + corner.extent, corner.extent, corner.exponent);
++}
++
++struct SmoothCorner {
++    extent: vec2<f32>,
++    exponent: f32,
++}
++
++// A smoothed corner's curve starts `1 + corner_smoothing` times its radius from
++// the corner, as far as each side has room, and is a superellipse through the
++// point the circular corner passes at 45 degrees. Its curvature rises from zero
++// at the sides instead of jumping to 1 / radius.
++fn smooth_corner(corner_radius: f32, corner_smoothing: f32, half_size: vec2<f32>) -> SmoothCorner {
++    let extent = max(vec2<f32>(corner_radius),
++                     min(vec2<f32>(corner_radius * (1.0 + corner_smoothing)), half_size));
++    let midpoint = (1.0 - M_SQRT1_2_F) * corner_radius / sqrt(extent.x * extent.y);
++    return SmoothCorner(extent, M_LN2_F / -log(1.0 - midpoint));
++}
++
++// Signed distance to a superellipse corner whose center is at the origin, with
++// `extent` as its semi-axes. Near the edge, the implicit function's value is
++// divided by its gradient's length to give a distance in pixels.
++fn smooth_corner_sdf(corner_center_to_point: vec2<f32>, extent: vec2<f32>, exponent: f32) -> f32 {
++    if (corner_center_to_point.x <= 0.0 || corner_center_to_point.y <= 0.0) {
++        return max(corner_center_to_point.x - extent.x, corner_center_to_point.y - extent.y);
++    }
++    let q = corner_center_to_point / extent;
++    let f = pow(pow(q.x, exponent) + pow(q.y, exponent), 1.0 / exponent);
++    let gradient = pow(q / f, vec2<f32>(exponent - 1.0)) / extent;
++    return (f - 1.0) / length(gradient);
++}
++
+ fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
+     if (corner_radius == 0.0) {
+         // Fast path for unrounded corners.
+@@ -525,6 +570,10 @@ struct Quad {
+     border_color: Hsla,
+     corner_radii: Corners,
+     border_widths: Edges,
++    corner_smoothing: f32,
++    pad0: u32,
++    pad1: u32,
++    pad2: u32,
+ }
+ 
+ fn has_rounded_corners(corner_radii: Corners) -> bool {
+@@ -618,6 +667,17 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+     // Radius of the nearest corner
+     let corner_radius = pick_corner_radius(center_to_point, quad.corner_radii);
+ 
++    // How far the nearest corner's curve reaches along each side, and the
++    // superellipse exponent of a smoothed corner.
++    let smoothed = quad.corner_smoothing > 0.0 && corner_radius > 0.0;
++    var corner_extent = vec2<f32>(corner_radius);
++    var corner_exponent = 2.0;
++    if (smoothed) {
++        let corner = smooth_corner(corner_radius, quad.corner_smoothing, half_size);
++        corner_extent = corner.extent;
++        corner_exponent = corner.exponent;
++    }
++
+     // Width of the nearest borders
+     let border = vec2<f32>(
+         select(
+@@ -641,7 +701,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+ 
+     // Vector from the point to the center of the rounded corner's circle, also
+     // mirrored into bottom right quadrant.
+-    let corner_center_to_point = corner_to_point + corner_radius;
++    let corner_center_to_point = corner_to_point + corner_extent;
+ 
+     // Whether the nearest point on the border is rounded
+     let is_near_rounded_corner =
+@@ -674,7 +734,12 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+ 
+     // Signed distance of the point to the outside edge of the quad's border. It
+     // is positive outside this edge, and negative inside.
+-    let outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++    var outer_sdf: f32;
++    if (smoothed) {
++        outer_sdf = smooth_corner_sdf(corner_center_to_point, corner_extent, corner_exponent);
++    } else {
++        outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++    }
+ 
+     // Approximate signed distance of the point to the inside edge of the quad's
+     // border. It is negative outside this edge (within the border), and
+@@ -695,6 +760,9 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+     } else if (reduced_border.x == reduced_border.y) {
+         // Fast path for circular inner edge.
+         inner_sdf = -(outer_sdf + reduced_border.x);
++    } else if (smoothed) {
++        let inner_extent = max(vec2<f32>(0.001), corner_extent - reduced_border);
++        inner_sdf = -smooth_corner_sdf(corner_center_to_point, inner_extent, corner_exponent);
+     } else {
+         let ellipse_radii = max(vec2<f32>(0.0), corner_radius - reduced_border);
+         inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
+@@ -1009,7 +1077,7 @@ struct Shadow {
+     shape_corner_radii: Corners,
+     // 0 = drop shadow, 1 = inset shadow.
+     inset: u32,
+-    pad: u32, // align to 8 bytes
++    corner_smoothing: f32,
+ }
+ 
+ struct ShadowVarying {
+@@ -1111,7 +1179,8 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
+ 
+     var alpha: f32;
+     if (shadow.blur_radius == 0.0) {
+-        let distance = quad_sdf(input.position.xy, shadow.shape_bounds, shadow.shape_corner_radii);
++        let distance = quad_sdf_smooth(input.position.xy, shadow.shape_bounds,
++                                       shadow.shape_corner_radii, shadow.corner_smoothing);
+         alpha = saturate(0.5 - distance);
+     } else {
+         let center = shadow.shape_bounds.origin + shadow.shape_bounds.size / 2.0;
+@@ -1124,7 +1193,8 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
+         // The inset shadow is the complement of the (blurred) hole rect, clipped to the element.
+         // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
+         alpha = 1.0 - alpha;
+-        let element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
++        let element_distance = quad_sdf_smooth(input.position.xy, shadow.bounds,
++                                               shadow.corner_radii, shadow.corner_smoothing);
+         alpha *= saturate(0.5 - element_distance);
+     }
+ 
+diff --git a/crates/gpui_wgpu/src/shaders_webgl.wgsl b/crates/gpui_wgpu/src/shaders_webgl.wgsl
+index 66f9595077..7570d250e5 100644
+--- a/crates/gpui_wgpu/src/shaders_webgl.wgsl
++++ b/crates/gpui_wgpu/src/shaders_webgl.wgsl
+@@ -138,7 +138,7 @@ fn read_transformation(cursor: ptr<function, InstanceCursor>) -> TransformationM
+ fn load_quad(instance_id: u32) -> Quad {
+     // Keep this fixed-layout decoder explicit. Some WebGL shader compilers fail
+     // to optimize the cursor's branches and dynamic vector indexing for quads.
+-    let first_texel_index = instance_id * 10u;
++    let first_texel_index = instance_id * 11u;
+     let width = textureDimensions(t_instances).x;
+     let texel0 = fetch_instance_texel(first_texel_index, width);
+     let texel1 = fetch_instance_texel(first_texel_index + 1u, width);
+@@ -150,6 +150,7 @@ fn load_quad(instance_id: u32) -> Quad {
+     let texel7 = fetch_instance_texel(first_texel_index + 7u, width);
+     let texel8 = fetch_instance_texel(first_texel_index + 8u, width);
+     let texel9 = fetch_instance_texel(first_texel_index + 9u, width);
++    let texel10 = fetch_instance_texel(first_texel_index + 10u, width);
+ 
+     let values0 = bitcast<vec4<f32>>(texel0);
+     let values1 = bitcast<vec4<f32>>(texel1);
+@@ -187,6 +188,10 @@ fn load_quad(instance_id: u32) -> Quad {
+         Hsla(values7.x, values7.y, values7.z, values7.w),
+         Corners(values8.x, values8.y, values8.z, values8.w),
+         Edges(values9.x, values9.y, values9.z, values9.w),
++        bitcast<f32>(texel10.x),
++        texel10.y,
++        texel10.z,
++        texel10.w,
+     );
+ }
+ 
+@@ -202,7 +207,7 @@ fn load_shadow(instance_id: u32) -> Shadow {
+         read_bounds(&cursor),
+         read_corners(&cursor),
+         read_word(&cursor),
+-        read_word(&cursor),
++        read_f32(&cursor),
+     );
+ }
+ 
+diff --git a/crates/gpui_wgpu/src/wgpu_renderer.rs b/crates/gpui_wgpu/src/wgpu_renderer.rs
+index 53af304a9f..148f074790 100644
+--- a/crates/gpui_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_wgpu/src/wgpu_renderer.rs
+@@ -2607,6 +2607,8 @@ mod tests {
+             border_color: color,
+             corner_radii: Corners::default(),
+             border_widths: Edges::default(),
++            corner_smoothing: 0.0,
++            pad: [0; 3],
+         }
+     }
+ 
+@@ -2756,7 +2758,7 @@ mod tests {
+ 
+     #[test]
+     fn webgl_record_sizes_match_shader_word_strides() {
+-        assert_eq!(std::mem::size_of::<Quad>(), 40 * 4);
++        assert_eq!(std::mem::size_of::<Quad>(), 44 * 4);
+         assert_eq!(std::mem::size_of::<Shadow>(), 28 * 4);
+         assert_eq!(std::mem::size_of::<PathTile>(), 14 * 4);
+         assert_eq!(std::mem::size_of::<PathCurve>(), 10 * 4);
+@@ -2834,6 +2836,8 @@ mod tests {
+                 bottom: 32.0.into(),
+                 left: 33.0.into(),
+             },
++            corner_smoothing: 34.0,
++            pad: [0; 3],
+         };
+ 
+         let bytes = unsafe { WgpuRendererCore::instance_bytes(std::slice::from_ref(&quad)) };
+@@ -2881,6 +2885,10 @@ mod tests {
+                 31.0_f32.to_bits(),
+                 32.0_f32.to_bits(),
+                 33.0_f32.to_bits(),
++                34.0_f32.to_bits(),
++                0,
++                0,
++                0,
+             ]
+         );
+     }
+diff --git a/crates/gpui_windows/src/shaders.hlsl b/crates/gpui_windows/src/shaders.hlsl
+index e849773b10..e4f3e1a173 100644
+--- a/crates/gpui_windows/src/shaders.hlsl
++++ b/crates/gpui_windows/src/shaders.hlsl
+@@ -97,6 +97,8 @@ struct TransformationMatrix {
+ };
+ 
+ static const float M_PI_F = 3.141592653f;
++static const float M_SQRT1_2_F = 0.70710678f;
++static const float M_LN2_F = 0.69314718f;
+ static const float3 GRAYSCALE_FACTORS = float3(0.2126f, 0.7152f, 0.0722f);
+ 
+ static const uint SIMPLE_PRIMITIVE_FLAG = 1u << 31;
+@@ -302,6 +304,53 @@ float quad_sdf_impl(float2 corner_center_to_point, float corner_radius) {
+     }
+ }
+ 
++struct SmoothCorner {
++    float2 extent;
++    float exponent;
++};
++
++// A smoothed corner's curve starts `1 + corner_smoothing` times its radius
++// from the corner, as far as each side has room, and is a superellipse through
++// the point the circular corner passes at 45 degrees. Its curvature rises from
++// zero at the sides instead of jumping to 1 / radius.
++SmoothCorner smooth_corner(float corner_radius, float corner_smoothing, float2 half_size) {
++    float2 extent = max(float2(corner_radius, corner_radius),
++                        min(float2(corner_radius, corner_radius) * (1.0 + corner_smoothing),
++                            half_size));
++    float midpoint = (1.0 - M_SQRT1_2_F) * corner_radius / sqrt(extent.x * extent.y);
++    SmoothCorner corner;
++    corner.extent = extent;
++    corner.exponent = M_LN2_F / -log(1.0 - midpoint);
++    return corner;
++}
++
++// Signed distance to a superellipse corner whose center is at the origin, with
++// `extent` as its semi-axes. Near the edge, the implicit function's value is
++// divided by its gradient's length to give a distance in pixels.
++float smooth_corner_sdf(float2 corner_center_to_point, float2 extent, float exponent) {
++    if (corner_center_to_point.x <= 0.0 || corner_center_to_point.y <= 0.0) {
++        return max(corner_center_to_point.x - extent.x, corner_center_to_point.y - extent.y);
++    }
++    float2 q = corner_center_to_point / extent;
++    float f = pow(pow(q.x, exponent) + pow(q.y, exponent), 1.0 / exponent);
++    float2 gradient = pow(q / f, float2(exponent - 1.0, exponent - 1.0)) / extent;
++    return (f - 1.0) / length(gradient);
++}
++
++// `quad_sdf` for corners smoothed by `corner_smoothing`.
++float quad_sdf_smooth(float2 pt, Bounds bounds, Corners corner_radii, float corner_smoothing) {
++    float2 half_size = bounds.size / 2.;
++    float2 center = bounds.origin + half_size;
++    float2 center_to_point = pt - center;
++    float corner_radius = pick_corner_radius(center_to_point, corner_radii);
++    float2 corner_to_point = abs(center_to_point) - half_size;
++    if (corner_smoothing <= 0.0 || corner_radius == 0.0) {
++        return quad_sdf_impl(corner_to_point + corner_radius, corner_radius);
++    }
++    SmoothCorner corner = smooth_corner(corner_radius, corner_smoothing, half_size);
++    return smooth_corner_sdf(corner_to_point + corner.extent, corner.extent, corner.exponent);
++}
++
+ float quad_sdf(float2 pt, Bounds bounds, Corners corner_radii) {
+     float2 half_size = bounds.size / 2.;
+     float2 center = bounds.origin + half_size;
+@@ -493,6 +542,8 @@ struct Quad {
+     Hsla border_color;
+     Corners corner_radii;
+     Edges border_widths;
++    float corner_smoothing;
++    uint pad[3];
+ };
+ 
+ bool has_rounded_corners(Corners corner_radii) {
+@@ -578,6 +629,17 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+     // Radius of the nearest corner
+     float corner_radius = pick_corner_radius(center_to_point, quad.corner_radii);
+ 
++    // How far the nearest corner's curve reaches along each side, and the
++    // superellipse exponent of a smoothed corner.
++    bool smoothed = quad.corner_smoothing > 0.0 && corner_radius > 0.0;
++    float2 corner_extent = float2(corner_radius, corner_radius);
++    float corner_exponent = 2.0;
++    if (smoothed) {
++        SmoothCorner corner = smooth_corner(corner_radius, quad.corner_smoothing, half_size);
++        corner_extent = corner.extent;
++        corner_exponent = corner.exponent;
++    }
++
+     float2 border = float2(
+         center_to_point.x < 0.0 ? quad.border_widths.left : quad.border_widths.right,
+         center_to_point.y < 0.0 ? quad.border_widths.top : quad.border_widths.bottom
+@@ -596,7 +658,7 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+ 
+     // Vector from the point to the center of the rounded corner's circle, also
+     // mirrored into bottom right quadrant.
+-    float2 corner_center_to_point = corner_to_point + corner_radius;
++    float2 corner_center_to_point = corner_to_point + corner_extent;
+ 
+     // Whether the nearest point on the border is rounded
+     bool is_near_rounded_corner =
+@@ -626,7 +688,9 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+     }
+ 
+     // Signed distance of the point to the outside edge of the quad's border
+-    float outer_sdf = quad_sdf_impl(corner_center_to_point, corner_radius);
++    float outer_sdf = smoothed
++        ? smooth_corner_sdf(corner_center_to_point, corner_extent, corner_exponent)
++        : quad_sdf_impl(corner_center_to_point, corner_radius);
+ 
+     // Approximate signed distance of the point to the inside edge of the quad's
+     // border. It is negative outside this edge (within the border), and
+@@ -647,6 +711,9 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+     } else if (reduced_border.x == reduced_border.y) {
+         // Fast path for circular inner edge.
+         inner_sdf = -(outer_sdf + reduced_border.x);
++    } else if (smoothed) {
++        float2 inner_extent = max(float2(0.001, 0.001), corner_extent - reduced_border);
++        inner_sdf = -smooth_corner_sdf(corner_center_to_point, inner_extent, corner_exponent);
+     } else {
+         float2 ellipse_radii = max(float2(0.0, 0.0), float2(corner_radius, corner_radius) - reduced_border);
+         inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
+@@ -886,7 +953,7 @@ struct Shadow {
+     Bounds shape_bounds;
+     Corners shape_corner_radii;
+     uint inset;
+-    uint pad; // align to 8 bytes
++    float corner_smoothing;
+ };
+ 
+ struct PreparedBlurredRoundedRect {
+@@ -986,7 +1053,8 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
+ 
+     float alpha;
+     if (shadow.blur_radius == 0.) {
+-        float distance = quad_sdf(input.position.xy, shadow.shape_bounds, shadow.shape_corner_radii);
++        float distance = quad_sdf_smooth(input.position.xy, shadow.shape_bounds,
++                                         shadow.shape_corner_radii, shadow.corner_smoothing);
+         alpha = saturate(0.5 - distance);
+     } else {
+         float2 center = shadow.shape_bounds.origin + shadow.shape_bounds.size / 2.;
+@@ -997,7 +1065,8 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
+         // The inset shadow is the complement of the (blurred) hole rect, clipped to the element.
+         // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
+         alpha = 1.0 - alpha;
+-        float element_distance = quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
++        float element_distance = quad_sdf_smooth(input.position.xy, shadow.bounds,
++                                                 shadow.corner_radii, shadow.corner_smoothing);
+         alpha *= saturate(0.5 - element_distance);
+     }
+ 

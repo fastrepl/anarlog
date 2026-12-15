@@ -1,0 +1,85 @@
+# Diagnostic only (diag/squircle-verify, ANAR-116): renders the screens harness's note page with
+# the note menu and Move to open, through Metal on macOS, for main and for the squircle
+# prototypes (the GPUI corner smoothing patch plus concentric popover radii). No secrets, no
+# signing; it uploads only the renders.
+name: diag_macos_squircle
+on:
+  push:
+    branches: [diag/squircle-verify]
+    paths: [.github/workflows/diag_macos_squircle.yaml, .github/diag/squircle/**]
+permissions:
+  contents: read
+env:
+  # main at the 2.0.17 freeze.
+  CONTROL_REF: b1fab8369
+  # proto/squircle-concentric: 16px floating ring.
+  CANDIDATE_REF: 1761a6c1c64aac020013410b1b53a07bc661ce21
+  # proto/squircle-concentric-r20: 20px floating ring.
+  VARIANT_REF: ebc05012e34b7420d6c7e3eef14a2f251eead689
+
+jobs:
+  gpui_macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [control, candidate, variant]
+    runs-on: macos-26
+    timeout-minutes: 150
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      SIDE: ${{ matrix.side }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/desktop-gpui
+    steps:
+      - id: ref
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || matrix.side == 'variant' && env.VARIANT_REF || env.CANDIDATE_REF }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$SIDE ref '$REF' does not resolve to a commit"
+            exit 1
+          fi
+          echo "$SIDE: $REF -> $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: .github/diag/squircle
+      - run: rustup show
+      - run: |
+          rustup default "$(rustup show active-toolchain | cut -d ' ' -f 1)"
+          rustup toolchain uninstall stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop-gpui
+          prefix-key: v0-gpui-macos
+          save-if: false
+      - run: cargo fetch --locked
+      # Cargo doesn't fingerprint git dependencies' sources, so the patched crates are cleaned.
+      - if: ${{ matrix.side != 'control' }}
+        run: |
+          checkout=$(ls -d "$HOME"/.cargo/git/checkouts/zed-*/053d91c*)
+          git -C "$checkout" apply "$GITHUB_WORKSPACE/.diag/.github/diag/squircle/gpui-corner-smoothing.patch"
+          git -C "$checkout" diff --stat
+          cargo clean --locked -p gpui -p gpui_apple -p gpui_macos -p gpui_platform
+      - run: ANLG_SCREENS_ONLY=note-menu ANLG_SCREENS_DIR="$RUNNER_TEMP/out/$SIDE" cargo test --locked --test screens
+      # The same build with circular corners, to tell the squircle apart from the concentric radii.
+      - if: ${{ matrix.side != 'control' }}
+        run: ANLG_CORNER_SMOOTHING=0 ANLG_SCREENS_ONLY=note-menu ANLG_SCREENS_DIR="$RUNNER_TEMP/out/$SIDE-circular" cargo test --locked --test screens
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-squircle-${{ matrix.side }}
+          path: ${{ runner.temp }}/out
+          retention-days: 3
