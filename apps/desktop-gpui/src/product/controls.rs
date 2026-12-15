@@ -26,8 +26,8 @@ pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .a11y_heading(title.clone(), 1)
         .min_w_0()
         .truncate()
-        .text_base()
-        .line_height(px(24.))
+        .text_sm()
+        .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title)
 }
