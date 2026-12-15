@@ -191,6 +191,7 @@ fn main() -> anyhow::Result<()> {
         cx.set_global(zoom);
         cx.set_global(desktop_gpui::i18n::LocaleState::default());
         UiFonts::init(cx);
+        cx.set_corner_smoothing(0.6);
         use desktop_gpui::platform::system_settings::{Installed, NativeSettings};
         match NativeSettings::for_profile(storage.channel, &login_profile) {
             Ok(native) => cx.set_global(Installed(std::sync::Arc::new(native))),
