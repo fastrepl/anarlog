@@ -1236,13 +1236,11 @@ fn settings_navigation_and_controls_are_named() {
     app.tree().find(Role::TextInput, "Model");
     app.open(Route::Settings("ai".into()));
     app.press(app.tree().find(Role::Button, "Add model").id);
-    let dialog = app
-        .tree()
-        .find(Role::Dialog, "Add model")
-        .raw()
-        .bounds()
-        .unwrap();
-    app.scroll_at(center(dialog), -5000.);
+    let tree = app.tree();
+    let dialog = tree.find(Role::Dialog, "Add model");
+    let middle = center(dialog.raw().bounds().unwrap());
+    let custom = center(dialog.find(Role::Button, "Custom").raw().bounds().unwrap());
+    app.scroll_at(middle, f32::from(middle.y - custom.y));
     app.press(
         app.tree()
             .find(Role::Dialog, "Add model")
