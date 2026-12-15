@@ -296,7 +296,7 @@ index 9432b5db09..021e2af338 100644
  }
  
 diff --git a/crates/gpui_apple/src/shaders.metal b/crates/gpui_apple/src/shaders.metal
-index 680842f890..a99f8ed0dc 100644
+index 680842f890..d1ac276bdf 100644
 --- a/crates/gpui_apple/src/shaders.metal
 +++ b/crates/gpui_apple/src/shaders.metal
 @@ -39,6 +39,18 @@ float pick_corner_radius(float2 center_to_point, Corners_ScaledPixels corner_rad
@@ -391,7 +391,7 @@ index 680842f890..a99f8ed0dc 100644
      alpha *= saturate(0.5 - element_distance);
    }
  
-@@ -1145,6 +1178,54 @@ float quad_sdf(float2 point, Bounds_ScaledPixels bounds,
+@@ -1145,6 +1178,57 @@ float quad_sdf(float2 point, Bounds_ScaledPixels bounds,
      return quad_sdf_impl(corner_center_to_point, corner_radius);
  }
  
@@ -438,8 +438,11 @@ index 680842f890..a99f8ed0dc 100644
 +                   corner_center_to_point.y - extent.y);
 +    }
 +    float2 q = corner_center_to_point / extent;
-+    float f = pow(pow(q.x, exponent) + pow(q.y, exponent), 1.0 / exponent);
-+    float2 gradient = pow(q / f, float2(exponent - 1.0)) / extent;
++    float2 q_n = pow(q, float2(exponent));
++    float sum = q_n.x + q_n.y;
++    float f = pow(sum, 1.0 / exponent);
++    // (q / f)^(exponent - 1) / extent, without two more `pow`s.
++    float2 gradient = q_n * f / (q * sum * extent);
 +    return (f - 1.0) / length(gradient);
 +}
 +
@@ -476,7 +479,7 @@ index 422dbd4bd7..2ac646ecbf 100644
              Kind::Underline => scene.insert_primitive(gpui::Underline {
                  order: 0,
 diff --git a/crates/gpui_wgpu/src/shaders.wgsl b/crates/gpui_wgpu/src/shaders.wgsl
-index 8dd2d02232..2d82fb4680 100644
+index 8dd2d02232..9389374166 100644
 --- a/crates/gpui_wgpu/src/shaders.wgsl
 +++ b/crates/gpui_wgpu/src/shaders.wgsl
 @@ -101,6 +101,8 @@ struct GammaParams {
@@ -488,7 +491,7 @@ index 8dd2d02232..2d82fb4680 100644
  const GRAYSCALE_FACTORS: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
  
  const SIMPLE_PRIMITIVE_FLAG: u32 = 0x80000000u;
-@@ -366,6 +368,49 @@ fn quad_sdf(point: vec2<f32>, bounds: Bounds, corner_radii: Corners) -> f32 {
+@@ -366,6 +368,52 @@ fn quad_sdf(point: vec2<f32>, bounds: Bounds, corner_radii: Corners) -> f32 {
      return quad_sdf_impl(corner_center_to_point, corner_radius);
  }
  
@@ -530,15 +533,18 @@ index 8dd2d02232..2d82fb4680 100644
 +        return max(corner_center_to_point.x - extent.x, corner_center_to_point.y - extent.y);
 +    }
 +    let q = corner_center_to_point / extent;
-+    let f = pow(pow(q.x, exponent) + pow(q.y, exponent), 1.0 / exponent);
-+    let gradient = pow(q / f, vec2<f32>(exponent - 1.0)) / extent;
++    let q_n = pow(q, vec2<f32>(exponent));
++    let sum = q_n.x + q_n.y;
++    let f = pow(sum, 1.0 / exponent);
++    // (q / f)^(exponent - 1) / extent, without two more `pow`s.
++    let gradient = q_n * f / (q * sum * extent);
 +    return (f - 1.0) / length(gradient);
 +}
 +
  fn quad_sdf_impl(corner_center_to_point: vec2<f32>, corner_radius: f32) -> f32 {
      if (corner_radius == 0.0) {
          // Fast path for unrounded corners.
-@@ -525,6 +570,10 @@ struct Quad {
+@@ -525,6 +573,10 @@ struct Quad {
      border_color: Hsla,
      corner_radii: Corners,
      border_widths: Edges,
@@ -549,7 +555,7 @@ index 8dd2d02232..2d82fb4680 100644
  }
  
  fn has_rounded_corners(corner_radii: Corners) -> bool {
-@@ -618,6 +667,17 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+@@ -618,6 +670,17 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
      // Radius of the nearest corner
      let corner_radius = pick_corner_radius(center_to_point, quad.corner_radii);
  
@@ -567,7 +573,7 @@ index 8dd2d02232..2d82fb4680 100644
      // Width of the nearest borders
      let border = vec2<f32>(
          select(
-@@ -641,7 +701,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+@@ -641,7 +704,7 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
  
      // Vector from the point to the center of the rounded corner's circle, also
      // mirrored into bottom right quadrant.
@@ -576,7 +582,7 @@ index 8dd2d02232..2d82fb4680 100644
  
      // Whether the nearest point on the border is rounded
      let is_near_rounded_corner =
-@@ -674,7 +734,12 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+@@ -674,7 +737,12 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
  
      // Signed distance of the point to the outside edge of the quad's border. It
      // is positive outside this edge, and negative inside.
@@ -590,7 +596,7 @@ index 8dd2d02232..2d82fb4680 100644
  
      // Approximate signed distance of the point to the inside edge of the quad's
      // border. It is negative outside this edge (within the border), and
-@@ -695,6 +760,9 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
+@@ -695,6 +763,9 @@ fn fs_quad(input: QuadVarying) -> @location(0) vec4<f32> {
      } else if (reduced_border.x == reduced_border.y) {
          // Fast path for circular inner edge.
          inner_sdf = -(outer_sdf + reduced_border.x);
@@ -600,7 +606,7 @@ index 8dd2d02232..2d82fb4680 100644
      } else {
          let ellipse_radii = max(vec2<f32>(0.0), corner_radius - reduced_border);
          inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
-@@ -1009,7 +1077,7 @@ struct Shadow {
+@@ -1009,7 +1080,7 @@ struct Shadow {
      shape_corner_radii: Corners,
      // 0 = drop shadow, 1 = inset shadow.
      inset: u32,
@@ -609,7 +615,7 @@ index 8dd2d02232..2d82fb4680 100644
  }
  
  struct ShadowVarying {
-@@ -1111,7 +1179,8 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
+@@ -1111,7 +1182,8 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
  
      var alpha: f32;
      if (shadow.blur_radius == 0.0) {
@@ -619,7 +625,7 @@ index 8dd2d02232..2d82fb4680 100644
          alpha = saturate(0.5 - distance);
      } else {
          let center = shadow.shape_bounds.origin + shadow.shape_bounds.size / 2.0;
-@@ -1124,7 +1193,8 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
+@@ -1124,7 +1196,8 @@ fn fs_shadow(input: ShadowVarying) -> @location(0) vec4<f32> {
          // The inset shadow is the complement of the (blurred) hole rect, clipped to the element.
          // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
          alpha = 1.0 - alpha;
@@ -713,7 +719,7 @@ index 53af304a9f..148f074790 100644
          );
      }
 diff --git a/crates/gpui_windows/src/shaders.hlsl b/crates/gpui_windows/src/shaders.hlsl
-index e849773b10..e4f3e1a173 100644
+index e849773b10..0d538f5d82 100644
 --- a/crates/gpui_windows/src/shaders.hlsl
 +++ b/crates/gpui_windows/src/shaders.hlsl
 @@ -97,6 +97,8 @@ struct TransformationMatrix {
@@ -725,7 +731,7 @@ index e849773b10..e4f3e1a173 100644
  static const float3 GRAYSCALE_FACTORS = float3(0.2126f, 0.7152f, 0.0722f);
  
  static const uint SIMPLE_PRIMITIVE_FLAG = 1u << 31;
-@@ -302,6 +304,53 @@ float quad_sdf_impl(float2 corner_center_to_point, float corner_radius) {
+@@ -302,6 +304,56 @@ float quad_sdf_impl(float2 corner_center_to_point, float corner_radius) {
      }
  }
  
@@ -757,8 +763,11 @@ index e849773b10..e4f3e1a173 100644
 +        return max(corner_center_to_point.x - extent.x, corner_center_to_point.y - extent.y);
 +    }
 +    float2 q = corner_center_to_point / extent;
-+    float f = pow(pow(q.x, exponent) + pow(q.y, exponent), 1.0 / exponent);
-+    float2 gradient = pow(q / f, float2(exponent - 1.0, exponent - 1.0)) / extent;
++    float2 q_n = pow(q, float2(exponent, exponent));
++    float sum = q_n.x + q_n.y;
++    float f = pow(sum, 1.0 / exponent);
++    // (q / f)^(exponent - 1) / extent, without two more `pow`s.
++    float2 gradient = q_n * f / (q * sum * extent);
 +    return (f - 1.0) / length(gradient);
 +}
 +
@@ -779,7 +788,7 @@ index e849773b10..e4f3e1a173 100644
  float quad_sdf(float2 pt, Bounds bounds, Corners corner_radii) {
      float2 half_size = bounds.size / 2.;
      float2 center = bounds.origin + half_size;
-@@ -493,6 +542,8 @@ struct Quad {
+@@ -493,6 +545,8 @@ struct Quad {
      Hsla border_color;
      Corners corner_radii;
      Edges border_widths;
@@ -788,7 +797,7 @@ index e849773b10..e4f3e1a173 100644
  };
  
  bool has_rounded_corners(Corners corner_radii) {
-@@ -578,6 +629,17 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+@@ -578,6 +632,17 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
      // Radius of the nearest corner
      float corner_radius = pick_corner_radius(center_to_point, quad.corner_radii);
  
@@ -806,7 +815,7 @@ index e849773b10..e4f3e1a173 100644
      float2 border = float2(
          center_to_point.x < 0.0 ? quad.border_widths.left : quad.border_widths.right,
          center_to_point.y < 0.0 ? quad.border_widths.top : quad.border_widths.bottom
-@@ -596,7 +658,7 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+@@ -596,7 +661,7 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
  
      // Vector from the point to the center of the rounded corner's circle, also
      // mirrored into bottom right quadrant.
@@ -815,7 +824,7 @@ index e849773b10..e4f3e1a173 100644
  
      // Whether the nearest point on the border is rounded
      bool is_near_rounded_corner =
-@@ -626,7 +688,9 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+@@ -626,7 +691,9 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
      }
  
      // Signed distance of the point to the outside edge of the quad's border
@@ -826,7 +835,7 @@ index e849773b10..e4f3e1a173 100644
  
      // Approximate signed distance of the point to the inside edge of the quad's
      // border. It is negative outside this edge (within the border), and
-@@ -647,6 +711,9 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
+@@ -647,6 +714,9 @@ float4 quad_fragment(QuadFragmentInput input): SV_Target {
      } else if (reduced_border.x == reduced_border.y) {
          // Fast path for circular inner edge.
          inner_sdf = -(outer_sdf + reduced_border.x);
@@ -836,7 +845,7 @@ index e849773b10..e4f3e1a173 100644
      } else {
          float2 ellipse_radii = max(float2(0.0, 0.0), float2(corner_radius, corner_radius) - reduced_border);
          inner_sdf = quarter_ellipse_sdf(corner_center_to_point, ellipse_radii);
-@@ -886,7 +953,7 @@ struct Shadow {
+@@ -886,7 +956,7 @@ struct Shadow {
      Bounds shape_bounds;
      Corners shape_corner_radii;
      uint inset;
@@ -845,7 +854,7 @@ index e849773b10..e4f3e1a173 100644
  };
  
  struct PreparedBlurredRoundedRect {
-@@ -986,7 +1053,8 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
+@@ -986,7 +1056,8 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
  
      float alpha;
      if (shadow.blur_radius == 0.) {
@@ -855,7 +864,7 @@ index e849773b10..e4f3e1a173 100644
          alpha = saturate(0.5 - distance);
      } else {
          float2 center = shadow.shape_bounds.origin + shadow.shape_bounds.size / 2.;
-@@ -997,7 +1065,8 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
+@@ -997,7 +1068,8 @@ float4 shadow_fragment(ShadowFragmentInput input): SV_TARGET {
          // The inset shadow is the complement of the (blurred) hole rect, clipped to the element.
          // `saturate(0.5 - d)` gives a 1-pixel antialiased edge: d <= -0.5 -> 1, d >= 0.5 -> 0.
          alpha = 1.0 - alpha;

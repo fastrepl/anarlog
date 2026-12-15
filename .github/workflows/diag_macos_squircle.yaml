@@ -10,12 +10,12 @@ on:
 permissions:
   contents: read
 env:
-  # main at the 2.0.17 freeze.
-  CONTROL_REF: b1fab8369
+  # main at the 2.0.17 freeze (b1fab8369) plus the screens harness's macOS note-menu clicks.
+  CONTROL_REF: c5e886c128dc4849b7fad2ee4db5c25b838ea697
   # proto/squircle-concentric: 16px floating ring.
-  CANDIDATE_REF: 1761a6c1c64aac020013410b1b53a07bc661ce21
+  CANDIDATE_REF: 
   # proto/squircle-concentric-r20: 20px floating ring.
-  VARIANT_REF: ebc05012e34b7420d6c7e3eef14a2f251eead689
+  VARIANT_REF: 
 
 jobs:
   gpui_macos:
