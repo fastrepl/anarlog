@@ -3295,7 +3295,6 @@ impl Render for TeamsView {
             .flex()
             .flex_col()
             .gap_8()
-            .child(controls::page_title(i18n::t("Team", cx)))
             .children(self.render_invitations(&colors, cx))
             .children(content)
             .children(dialog)

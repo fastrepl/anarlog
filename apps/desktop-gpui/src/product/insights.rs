@@ -1044,13 +1044,7 @@ impl InsightsView {
 impl Render for InsightsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let page = div()
-            .w_full()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap_8()
-            .child(controls::page_title(i18n::t("Your insights", cx)));
+        let page = div().w_full().min_w_0().flex().flex_col().gap_8();
         let records = match &self.records {
             None => {
                 return page.child(

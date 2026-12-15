@@ -164,6 +164,10 @@ fn main() {
         navigation(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("list-sidebars") {
+        list_sidebars(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
         toasts(&mut cx, window, &out);
         return;
@@ -174,6 +178,10 @@ fn main() {
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("note-title") {
         note_title(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("settings") {
+        settings_pages(&mut cx, window, &runtime, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
@@ -326,30 +334,7 @@ fn main() {
             automations(&mut cx, window, &out);
         }
     }
-    for page in [
-        "account",
-        "billing",
-        "referrals",
-        "insights",
-        "team",
-        "sync",
-        "appearance",
-        "notifications",
-        "ai",
-        "dictation",
-        "meetings",
-        "imports",
-        "crm",
-        "privacy",
-        "permissions",
-        "developers",
-    ] {
-        open(&mut cx, window, Route::Settings(page.into()));
-        capture(&mut cx, window, &out, &format!("settings-{page}"));
-        if page == "ai" {
-            provider_menus(&mut cx, window, &runtime, &out);
-        }
-    }
+    settings_pages(&mut cx, window, &runtime, &out);
     developers(&mut cx, window, &runtime, &out);
     chat_edits(&mut cx, window, &runtime, &out);
     account_states(&mut cx, window, &out);
@@ -481,6 +466,25 @@ fn navigation(
     capture(cx, window, out, "nav-home-no-upcoming");
     open(cx, window, Route::settings("app"));
     capture(cx, window, out, "nav-settings");
+}
+
+/// The list sidebars of Folders, Templates, Automations and Contacts after the main window's
+/// navigation sidebar, to compare their rows, search fields and back arrows with it.
+fn list_sidebars(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    for (name, route) in [
+        ("list-sidebar-main", Route::Home),
+        ("list-sidebar-folders", Route::Folders),
+        ("list-sidebar-templates", Route::Templates),
+        ("list-sidebar-automations", Route::Automations),
+        ("list-sidebar-contacts", Route::Contacts),
+    ] {
+        open(cx, window, route);
+        capture(cx, window, out, name);
+    }
 }
 
 /// Settings → General's spoken-languages field: its placeholder, one chip, a chip beside typed
@@ -846,6 +850,49 @@ fn app_links_and_transcript_selection(
     click(cx, window, 777., 70.);
 }
 
+/// Every settings page, then AI's provider and model menus.
+fn settings_pages(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    // Windows draws the app's menu bar above Settings.
+    let chrome = if cfg!(target_os = "windows") { 40. } else { 0. };
+    for page in [
+        "account",
+        "billing",
+        "referrals",
+        "insights",
+        "team",
+        "sync",
+        "appearance",
+        "notifications",
+        "ai",
+        "dictation",
+        "meetings",
+        "imports",
+        "crm",
+        "privacy",
+        "permissions",
+        "developers",
+    ] {
+        open(cx, window, Route::Settings(page.into()));
+        capture(cx, window, out, &format!("settings-{page}"));
+        if page == "meetings" {
+            click(cx, window, 100., chrome + 75.);
+            capture(cx, window, out, "settings-search-focused");
+            click(cx, window, 600., chrome + 23.);
+        }
+        if page == "ai" {
+            provider_menus(cx, window, runtime, out);
+            click(cx, window, 774., chrome + 230.);
+            capture(cx, window, out, "settings-provider-search-focused");
+            click(cx, window, 600., chrome + 23.);
+        }
+    }
+}
+
 /// Settings › Transcription's provider and model menus, which are at least as wide as their
 /// triggers. Picking Deepgram saves it, so its rows are removed again afterwards.
 fn provider_menus(
@@ -854,13 +901,13 @@ fn provider_menus(
     runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
-    click(cx, window, 350., 225.);
+    click(cx, window, 350., 170.);
     capture(cx, window, out, "settings-transcription-provider-menu");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 350., 225.);
+    click(cx, window, 350., 170.);
     // Deepgram, the fifth provider.
-    click(cx, window, 350., 444.);
-    click(cx, window, 700., 225.);
+    click(cx, window, 350., 389.);
+    click(cx, window, 700., 170.);
     capture(cx, window, out, "settings-transcription-model-menu");
     type_text(cx, window, &["escape"]);
     sql(
@@ -2273,7 +2320,7 @@ fn sharing(
     capture(cx, window, out, "shared-note-revoked");
     // The Research folder's Default access row and its share dialog, signed in.
     open(cx, window, Route::Folders);
-    click(cx, window, 100., 218.);
+    click(cx, window, 100., 186.);
     capture(cx, window, out, "folder-default-access");
     click(cx, window, 840., 24.);
     capture(cx, window, out, "folder-share-pro");
@@ -3219,6 +3266,12 @@ fn updates(
     // With automatic updates on, the downloaded update's one toast takes the notice's place.
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-ready-toast");
+    // Restart counts down in its button before the app restarts; clicking it again cancels.
+    click(cx, window, 612., 560.);
+    capture(cx, window, out, "update-restarting");
+    click(cx, window, 612., 560.);
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "update-restart-cancelled");
     open(cx, window, Route::Settings("app".into()));
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "settings-update-ready");
@@ -3299,22 +3352,22 @@ fn capture_onboarding(
     cx.update(|cx| cx.remove_global::<OnboardingPreview>());
 }
 
-/// Templates and folders, by window position: list rows are 36px tall from y=110.
+/// Templates and folders, by window position: list rows are 30px apart, centred from y=96.
 fn templates_and_folders(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Templates);
-    click(cx, window, 100., 146.);
+    click(cx, window, 100., 126.);
     capture(cx, window, out, "templates-favorite");
-    click(cx, window, 100., 110.);
+    click(cx, window, 100., 96.);
     capture(cx, window, out, "templates-auto");
-    click(cx, window, 100., 254.);
-    click(cx, window, 154., 23.);
+    click(cx, window, 100., 216.);
+    click(cx, window, 150., 23.);
     capture(cx, window, out, "templates-sort");
-    click(cx, window, 154., 23.);
-    click(cx, window, 182., 23.);
+    click(cx, window, 150., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "templates-pro-required");
     // Pro comes from the app-wide account; reset it so later captures stay signed out.
     cx.update(|cx| {
@@ -3337,15 +3390,15 @@ fn templates_and_folders(
             cx,
         )
     });
-    click(cx, window, 100., 146.);
+    click(cx, window, 100., 126.);
     pointer(cx, window, 500., 200.);
     capture(cx, window, out, "templates-pro");
     cx.update(|cx| desktop_gpui::product::account::set(Default::default(), cx));
     open(cx, window, Route::Folders);
-    click(cx, window, 182., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "folders-new");
     click(cx, window, 10., 590.);
-    click(cx, window, 100., 218.);
+    click(cx, window, 100., 186.);
     capture(cx, window, out, "folders-research");
     click(cx, window, 231., 24.);
     capture(cx, window, out, "folders-picker");
@@ -3366,12 +3419,12 @@ fn automations(
     out: &std::path::Path,
 ) {
     for (name, y) in [
-        ("automations-drive", 134.),
-        ("automations-slack", 170.),
-        ("automations-markdown", 278.),
-        ("automations-workflow", 355.),
-        ("automations-archive", 409.),
-        ("automations-blank", 463.),
+        ("automations-drive", 122.),
+        ("automations-slack", 152.),
+        ("automations-markdown", 242.),
+        ("automations-workflow", 314.),
+        ("automations-archive", 360.),
+        ("automations-blank", 406.),
     ] {
         click(cx, window, 100., y);
         pointer(cx, window, 500., 590.);
@@ -3393,7 +3446,7 @@ fn automations(
         }
     }
     // The workflow's trigger select and actions menu, then a row's context menu.
-    click(cx, window, 100., 355.);
+    click(cx, window, 100., 314.);
     click(cx, window, 466., 266.);
     capture(cx, window, out, "automations-trigger-menu");
     click(cx, window, 466., 266.);
@@ -3405,7 +3458,7 @@ fn automations(
         window,
         [PlatformInput::MouseDown(MouseDownEvent {
             button: MouseButton::Right,
-            position: point(px(100.), px(409.)),
+            position: point(px(100.), px(360.)),
             modifiers: Modifiers::default(),
             click_count: 1,
             first_mouse: false,
@@ -3434,7 +3487,7 @@ fn automations(
             cx,
         )
     });
-    click(cx, window, 100., 355.);
+    click(cx, window, 100., 314.);
     click(cx, window, 840., 24.);
     pointer(cx, window, 500., 590.);
     capture(cx, window, out, "automations-pro-disabled");
@@ -3443,7 +3496,7 @@ fn automations(
     capture(cx, window, out, "automations-pro-enabled");
     cx.update(|cx| desktop_gpui::product::account::set(Default::default(), cx));
     // Last: opening the chat automation stores its workflow at the top of the list.
-    click(cx, window, 100., 517.);
+    click(cx, window, 100., 452.);
     pointer(cx, window, 500., 590.);
     capture(cx, window, out, "automations-chat");
 }
@@ -3478,7 +3531,7 @@ fn contacts(
     click(cx, window, 393., 293.);
     capture(cx, window, out, "contacts-company");
     click(cx, window, 700., 580.);
-    click(cx, window, 182., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "contacts-new-person");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Human("h-maya".into()));

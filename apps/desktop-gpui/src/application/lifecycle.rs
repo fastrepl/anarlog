@@ -3348,12 +3348,35 @@ mod tests {
             })
         });
 
-        // The lock screen draws no toasts, so the toast waits past its timeout for the unlock.
+        // Restart counts down before it installs; this test build has no package to replace,
+        // so an install reports why.
+        let main_window: gpui::AnyWindowHandle = window.into();
+        let restart = |cx: &mut gpui::TestAppContext| {
+            cx.update(|cx| {
+                cx.update_window(main_window, |_, window, cx| {
+                    crate::application::toasts::trigger_action(
+                        "desktop-update:9.10.0:ready",
+                        window,
+                        cx,
+                    )
+                })
+                .unwrap()
+            })
+        };
+        let failed = format!(
+            "Failed to install update: {}",
+            NativeInstaller::current().unwrap_err()
+        );
+        assert!(restart(cx));
+
+        // The lock screen draws no toasts, so the toast waits past its timeout for the unlock,
+        // and the countdown stops without installing.
         let approve = cx.update(crate::application::lock::lock_for_test);
         for _ in 0..60 {
             cx.executor().advance_clock(Duration::from_millis(100));
             cx.run_until_parked();
             assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
+            assert!(cx.read(|cx| !is_showing(&failed, cx)));
             std::thread::sleep(Duration::from_millis(100));
         }
         approve.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -3362,7 +3385,16 @@ mod tests {
             cx.read(|cx| is_showing("desktop-update:9.10.0:ready", cx))
         });
 
-        let main_window: gpui::AnyWindowHandle = window.into();
+        // Its gauge fills, then the install runs.
+        assert!(restart(cx));
+        cx.run_until_parked();
+        assert!(cx.read(|cx| !is_showing(&failed, cx)));
+        wait_until(cx, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.read(|cx| is_showing(&failed, cx))
+        });
+        assert!(cx.read(|cx| !is_showing("desktop-update:9.10.0:ready", cx)));
+
         let _ =
             cx.update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
         let _ = futures::executor::block_on(runtime.shutdown());

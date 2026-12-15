@@ -18,12 +18,8 @@ use super::{
 };
 use crate::ui::a11y::Accessible;
 
-fn page(title: i18n::LocalizedText, gap: f32) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(gap))
-        .child(controls::page_title(title.text).a11y_language(title.locale))
+fn page(gap: f32) -> Div {
+    div().flex().flex_col().gap(px(gap))
 }
 
 fn section_title(title: i18n::LocalizedText) -> gpui::Stateful<Div> {
@@ -108,7 +104,7 @@ impl PreferencesView {
             "dark" => "dark",
             _ => "system",
         };
-        page(i18n::t_resolved("General", cx), 32.)
+        page(32.)
             .children(self.lock_banner(&["automatic_updates"], &colors, cx))
             .child(
                 div()
@@ -1105,7 +1101,7 @@ impl PreferencesView {
         };
         let bounce = !cfg!(target_os = "macos") || self.flag("show_app_in_dock");
         let detect = self.flag("notification_detect");
-        page(i18n::t_resolved("Notifications", cx), 24.)
+        page(24.)
             .child(
                 div()
                     .flex()
@@ -1603,7 +1599,7 @@ impl PreferencesView {
         let only_me = i18n::t_resolved("Only me", cx);
         let notify = !self.flag("notification_disabled");
         let detect = self.flag("notification_detect");
-        page(i18n::t_resolved("Meetings", cx), 32.)
+        page(32.)
             .children(self.lock_banner(&["auto_start_scheduled_meetings"], &colors, cx))
             .child(
                 div()
@@ -1988,7 +1984,7 @@ impl PreferencesView {
         let lock_label = i18n::t_resolved("Require unlocking to open Anarlog", cx);
         let retention = self.text("audio_retention");
         let retention_keys = ["audio_retention", "save_recordings"];
-        page(i18n::t_resolved("Privacy and data", cx), 32.)
+        page(32.)
             .children(self.lock_banner(
                 &[
                     "telemetry_consent",
@@ -2111,7 +2107,7 @@ impl PreferencesView {
         let capturing = self.shortcut_capture == Some(ShortcutCapture::Dictation);
         let shortcut_label = i18n::t_resolved("Dictation shortcut", cx);
         let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
-        page(i18n::t_resolved("Dictation", cx), 32.)
+        page(32.)
             .child(plan_gate(
                 pro,
                 div()

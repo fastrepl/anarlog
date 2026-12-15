@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::{
     account,
-    controls::{self, dropdown, icon, menu_panel},
+    controls::{dropdown, icon, menu_panel},
     integrations::{self, Connection, Integrations},
     local::imports_view::{
         connect_group, group_button, group_caret, hover_label, menu_entry, spinner,
@@ -20,10 +20,7 @@ use super::{
 };
 use crate::{
     application::toasts,
-    ui::{
-        a11y::Accessible,
-        theme::{MEDIUM, Theme, radius, theme},
-    },
+    ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -853,12 +850,10 @@ impl Render for CrmView {
                 .text_color(colors.muted_foreground)
                 .child(text)
         };
-        let title = crate::i18n::t_resolved("CRM", cx);
         div()
             .flex()
             .flex_col()
             .gap_6()
-            .child(controls::page_title(title.text).a11y_language(title.locale))
             .child(muted(crate::i18n::t(
                 "Connect a CRM to look up your contacts from Anarlog. Connections are managed through your Anarlog account.",
                 cx,

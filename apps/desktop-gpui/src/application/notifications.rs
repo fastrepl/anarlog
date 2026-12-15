@@ -22,6 +22,8 @@ use crate::{
 const DISMISSALS_KEY: &str = "gpui_toast_dismissals";
 const CAPTURE_SETUP_TOAST: &str = "capture-setup";
 const DAY_MS: i64 = 24 * 60 * 60 * 1_000;
+/// How long the update toast's Restart counts down before the app restarts.
+const RESTART_COUNTDOWN: Duration = Duration::from_secs(3);
 
 #[derive(Default)]
 pub(super) struct Notifications {
@@ -817,9 +819,28 @@ impl ApplicationView {
                 toast = toast.keep_on_action();
             }
             let view = view.clone();
-            toast = toast.localized_action(label, move |window, cx| {
-                let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
-            });
+            toast = if act == Act::Install {
+                // Restart gives a moment to take it back before the app quits.
+                let locale = crate::i18n::current_locale(cx);
+                toast.countdown_action(
+                    label,
+                    RESTART_COUNTDOWN,
+                    move |seconds| {
+                        crate::i18n::tf_resolved_for(
+                            locale,
+                            "Restarting in {0}s",
+                            &[("0", &seconds.to_string())],
+                        )
+                    },
+                    move |cx| {
+                        let _ = view.update(cx, |this, cx| this.apply_update(false, cx));
+                    },
+                )
+            } else {
+                toast.localized_action(label, move |window, cx| {
+                    let _ = view.update(cx, |this, cx| this.notice_action(act, window, cx));
+                })
+            };
         }
         let dismissal = notice.dismissal.clone();
         let timed_out = view.clone();

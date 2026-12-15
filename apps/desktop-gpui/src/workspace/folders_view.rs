@@ -103,7 +103,7 @@ pub struct FoldersView {
 impl FoldersView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search folders...", cx);
-        let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
+        let search = cx.new(|cx| list::sidebar_input(placeholder, cx));
         let subscription = cx.subscribe(&search, |_, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 cx.notify();
@@ -787,56 +787,44 @@ impl FoldersView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .pt_1()
-                    .map(|view| {
-                        if paths.is_empty() {
-                            view.child(list::empty_list(
-                                "Folder01Icon",
-                                if search.is_empty() {
-                                    crate::i18n::t("No folders yet", cx)
+                    .child(
+                        list::list_rows()
+                            .map(|view| {
+                                if paths.is_empty() {
+                                    view.child(list::empty_list(
+                                        "Folder01Icon",
+                                        if search.is_empty() {
+                                            crate::i18n::t("No folders yet", cx)
+                                        } else {
+                                            crate::i18n::t("No folders found", cx)
+                                        },
+                                        colors,
+                                    ))
                                 } else {
-                                    crate::i18n::t("No folders found", cx)
-                                },
-                                colors,
-                            ))
-                        } else {
-                            view.children(paths.into_iter().map(|path| {
-                                let selected = active.as_ref() == Some(&path);
-                                let glyph = self.icon(&path);
-                                list::list_row(
-                                    SharedString::from(format!("folder-{path}")),
-                                    selected,
-                                    true,
-                                    colors,
-                                )
-                                .rounded(radius::FULL)
-                                .aria_label(path.clone())
-                                .when(selected, |row| row.font_weight(crate::ui::theme::MEDIUM))
-                                .on_click(cx.listener({
-                                    let path = path.clone();
-                                    move |this, _, window, cx| {
-                                        this.focus.focus(window, cx);
-                                        this.select(path.clone(), cx)
-                                    }
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .min_w_0()
-                                        .items_center()
-                                        .gap_2()
+                                    view.children(paths.into_iter().map(|path| {
+                                        let selected = active.as_ref() == Some(&path);
+                                        let glyph = self.icon(&path);
+                                        list::list_row(
+                                            SharedString::from(format!("folder-{path}")),
+                                            path.clone(),
+                                            selected,
+                                            false,
+                                            colors,
+                                        )
+                                        .on_click(cx.listener({
+                                            let path = path.clone();
+                                            move |this, _, window, cx| {
+                                                this.focus.focus(window, cx);
+                                                this.select(path.clone(), cx)
+                                            }
+                                        }))
                                         .child(glyph.render(16.))
-                                        .child(
-                                            div()
-                                                .min_w_0()
-                                                .truncate()
-                                                .child(SharedString::from(path)),
-                                        ),
-                                )
-                            }))
-                        }
-                    })
-                    .child(self.shared_library.clone())
+                                        .child(list::row_label(path, None, colors))
+                                    }))
+                                }
+                            })
+                            .child(self.shared_library.clone()),
+                    )
             })
             .into_any_element()
     }
