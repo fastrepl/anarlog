@@ -1571,7 +1571,7 @@ impl ProviderView {
                         Err(error) => Err(error),
                     };
                     if let Err(error) = saved {
-                        tracing::warn!(%error, "a downloaded transcription model was not saved");
+                        tracing::error!(%error, "a downloaded transcription model was not saved");
                     }
                     return;
                 }
