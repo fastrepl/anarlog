@@ -10,12 +10,12 @@ on:
 permissions:
   contents: read
 env:
-  # main at the 2.0.17 freeze.
-  CONTROL_REF: b1fab836909b55b4b5067545138e369bc303015c
+  # main at the base of fix/concentric-corners.
+  CONTROL_REF: 275b15e88db0a065c9760a4601f035980ed1e612
   # fix/concentric-corners.
-  CONCENTRIC_REF: 81bab7a0113c1131465308311122597bfc993a9e
+  CONCENTRIC_REF: 1dc5817716838bfb1ad81058030a82e89364e232
   # proto/concentric-squircle: fix/concentric-corners plus cx.set_corner_smoothing(0.6).
-  SQUIRCLE_REF: 5c423e73342f623457a86cac59b9616a92856fcd
+  SQUIRCLE_REF: b3ea146ccdfe78727b5c22efc83c5a2f6eb4bd45
 jobs:
   shots:
     strategy:
