@@ -26,7 +26,7 @@ fn active_runs() -> &'static Mutex<HashSet<String>> {
     RUNS.get_or_init(Mutex::default)
 }
 
-struct RunGuard(String);
+pub(crate) struct RunGuard(String);
 
 impl RunGuard {
     fn acquire(workflow: &str, session: &SessionId) -> Result<Self> {
@@ -1338,6 +1338,48 @@ pub struct BriefAutomationSchedule {
     pub(crate) crm_filter: CrmSourceFilter,
 }
 
+pub const AUTO_BRIEF_LEAD_MINUTES: u32 = 60;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BriefAccess {
+    pub auto: bool,
+    pub automations: bool,
+}
+
+pub fn brief_access(setting: impl Fn(&str) -> Value, pro: bool) -> BriefAccess {
+    let text = |key: &str| setting(key).as_str().unwrap_or_default().trim().to_owned();
+    let provider = text("current_llm_provider");
+    let ready = setting("intelligence_disabled") != Value::Bool(true)
+        && !provider.is_empty()
+        && !text("current_llm_model").is_empty()
+        && (pro || !matches!(provider.as_str(), "anarlog" | "hyprnote"));
+    BriefAccess {
+        auto: ready && setting("auto_pre_meeting_brief") != Value::Bool(false),
+        automations: ready && pro,
+    }
+}
+
+#[derive(Default)]
+pub struct PreparingBrief(Option<Arc<str>>);
+
+impl gpui::Global for PreparingBrief {}
+
+impl PreparingBrief {
+    pub fn set(event_id: Option<Arc<str>>, cx: &mut gpui::App) {
+        if cx.try_global::<Self>().map(|preparing| &preparing.0) != Some(&event_id) {
+            cx.set_global(Self(event_id));
+        }
+    }
+
+    pub fn event(cx: &gpui::App) -> Option<&str> {
+        cx.try_global::<Self>()?.0.as_deref()
+    }
+}
+
+pub(crate) fn hold_pre_meeting_brief(session: &SessionId) -> Option<RunGuard> {
+    RunGuard::acquire("pre_meeting_brief", session).ok()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreMeetingBriefRun {
     /// A brief was generated and persisted into the note.
@@ -1383,10 +1425,26 @@ pub fn brief_automation_schedule(
     )
 }
 
+enum BriefSource {
+    Starter,
+    Workflow(Arc<str>),
+    Auto,
+}
+
 struct BriefConfigEntry {
-    workflow_id: Option<Arc<str>>,
+    source: BriefSource,
     lead_minutes: u32,
     crm_sources: Vec<Option<String>>,
+}
+
+impl BriefConfigEntry {
+    fn auto() -> Self {
+        Self {
+            source: BriefSource::Auto,
+            lead_minutes: AUTO_BRIEF_LEAD_MINUTES,
+            crm_sources: vec![Some("none".into())],
+        }
+    }
 }
 
 fn collect_active_brief_configs(
@@ -1406,7 +1464,7 @@ fn collect_active_brief_configs(
                 .unwrap_or_default(),
         );
         configs.push(BriefConfigEntry {
-            workflow_id: None,
+            source: BriefSource::Starter,
             lead_minutes,
             crm_sources: vec![crm],
         });
@@ -1445,7 +1503,7 @@ fn collect_active_brief_configs(
             }
             if let Some(lead_minutes) = max_lead {
                 configs.push(BriefConfigEntry {
-                    workflow_id: Some(id),
+                    source: BriefSource::Workflow(id),
                     lead_minutes,
                     crm_sources,
                 });
@@ -1466,8 +1524,9 @@ async fn record_brief_outcome(
     // Record each active configuration independently so one stale/conflicting record write
     // never blocks recording the remaining configurations.
     for config in configs {
-        match &config.workflow_id {
-            None => {
+        match &config.source {
+            BriefSource::Auto => {}
+            BriefSource::Starter => {
                 if reserve
                     && let Some(session) = session
                     && let Err(error) = reserve_starter(
@@ -1490,7 +1549,7 @@ async fn record_brief_outcome(
                     tracing::warn!(%error, "failed to record pre-meeting brief starter status");
                 }
             }
-            Some(workflow_id) => {
+            BriefSource::Workflow(workflow_id) => {
                 if let Some(session) = session
                     && let Err(error) = record_run(
                         database,
@@ -1670,6 +1729,7 @@ pub fn run_pre_meeting_briefs_for_event(
     client: Option<AutomationClient>,
     minutes_until_start: i64,
     start_ms: Option<i64>,
+    access: BriefAccess,
     cancel: CancellationToken,
 ) -> Result<Reply<PreMeetingBriefRun>> {
     let handle = runtime.clone();
@@ -1688,7 +1748,8 @@ pub fn run_pre_meeting_briefs_for_event(
                 services
                     .executor
                     .execute(
-                        "SELECT id, value_json FROM app_settings WHERE id LIKE 'automation\\_%' ESCAPE '\\'"
+                        "SELECT id, value_json FROM app_settings
+                         WHERE id LIKE 'automation\\_%' ESCAPE '\\' OR id = 'intelligence_disabled'"
                             .into(),
                         vec![],
                     )
@@ -1697,7 +1758,17 @@ pub fn run_pre_meeting_briefs_for_event(
             })?
             .receive()
             .await?;
-        let active = collect_active_brief_configs(&rows, existing_session.as_ref());
+        if starter_setting(&rows, "intelligence_disabled") == true {
+            return Ok(PreMeetingBriefRun::DoneNoOp);
+        }
+        let mut active = if access.automations {
+            collect_active_brief_configs(&rows, existing_session.as_ref())
+        } else {
+            Vec::new()
+        };
+        if access.auto {
+            active.push(BriefConfigEntry::auto());
+        }
         if active.is_empty() {
             return Ok(PreMeetingBriefRun::DoneNoOp);
         }
@@ -1718,7 +1789,9 @@ pub fn run_pre_meeting_briefs_for_event(
         let guard_session = existing_session
             .clone()
             .unwrap_or_else(|| SessionId(format!("event:{event_id}").into()));
-        let _guard = RunGuard::acquire("pre_meeting_brief", &guard_session)?;
+        let Some(_guard) = hold_pre_meeting_brief(&guard_session) else {
+            return Ok(PreMeetingBriefRun::RetryLater);
+        };
         let (combined_cancel, forwarder) =
             combine_cancellation(&cancel, &database.shutdown_requested);
         let outcome = super::open_note::brief::prepare_brief_for_event(
@@ -2174,6 +2247,54 @@ fn is_windows_device_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_briefs_follow_the_buttons_model_gate_and_their_own_switch() {
+        let access = |settings: Value, pro: bool| brief_access(|key| settings[key].clone(), pro);
+        let byok = json!({"current_llm_provider": "openai", "current_llm_model": "gpt-5"});
+        let hosted = json!({"current_llm_provider": "anarlog", "current_llm_model": "auto"});
+
+        assert_eq!(
+            access(byok.clone(), false),
+            BriefAccess {
+                auto: true,
+                automations: false
+            }
+        );
+        assert_eq!(
+            access(byok.clone(), true),
+            BriefAccess {
+                auto: true,
+                automations: true
+            }
+        );
+        assert!(!access(hosted.clone(), false).auto);
+        assert!(access(hosted, true).auto);
+
+        let mut off = byok.clone();
+        off["auto_pre_meeting_brief"] = json!(false);
+        assert_eq!(
+            access(off, true),
+            BriefAccess {
+                auto: false,
+                automations: true
+            }
+        );
+        for blocked in [
+            json!({"current_llm_provider": "openai", "current_llm_model": "gpt-5", "intelligence_disabled": true}),
+            json!({"current_llm_provider": "openai", "current_llm_model": ""}),
+            json!({"current_llm_provider": "", "current_llm_model": "gpt-5"}),
+        ] {
+            assert_eq!(
+                access(blocked.clone(), true),
+                BriefAccess {
+                    auto: false,
+                    automations: false
+                },
+                "{blocked}"
+            );
+        }
+    }
 
     #[test]
     fn automation_client_accepts_https_and_local_network_http_only() {

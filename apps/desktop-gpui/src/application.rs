@@ -1442,7 +1442,7 @@ impl ApplicationView {
         self.writers_paused = true;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
-        self.cancel_brief_schedule();
+        self.cancel_brief_schedule(cx);
         let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
             .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
         let drain_chat = cx
@@ -2321,7 +2321,7 @@ impl ApplicationView {
         self.drain_timed_out = false;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
-        self.cancel_brief_schedule();
+        self.cancel_brief_schedule(cx);
         let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
             .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
         let drain_chat = cx

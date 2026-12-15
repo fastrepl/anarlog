@@ -298,6 +298,18 @@ impl MeetingSchedule {
         effect
     }
 
+    fn brief_access(&self, pro: bool) -> automation_runner::BriefAccess {
+        automation_runner::brief_access(
+            |key| {
+                self.preferences
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.get(key))
+                    .map_or(Value::Null, |setting| setting.value.clone())
+            },
+            pro,
+        )
+    }
+
     fn prompts_enabled(&self) -> bool {
         self.flag("notification_recording", true) && !self.flag("notification_disabled", false)
     }
@@ -684,13 +696,14 @@ impl ApplicationView {
         }
     }
 
-    pub(super) fn cancel_brief_schedule(&mut self) {
+    pub(super) fn cancel_brief_schedule(&mut self, cx: &mut Context<Self>) {
         if let Some(cancel) = self.schedule.brief_cancel.take() {
             cancel.cancel();
         }
         self.schedule.brief_task = None;
         self.schedule.brief_timer = None;
         self.schedule.brief_running = false;
+        automation_runner::PreparingBrief::set(None, cx);
     }
 
     pub(super) fn refresh_brief_after_account_or_client(
@@ -740,15 +753,18 @@ impl ApplicationView {
             self.schedule.brief_timer = None;
             return;
         };
-        let Some(lead_minutes) = schedule.max_lead_minutes else {
+        let access = self
+            .schedule
+            .brief_access(crate::product::account::is_pro(cx));
+        let automations = schedule.max_lead_minutes.filter(|_| access.automations);
+        let auto = access
+            .auto
+            .then_some(automation_runner::AUTO_BRIEF_LEAD_MINUTES);
+        let Some(lead_minutes) = automations.max(auto) else {
             self.schedule.brief_timer = None;
             return;
         };
-        let requires_crm = schedule.crm_filter.requires_crm();
-        if !crate::product::account::is_pro(cx) {
-            self.schedule.brief_timer = None;
-            return;
-        }
+        let requires_crm = access.automations && schedule.crm_filter.requires_crm();
         let now = now_ms();
         let due = self.schedule.brief_scheduler.select_due(now, lead_minutes);
         if !due.is_empty() {
@@ -775,6 +791,7 @@ impl ApplicationView {
                 let minutes_until_start = meeting.minutes_until_start(now).unwrap_or(0);
                 let start_ms = meeting.start_ms();
                 let event_id = meeting.id.clone();
+                automation_runner::PreparingBrief::set(Some(event_id.clone()), cx);
                 self.schedule.brief_task = Some(cx.spawn(async move |this, cx| {
                     let result = async {
                         automation_runner::run_pre_meeting_briefs_for_event(
@@ -785,6 +802,7 @@ impl ApplicationView {
                             client,
                             minutes_until_start,
                             start_ms,
+                            access,
                             cancel,
                         )?
                         .receive()
@@ -795,6 +813,7 @@ impl ApplicationView {
                         this.schedule.brief_running = false;
                         this.schedule.brief_task = None;
                         this.schedule.brief_cancel = None;
+                        automation_runner::PreparingBrief::set(None, cx);
                         let now = now_ms();
                         let stale = this.schedule.brief_epoch != epoch;
                         match result {
@@ -803,10 +822,6 @@ impl ApplicationView {
                                     &event_id,
                                     BriefAttemptOutcome::Written,
                                     now,
-                                );
-                                crate::application::toasts::info(
-                                    crate::i18n::t("Prepared pre-meeting brief", cx).to_owned(),
-                                    cx,
                                 );
                             }
                             Ok(automation_runner::PreMeetingBriefRun::DoneNoOp) => {
@@ -818,11 +833,21 @@ impl ApplicationView {
                                     );
                                 }
                             }
-                            Ok(automation_runner::PreMeetingBriefRun::RetryLater) | Err(_) => {
+                            Ok(automation_runner::PreMeetingBriefRun::RetryLater) => {
                                 if !stale && !this.closing && !this.writers_paused {
                                     this.schedule.brief_scheduler.mark_outcome(
                                         &event_id,
                                         BriefAttemptOutcome::RetryLater,
+                                        now,
+                                    );
+                                }
+                            }
+                            Err(error) => {
+                                tracing::warn!(%error, "pre-meeting brief failed");
+                                if !stale && !this.closing && !this.writers_paused {
+                                    this.schedule.brief_scheduler.mark_outcome(
+                                        &event_id,
+                                        BriefAttemptOutcome::Failed,
                                         now,
                                     );
                                 }

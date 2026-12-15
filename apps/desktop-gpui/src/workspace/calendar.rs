@@ -892,6 +892,7 @@ pub(super) fn commit_scheduled_brief_for_event(
     brief_body: String,
     cancellation: CancellationToken,
 ) -> Result<Reply<AtomicBriefCommit>> {
+    let brief_marker = super::open_note::brief::brief_marker(&brief_body);
     runtime.submit(move |services| async move {
         if cancellation.is_cancelled() {
             return Err(ServiceError::Cancelled);
@@ -959,6 +960,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                         format!(
                             "UPDATE session_documents
                              SET body = ?1, body_format = 'prosemirror_json',
+                                 generation_metadata_json = json_set(CASE WHEN json_valid(generation_metadata_json) THEN generation_metadata_json ELSE '{{}}' END, '$.pre_meeting_brief', ?10),
                                  updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                              WHERE id = ?2 AND session_id = ?3 AND body = ?4 AND body_format = ?5
                                AND updated_at = ?6 AND deleted_at IS NULL
@@ -976,6 +978,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                             json!(event_id),
                             json!(started_at),
                             json!(current_start_ms),
+                            json!(brief_marker),
                         ],
                         Some(1),
                     )],
@@ -1011,8 +1014,8 @@ pub(super) fn commit_scheduled_brief_for_event(
                     executor,
                     vec![statement(
                         format!(
-                            "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
-                             SELECT ?1, workspace_id, id, 'note', 'prosemirror_json', ?2, owner_user_id, owner_user_id
+                            "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, generation_metadata_json, created_by, updated_by)
+                             SELECT ?1, workspace_id, id, 'note', 'prosemirror_json', ?2, json_object('pre_meeting_brief', ?7), owner_user_id, owner_user_id
                              FROM sessions
                              WHERE id = ?3 AND deleted_at IS NULL
                                AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)
@@ -1022,6 +1025,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                                kind = 'note',
                                body_format = excluded.body_format,
                                body = excluded.body,
+                               generation_metadata_json = excluded.generation_metadata_json,
                                updated_by = excluded.updated_by,
                                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
                                deleted_at = NULL
@@ -1035,6 +1039,7 @@ pub(super) fn commit_scheduled_brief_for_event(
                             json!(event_id),
                             json!(started_at),
                             json!(current_start_ms),
+                            json!(brief_marker),
                         ],
                         Some(1),
                     )],
@@ -1090,11 +1095,11 @@ pub(super) fn commit_scheduled_brief_for_event(
                 Some(1),
             ),
             statement(
-                "INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,created_by,updated_by)
-                 SELECT id,workspace_id,id,'note','prosemirror_json',?2,owner_user_id,owner_user_id
+                "INSERT INTO session_documents(id,workspace_id,session_id,kind,body_format,body,generation_metadata_json,created_by,updated_by)
+                 SELECT id,workspace_id,id,'note','prosemirror_json',?2,json_object('pre_meeting_brief',?3),owner_user_id,owner_user_id
                  FROM sessions WHERE id=?1"
                     .into(),
-                vec![json!(id), json!(brief_body)],
+                vec![json!(id), json!(brief_body), json!(brief_marker)],
                 Some(1),
             ),
         ];

@@ -1600,7 +1600,11 @@ impl PreferencesView {
         let notify = !self.flag("notification_disabled");
         let detect = self.flag("notification_detect");
         page(32.)
-            .children(self.lock_banner(&["auto_start_scheduled_meetings"], &colors, cx))
+            .children(self.lock_banner(
+                &["auto_start_scheduled_meetings", "auto_pre_meeting_brief"],
+                &colors,
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -1635,6 +1639,17 @@ impl PreferencesView {
                             cx,
                         ),
                         &colors,
+                    ))
+                    .child(self.switch_row(
+                        "auto_pre_meeting_brief",
+                        i18n::t_resolved("Prepare a brief before meetings", cx),
+                        Some(i18n::t(
+                            "An hour before a meeting, writes a short brief from your earlier notes with the same people. Your AI model receives the meeting's details and those notes.",
+                            cx,
+                        )),
+                        true,
+                        &colors,
+                        cx,
                     ))
                     .child(plan_gate(
                         pro,
