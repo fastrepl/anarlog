@@ -1,7 +1,7 @@
 use anlg_transcript::{
     RenderTranscriptHuman, RenderTranscriptRequest, SpeakerContext, StoredLiveTranscriptDelta,
-    materialize_live_transcript, normalize_stored_transcript, parse_stored_speaker_hints,
-    render_input_from_stored, render_transcript_segments,
+    label_separated_owner_microphone, materialize_live_transcript, normalize_stored_transcript,
+    parse_stored_speaker_hints, render_input_from_stored, render_transcript_segments,
 };
 use serde::{Deserialize, Serialize};
 
@@ -69,23 +69,32 @@ pub fn render_stored_transcript(request_json: String) -> Result<String, BridgeEr
                 || !context.meetings.is_empty())
             .then_some(context)
         });
-    let segments = render_transcript_segments(RenderTranscriptRequest {
+    let mut segments = render_transcript_segments(RenderTranscriptRequest {
         transcripts: input.into_iter().collect(),
-        speaker_context: context,
+        speaker_context: context.clone(),
         preview: None,
         participant_human_ids: vec![],
-        self_human_id: request.owner_user_id,
-        humans: request.humans,
-    })
-    .into_iter()
-    .map(|segment| Segment {
-        id: format!("{}:{}", request.id, segment.id),
-        text: segment.text,
-        speaker: segment.speaker_label,
-        start_ms: request.started_at_ms.saturating_add(segment.start_ms),
-        word_count: segment.words.len(),
-    })
-    .collect::<Vec<_>>();
+        self_human_id: request.owner_user_id.clone(),
+        humans: request.humans.clone(),
+    });
+    if !matches!(request.source.as_str(), "import" | "subtitle_import") {
+        label_separated_owner_microphone(
+            &mut segments,
+            context.as_ref(),
+            request.owner_user_id.as_deref(),
+            &request.humans,
+        );
+    }
+    let segments = segments
+        .into_iter()
+        .map(|segment| Segment {
+            id: format!("{}:{}", request.id, segment.id),
+            text: segment.text,
+            speaker: segment.speaker_label,
+            start_ms: request.started_at_ms.saturating_add(segment.start_ms),
+            word_count: segment.words.len(),
+        })
+        .collect::<Vec<_>>();
     serde_json::to_string(&segments).map_err(serialization_error)
 }
 
@@ -183,6 +192,41 @@ mod tests {
         assert_eq!(segments[0]["speaker"], "Ada");
         assert_eq!(segments[0]["text"], "Hello.");
         assert_eq!(segments[0]["wordCount"], 1);
+    }
+
+    #[test]
+    fn desktop_call_without_capture_context_names_the_owner_microphone_on_mobile() {
+        let mut request = request(&[
+            word("a", "Can you hear me?", 0, 0, 0),
+            word("b", "Yes.", 1, 0, 100),
+            word("c", "Great.", 0, 0, 200),
+        ]);
+        request["owner_user_id"] = json!("owner");
+        request["humans"] = json!([{"human_id": "guest", "name": "guest@example.com"}]);
+        let speakers = |request: &Value| {
+            render(request)
+                .iter()
+                .map(|s| s["speaker"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(speakers(&request), ["You", "Speaker 1", "You"]);
+
+        let mut hints: Vec<Value> =
+            serde_json::from_str(request["speaker_hints_json"].as_str().unwrap()).unwrap();
+        hints.push(
+            json!({"word_id": "b", "type": "user_speaker_assignment", "value": {
+                "scope": "speaker", "channel": 1, "speaker_index": 0, "human_id": "guest"
+            }}),
+        );
+        request["speaker_hints_json"] = json!(serde_json::to_string(&hints).unwrap());
+        request["humans"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"human_id": "owner", "name": "Alex Rivera"}));
+        assert_eq!(
+            speakers(&request),
+            ["Alex Rivera", "guest@example.com", "Alex Rivera"]
+        );
     }
 
     #[test]
