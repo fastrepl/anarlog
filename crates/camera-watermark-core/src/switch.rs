@@ -1,18 +1,3 @@
-//! "Switch my camera automatically": once a recording starts in a call the recorder confirmed,
-//! switch that meeting app's camera to Anarlog Camera, once per meeting. Off by default. When it
-//! can't, one gentle notice asks the person to pick it. A camera that is off stays off: only the
-//! picker is used, never the camera button.
-//!
-//! The app's own background or blur would cut the badge out, so Anarlog Camera hides the room
-//! first, Anarlog waits for a receipt that frames sent for exactly that request hide it, rechecks
-//! that the person still wants all this, and only then turns the app's effect off. If the person
-//! changes anything meanwhile, or the recording stops, Anarlog puts back the Background it saved
-//! for them (compare-and-set: never over a choice they made since) and leaves the app alone.
-//! Where the app's effect can't be read (Webex, Meet, an ambiguous read) one notice asks the person
-//! to check it. Nothing watches afterwards: a person who switches back keeps their choice.
-//!
-//! Behaviour ported from Char `char/apps/desktop/src/main/camera-watermark/auto-switch.ts`.
-
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -29,9 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::prefs::{BackgroundRevision, CameraBackground, PrefsStore};
 
-/// The camera's name in every meeting app's list (`CameraIdentity.deviceName`).
 pub const CAMERA_NAME: &str = "Anarlog Camera";
-/// Time for the call's window and controls to settle after the recording starts.
 pub const SETTLE: Duration = Duration::from_millis(1_500);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -43,18 +26,12 @@ pub enum CameraApp {
     GoogleMeet,
 }
 
-/// What the person is asked to do. The copy is the UI's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CameraGuidanceKind {
-    /// Anarlog couldn't switch the camera: choose Anarlog Camera in the app's camera menu.
     PickCamera,
-    /// The app's blur or background may hide the badge; keep it until Anarlog Camera hides the
-    /// room (choose a Background), then check the video before turning the app's off.
     CheckBackgroundFirst,
-    /// Anarlog Camera is hiding the room now; turn the app's own blur or background off.
     TurnOffAppBackground,
-    /// Anarlog left the app's effect on because it couldn't confirm Anarlog Camera hides the room.
     AppBackgroundLeftOn,
 }
 
@@ -65,7 +42,6 @@ pub struct CameraGuidance {
     pub app: CameraApp,
 }
 
-/// What the browser extension answers after trying Meet's own camera settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MeetCameraOutcome {
@@ -96,26 +72,17 @@ impl MeetCameraOutcome {
     }
 }
 
-/// Anarlog Camera as the agent last reported it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CameraState {
     pub installed: bool,
-    /// False while switching would show everyone the idle frame instead of the person.
     pub can_show_camera: bool,
     pub consumers: Vec<String>,
 }
 
-/// The switch's outside world: Anarlog Camera's agent, and the meeting apps through
-/// Accessibility. Every method may block.
 pub trait SwitchHost: Send + Sync {
-    /// The agent's state now; None when it isn't running or can't say.
     fn camera_state(&self) -> Option<CameraState>;
-    /// Tells the agent to draw `background`; returns the new request id.
     fn apply_background(&self, background: CameraBackground) -> String;
-    /// The request the agent was last given.
     fn current_request(&self) -> (CameraBackground, String);
-    /// Whether frames Anarlog Camera sent for exactly `request_id` hide the room with `expected`,
-    /// waiting a bounded time; never true from a saved or desired Background alone.
     fn output_hides_room(
         &self,
         expected: CameraBackground,
@@ -149,9 +116,6 @@ enum Route {
     Skip,
 }
 
-/// Zoom, Teams and Webex are switched here when the bundle matches the platform the recorder
-/// confirmed; Meet in a browser the extension didn't attach to gets the notice. A platform and
-/// bundle that disagree authorize nothing.
 fn route(call: &ConfirmedCall) -> Route {
     let native = |app: NativeMeetingApp, camera: CameraApp| {
         if call.bundle_id == app.bundle_id() {
@@ -168,8 +132,6 @@ fn route(call: &ConfirmedCall) -> Route {
     }
 }
 
-/// Whether the call's app already shows Anarlog Camera. Apps open the camera from helper processes
-/// signed with their own family's IDs (Zoom's `us.zoom.caphost`, Chrome's `com.google.Chrome.helper`).
 pub fn call_uses_camera(consumers: &[String], bundle_id: &str) -> bool {
     let family = if bundle_id.starts_with("us.zoom.") {
         "us.zoom.".to_string()
@@ -185,15 +147,10 @@ pub fn call_uses_camera(consumers: &[String], bundle_id: &str) -> bool {
 
 #[derive(Default)]
 struct State {
-    /// Sessions that had their try; a recording stopped before Anarlog acted gets another.
     tried: HashSet<String>,
-    /// Sessions that got a notice: one per meeting.
     noticed: HashSet<String>,
-    /// Apps whose effects Anarlog can't read get their notice once while it runs, not per call.
     unreadable_noticed: HashSet<CameraApp>,
-    /// The pending switch of each recording, by capture, so its end can cancel it.
     pending: HashMap<String, Arc<AtomicBool>>,
-    /// Captures recording now (not paused), for the badge.
     recording: HashSet<String>,
 }
 
@@ -221,7 +178,6 @@ impl Switcher {
         })
     }
 
-    /// The browser extension's answer for a Meet capture it switched (or couldn't).
     pub fn meet_outcome(self: &Arc<Self>, capture: &CaptureIdentity, outcome: MeetCameraOutcome) {
         if outcome.needs_notice() {
             self.notice(
@@ -230,7 +186,6 @@ impl Switcher {
                 CameraApp::GoogleMeet,
             );
         } else if outcome.uses_camera() && self.prefs.get().switches() {
-            // The extension can't read Meet's own effects, so the person is asked to check them.
             let this = self.clone();
             let session = capture.session_id.clone();
             std::thread::spawn(move || {
@@ -239,9 +194,6 @@ impl Switcher {
         }
     }
 
-    /// The camera to ask the extension for with a Meet start: Anarlog Camera when the camera and
-    /// automatic switching are on, the camera exists and can show the person, and the browser
-    /// isn't showing it already.
     pub fn camera_for_extension(&self, browser_bundle_id: &str) -> Option<&'static str> {
         if !self.prefs.get().switches() {
             return None;
@@ -253,8 +205,6 @@ impl Switcher {
         .then_some(CAMERA_NAME)
     }
 
-    /// The person's own Background. The camera takes it in the same step it is saved, so an
-    /// automatic switch or its undo racing it can't leave the camera drawing an older one.
     pub fn set_background(&self, background: CameraBackground) -> crate::Result<()> {
         self.prefs
             .set_background(background, |background| {
@@ -299,7 +249,6 @@ impl Switcher {
             let acted = this.run(&capture, authority.as_ref(), &cancel);
             let mut state = this.lock();
             state.pending.remove(&capture.capture_id);
-            // Stopped before Anarlog touched the camera: the meeting hasn't had its try yet.
             if !acted && cancel.load(Ordering::SeqCst) {
                 state.tried.remove(&capture.session_id);
             }
@@ -312,15 +261,12 @@ impl Switcher {
         }
     }
 
-    /// Returns whether Anarlog acted on the call (switched, tried to, or asked the person).
     fn run(
         &self,
         capture: &CaptureIdentity,
         authority: &dyn CaptureAuthority,
         cancel: &AtomicBool,
     ) -> bool {
-        // Re-checked after every wait: the capture, the account, extension ownership, the person's
-        // intent, and cancellation.
         let still_ours = || {
             !cancel.load(Ordering::SeqCst)
                 && authority.is_current(capture)
@@ -331,7 +277,6 @@ impl Switcher {
         if !sleep_unless(self.settle, cancel) || !still_ours() {
             return false;
         }
-        // Only a call the recorder confirmed for exactly this capture: never guess.
         let Some(call) = authority
             .confirmed_call(capture)
             .filter(|call| call.pid > 0)
@@ -344,7 +289,6 @@ impl Switcher {
         if !state.installed {
             return false;
         }
-        // Without camera access the call would show the idle frame instead of the person.
         if !state.can_show_camera {
             tracing::info!(
                 reason = "camera_unavailable",
@@ -382,7 +326,6 @@ impl Switcher {
             );
             match outcome {
                 Outcome::Switched => {}
-                // Nothing was chosen: the camera is as the person left it.
                 Outcome::Cancelled => return false,
                 _ => {
                     self.notice(
@@ -398,7 +341,6 @@ impl Switcher {
         true
     }
 
-    /// Anarlog Camera is the call's camera now; the app's own background would hide its badge.
     fn app_background(
         &self,
         capture: &CaptureIdentity,
@@ -417,7 +359,6 @@ impl Switcher {
         let effect = match reading {
             BackgroundReading::On(effect) => effect,
             BackgroundReading::Off | BackgroundReading::NoCall => return,
-            // An effect Anarlog couldn't read, or read ambiguously, may still hide the badge.
             BackgroundReading::Unavailable | BackgroundReading::Unsupported => {
                 tracing::info!(
                     app = app.as_str(),
@@ -439,15 +380,12 @@ impl Switcher {
         let confirmed = self
             .host
             .output_hides_room(hidden.background, &hidden.request_id, &|| !still_ours());
-        // The person may have turned the camera or switching off, chosen another Background, or
-        // the recording stopped: the receipt was for what Anarlog asked, so the app's effect stays.
         let intent = || still_ours() && self.prefs.background() == hidden.saved;
         if !intent() {
             hidden.undo(self);
             return;
         }
         if !confirmed {
-            // Never remove the app's effect while Anarlog Camera might still show the room.
             hidden.undo(self);
             self.notice(
                 &capture.session_id,
@@ -466,7 +404,6 @@ impl Switcher {
             "camera_watermark_app_background"
         );
         match result {
-            // Refused before anything in the app changed: the person's Background is theirs again.
             BackgroundOutcome::Cancelled => hidden.undo(self),
             BackgroundOutcome::TurnedOff(_) | BackgroundOutcome::AlreadyOff => {}
             _ => self.notice(
@@ -477,9 +414,6 @@ impl Switcher {
         }
     }
 
-    /// Anarlog Camera hides the room in place of the app's own `effect`, from now on: a saved
-    /// Background that already hides the room stays; otherwise it becomes Blur when the app
-    /// blurred, else the default scene. The person can change it back in settings.
     fn hide_room(&self, effect: BackgroundEffect) -> Option<HiddenRoom> {
         let saved = self.prefs.background();
         if saved.background.hides_room() {
@@ -507,7 +441,6 @@ impl Switcher {
         })
     }
 
-    /// One notice per meeting.
     fn notice(&self, session_id: &str, kind: CameraGuidanceKind, app: CameraApp) {
         if !self.lock().noticed.insert(session_id.to_string()) {
             return;
@@ -519,8 +452,6 @@ impl Switcher {
         });
     }
 
-    /// An app whose effects Anarlog can't read: ask once, and suggest turning the app's effect off
-    /// only when Anarlog Camera's sent frames hide the room, never on a saved Background alone.
     fn unreadable_notice(&self, session_id: &str, app: CameraApp, cancelled: &dyn Fn() -> bool) {
         if !self.lock().unreadable_noticed.insert(app) {
             return;
@@ -546,18 +477,14 @@ impl Switcher {
     }
 }
 
-/// The Background Anarlog Camera draws in place of the app's effect, and how to undo it.
 struct HiddenRoom {
     background: CameraBackground,
     request_id: String,
-    /// The saved Background this switch expects to stay: what it wrote, or what it kept.
     saved: BackgroundRevision,
-    /// What to put back, when this switch wrote the Background.
     undo: Option<CameraBackground>,
 }
 
 impl HiddenRoom {
-    /// Puts the person's Background back unless they changed it since.
     fn undo(&self, switcher: &Switcher) {
         let Some(previous) = self.undo else {
             return;
@@ -570,7 +497,6 @@ impl HiddenRoom {
     }
 }
 
-/// The switch as the meeting runtime's lifecycle observer.
 pub struct SwitchObserver(pub Arc<Switcher>);
 
 impl MeetingLifecycleObserver for SwitchObserver {
@@ -580,7 +506,6 @@ impl MeetingLifecycleObserver for SwitchObserver {
 }
 
 impl Switcher {
-    /// Returns at once; every switch runs on its own thread.
     pub fn on_lifecycle(
         self: &Arc<Self>,
         event: &MeetingLifecycleEvent,
@@ -603,7 +528,6 @@ impl Switcher {
     }
 }
 
-/// Sleeps `duration` unless cancelled first; false when cancelled.
 fn sleep_unless(duration: Duration, cancel: &AtomicBool) -> bool {
     let deadline = Instant::now() + duration;
     while Instant::now() < deadline {
@@ -636,11 +560,8 @@ mod tests {
         select: Mutex<Outcome>,
         reading: Mutex<Option<BackgroundReading>>,
         turn_off: Mutex<BackgroundOutcome>,
-        /// None: frames hide the room whenever the asked Background is on and still the saved one.
         hides: Mutex<Option<bool>>,
-        /// Runs inside the receipt wait, as if the person or the recorder acted meanwhile.
         during_receipt: Mutex<Option<Hook>>,
-        /// Runs just before the camera takes request number `.0`.
         before_apply: Mutex<Option<(u32, Hook)>>,
         request: Mutex<(CameraBackground, u32)>,
         steps: Mutex<Vec<String>>,
@@ -877,7 +798,6 @@ mod tests {
             });
         }
 
-        /// Starts a recording of `session` and waits for its switch to finish.
         fn started(&self, session: &str) -> CaptureIdentity {
             let capture = self.capture(session);
             self.begin(&capture);
@@ -914,8 +834,6 @@ mod tests {
             *self.host.during_receipt.lock().unwrap() = Some(Box::new(hook));
         }
 
-        /// The person picks `background` in settings just as the camera is about to take request
-        /// `request`. Waits a moment for their change, which may have to wait its turn.
         fn person_picks_during_apply(
             &self,
             request: u32,
@@ -1086,7 +1004,6 @@ mod tests {
                 can_show_camera: false,
                 consumers: vec![],
             }),
-            // Camera access not granted, or revoked: the call would show the idle frame.
             Some(CameraState {
                 installed: true,
                 can_show_camera: false,
@@ -1191,10 +1108,7 @@ mod tests {
 
     #[test]
     fn never_removes_an_effect_it_couldnt_read_and_asks_once() {
-        for reading in [
-            Some(BackgroundReading::Unavailable),
-            None, // permission required
-        ] {
+        for reading in [Some(BackgroundReading::Unavailable), None] {
             let t = Setup::new(Some(call(CallPlatform::MicrosoftTeams, 12)));
             *t.host.reading.lock().unwrap() = reading;
             t.started("m1");
@@ -1236,7 +1150,6 @@ mod tests {
             vec![(CameraGuidanceKind::TurnOffAppBackground, CameraApp::Webex)]
         );
 
-        // Blur is saved, but no frame was seen hiding the room: an old agent, nobody streaming.
         let saved_only = Setup::new(Some(call(CallPlatform::Webex, 15)));
         saved_only
             .switcher
@@ -1346,10 +1259,8 @@ mod tests {
         for (change, apply, saved) in changes {
             let t = Setup::new(Some(call(CallPlatform::MicrosoftTeams, 12)));
             t.reading(BackgroundReading::On(BackgroundEffect::Blur));
-            // Anarlog Camera's frames do confirm the blur Anarlog asked for...
             *t.host.hides.lock().unwrap() = Some(true);
             let switcher = t.switcher.clone();
-            // ...but the person changed something before the receipt came.
             t.during_receipt(move || apply(&switcher));
             t.started("m1");
             assert!(
@@ -1363,8 +1274,6 @@ mod tests {
 
     #[test]
     fn a_background_the_person_picks_while_anarlog_sends_its_own_is_what_the_camera_draws() {
-        // Request 1 is the Blur Anarlog saves for the call; request 2, without a receipt, puts the
-        // person's None back.
         for (request, receipt) in [(1, None), (2, Some(false))] {
             let t = Setup::new(Some(call(CallPlatform::MicrosoftTeams, 12)));
             t.reading(BackgroundReading::On(BackgroundEffect::Blur));

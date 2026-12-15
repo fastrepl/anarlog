@@ -360,7 +360,6 @@ fn recap_note_body(value: &str) -> Result<&str> {
     Ok(value)
 }
 
-/// Server-derived key for one email on the current UTC day, so a retry is sent and counted once.
 fn email_delivery_key<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
     let mut hasher = Sha256::new();
     let mut add = |part: &str| {
@@ -505,7 +504,6 @@ struct PostgrestError {
     code: String,
 }
 
-/// The given addresses the caller may email a recap to without inviting them first.
 async fn list_recap_recipients_as_user(
     state: &SharedNotesState,
     auth: &AuthContext,

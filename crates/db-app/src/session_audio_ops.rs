@@ -9,8 +9,6 @@ pub fn session_audio_retention_exempt_setting_id(session_id: &str) -> String {
     format!("{SESSION_AUDIO_RETENTION_EXEMPT_SETTING_PREFIX}{session_id}")
 }
 
-/// Persists a durable device-local retention exemption for a recovered `(session_id, sha256)`
-/// primary recording version so retention sweeps do not delete the only remaining copy.
 pub async fn set_session_audio_retention_exempt(
     conn: &mut SqliteConnection,
     session_id: &str,
@@ -34,7 +32,6 @@ pub async fn set_session_audio_retention_exempt(
     Ok(result.rows_affected())
 }
 
-/// Clears any durable retention exemption for `session_id`.
 pub async fn clear_session_audio_retention_exempt(
     conn: &mut SqliteConnection,
     session_id: &str,
@@ -50,8 +47,6 @@ pub async fn clear_session_audio_retention_exempt(
     Ok(result.rows_affected())
 }
 
-/// Clears any durable retention exemption for `session_id` whose exempt SHA-256 differs from
-/// `sha256` (for example when the session's primary audio is replaced by a different recording).
 pub async fn clear_session_audio_retention_exempt_if_sha_differs(
     conn: &mut SqliteConnection,
     session_id: &str,
@@ -77,9 +72,6 @@ pub async fn clear_session_audio_retention_exempt_if_sha_differs(
     Ok(result.rows_affected())
 }
 
-/// Clears a durable retention exemption for `(session_id, sha256)` once a live, sync-enabled
-/// cloud backup for that exact primary `session_audio` version is confirmed in
-/// `session_attachments` with no non-completed delete job targeting its `cloud_object_key`.
 pub async fn clear_session_audio_retention_exempt_if_backed_up(
     conn: &mut SqliteConnection,
     attachment_id: &str,
@@ -126,9 +118,6 @@ pub async fn clear_session_audio_retention_exempt_if_backed_up(
     Ok(result.rows_affected())
 }
 
-/// Clears durable retention exemptions for sessions whose live primary `session_audio`
-/// attachment has `cloud_sync_enabled = 1`, a non-empty `cloud_object_key` matching the
-/// exact exempt `sha256`, and no pending delete job targeting that `cloud_object_key`.
 pub async fn reconcile_backed_up_session_audio_retention_exemptions(
     conn: &mut SqliteConnection,
 ) -> Result<u64, sqlx::Error> {
@@ -166,7 +155,6 @@ pub async fn reconcile_backed_up_session_audio_retention_exemptions(
     Ok(result.rows_affected())
 }
 
-/// Returns the retention-exempt recording SHA-256 for `session_id`, if one is stored.
 pub async fn get_session_audio_retention_exempt_sha(
     pool: &SqlitePool,
     session_id: &str,
@@ -247,8 +235,6 @@ macro_rules! session_audio_retention_candidates_sql {
     };
 }
 
-/// Live sessions whose local audio is not held by transcript processing, a
-/// pending capture lifecycle marker, or a durable retention exemption.
 pub async fn list_session_audio_retention_candidates(
     pool: &SqlitePool,
 ) -> Result<Vec<SessionAudioRetentionCandidate>, sqlx::Error> {
@@ -284,8 +270,6 @@ pub struct SessionAudioEvictionState {
     pub pending_unlink: bool,
 }
 
-/// Reads the current catalog and local-state eviction metadata for a session's
-/// primary audio attachment, if one is cataloged.
 pub async fn get_session_audio_eviction_state(
     pool: &SqlitePool,
     session_id: &str,
@@ -311,8 +295,6 @@ pub async fn get_session_audio_eviction_state(
     .await
 }
 
-/// Sessions whose primary audio attachment is tombstoned or has an unfinished
-/// local unlink that may still exist on this device.
 pub async fn list_logically_deleted_session_audio(
     pool: &SqlitePool,
 ) -> Result<Vec<String>, sqlx::Error> {
@@ -369,7 +351,6 @@ pub async fn session_audio_is_logically_deleted(
     .await
 }
 
-/// The session has transcript words and no primary audio transcription in progress.
 pub async fn session_audio_is_processed(
     pool: &SqlitePool,
     session_id: &str,
@@ -410,9 +391,6 @@ async fn record_session_audio_absence(
     let attachment_id = session_audio_attachment_id(session_id);
     let pending_flag = i64::from(pending_unlink);
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
-    // Only record a versioned absence marker for the specific version selected for eviction,
-    // never overwriting an earlier eviction marker with a newer replacement catalog hash on an
-    // empty/stale sweep and never suppressing future recordings on text-only notes.
     let marked = sqlx::query(
         "INSERT INTO attachment_local_state (
            attachment_id, session_id, relative_path, availability, absent_sha256, pending_unlink, updated_at
@@ -480,12 +458,6 @@ async fn record_session_audio_absence(
     .execute(&mut *tx)
     .await?
     .rows_affected();
-    // Invalidate queued, retrying, failed, and active (preparing/ready/transferring/finalizing)
-    // uploads and downloads for the exact evicted version and bump `attempt_count` so neither an
-    // in-flight restore nor an in-flight upload can commit stale state after unlink, without
-    // cancelling transfers for newer replacement versions. Do not enqueue orphan remote deletes:
-    // unpromoted reservations expire under server GC, and promoted `current` objects are shared
-    // by `(owner, version_ref)` and may be adopted by other devices without server dependency writes.
     sqlx::query(
         "UPDATE attachment_transfer_jobs
          SET phase = 'completed',
@@ -525,8 +497,6 @@ async fn record_session_audio_absence(
     .execute(&mut *tx)
     .await?;
 
-    // Clear any durable retention exemption when unlinking a tombstoned primary recording
-    // (including tombstones synced from another device).
     let exempt_id = session_audio_retention_exempt_setting_id(session_id);
     sqlx::query(
         "DELETE FROM app_settings
@@ -549,9 +519,6 @@ async fn record_session_audio_absence(
     Ok(marked > 0)
 }
 
-/// Commits the pre-unlink restore fence (`availability = 'absent'`, `pending_unlink = 1`) and
-/// invalidates in-flight download jobs for `expected_sha256` before unlinking on disk.
-/// Call `finish_session_audio_unlink` only after unlink succeeds or confirms the file is absent.
 pub async fn begin_session_audio_unlink(
     pool: &SqlitePool,
     session_id: &str,
@@ -560,7 +527,6 @@ pub async fn begin_session_audio_unlink(
     record_session_audio_absence(pool, session_id, expected_sha256, true).await
 }
 
-/// Clears `pending_unlink` once local audio unlink succeeds or confirms no file remains on disk.
 pub async fn finish_session_audio_unlink(
     pool: &SqlitePool,
     session_id: &str,
@@ -594,8 +560,6 @@ pub async fn finish_session_audio_unlink(
     Ok(updated > 0)
 }
 
-/// Records confirmed local absence (`pending_unlink = 0`) for `expected_sha256` and invalidates
-/// any in-flight downloads for that version.
 pub async fn mark_session_audio_absent(
     pool: &SqlitePool,
     session_id: &str,

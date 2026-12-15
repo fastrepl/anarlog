@@ -40,9 +40,6 @@ pub(super) struct ConflictCopy<'a> {
     pub value: &'a Value,
 }
 
-/// Keeps the value that lost a concurrent edit. Ids are derived from the
-/// losing version so a conflict re-evaluated on a later sync round is not
-/// recorded twice.
 pub(super) async fn record_conflict(
     transaction: &mut Transaction<'_, Sqlite>,
     copy: &ConflictCopy<'_>,
@@ -72,11 +69,6 @@ pub(super) async fn record_conflict(
     Ok(inserted > 0)
 }
 
-/// A note moved to another home leaves tombstones in the old one, but another
-/// device can still edit it there before they arrive. Records for a row this
-/// device moved out of `workspace_id` never write into either home; versions
-/// this device hadn't seen are kept as conflicts on the moved note instead.
-/// `None` when the row was not moved away.
 pub(super) async fn keep_edits_to_moved_row(
     transaction: &mut Transaction<'_, Sqlite>,
     workspace_id: &str,
@@ -113,8 +105,6 @@ pub(super) async fn keep_edits_to_moved_row(
     else {
         return Ok(None);
     };
-    // A version is new when it arrived in this round and isn't the one this
-    // device already holds. Writer clocks can't say whether it was seen.
     let states = load_row_local_states(transaction, workspace_id, table, row_id).await?;
     let arrived = pending
         .iter()
@@ -193,8 +183,6 @@ pub(super) async fn keep_edits_to_moved_row(
     Ok(Some(edits))
 }
 
-/// A conflict value in this device's own ids, as restoring it in
-/// `workspace_id` would write it.
 pub(crate) async fn local_conflict_value(
     conn: &mut SqliteConnection,
     workspace_id: &str,
@@ -210,12 +198,9 @@ pub(crate) async fn local_conflict_value(
 #[derive(Debug, Default)]
 pub(super) struct MovedRowEdits {
     pub recorded: u64,
-    /// Chunk records held back until the rest of their column arrives.
     pub deferred: Vec<String>,
 }
 
-/// The old home's whole column as the other device left it, or `None` while
-/// a chunk its count names hasn't arrived.
 fn old_home_chunked_value(table: &str, records: &[&DecryptedRecord]) -> Option<Value> {
     let count =
         records.iter().find_map(
@@ -225,7 +210,6 @@ fn old_home_chunked_value(table: &str, records: &[&DecryptedRecord]) -> Option<V
             },
         )?;
     let count = usize::try_from(count).ok()?;
-    // Chunks at or past the count were retired by a shorter transcript.
     let mut chunks = BTreeMap::new();
     for record in records {
         if let Some((_, ChunkPart::Index(index))) = parse_chunk_field(table, &record.field.field)
@@ -346,8 +330,6 @@ pub async fn resolve_e2ee_field_conflict(pool: &SqlitePool, id: &str) -> sqlx::R
     Ok(updated > 0)
 }
 
-/// Writes the losing value back as a fresh local edit. It syncs like any other
-/// local write, so it wins on every device with the current edit time.
 pub async fn restore_e2ee_field_conflict(pool: &SqlitePool, id: &str) -> E2eeReplicaResult<bool> {
     let Some(conflict): Option<E2eeFieldConflict> = sqlx::query_as(
         "SELECT id, workspace_id, table_name, row_id, field_name, lost_side,

@@ -3,7 +3,6 @@ name = "whisper-local"
 version = "0.1.0"
 edition = "2024"
 
-# https://github.com/tazz4843/whisper-rs/blob/e3d67d5/Cargo.toml
 [features]
 default = ["actual"]
 actual = ["dep:whisper-rs"]

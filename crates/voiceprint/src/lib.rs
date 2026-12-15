@@ -1,6 +1,3 @@
-//! Selects clean single-speaker audio spans from transcript words so a
-//! speaker-embedding model can turn them into voiceprint candidates.
-
 mod matching;
 
 pub use matching::{
@@ -59,9 +56,6 @@ struct Run {
     end_ms: i64,
 }
 
-/// Returns the longest clean spans per (channel, speaker), longest first
-/// within each speaker. Portions where two speakers overlap on the same
-/// channel are cut out entirely: overlapped speech contaminates embeddings.
 pub fn select_speaker_spans(words: &[SpanWord], config: &SpanConfig) -> Vec<SelectedSpan> {
     let runs = merge_runs(words, config.merge_gap_ms);
 
@@ -167,8 +161,6 @@ fn clip_span(run: Run, max_span_ms: i64) -> Run {
     if run.end_ms - run.start_ms <= max_span_ms {
         return run;
     }
-    // Keep the middle of long spans: edges border silence or turn-taking and
-    // carry more hesitation noise than mid-utterance speech.
     let excess = (run.end_ms - run.start_ms) - max_span_ms;
     Run {
         start_ms: run.start_ms + excess / 2,

@@ -41,8 +41,6 @@ pub(super) fn english_1_turns() -> Vec<Turn> {
     serde_json::from_str(anlg_data::english_1::DIARIZATION_JSON).unwrap()
 }
 
-/// The fixture stores 500 ms slices; join adjacent slices of one speaker into
-/// whole turns.
 pub(super) fn english_1_coalesced_turns() -> Vec<Turn> {
     let mut turns: Vec<Turn> = Vec::new();
     for slice in english_1_turns() {
@@ -63,8 +61,6 @@ fn english_1_mono() -> Vec<f32> {
         .collect()
 }
 
-/// Splits the two-speaker `english_1` fixture into a stereo file with one
-/// speaker per channel, the shape of a mic + system-audio capture.
 pub(super) fn stereo_fixture() -> tempfile::NamedTempFile {
     let mono = english_1_mono();
     let rate = TARGET_SAMPLE_RATE as usize;
@@ -83,16 +79,12 @@ pub(super) fn stereo_fixture() -> tempfile::NamedTempFile {
     write_stereo_wav(&left, &right)
 }
 
-/// Both `english_1` speakers on the mic channel and silence on system audio:
-/// the shape of an in-person meeting recorded from one laptop.
 pub(super) fn in_person_fixture() -> tempfile::NamedTempFile {
     let left = english_1_mono();
     let right = vec![0.0f32; left.len()];
     write_stereo_wav(&left, &right)
 }
 
-/// Silence on the mic channel and both `english_1` speakers on system audio:
-/// the shape of a call where two remote participants speak on channel 1.
 pub(super) fn remote_two_speaker_fixture() -> tempfile::NamedTempFile {
     let right = english_1_mono();
     let left = vec![0.0f32; right.len()];

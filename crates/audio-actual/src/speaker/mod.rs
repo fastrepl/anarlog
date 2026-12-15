@@ -35,7 +35,6 @@ type InnerStream = PlatformSpeakerStream;
 #[cfg(test)]
 type InnerStream = mock::MockInnerStream;
 
-// https://github.com/floneum/floneum/blob/50afe10/interfaces/kalosm-sound/src/source/mic.rs#L41
 pub struct SpeakerInput {
     inner: PlatformSpeakerInput,
 }
@@ -82,7 +81,6 @@ impl SpeakerInput {
     }
 }
 
-// https://github.com/floneum/floneum/blob/50afe10/interfaces/kalosm-sound/src/source/mic.rs#L140
 #[cfg(any(test, not(target_os = "macos")))]
 #[pin_project]
 pub struct SpeakerStream {

@@ -57,8 +57,6 @@ static WRITER_SLOTS: LazyLock<Arc<tokio::sync::Semaphore>> =
 static ACTIVE_WRITER_PATHS: LazyLock<Mutex<HashSet<PathBuf>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
-/// Serializes parallel unit tests against the process-global `WRITER_SLOTS` cap without altering
-/// production admission limits.
 #[cfg(test)]
 pub(crate) async fn reserve_test_writer_slots(count: u32) -> tokio::sync::OwnedSemaphorePermit {
     static TEST_WRITER_BUDGET: LazyLock<Arc<tokio::sync::Semaphore>> =

@@ -95,7 +95,6 @@ async fn a_moved_note_leaves_other_devices_and_their_later_edits_become_conflict
     );
 }
 
-/// Table, row, field, revision, edit time and value of a record another device sealed.
 type SealedEdit<'a> = (&'a str, &'a str, &'a str, u64, Option<u64>, Value);
 
 async fn seal_into(
@@ -186,8 +185,6 @@ async fn unseen_old_home_versions_of_a_moved_note_are_kept_whatever_their_clock(
         .await
         .unwrap();
 
-    // Writer clocks set before the move, or missing, don't hide an edit this
-    // device never saw. A transcript is kept only once its chunks are complete.
     seal_into(
         &a,
         &workspace_keys,
@@ -247,8 +244,6 @@ async fn unseen_old_home_versions_of_a_moved_note_are_kept_whatever_their_clock(
     apply_e2ee_replica_changes(a.pool(), &workspace_keys)
         .await
         .unwrap();
-    // Only the tail chunk changes; the rest of B's transcript comes from the
-    // old home's records, not from this device's own copy.
     seal_into(
         &a,
         &workspace_keys,
@@ -266,7 +261,6 @@ async fn unseen_old_home_versions_of_a_moved_note_are_kept_whatever_their_clock(
         .await
         .unwrap();
 
-    // A shorter transcript retires its tail chunk with a null.
     seal_into(
         &a,
         &workspace_keys,
@@ -377,7 +371,6 @@ async fn a_row_another_device_adds_to_a_moved_note_follows_it() {
     .unwrap();
     assert_eq!((home, human), (on_device.clone(), on_device.clone()));
 
-    // A participant can arrive before its contact, and the contact before its organization.
     sqlx::query(
         "INSERT INTO session_participants (id, workspace_id, session_id, human_id)
          VALUES ('with-cy', 'account-a', 'note', 'cy')",

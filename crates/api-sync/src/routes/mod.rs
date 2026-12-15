@@ -63,7 +63,6 @@ pub fn web_edit_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-/// Ticket-authenticated WebSocket relay; must not sit behind bearer auth.
 pub fn live_socket_router(state: AppState) -> Router {
     live_docs::socket_router().with_state(state)
 }

@@ -110,9 +110,6 @@ pub(super) async fn spawn_recorder(
     Ok(recorder_ref.get_cell())
 }
 
-// Returns the listener cell and the mic-isolation verdict the provider session
-// was configured with; the supervisor keeps it to spot routing changes that flip
-// the verdict after the stream is already open.
 pub(super) async fn spawn_listener(
     supervisor_cell: ActorCell,
     ctx: &SessionContext,
@@ -165,7 +162,6 @@ pub(super) async fn source_mic_isolated(ctx: &SessionContext) -> bool {
     crate::actors::source::mic_isolated(&ctx.params.mic_device, ctx.audio.as_ref())
 }
 
-// The delay before the next budgeted source restart, or None once the budget is spent.
 pub(super) fn source_restart_backoff(state: &mut SessionState) -> Option<Duration> {
     if !state
         .source_restarts

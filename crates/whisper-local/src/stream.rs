@@ -178,8 +178,6 @@ fn process_transcription<'a>(
         match whisper.transcribe(samples) {
             Err(e) => {
                 tracing::error!("process_transcription: {:?}", e);
-                // Return Ready(None) to terminate the stream on error
-                // rather than Pending which could cause infinite polling
                 Poll::Ready(None)
             }
             Ok(mut segments) => {

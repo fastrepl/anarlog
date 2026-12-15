@@ -18,7 +18,6 @@ pub struct EmbeddingConfig {
 impl Default for EmbeddingConfig {
     fn default() -> Self {
         Self {
-            // Matches pyannote.audio's ONNXWeSpeakerPretrainedSpeakerEmbedding implementation.
             scale_waveform_by_1_15: true,
             mask_threshold: 0.5,
         }
@@ -141,7 +140,6 @@ fn compute_fbank_optional(
         Ok(f) => f,
         Err(e) => {
             let msg = e.to_string();
-            // kaldi-native-fbank returns zero frames when audio is too short
             if msg.contains("frames array is empty") {
                 return Ok(None);
             }

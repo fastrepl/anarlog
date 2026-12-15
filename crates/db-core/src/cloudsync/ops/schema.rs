@@ -71,9 +71,6 @@ async fn rollback_cleanup_savepoint<C: OwnedSqliteConnection>(
         .await?
         .flatten();
         if let Some(algo) = algo {
-            // SQL rollback does not restore sqlite-sync's removed in-memory table.
-            // The persisted table already passed validation, possibly with integer-key,
-            // nullable-key, or missing-default exemptions (flags 1 | 2 | 4).
             anlg_cloudsync::init_on_connection(connection, table_name, Some(&algo), Some(7))
                 .await?;
             if !was_enabled {
@@ -100,8 +97,6 @@ pub(crate) async fn interruptible_init<C: OwnedSqliteConnection>(
         result
     }
     .await;
-    // The native function's own rollback can itself be interrupted. Roll back
-    // again after removing the interrupt registration so partial triggers cannot escape.
     connection.finish_transaction(result.is_ok()).await?;
     result
 }

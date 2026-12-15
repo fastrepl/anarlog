@@ -70,7 +70,6 @@ pub enum CaptureChannel {
 
 pub enum CaptureEvent {
     Frame(CaptureFrame),
-    // Clock padding preserves offsets without claiming that a device delivered audio.
     Gap(CaptureFrame),
     ChannelReady {
         channel: CaptureChannel,
@@ -176,8 +175,6 @@ pub trait AudioProvider: Send + Sync {
     fn probe_mic(&self, device: Option<String>) -> Result<(), Error>;
     fn probe_speaker(&self) -> Result<(), Error>;
 
-    /// The native meeting engine, where this provider has one. Callers still decide whether a
-    /// capture may use it; having one never changes what `open_capture` does.
     fn meeting_engine(&self) -> Option<Arc<dyn meeting::MeetingCaptureEngine>> {
         None
     }

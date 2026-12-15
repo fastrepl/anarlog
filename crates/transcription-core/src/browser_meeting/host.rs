@@ -1,19 +1,10 @@
-//! Shared browser native-messaging host discovery, validation, and manifest registration helpers.
-//!
-//! Both the Tauri desktop shell and GPUI desktop runtime use these rules so channels never share
-//! an extension or host manifest, and packaged builds fail closed on mismatched configs.
-
 use std::path::{Path, PathBuf};
 
 use crate::browser_meeting::ENDPOINT_DIR_NAME;
 
-/// What packaging writes beside the bundled extension: this channel's pinned extension id, derived
-/// from its public key, and native host name.
 pub const PACKAGED_CONFIG: &str = "browser-meeting-extension/native-host.json";
 pub const PACKAGED_CONFIG_VERSION: u32 = 1;
-/// Qualification override in debug builds only; packaged builds read [`PACKAGED_CONFIG`].
 pub const DEV_EXTENSION_ID_ENV: &str = "ANARLOG_BROWSER_MEETING_EXTENSION_ID";
-/// Bundled native-messaging host binary name located beside the app executable.
 pub const NATIVE_HOST_BINARY_NAME: &str = "char-chrome-native-host";
 
 #[cfg(target_os = "macos")]
@@ -45,9 +36,6 @@ struct PackagedConfig {
     native_host: String,
 }
 
-/// The native-messaging host name for this build's channel, so channels never share an extension.
-/// The App Store build (`com.hyprnote.desktop`) and unknown identifiers have none: the sandbox
-/// can't serve the bridge. Matches `prepare-meeting-helpers.mjs`'s channels.
 pub fn host_name(identifier: &str) -> Option<&'static str> {
     match identifier {
         "com.hyprnote.stable" => Some("so.anarlog.browser_meeting"),
@@ -58,18 +46,14 @@ pub fn host_name(identifier: &str) -> Option<&'static str> {
     }
 }
 
-/// A Chrome extension id: 32 letters `a`–`p` (a hex SHA-256 prefix shifted into letters).
 pub fn is_extension_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|byte| (b'a'..=b'p').contains(&byte))
 }
 
-/// Canonical Chrome extension origin string used in native-messaging manifests and socket admission.
 pub fn allowed_origin(extension_id: &str) -> String {
     format!("chrome-extension://{extension_id}/")
 }
 
-/// The extension id this channel's packaged config pins. Fails closed: an absent, unreadable or
-/// newer config, another channel's host, or a malformed id turns the bridge off.
 pub fn packaged_extension_id(path: &Path, identifier: &str) -> Result<String, String> {
     let host = host_name(identifier).ok_or("this build has no Meet bridge")?;
     let bytes = std::fs::read(path)
@@ -94,10 +78,6 @@ pub fn packaged_extension_id(path: &Path, identifier: &str) -> Result<String, St
     Ok(config.extension_id)
 }
 
-/// Resolves the allowed browser-meeting extension id for a desktop shell:
-/// - App Store builds always fail closed.
-/// - Debug builds honor `ANARLOG_BROWSER_MEETING_EXTENSION_ID` when set.
-/// - Otherwise reads `<resource_dir>/browser-meeting-extension/native-host.json`.
 pub fn resolve_extension_id(
     identifier: &str,
     resource_dir: Option<&Path>,
@@ -133,7 +113,6 @@ fn resolve_extension_id_with_dev_override(
     packaged_extension_id(&resource_dir.join(PACKAGED_CONFIG), identifier)
 }
 
-/// Base directory holding Chromium-family user data folders where `NativeMessagingHosts` live.
 pub fn browsers_base() -> Option<PathBuf> {
     if cfg!(target_os = "macos") {
         dirs::data_dir()
@@ -142,14 +121,10 @@ pub fn browsers_base() -> Option<PathBuf> {
     }
 }
 
-/// Shared directory where the browser-meeting Unix socket and endpoint record are stored.
 pub fn endpoint_dir() -> Option<PathBuf> {
     Some(dirs::data_dir()?.join(ENDPOINT_DIR_NAME))
 }
 
-/// Writes the host manifest into each installed browser's folder under `base`, recording every
-/// written manifest path in `written` as soon as it is written so callers can roll back partial
-/// registrations without removing pre-existing manifests from other folders.
 pub fn register_host_tracking(
     base: &Path,
     host_name: &str,
@@ -179,8 +154,6 @@ pub fn register_host_tracking(
     Ok(())
 }
 
-/// Writes the host manifest into each installed browser's folder under `base`; browsers that are
-/// not installed get nothing. Returns the manifests written.
 pub fn register_host(
     base: &Path,
     host_name: &str,
@@ -192,7 +165,6 @@ pub fn register_host(
     Ok(written)
 }
 
-/// Removes the host manifest from every known browser folder under `base`.
 pub fn unregister_host(base: &Path, host_name: &str) -> std::io::Result<()> {
     for folder in BROWSER_FOLDERS {
         let path = base

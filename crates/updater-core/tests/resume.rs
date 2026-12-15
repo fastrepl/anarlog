@@ -4,7 +4,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use updater_core::{ResolvedRelease, UpdateChecker, UpdateConfig, Version};
 
-// Public test vector from minisign-verify, signing the four bytes "test".
 const PUBKEY: &str = "untrusted comment: minisign public key
 RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
 const SIGNATURE: &str = "untrusted comment: signature from minisign secret key

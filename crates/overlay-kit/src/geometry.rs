@@ -1,4 +1,3 @@
-/// Error for fallible conversions into [`CheckedRect`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidRect;
 

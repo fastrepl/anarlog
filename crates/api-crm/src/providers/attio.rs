@@ -423,8 +423,6 @@ fn contact_from_record(record: &Value, query_email: Option<&str>) -> Option<CrmC
             .and_then(Value::as_str)
             .map(str::to_string),
         name,
-        // Prefer the queried email when the match came through a secondary
-        // address so `matching_contacts` keeps the record.
         email: attribute_entries(values, "email_addresses")
             .and_then(|entries| {
                 let queried = query_email.and_then(|wanted| {
@@ -440,9 +438,6 @@ fn contact_from_record(record: &Value, query_email: Option<&str>) -> Option<CrmC
                 })
             })
             .map(str::to_string),
-        // Attio's `company` attribute is a record reference and does not carry
-        // the company's name, so it is left unset rather than resolved with
-        // extra requests per result.
         company_name: None,
         job_title: first_entry_field(values, "job_title", &["value"]).map(str::to_string),
         phone: first_entry_field(

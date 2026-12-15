@@ -1,6 +1,5 @@
 use anlg_language::{ISO639, Language};
 
-// https://dev.meta.ai/docs/speech-to-text — `languageBias` takes English names.
 const LANGUAGES: &[(ISO639, &str)] = &[
     (ISO639::Ar, "Arabic"),
     (ISO639::Bn, "Bengali"),

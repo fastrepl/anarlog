@@ -1,7 +1,3 @@
-//! Raw helper files for one capture live under `<root>/<capture_id>/` with a manifest naming the
-//! capture. They are a temporary second copy: removed once Anarlog adopted the audio, kept for
-//! recovery otherwise, and never kept past `STAGING_MAX_AGE`.
-
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,7 +14,6 @@ pub struct StagedCapture {
     pub created_at_ms: i64,
 }
 
-/// A new, empty directory for one engine open of this capture.
 pub fn create_staging_dir(root: &Path, capture: &CaptureIdentity) -> io::Result<PathBuf> {
     let capture_dir = capture_dir(root, &capture.capture_id)?;
     create_private_dir(&capture_dir)?;
@@ -44,8 +39,6 @@ pub fn remove_staging(root: &Path, capture_id: &str) -> io::Result<()> {
     }
 }
 
-/// Removes staged captures that are not active and were adopted, or are too old to recover.
-/// Returns the removed capture ids.
 pub fn sweep_staging(
     root: &Path,
     active_capture_id: Option<&str>,
@@ -75,7 +68,6 @@ pub fn sweep_staging(
             .ok()
             .and_then(|modified| SystemTime::now().duration_since(modified).ok())
             .is_some_and(|age| age > max_age);
-        // An unreadable manifest cannot be matched to a recording, so only age removes it.
         if expired || staged.as_ref().is_some_and(&adopted) {
             fs::remove_dir_all(entry.path())?;
             removed.push(name);

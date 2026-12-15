@@ -1,9 +1,3 @@
-//! Chooses the audio engine once per capture and keeps it. The native engine records every
-//! two-track capture of the Mac's current default input when its helper is installed; the existing
-//! engine keeps a named microphone, partial captures and platforms or builds without the helper.
-//! A native failure is an error, never a quiet legacy fallback, and a re-open asks for exactly the
-//! scope the capture already had.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
@@ -18,7 +12,6 @@ use futures_util::{FutureExt, StreamExt};
 
 use super::{MeetingRuntime, staging};
 
-/// Ended captures whose staging waits for adoption; older ones are left to the startup sweep.
 const ROUTES_KEPT: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -57,10 +50,6 @@ impl MeetingAudioRouter {
         })
     }
 
-    /// Called when the native helper itself ended a capture (the call's app quit, the maximum
-    /// length was reached). The capture has already finished with that reason; the handler stops
-    /// the recorder through the record path, since a reopen would only record nothing or exceed
-    /// the limit.
     pub fn on_helper_end(
         &self,
         handler: impl Fn(&CaptureIdentity, CaptureEndReason) + Send + Sync + 'static,
@@ -71,21 +60,16 @@ impl MeetingAudioRouter {
             .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::new(handler));
     }
 
-    /// [`MeetingRuntime::set_account`], then stops the ended capture's native helper. The caller
-    /// stops the recorder.
     pub fn set_account(&self, account_id: Option<String>) -> Option<CaptureIdentity> {
         let ended = self.runtime.set_account(account_id)?;
         self.stop_helpers(&ended);
         Some(ended)
     }
 
-    /// True only when this capture is current on the native engine and has an open helper.
     pub fn can_pause(&self, capture: &CaptureIdentity) -> bool {
         self.current_control(capture).is_some()
     }
 
-    /// Pauses the capture's helper and resolves on its acknowledgement, with the runtime already
-    /// paused. Legacy, stale or finished captures are refused without touching anything.
     pub fn pause(&self, capture: &CaptureIdentity) -> BoxFuture<'static, Result<(), Error>> {
         self.toggle(capture, true)
     }
@@ -149,7 +133,6 @@ impl MeetingAudioRouter {
             .inner
             .meeting_engine()
             .map(|engine| engine.availability());
-        // Match the source actor's Bluetooth replacement before predicting which engine opens.
         let mic_device = anlg_listener_core::actors::active_mic_device(
             mic_device
                 .filter(|device| !device.is_empty())
@@ -174,9 +157,6 @@ impl MeetingAudioRouter {
         match engine.availability() {
             EngineAvailability::Unavailable { reason } => (CaptureEngine::Legacy, Some(reason)),
             EngineAvailability::Available { selects_microphone } => {
-                // A named microphone stays that device for the whole recording, even when it is
-                // the default now: an engine that only records the default input follows the Mac
-                // to whatever input becomes the default mid-recording.
                 let named = mic_device.is_some_and(|device| !device.is_empty());
                 if named && !selects_microphone {
                     (
@@ -196,7 +176,6 @@ impl MeetingAudioRouter {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// The engine this capture uses, decided at its first open and fixed afterwards.
     fn route_for(
         &self,
         capture: &CaptureIdentity,
@@ -209,7 +188,6 @@ impl MeetingAudioRouter {
             return (route.engine, route.scope.clone());
         }
         let (engine, reason) = if partial {
-            // The native engine records both tracks; single-track opens (onboarding) stay legacy.
             (CaptureEngine::Legacy, None)
         } else {
             self.choose(mic_device)
@@ -247,8 +225,6 @@ impl MeetingAudioRouter {
         let scope = previous
             .clone()
             .map_or(ScopeRequest::Discover, ScopeRequest::Exactly);
-        // Each helper counts frames from its own start. A reopened helper's instants are shifted
-        // to where it joined this capture's timeline.
         let base = match previous {
             Some(_) => self
                 .runtime
@@ -263,8 +239,6 @@ impl MeetingAudioRouter {
             config,
             locale: None,
         })?;
-        // The control is routed before `confirm` announces the start, so an observer of `Started`
-        // already sees a pausable capture.
         if let Some(route) = self.routes().1.get_mut(&capture.capture_id) {
             route.controls.push(opened.control.clone());
         }
@@ -289,7 +263,6 @@ impl MeetingAudioRouter {
         if let Some(route) = self.routes().1.get_mut(&capture.capture_id) {
             route.scope = Some(opened.scope.clone());
         }
-        // A new helper starts recording: one replacing a paused capture's helper pauses again.
         if self
             .runtime
             .active()
@@ -318,7 +291,6 @@ impl MeetingAudioRouter {
         Ok(stream)
     }
 
-    /// Ends the capture in the runtime and asks its native helper to finish its tracks.
     pub fn finish_capture(&self, capture: &CaptureIdentity, reason: CaptureEndReason) {
         self.runtime.finish(capture, reason);
         self.stop_helpers(capture);
@@ -355,7 +327,6 @@ impl MeetingAudioRouter {
         }
     }
 
-    /// Anarlog durably saved this session's audio: ended captures may drop their raw staging.
     pub fn adopt(&self, session_id: &str) -> usize {
         let adopted: Vec<Route> = {
             let mut routes = self.routes();

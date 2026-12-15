@@ -34,7 +34,6 @@ async fn seed_transcript(
     .execute(a.pool())
     .await
     .unwrap();
-    // Later edits use fixed times, so the seed must predate them.
     sqlx::query("UPDATE e2ee_dirty_rows SET dirtied_at_ms = ?")
         .bind(EIGHT_AM - 3_600_000)
         .execute(a.pool())
@@ -381,7 +380,6 @@ async fn incomplete_transcript_pages_do_not_starve_later_local_edits() {
                 .await
                 .unwrap();
         }
-        // Model more initially partial rows than a single hydration page can load.
         sqlx::query("DELETE FROM e2ee_local_state WHERE table_name = 'transcripts' AND field_name LIKE 'words_json%'")
         .execute(b.pool())
         .await
@@ -472,8 +470,6 @@ async fn transcripts_sync_as_chunks_and_an_append_reseals_only_the_tail() {
     let stats = encrypt_e2ee_replica_changes(a.pool(), &workspace_keys)
         .await
         .unwrap();
-    // The last chunk, the row manifest, and bookkeeping columns; the earlier
-    // chunks and the count are untouched.
     assert!(stats.encrypted_fields <= 4, "{stats:?}");
     let revisions_after = chunk_state_revisions(&a).await;
     assert_eq!(
@@ -503,8 +499,6 @@ async fn edits_to_different_chunks_merge_on_both_devices() {
     let items = words(0..300);
     let (a, b) = seed_transcript(&workspace_keys, &items).await;
 
-    // Phone corrects a word in the first chunk while offline; desktop keeps
-    // recording and appends to the second chunk.
     let mut phone = items.clone();
     phone[3]["text"] = json!("corrected");
     write_words(&b, &phone, EIGHT_AM).await;
@@ -720,7 +714,6 @@ async fn accepted_transcript_chunks_follow_cloud_order_after_offline_revision_di
             .await
             .unwrap();
     }
-    // B's offline edit starts before A's successive accepted revisions.
     write_words(&b, &words(500..1000), EIGHT_AM).await;
     encrypt_e2ee_replica_changes(b.pool(), &workspace_keys)
         .await

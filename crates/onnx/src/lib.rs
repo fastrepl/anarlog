@@ -47,9 +47,6 @@ pub fn load_model_from_bytes(bytes: &[u8]) -> Result<Session, Error> {
     Ok(session_builder()?.commit_from_memory(bytes)?)
 }
 
-// Opt-in per call site rather than global: small per-frame models on the
-// live path (e.g. Silero VAD) are faster on plain CPU than through CoreML or
-// DirectML dispatch, so only batch workloads should ask for acceleration.
 pub fn load_model_from_bytes_accelerated(bytes: &[u8]) -> Result<Session, Error> {
     if active_accelerator() == Accelerator::Cpu {
         return load_model_from_bytes(bytes);
@@ -70,9 +67,6 @@ fn load_model_from_bytes_with_fallback<T>(
 ) -> Result<T, Error> {
     let result = match commit_accelerated(bytes) {
         Ok(session) => Ok(session),
-        // A compiled model that no longer loads (a crash or a concurrent
-        // process left it half-written) would otherwise pin every future
-        // load to the CPU path; a rebuild from scratch is cheap by comparison.
         Err(err) if clear_cache() => {
             tracing::warn!(error = %err, "accelerated session cache rebuilt");
             commit_accelerated(bytes)
@@ -81,8 +75,6 @@ fn load_model_from_bytes_with_fallback<T>(
     };
     match result {
         Ok(session) => Ok(session),
-        // A model the accelerator cannot compile or initialize must not take
-        // the feature down with it; plain CPU produces the same values, only slower.
         Err(err) => {
             tracing::warn!(
                 error = %err,
@@ -100,14 +92,9 @@ fn session_builder() -> Result<SessionBuilder, Error> {
         .with_optimization_level(GraphOptimizationLevel::Level3)?)
 }
 
-// onnxruntime compiles the model into the shared cache with a non-atomic move,
-// so two sessions built at the same time race and all but one fail to commit.
 #[cfg(all(feature = "coreml", target_vendor = "apple"))]
 static COREML_COMPILE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-// Keyed by executable so an installed build and a dev build (or two app
-// versions during an update) never compile into each other's cache; the
-// in-process lock cannot protect against another process.
 #[cfg(all(feature = "coreml", target_vendor = "apple"))]
 fn accelerator_cache_dir() -> std::path::PathBuf {
     use std::hash::{Hash, Hasher};
@@ -122,7 +109,6 @@ fn accelerator_cache_dir() -> std::path::PathBuf {
         .join(format!("{:016x}", hasher.finish()))
 }
 
-/// Returns whether there was a cache to remove.
 #[cfg(all(feature = "coreml", target_vendor = "apple"))]
 fn clear_accelerator_cache() -> bool {
     let _guard = COREML_COMPILE_LOCK
@@ -143,11 +129,6 @@ fn commit_accelerated(bytes: &[u8]) -> Result<Session, Error> {
         coreml::{CoreMLComputeUnits, CoreMLModelFormat},
     };
 
-    // MLProgram cannot bound the unbounded input dims these models declare (the
-    // speaker embedding extractor takes a variable frame count) and returns
-    // non-finite output instead of refusing the graph; the GPU unit fails to
-    // resize dynamically. NeuralNetwork on the ANE is the one combination that
-    // both compiles and matches CPU output, and it runs ~10x faster than CPU.
     let provider = CoreMLExecutionProvider::default()
         .with_model_format(CoreMLModelFormat::NeuralNetwork)
         .with_compute_units(CoreMLComputeUnits::CPUAndNeuralEngine)
@@ -164,9 +145,6 @@ fn commit_accelerated(bytes: &[u8]) -> Result<Session, Error> {
 fn commit_accelerated(bytes: &[u8]) -> Result<Session, Error> {
     use ort::execution_providers::DirectMLExecutionProvider;
 
-    // DirectML rejects sessions with memory pattern optimization or parallel
-    // graph execution enabled; dynamic input shapes (variable-length speaker
-    // embeddings) also require memory pattern optimization to stay off.
     let provider = DirectMLExecutionProvider::default()
         .build()
         .error_on_failure();
@@ -198,31 +176,12 @@ mod tests {
 
     use super::*;
 
-    // Minimal valid ONNX ModelProto (IR v7, opset 13): single Identity op
-    // mapping float[1] input "x" to float[1] output "y".
     const IDENTITY_ONNX: &[u8] = &[
-        0x08, 0x07, // ir_version = 7
-        0x3a, 0x38, // graph (56 bytes)
-        0x0a, 0x10, // node (16 bytes)
-        0x0a, 0x01, b'x', // input = "x"
-        0x12, 0x01, b'y', // output = "y"
-        0x22, 0x08, b'I', b'd', b'e', b'n', b't', b'i', b't', b'y', // op_type = "Identity"
-        0x12, 0x02, b'i', b'd', // name = "id"
-        0x5a, 0x0f, // input ValueInfoProto (15 bytes)
-        0x0a, 0x01, b'x', // name = "x"
-        0x12, 0x0a, // type TypeProto (10 bytes)
-        0x0a, 0x08, // tensor_type (8 bytes)
-        0x08, 0x01, // elem_type = FLOAT (1)
-        0x12, 0x04, // shape (4 bytes)
-        0x0a, 0x02, 0x08, 0x01, // dim { dim_value = 1 }
-        0x62, 0x0f, // output ValueInfoProto (15 bytes)
-        0x0a, 0x01, b'y', // name = "y"
-        0x12, 0x0a, // type TypeProto (10 bytes)
-        0x0a, 0x08, // tensor_type (8 bytes)
-        0x08, 0x01, // elem_type = FLOAT (1)
-        0x12, 0x04, // shape (4 bytes)
-        0x0a, 0x02, 0x08, 0x01, // dim { dim_value = 1 }
-        0x42, 0x02, 0x10, 0x0d, // opset_import { version = 13 }
+        0x08, 0x07, 0x3a, 0x38, 0x0a, 0x10, 0x0a, 0x01, b'x', 0x12, 0x01, b'y', 0x22, 0x08, b'I',
+        b'd', b'e', b'n', b't', b'i', b't', b'y', 0x12, 0x02, b'i', b'd', 0x5a, 0x0f, 0x0a, 0x01,
+        b'x', 0x12, 0x0a, 0x0a, 0x08, 0x08, 0x01, 0x12, 0x04, 0x0a, 0x02, 0x08, 0x01, 0x62, 0x0f,
+        0x0a, 0x01, b'y', 0x12, 0x0a, 0x0a, 0x08, 0x08, 0x01, 0x12, 0x04, 0x0a, 0x02, 0x08, 0x01,
+        0x42, 0x02, 0x10, 0x0d,
     ];
 
     fn run_identity(session: &mut Session, value: f32) -> f32 {

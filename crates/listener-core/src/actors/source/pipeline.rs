@@ -296,8 +296,6 @@ impl RecorderDispatcher {
                             tokio::time::sleep(RECORDER_BACKPRESSURE_RETRY_DELAY).await;
                         }
                         _ => {
-                            // A timeout may already have accepted this frame; only
-                            // an explicit rejection can be retried without duplication.
                             failed_actor = Some(actor.get_id());
                             actor.stop(Some("audio_storage_backpressure".into()));
                             break;
@@ -573,13 +571,6 @@ impl ReplayHistory {
     }
 }
 
-// Real microphones never produce exact zeros; a run of them means the device or its driver stopped
-// delivering audio. Bluetooth headsets in call mode do this between words. Reported once per
-// stream so the UI can warn without being spammed.
-//
-// Dual capture pads the mic with zeros while the speaker stream leads it, which is routine until
-// the mic delivers its first samples. Counting starts at the first non-zero sample so a slow mic
-// start is not mistaken for gating; padding after that means the mic stalled, which is a dropout.
 struct DropoutMonitor {
     runtime: Arc<dyn ListenerRuntime>,
     session_id: String,

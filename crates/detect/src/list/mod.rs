@@ -57,10 +57,6 @@ const SELF_APP_PATH_SEGMENTS: &[&str] = &[
     "/char nightly.app/",
 ];
 
-// ALSA clients routed through PipeWire or PulseAudio are named after the
-// process, not the app: Anarlog's own microphone capture on Linux shows up as
-// "PipeWire ALSA [anarlog]" (or "ALSA plug-in [anarlog]" on PulseAudio), with no
-// process binary to fall back on.
 const ALSA_CLIENT_NAME_PREFIXES: &[&str] = &["pipewire alsa [", "alsa plug-in ["];
 
 fn alsa_client_process_name(value: &str) -> Option<String> {
@@ -110,7 +106,6 @@ pub fn list_mic_using_apps() -> Result<Vec<InstalledApp>, crate::Error> {
     Ok(apps.into_iter().filter(|app| !is_self_app(app)).collect())
 }
 
-/// Apps holding a power assertion whose name contains `name`. Only macOS reports them.
 pub fn list_apps_holding_power_assertion(name: &str) -> Result<Vec<InstalledApp>, crate::Error> {
     #[cfg(target_os = "macos")]
     {

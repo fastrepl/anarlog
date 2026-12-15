@@ -1,14 +1,5 @@
-// Ported from Char crates/desktop-agent-automation/src/meeting_camera/matching.rs; see
-// tools/camera-watermark/PROVENANCE.md.
-
-//! Which Accessibility elements are a call's camera picker and its cameras, from their labels
-//! alone, so the rules can be tested without a running call. Labels are an element's title,
-//! description, help, DOM identifier and DOM classes, compared lowercase. English labels only.
-
 use crate::meeting_automation::NativeMeetingApp;
 
-/// The control beside the camera button that lists the cameras: Zoom's and Webex's "Video options"
-/// caret, or Teams' camera options flyout button.
 pub(crate) fn is_camera_picker(app: NativeMeetingApp, role: &str, labels: &[String]) -> bool {
     if !matches!(role, "AXButton" | "AXMenuButton" | "AXPopUpButton") {
         return false;
@@ -30,16 +21,11 @@ pub(crate) fn is_camera_picker(app: NativeMeetingApp, role: &str, labels: &[Stri
     }
 }
 
-/// An entry in the open picker that is the camera named `camera`: its label is exactly the name,
-/// so "Anarlog Camera" never matches "Anarlog Camera (dev)", "Char Camera" or a similarly named
-/// camera.
 pub(crate) fn names_camera(camera: &str, labels: &[String]) -> bool {
     let camera = lower(camera);
     !camera.is_empty() && labels.iter().any(|label| lower(label) == camera)
 }
 
-/// An entry in a camera list: Zoom's menu rows, menu items or radios, or the list items of Teams'
-/// camera options flyout, which Teams exposes as text with the `fui-ListItem` class.
 pub(crate) fn is_camera_entry(role: &str, classes: &[String]) -> bool {
     match role {
         "AXRow" | "AXMenuItem" | "AXRadioButton" | "AXCheckBox" => true,
@@ -48,13 +34,10 @@ pub(crate) fn is_camera_entry(role: &str, classes: &[String]) -> bool {
     }
 }
 
-/// Webex's open camera list: a popover window (`UTMenuPopover`) described "Video options, N items".
 pub(crate) fn is_webex_camera_menu(identifier: &str, description: &str) -> bool {
     identifier == "UTMenuPopover" && lower(description).starts_with("video options")
 }
 
-/// Whether a Webex camera row shows as the camera in use: its title reads "<name>, Checked, under
-/// Camera group, 3 of 4"; the others leave out "Checked".
 pub(crate) fn webex_entry_checked(camera: &str, labels: &[String]) -> bool {
     let checked = format!("{}, checked,", lower(camera));
     labels
@@ -62,23 +45,18 @@ pub(crate) fn webex_entry_checked(camera: &str, labels: &[String]) -> bool {
         .any(|label| lower(label).starts_with(&checked))
 }
 
-/// What a meeting app draws behind the person. Either one cuts out everything but the person,
-/// Anarlog Camera's badge included.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackgroundEffect {
     Blur,
     Image,
 }
 
-/// One choice in a meeting app's list of backgrounds: none, or an effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BackgroundChoice {
     None,
     Effect(BackgroundEffect),
 }
 
-/// A choice in the Backgrounds part of Teams' camera flyout: menu items titled "No background
-/// effect", "Standard blur", or "<name> background effect" for an image.
 pub(crate) fn teams_background_choice(role: &str, labels: &[String]) -> Option<BackgroundChoice> {
     if role != "AXMenuItem" {
         return None;
@@ -99,9 +77,6 @@ pub(crate) fn teams_background_choice(role: &str, labels: &[String]) -> Option<B
     None
 }
 
-/// What one look at Teams' background choices says, each choice with whether it is in use. Only
-/// a single choice in use counts: none in use, or more than one, can't be told from Accessibility
-/// and reads as `None`, so an unreadable list is never taken for no effect.
 pub(crate) fn teams_chosen_background(
     choices: impl IntoIterator<Item = (BackgroundChoice, bool)>,
 ) -> Option<BackgroundChoice> {
@@ -110,9 +85,6 @@ pub(crate) fn teams_chosen_background(
     chosen.next().is_none().then_some(first)
 }
 
-/// The background Zoom's Settings shows as chosen, from one tile of its Backgrounds list. Tiles
-/// read "None" or "Blur" (description) and "Backgrounds, San Francisco, 5 of 39" (value
-/// description); the chosen one adds "Selected".
 pub(crate) fn zoom_selected_background(
     identifier: &str,
     description: &str,
@@ -137,7 +109,6 @@ pub(crate) fn zoom_selected_background(
     })
 }
 
-/// The "Blur my background" switch in Zoom's camera menu.
 pub(crate) fn is_zoom_blur_switch(role: &str, labels: &[String]) -> bool {
     role == "AXButton"
         && lower_all(labels)
@@ -145,17 +116,14 @@ pub(crate) fn is_zoom_blur_switch(role: &str, labels: &[String]) -> bool {
             .any(|label| label == "blur my background")
 }
 
-/// Zoom's app menu item that opens Settings ("Settings...", or "Settings…").
 pub(crate) fn is_zoom_settings_menu_item(title: &str) -> bool {
     matches!(lower(title).as_str(), "settings..." | "settings…")
 }
 
-/// The Video & effects page in Zoom Settings' category list, and its Backgrounds tab.
 pub(crate) fn is_zoom_video_settings(label: &str) -> bool {
     lower(label).starts_with("video & effects")
 }
 
-/// Zoom reports its tabs' role as plain "Tab", so only the title counts.
 pub(crate) fn is_zoom_backgrounds_tab(title: &str) -> bool {
     lower(title).starts_with("backgrounds,")
 }
@@ -183,7 +151,6 @@ mod tests {
             "AXButton",
             &labels(&["Video options"])
         ));
-        // The camera button itself turns video on; it must never be pressed.
         assert!(!is_camera_picker(
             NativeMeetingApp::Zoom,
             "AXButton",
@@ -225,7 +192,6 @@ mod tests {
         ));
     }
 
-    /// Labels read live in a solo Webex (46.11) meeting on 2026-11-16.
     #[test]
     fn live_webex_labels() {
         assert!(is_camera_picker(
@@ -233,7 +199,6 @@ mod tests {
             "AXButton",
             &labels(&["Video options", "Video options"])
         ));
-        // The camera button itself stops or starts video; it must never be pressed.
         assert!(!is_camera_picker(
             NativeMeetingApp::Webex,
             "AXButton",
@@ -261,14 +226,12 @@ mod tests {
                 "Char Watermark"
             ])
         ));
-        // "Use last connected camera (…)" names a camera but isn't one.
         assert!(!names_camera(
             "Char Watermark",
             &labels(&["Use last connected camera (Char Watermark)"])
         ));
     }
 
-    /// Labels read live in a solo Teams call's camera flyout on 2026-11-16.
     #[test]
     fn live_teams_background_labels() {
         assert_eq!(
@@ -286,7 +249,6 @@ mod tests {
             ),
             Some(BackgroundChoice::Effect(BackgroundEffect::Image))
         );
-        // Soft focus and brightness are switches that keep the room, and the badge, in view.
         assert_eq!(
             teams_background_choice("AXCheckBox", &labels(&["Soft focus"])),
             None
@@ -301,7 +263,6 @@ mod tests {
         );
     }
 
-    /// Labels read live in Zoom 6 Settings → Video & effects → Backgrounds on 2026-11-16.
     #[test]
     fn live_zoom_background_labels() {
         assert_eq!(
@@ -340,7 +301,6 @@ mod tests {
             ),
             Some(BackgroundChoice::Effect(BackgroundEffect::Blur))
         );
-        // A selected tile elsewhere in Settings, such as a video filter, isn't a background.
         assert_eq!(
             zoom_selected_background("ZMVECollectionViewFilterItem", "None", "Selected, 1 of 9"),
             None
@@ -377,12 +337,10 @@ mod tests {
             teams_chosen_background([(None, true), (blur, false)]),
             Some(None)
         );
-        // Nothing reads as in use: unreadable, not "no effect".
         assert_eq!(
             teams_chosen_background([(None, false), (blur, false)]),
             Option::None
         );
-        // Two in use at once: ambiguous.
         assert_eq!(
             teams_chosen_background([(None, true), (blur, true)]),
             Option::None
@@ -394,7 +352,6 @@ mod tests {
     fn camera_entries() {
         assert!(is_camera_entry("AXRow", &[]));
         assert!(is_camera_entry("AXMenuItem", &[]));
-        // Teams' flyout, as read live in a Teams call on 2026-11-16.
         assert!(is_camera_entry(
             "AXStaticText",
             &labels(&["fui-ListItem", "rn7e01x", "___a7qxlp0"])

@@ -32,8 +32,6 @@ pub enum ClientBinaryMessage {
     Binary(Vec<u8>),
 }
 
-/// Matches an upstream JSON message by field value (readiness, completion, ...).
-/// `field` is a top-level key or a JSON Pointer (leading `/`).
 #[derive(Clone, Debug)]
 pub struct UpstreamEvent {
     pub field: String,
@@ -155,8 +153,6 @@ where
         return true;
     }
 
-    // Disarm and publish Close while still holding the send gate so a timed-out or
-    // failed guarded write cannot hand a half-flushed client socket to a retry attempt.
     if startup_failover.disarm().is_disarmed() {
         let _ = shutdown_tx.send(ShutdownSignal::Close {
             code: DEFAULT_CLOSE_CODE,

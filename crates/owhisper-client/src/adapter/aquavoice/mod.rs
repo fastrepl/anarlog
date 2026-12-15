@@ -9,8 +9,6 @@ const RETIRED_V1_MODEL: &str = "avalon-v1-en";
 pub struct AquaVoiceAdapter;
 
 impl AquaVoiceAdapter {
-    /// Avalon 1.5 is multilingual with server-side language detection, so any
-    /// language set is accepted; a single configured language is pinned.
     pub fn language_support_batch(_languages: &[anlg_language::Language]) -> LanguageSupport {
         LanguageSupport::Supported {
             quality: LanguageQuality::NoData,
@@ -21,8 +19,6 @@ impl AquaVoiceAdapter {
         Self::language_support_batch(languages).is_supported()
     }
 
-    /// `avalon-v1.5` is the only model the API accepts; Avalon v1 was retired
-    /// and stored selections of it must keep working.
     pub(crate) fn resolve_model(model: Option<&str>) -> &str {
         match model {
             Some(model)

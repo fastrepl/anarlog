@@ -53,7 +53,6 @@ async fn cancelled_witness_merge_releases_local_writes_without_advancing_the_cur
     let key = workspace_key();
     let events = witness_events(&key, WITNESS_MERGE_TX_BATCH + 2);
     let checks = AtomicUsize::new(0);
-    // 2 checks per event during decryption + 2 checks to open chunk + WITNESS_MERGE_TX_BATCH record checks.
     let cancel_after_first_commit = events.len() * 2 + 2 + WITNESS_MERGE_TX_BATCH;
 
     let error = tokio::time::timeout(
@@ -90,7 +89,6 @@ async fn cancelled_witness_merge_releases_local_writes_without_advancing_the_cur
     .expect("cancelled witness merge kept the database busy")
     .unwrap();
 
-    // Verify mid-batch cancellation rolls back an uncommitted chunk atomically.
     let mid_checks = AtomicUsize::new(0);
     let mid_events = witness_events(&key, 5);
     let cancel_mid_chunk = mid_events.len() * 2 + 3;
@@ -147,7 +145,6 @@ async fn cancelled_witness_repair_finishes_one_batch_and_releases_local_writes()
         .map(|record| (record, 1))
         .collect::<Vec<_>>();
     let checks = AtomicUsize::new(0);
-    // 1 initial check + 1 validation check per record in chunk + tx begin check + 3 checks per record inside chunk.
     let cancel_after_first_batch = 1 + WITNESS_REPAIR_TX_BATCH + 1 + WITNESS_REPAIR_TX_BATCH * 3;
 
     let error = tokio::time::timeout(

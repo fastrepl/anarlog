@@ -54,9 +54,6 @@ impl<A: BatchSttAdapter> BatchClientBuilder<A> {
         self
     }
 
-    /// Adds headers chosen for every request the client sends, from that request's destination
-    /// at the moment it is sent, including uploads to other origins and later attempts. `None`
-    /// marks a destination outside the headers' scope; redirects into or out of it are refused.
     pub fn request_headers(
         mut self,
         headers: impl Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync + 'static,

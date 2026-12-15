@@ -1,11 +1,5 @@
-//! Classification of failures that must not be emitted to error telemetry.
-//!
-//! This includes the end user's own account state (exhausted credits, expired
-//! plans, bad API keys) and issue types that were already archived as solved.
-
 use sentry::protocol::{Context, Event, Value};
 
-// Keep in sync with packages/user-error/src/index.js.
 const USER_ERROR_MARKERS: &[&str] = &[
     "billing_hard_limit_reached",
     "api key is invalid",
@@ -30,8 +24,6 @@ const USER_ERROR_MARKERS: &[&str] = &[
     "upgrade or purchase credits",
 ];
 
-// Archived Sentry issue types. Local error logs stay; Sentry should not reopen
-// or bill for issues that were already solved.
 const IGNORED_ERROR_MARKERS: &[&str] = &[
     "[runbatch]",
     "post-stop transcript repair failed",
@@ -142,8 +134,6 @@ fn is_safe_identifier(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/-".contains(&byte))
 }
 
-/// Keeps demangled Rust names such as `<T as Trait>::poll` and `run::{{closure}}`, which carry no
-/// runtime data, but nothing that could hold a path.
 fn is_safe_frame_symbol(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 512
@@ -158,7 +148,6 @@ fn path_parts(path: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Cargo's home on the build machine, where it unpacks dependency sources.
 fn cargo_home() -> Vec<&'static str> {
     match (option_env!("CARGO_HOME"), option_env!("HOME")) {
         (Some(cargo_home), _) => path_parts(cargo_home),
@@ -174,11 +163,7 @@ fn strip_root<'a>(parts: &'a [&'a str], root: &[&'a str]) -> Option<&'a [&'a str
     parts.strip_prefix(root)
 }
 
-/// A frame path's parts below a build-time root whose layout is known: this workspace
-/// (`apps/api/src/main.rs`), Cargo's registry (`<cargo home>/registry/src/<index>/tokio-1.47.1/...`
-/// keeps `tokio-1.47.1/...`) or its git checkouts (`<repo>-<hash>/<rev>/...`).
 fn below_build_root<'a>(parts: &'a [&'a str]) -> Option<&'a [&'a str]> {
-    // This crate is built from `<workspace>/crates/user-error`.
     let workspace = path_parts(env!("CARGO_MANIFEST_DIR"));
     let workspace = &workspace[..workspace.len().saturating_sub(2)];
     let relative = match strip_root(parts, &cargo_home()) {
@@ -190,8 +175,6 @@ fn below_build_root<'a>(parts: &'a [&'a str]) -> Option<&'a [&'a str]> {
     relative.filter(|relative| !relative.is_empty() && !relative.contains(&".."))
 }
 
-/// A frame's source file below a build-time root (see `below_build_root`). Any other path keeps
-/// only its file name, never a directory the build machine chose.
 fn source_file(path: &str) -> Option<String> {
     let parts = path_parts(path);
     let relative = match below_build_root(&parts) {
@@ -201,15 +184,12 @@ fn source_file(path: &str) -> Option<String> {
     is_safe_identifier(&relative).then_some(relative)
 }
 
-/// A frame's source file only when it is below a build-time root, without `source_file`'s
-/// file-name fallback, for callers that must not send a name from an unknown path.
 pub fn build_source_file(path: &str) -> Option<String> {
     let parts = path_parts(path);
     let relative = below_build_root(&parts)?.join("/");
     is_safe_identifier(&relative).then_some(relative)
 }
 
-/// Only a signed-in account's UUID, which is also its PostHog distinct id, identifies a user.
 fn account_user(user: Option<sentry::User>) -> Option<sentry::User> {
     let id = user?
         .id
@@ -252,7 +232,6 @@ fn is_safe_route(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"_.:/-{}*".contains(&byte))
 }
 
-/// A field of the tracing event, or of its enclosing span as `span:field`.
 fn tracing_field(event: &Event<'_>, key: &str) -> Option<String> {
     let Some(Context::Other(fields)) = event.contexts.get("Rust Tracing Fields") else {
         return None;
@@ -274,7 +253,6 @@ pub fn sanitize_sentry_event(mut event: Event<'static>) -> Option<Event<'static>
         .as_deref()
         .filter(|value| is_safe_identifier(value))
         .map(str::to_owned);
-    // The event's own field wins over the one recorded on the request span.
     let first_field = |keys: &[&str], is_safe: fn(&str) -> bool| {
         keys.iter()
             .find_map(|key| tracing_field(&event, key).filter(|value| is_safe(value)))

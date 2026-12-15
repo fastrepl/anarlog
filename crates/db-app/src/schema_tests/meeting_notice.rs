@@ -30,7 +30,6 @@ async fn a_claim_survives_a_restart_until_a_definitely_unsent_notice_releases_it
         );
         db.pool().close().await;
     }
-    // A restarted app reads only the disk: the claim still holds, whatever the capture.
     let db = file_db(&path).await;
     let pool = db.pool();
     assert!(
@@ -38,7 +37,6 @@ async fn a_claim_survives_a_restart_until_a_definitely_unsent_notice_releases_it
             .await
             .unwrap()
     );
-    // Another capture can't give back the first one's claim.
     assert!(
         !release_meeting_notice(pool, "account-a", "session-1", "capture-2")
             .await
@@ -100,7 +98,6 @@ async fn sent_and_unconfirmed_claims_are_never_released() {
                 .unwrap()
         );
     }
-    // Settling is the dispatching capture's alone, and only once.
     assert!(
         !settle_meeting_notice(
             pool,
@@ -161,7 +158,6 @@ async fn claims_expire_after_seven_days_but_a_claim_from_the_future_holds() {
             .await
             .unwrap()
     );
-    // The clock went back: a claim dated after now is kept, not taken as expired.
     assert!(
         !claim_meeting_notice(pool, "account-a", "recent", "capture-5", NOW - 10 * DAY_MS)
             .await
@@ -198,7 +194,6 @@ async fn unreadable_claim_storage_fails_the_claim() {
 async fn an_unconfirmed_delivery_has_its_own_evidence_row() {
     let db = test_db().await;
     let pool = db.pool();
-    // The shipped attempts table cannot say "may have been sent".
     let error = sqlx::query(
         "INSERT INTO session_disclosure_attempts (
            id, session_id, attempted_at, delivery

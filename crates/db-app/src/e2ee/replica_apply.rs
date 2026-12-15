@@ -66,13 +66,6 @@ pub async fn apply_received_e2ee_replica_changes_with_witness(
     .await
 }
 
-/// How a received-replica apply round treats the CloudSync snapshot.
-///
-/// `snapshot_complete` says every record of the snapshot has been downloaded,
-/// so rows absent locally may be materialized (and rows parked while the
-/// download was incomplete are requeued first). `repair_witness` runs the
-/// bounded witness repair before applying; callers that drive witness repair
-/// themselves (CloudSync recovery) turn it off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct E2eeReceivedApplyOptions {
     pub snapshot_complete: bool,
@@ -411,9 +404,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                 reconciled.push((record.id.clone(), selected_generations[&record.id]));
                 continue;
             }
-            // A newer client may sync tables or columns this build does not
-            // have yet. Park those records instead of failing the round; the
-            // rest of the row still applies.
             let park_reason = if !E2EE_DOMAIN_TABLES.contains(&field.table.as_str()) {
                 Some(E2eeParkReason::UnknownTable)
             } else if field.field == ROW_MANIFEST_FIELD {
@@ -740,9 +730,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
             .is_some_and(|state| state.payload_hash == manifest.payload_hash);
         let row_was_present = row_exists(&mut transaction, &table, &workspace_id, &row_id).await?;
         rollback_if_cancelled!(transaction, is_cancelled);
-        // While the CloudSync snapshot is still downloading, a row absent locally
-        // may be missing records that have not arrived yet, so it is parked
-        // until the snapshot completes and requeued from there.
         if !row_was_present && !manifest.field.deleted && !snapshot_complete {
             stats.deferred_incomplete_snapshot_rows += 1;
             remove_apply_guard(&mut transaction, &workspace_id, &table, &row_id).await?;
@@ -763,9 +750,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
             commit_e2ee_apply_transaction(transaction, is_cancelled).await?;
             continue;
         }
-        // A row that does not exist locally yet waits until every field that
-        // only exists in unwitnessed form is witnessed, so readers never see
-        // an identity-only row. The witness merge re-queues the records.
         if !row_was_present && !manifest.field.deleted && unwitnessed_fields > 0 {
             stats.deferred_unwitnessed_rows += 1;
             remove_apply_guard(&mut transaction, &workspace_id, &table, &row_id).await?;
@@ -789,9 +773,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
             )
             .await?;
             rollback_if_cancelled!(transaction, is_cancelled);
-            // A remote delete or recreate of a row this device also changed
-            // waits until the local change publishes. Plain field edits go on
-            // to the field loop, which orders each field by edit time.
             if locally_changed && (manifest.field.deleted || !row_was_present) {
                 stats.skipped_local_changes += records.len() as u64 + 1;
                 remove_apply_guard(&mut transaction, &workspace_id, &table, &row_id).await?;
@@ -845,8 +826,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                 rollback_if_cancelled!(transaction, is_cancelled);
                 if !row_exists(&mut transaction, &table, &workspace_id, &row_id).await? {
                     rollback_if_cancelled!(transaction, is_cancelled);
-                    // Another workspace owns this row ID. Let hydration yield
-                    // instead of retrying the unchanged pending record forever.
                     stats.skipped_local_changes += records.len() as u64 + 1;
                     remove_apply_guard(&mut transaction, &workspace_id, &table, &row_id).await?;
                     rollback_if_cancelled!(transaction, is_cancelled);
@@ -935,8 +914,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
             {
                 return Err(E2eeReplicaError::InvalidField);
             }
-            // Chunk hydration retires the legacy field's state. Only apply that
-            // field again for a queued update, not while retrying another field.
             if !row_materialized
                 && !selected_generations.contains_key(&record.record_id)
                 && states.values().any(|state| {
@@ -968,10 +945,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                     key.value_tag(&table, &row_id, field_name, false, &current) == state.value_tag
                 });
                 if !matches_snapshot {
-                    // This device changed the field since it last synced, so
-                    // the two edits are concurrent. The later edit wins and
-                    // the other is kept as a conflict copy. Without edit times
-                    // the local change wins, as before.
                     let local_edited_at_ms =
                         dirty_row_edited_at_ms(&mut transaction, &workspace_id, &table, &row_id)
                             .await?;
@@ -986,9 +959,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                         }
                         _ => false,
                     };
-                    // Documents merge block by block; only regions both sides
-                    // rewrote fall back to the later edit, and then the other
-                    // side's whole document is kept as the conflict copy.
                     let merged = merge_concurrent_field(
                         keyring,
                         &workspace_id,
@@ -1004,7 +974,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                         merged_value = Some(merged.value);
                     }
                     if !record_loser {
-                        // Clean merge: nothing was lost.
                     } else if incoming_wins {
                         let local_value_tag = keyring
                             .active()
@@ -1064,9 +1033,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                         &state.writer_id,
                     )
                 {
-                    // A verified cloud winner must not be overturned by a
-                    // clean replica's clock. Keep the displaced value for
-                    // recovery; unwitnessed replication retains its policy.
                     let recorded = field_keeps_conflict_copies(field_name)
                         && record_conflict(
                             &mut transaction,
@@ -1145,8 +1111,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
                 republish_merged_row = true;
                 stats.merged_fields += 1;
             }
-            // Preserve the row's existing wire format. Introducing chunks here
-            // would make an otherwise compatible row unreadable by 1.4.23.
             if states.values().any(|state| {
                 parse_chunk_field(&table, &state.field_name)
                     .is_some_and(|(column, _)| column == field_name)
@@ -1207,10 +1171,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
             }
         }
         if republish_merged_row {
-            // A merged document differs from the incoming record, so the next
-            // encrypt round publishes it with a fresh edit time. Queued after
-            // the field loop so the row's write time stays that of the local
-            // edit while the remaining fields are ordered.
             queue_dirty_row(&mut transaction, &workspace_id, &table, &row_id).await?;
             rollback_if_cancelled!(transaction, is_cancelled);
         }
@@ -1258,7 +1218,6 @@ pub(super) async fn apply_e2ee_replica_changes_inner(
     Ok(stats)
 }
 
-// Bookkeeping columns contain no user content to recover as conflict copies.
 pub(super) fn field_keeps_conflict_copies(field_name: &str) -> bool {
     !field_name.contains('#')
         && !matches!(
@@ -1287,8 +1246,6 @@ enum ChunkedColumnOutcome {
     },
 }
 
-// The chunk count record says how many chunk records the column has; fetch
-// any this row group did not already load so the column can be rebuilt whole.
 async fn load_remaining_chunk_records(
     pool: &SqlitePool,
     keyring: &WorkspaceKeyring,
@@ -1356,11 +1313,6 @@ async fn load_remaining_chunk_records(
     Ok(unwitnessed_fields.len() as u64)
 }
 
-/// Rebuilds a chunked column from its chunk records, chunk by chunk: a chunk
-/// this device changed since it last synced is kept when its edit is later
-/// (or when edit times are unknown), otherwise the incoming chunk wins. The
-/// column is only written once every chunk the count names is available, so a
-/// partly received transcript never lands.
 #[allow(clippy::too_many_arguments)]
 async fn apply_chunked_column(
     transaction: &mut Transaction<'_, Sqlite>,
@@ -1422,8 +1374,6 @@ async fn apply_chunked_column(
                         == state.value_tag
                 });
                 if matches_snapshot {
-                    // Cloud winners replace clean snapshots regardless of
-                    // device clocks, just like unchunked fields.
                     match (record.field.edited_at_ms, state.edited_at_ms) {
                         (Some(incoming), Some(local))
                             if state.payload_hash != record.payload_hash
@@ -1538,8 +1488,6 @@ async fn apply_chunked_column(
         states.insert(state.record_id.clone(), state);
         applied_fields += 1;
     }
-    // Chunk state beyond the new count is stale; drop it so a later shrink or
-    // regrowth compares against nothing.
     let stale_ids = states
         .values()
         .filter(|state| {
@@ -1558,7 +1506,6 @@ async fn apply_chunked_column(
             .await?;
         states.remove(&record_id);
     }
-    // The plain column's own state belongs to the legacy format.
     sqlx::query(
         "DELETE FROM e2ee_local_state
          WHERE workspace_id = ? AND table_name = ? AND row_id = ? AND field_name = ?",
@@ -1619,9 +1566,6 @@ fn incoming_edit_is_older(
         || (incoming_edited_at_ms == local_edited_at_ms && incoming_writer_id < local_writer_id)
 }
 
-// Lower revisions are replays and are always rejected. Equal revisions from
-// different writers may need the field loop's edit-time resolution on the
-// unwitnessed path. Verified records already passed witness selection.
 fn incoming_is_stale(state: &LocalState, record: &DecryptedRecord) -> E2eeReplicaResult<bool> {
     let state_revision = u64::try_from(state.revision).map_err(|_| E2eeReplicaError::InvalidRow)?;
     Ok(match record.field.revision.cmp(&state_revision) {
@@ -1790,8 +1734,6 @@ async fn park_replica_records(
     Ok(records.len() as u64)
 }
 
-// A row whose ciphertext exceeds the apply budget waits as a unit so a partial
-// row never lands; startup requeues it once a build can take it.
 async fn park_oversized_row(
     pool: &SqlitePool,
     workspace_id: &str,

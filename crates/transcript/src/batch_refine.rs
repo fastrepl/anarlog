@@ -542,8 +542,6 @@ fn restore_refined_cluster_channels(
             .or_insert(channel);
     }
 
-    // Restore only whole, unambiguous clusters: per-word restoration fragments
-    // a fresh speaker whenever the provider corrects text or changes timing.
     for (key, channel) in &mut channels {
         if let Some(restored_channel) = *channel
             && let Some(speaker) = parse_speaker_key(key)

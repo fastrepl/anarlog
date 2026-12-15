@@ -6,9 +6,6 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Next};
 use reqwest_tracing::TracingMiddleware;
 
-/// Headers chosen for one outbound request from its destination, when the request is sent. `None`
-/// marks a destination outside their scope. A redirect into or out of the scope is never followed,
-/// since a followed hop would reuse the previous hop's headers.
 pub(crate) type RequestHeaders =
     Arc<dyn Fn(&url::Url) -> Option<Vec<(String, String)>> + Send + Sync>;
 
@@ -16,8 +13,6 @@ fn is_loopback(url: &url::Url) -> bool {
     url.host_str().is_some_and(anlg_http::is_loopback_host)
 }
 
-/// Skips the system proxy for this machine. A redirect elsewhere stops rather than going around
-/// the proxy.
 fn local_only(
     builder: reqwest::ClientBuilder,
     policy: reqwest::redirect::Policy,
@@ -33,7 +28,6 @@ fn local_only(
         }))
 }
 
-/// A client for requests to `destination` only.
 pub(crate) fn build_reqwest_client(destination: &str) -> reqwest::Client {
     let builder = reqwest::Client::builder().user_agent(ANARLOG_USER_AGENT);
     if url::Url::parse(destination).is_ok_and(|url| is_loopback(&url)) {
@@ -70,10 +64,9 @@ pub fn create_client_with_headers(
         if proxy_headers {
             client = client.default_headers(headers.clone());
         }
-        client.build().unwrap_or_else(|_| {
-            // The fallback drops the default headers, but the middleware still adds request headers.
-            builder(false).build().expect("valid Anarlog user agent")
-        })
+        client
+            .build()
+            .unwrap_or_else(|_| builder(false).build().expect("valid Anarlog user agent"))
     };
     let direct = build(true);
     let mut client = ClientBuilder::new(build(false)).with(TracingMiddleware::default());
@@ -84,13 +77,9 @@ pub fn create_client_with_headers(
             Box::pin(next.run(request, extensions))
         }));
     }
-    // Last, so the middleware above applies to both clients.
     route_loopback(client, direct).build()
 }
 
-/// Sends requests to this machine through `direct` and the rest through the client's own proxy
-/// settings, per request, since one client can reach a local server and then a remote URL it
-/// returned.
 fn route_loopback(client: ClientBuilder, direct: reqwest::Client) -> ClientBuilder {
     client.with(middleware(move |request, extensions, next| {
         if is_loopback(request.url()) {
@@ -204,7 +193,6 @@ mod tests {
             .proxy(reqwest::Proxy::http(format!("http://{proxy}")).unwrap())
             .build()
             .unwrap();
-        // A local server's redirect elsewhere isn't followed around the proxy.
         let local = format!("http://{redirect}/");
         let from_middleware_client = create_client().get(&local).send().await.unwrap();
         assert_eq!(from_middleware_client.status(), reqwest::StatusCode::FOUND);

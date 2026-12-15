@@ -136,7 +136,6 @@ struct LoginRequest {
 
 impl LoginRequest {
     fn new() -> Self {
-        // Three OS-CSPRNG UUIDv4 values (366 bits) through SHA-256 give 32 uniform bytes.
         let mut entropy = [0u8; 48];
         for chunk in entropy.chunks_mut(16) {
             chunk.copy_from_slice(uuid::Uuid::new_v4().as_bytes());

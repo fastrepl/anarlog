@@ -502,7 +502,6 @@ mod tests {
 
     #[tokio::test]
     async fn a_rejected_stream_handshake_keeps_its_http_status() {
-        // 401 fails at once; 429 is retried until the attempts run out.
         for expected in [401, 429] {
             let server = MockServer::start().await;
             Mock::given(method("GET"))

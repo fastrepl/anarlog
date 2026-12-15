@@ -1,9 +1,6 @@
 use crate::common_derives;
 use crate::stream;
 
-// https://github.com/deepgram/deepgram-rust-sdk/blob/0.7.0/src/common/batch_response.rs
-// https://developers.deepgram.com/reference/speech-to-text/listen-pre-recorded
-
 common_derives! {
     #[cfg_attr(feature = "openapi", schema(as = BatchWord))]
     pub struct Word {

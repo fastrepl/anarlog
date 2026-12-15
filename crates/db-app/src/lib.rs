@@ -71,13 +71,6 @@ pub use voiceprint_types::*;
 pub use webhook_ops::*;
 pub use webhook_types::*;
 
-// Older builds keep running against databases that carry newer migrations, so
-// every new migration must be downgrade-safe by default: additive only, new
-// columns nullable or with a DEFAULT, no renames or drops of anything older
-// builds read or write. If a migration cannot be downgrade-safe, put a
-// "-- breaking" line in the leading comment block of its .sql file; older
-// builds will then refuse to open the database with an explicit
-// "update Anarlog" dialog instead of misbehaving on it.
 pub const APP_MIGRATION_STEPS: &[anlg_db_migrate::MigrationStep] = &[
     anlg_db_migrate::MigrationStep {
         id: "20260413020000_templates",
@@ -647,7 +640,6 @@ pub fn schema() -> anlg_db_migrate::DbSchema {
     }
 }
 
-/// Applies all `APP_MIGRATION_STEPS` strictly preceding `stop_before_id`.
 pub async fn migrate_before_step(
     db: &anlg_db_core::Db,
     stop_before_id: &str,
@@ -751,7 +743,6 @@ pub async fn prepare_schema_with_progress(
     apply_net_zero_e2ee_payload_hash_alters(db, &mut on_migration_progress).await?;
     anlg_db_migrate::migrate_with_progress(db, schema(), on_migration_progress).await?;
     repair_missing_core_tables(db.pool(), templates_missing_before_migration).await?;
-    // A build that just migrated may now understand records an older build parked.
     requeue_parked_e2ee_records(db.pool()).await?;
     backfill_session_share_activation(db.pool()).await?;
     ensure_cloudsync_workspace_binding(db.pool()).await?;
@@ -987,7 +978,6 @@ async fn repair_legacy_attachment_transfer_jobs_migration(
         ));
     }
 
-    // Only the queue's uniqueness rules changed; keep every transfer job intact.
     sqlx::raw_sql(
         "DROP INDEX idx_attachment_transfer_jobs_delete_object;
          DROP INDEX idx_attachment_transfer_jobs_upload_object_id;
@@ -1216,8 +1206,6 @@ async fn repair_legacy_shared_session_cache_migration(
         ));
     }
 
-    // The legacy cache has no viewer identity, so its derived rows cannot be
-    // assigned to an account safely. Rebuild it and let sync repopulate it.
     sqlx::query("DROP TABLE shared_session_cache")
         .execute(&mut *transaction)
         .await?;
@@ -1310,10 +1298,6 @@ async fn apply_net_zero_e2ee_payload_hash_alters(
         return Ok(());
     }
 
-    // Apply every ordered prerequisite strictly before the payload-hash group
-    // first so an interrupted setup after 20260717120000 or 20260717192000
-    // creates local.payload, e2ee_witness_records, and earlier E2EE objects
-    // before the grouped backfill runs inside a single CloudSync alter window.
     match anlg_db_migrate::migrate_with_progress(
         db,
         schema_before_e2ee_payload_hash(),
@@ -1326,9 +1310,6 @@ async fn apply_net_zero_e2ee_payload_hash_alters(
             anlg_db_migrate::MigrateError::SchemaFromNewerApp { .. }
             | anlg_db_migrate::MigrateError::DatabaseAhead { .. },
         ) => {
-            // The prefix manifest only knows versions < 20260815100300; if a
-            // concurrent opener or newer build already advanced past it, defer
-            // to the full-manifest runner immediately below.
             return Ok(());
         }
         Err(error) => return Err(error.into()),
@@ -1374,9 +1355,6 @@ async fn apply_net_zero_e2ee_payload_hash_alters(
         return Ok(());
     }
 
-    // One alter window around the temporary payload_hash column so CloudSync
-    // never records a schema change. The final table matches the snapshot
-    // taken at begin_alter, so commit_alter only restores tracking.
     let cloudsync_alter = db.cloudsync_enabled()
         && anlg_db_core::cloudsync_is_enabled_on(&mut *transaction, "e2ee_records").await?;
     if cloudsync_alter {
@@ -1447,10 +1425,6 @@ async fn insert_successful_migration(
     Ok(())
 }
 
-// Builds of 1.4.10 without the transactional CloudsyncAlter runner executed
-// this migration statement-by-statement with autocommit, so a force-quit after
-// the ALTER left the column dropped, some views/triggers missing, and no
-// history row. The re-run then dies on the ALTER with "no such column".
 async fn repair_torn_e2ee_payload_hash_local_state_migration(
     db: &anlg_db_core::Db,
 ) -> Result<(), AppSchemaError> {
@@ -1486,8 +1460,6 @@ async fn apply_e2ee_payload_hash_local_state_without_drop_column(
         ));
     }
 
-    // The replica-hash triggers are created without IF EXISTS in the shipped
-    // migration; the torn run may have gotten far enough to create them.
     let repair_sql = format!(
         "DROP TRIGGER IF EXISTS e2ee_replica_payload_hash_insert;
          DROP TRIGGER IF EXISTS e2ee_replica_payload_hash_update;
@@ -1502,13 +1474,6 @@ async fn apply_e2ee_payload_hash_local_state_without_drop_column(
         return Ok(());
     }
 
-    // The torn run died after cloudsync_begin_alter and the committed DROP
-    // COLUMN but before cloudsync_commit_alter, so the CloudSync schema hash
-    // for e2ee_records still describes the dropped column. Redo the alter
-    // window around the repair so commit_alter records the current schema;
-    // otherwise sync fails with a schema-hash mismatch after the unbrick.
-    // Net-zero upgrades never told CloudSync about payload_hash, so refreshing
-    // the hash would only rewrite change-tracking for no schema change.
     let cloudsync_alter = refresh_stale_cloudsync_schema
         && db.cloudsync_enabled()
         && anlg_db_core::cloudsync_is_enabled_on(&mut *transaction, "e2ee_records").await?;

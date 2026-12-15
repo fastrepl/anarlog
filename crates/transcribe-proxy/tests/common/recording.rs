@@ -245,8 +245,6 @@ pub struct RecordingOptions {
 }
 
 impl RecordingOptions {
-    /// Check if recording is enabled via environment variable.
-    /// Set RECORD_FIXTURES=1 to enable recording during live tests.
     pub fn from_env(suffix: impl Into<String>) -> Self {
         let enabled = std::env::var("RECORD_FIXTURES")
             .map(|v| v == "1" || v.to_lowercase() == "true")

@@ -2,8 +2,6 @@ use std::fmt::Write;
 
 use clap::Command;
 
-// --- JSON output ---
-
 #[derive(serde::Serialize)]
 pub struct CommandDoc {
     pub name: String,
@@ -224,8 +222,6 @@ fn build_synopsis(cmd: &Command, full_name: &str, is_root: bool) -> String {
 
     out
 }
-
-// --- Markdown output ---
 
 pub fn generate(cmd: &Command) -> String {
     let mut cmd = cmd.clone();

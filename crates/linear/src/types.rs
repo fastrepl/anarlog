@@ -3,8 +3,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "utoipa")]
 use utoipa::ToSchema;
 
-// === GraphQL response wrapper ===
-
 #[derive(Debug, Clone, Deserialize)]
 pub struct GraphQLResponse<T> {
     pub data: Option<T>,
@@ -15,8 +13,6 @@ pub struct GraphQLResponse<T> {
 pub struct GraphQLError {
     pub message: String,
 }
-
-// === Pagination ===
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -31,8 +27,6 @@ pub struct Connection<T> {
     pub nodes: Vec<T>,
     pub page_info: PageInfo,
 }
-
-// === Request types ===
 
 #[derive(Debug, Clone, Default)]
 pub struct ListIssuesRequest {
@@ -54,8 +48,6 @@ pub struct CreateIssueRequest {
     pub title: String,
     pub description: Option<String>,
 }
-
-// === Response wrappers for GraphQL data field ===
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct IssuesData {
@@ -89,8 +81,6 @@ pub struct IssueCreatePayload {
     pub success: bool,
     pub issue: Option<Issue>,
 }
-
-// === Core types ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]

@@ -55,7 +55,6 @@ pub(super) enum RemovalOutcome {
 
 fn removal_outcome(is_bad_obj: bool, device_still_listed: bool) -> RemovalOutcome {
     if !device_still_listed {
-        // Unplugging can give BAD_OBJ or BAD_DEVICE; any error means "gone".
         RemovalOutcome::Gone
     } else if is_bad_obj {
         RemovalOutcome::Orphaned
@@ -97,7 +96,6 @@ pub(super) fn registered_devices_running(ctx: &SharedContext) -> Option<bool> {
 }
 
 fn device_still_listed(device: &ca::Device) -> bool {
-    // If listing fails, assume it exists: the safe (retaining) answer.
     ca::System::devices().map_or(true, |devices| devices.contains(device))
 }
 

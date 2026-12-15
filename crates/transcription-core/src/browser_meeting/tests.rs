@@ -33,7 +33,6 @@ struct World {
     captures: HashMap<Cap, FakeCapture>,
     links: HashMap<String, Cap>,
     bundles: HashMap<u32, String>,
-    /// What the recorder confirms for an extension start; `None` as the legacy engine does.
     start_confirms: Option<RecordedCall>,
     calls: Vec<String>,
     observations: Vec<MeetObservation>,
@@ -43,19 +42,14 @@ struct World {
     outcomes: Vec<String>,
 }
 
-/// The meeting runtime and recorder as integration wires them, over one in-memory world.
 #[derive(Clone, Default)]
 struct Fake {
     world: Arc<Mutex<World>>,
-    /// Holds an extension start until notified, as a slow permission prompt does.
     start_gate: Option<Arc<Notify>>,
-    /// Holds a notice claim until notified.
     claim_gate: Option<Arc<Notify>>,
-    /// Holds the recorder's pause acknowledgement until notified.
     pause_gate: Option<Arc<Notify>>,
 }
 
-/// A start dropped before it resolved: the capture it began stops, as the port promises.
 struct CancelStart {
     fake: Fake,
     cap: Option<Cap>,
@@ -90,7 +84,6 @@ impl Fake {
         self.world.lock().unwrap()
     }
 
-    /// A recording Anarlog's own window started, confirmed on `confirmed`.
     fn app_recording(&self, status: RecorderStatus, confirmed: Option<RecordedCall>) -> Cap {
         let mut world = self.world();
         world.next += 1;
@@ -358,8 +351,6 @@ async fn an_extension_start_goes_through_the_one_recorder_and_links_only_once_co
     );
     assert_eq!(fake.calls(), vec![format!("start:{MEET}")]);
 
-    // A legacy-engine or System-scope recording never confirms the Meet call: the tab's own start
-    // stops again rather than linking cues to audio of something else.
     let fake = Fake::new();
     fake.world().start_confirms = None;
     let route = new_route(&fake);
@@ -433,9 +424,7 @@ async fn links_only_the_confirmed_meet_call_in_the_same_browser() {
             MEET,
             RefusalCode::OtherCall,
         ),
-        // A whole-system recording, or an old helper that confirmed no call.
         (None, MEET, RefusalCode::CallUnconfirmed),
-        // An old helper that names the browser but not the call's address.
         (Some(chrome(None)), MEET, RefusalCode::CallUnconfirmed),
         (
             Some(chrome(Some("https://meet.google.com/"))),
@@ -459,7 +448,6 @@ async fn links_only_the_confirmed_meet_call_in_the_same_browser() {
         bundle_id: "com.google.Chrome.helper".into(),
         call_url: Some(format!("{MEET}?authuser=1#x")),
     }));
-    // Another Chrome profile is the same browser; another Chrome build is not.
     fake.world()
         .bundles
         .insert(CHROME_PID, "com.google.Chrome.canary".into());
@@ -515,7 +503,6 @@ async fn wrong_stale_or_other_account_links_cannot_act_or_add_cues() {
     route.cues(&first.link, events).unwrap();
     assert_eq!(fake.world().observations.len(), 1);
 
-    // The runtime replaced the token behind the route's back: the runtime is the authority.
     let cap = fake.world().links.remove(&first.link).unwrap();
     fake.world().links.insert("elsewhere".into(), cap);
     assert_eq!(
@@ -523,7 +510,6 @@ async fn wrong_stale_or_other_account_links_cannot_act_or_add_cues() {
         RefusalCode::NotLinked
     );
 
-    // Another account signed in: the old account's capture is no longer this tab's to act on.
     let fake = Fake::new();
     let route = new_route(&fake);
     let linked = route.start(MEET, &peer()).await.unwrap();
@@ -545,21 +531,18 @@ async fn takes_over_a_stale_link_on_the_same_call_only_and_keeps_the_owner() {
         code(route.start(MEET, &peer()).await),
         RefusalCode::LinkedElsewhere
     );
-    // The first tab still asks, so its hold stays fresh.
     route.poll(&first.link).unwrap();
     fake.wait(10_000);
     assert_eq!(
         code(route.start(MEET, &peer()).await),
         RefusalCode::LinkedElsewhere
     );
-    // Then its native host dies without letting go.
     fake.wait(16_000);
     assert_eq!(
         code(route.start(OTHER_MEET, &peer()).await),
         RefusalCode::OtherCall
     );
     let second = route.start(MEET, &peer()).await.unwrap();
-    // Still the extension's recording: its call ending stops it.
     assert!(!second.attached);
     assert_eq!(second.session_id, first.session_id);
     assert_eq!(
@@ -589,7 +572,6 @@ async fn two_clicks_racing_link_one_tab_including_during_an_extension_start() {
     while fake.calls().is_empty() {
         tokio::task::yield_now().await;
     }
-    // The recorder shows a starting capture now, but the tab's own start holds it.
     assert_eq!(
         code(route.start(MEET, &peer()).await),
         RefusalCode::LinkedElsewhere
@@ -623,14 +605,12 @@ async fn letting_go_keeps_an_app_recording_and_stops_the_tabs_own() {
         vec![ExtensionEvent::Detached]
     );
     assert!(fake.capture(&cap).is_some());
-    // The same tab, clicked again, follows anew; the connection closing lets go the same way.
     let mut relay = Relay::new(peer());
     relay
         .handle(&route, ExtensionMessage::MeetingStart { url: MEET.into() })
         .await;
     relay.close(&route).await;
     assert!(fake.capture(&cap).is_some());
-    // Only the person's own Stop stops a recording the tab joined.
     let mut relay = Relay::new(peer());
     relay
         .handle(&route, ExtensionMessage::MeetingStart { url: MEET.into() })
@@ -647,7 +627,6 @@ async fn letting_go_keeps_an_app_recording_and_stops_the_tabs_own() {
     relay
         .handle(&route, ExtensionMessage::MeetingStart { url: MEET.into() })
         .await;
-    // A start that lands after its tab closed: the queued detach stops the tab's own recording.
     assert_eq!(
         relay.handle(&route, ExtensionMessage::MeetingDetach).await,
         vec![ExtensionEvent::Ended]
@@ -679,7 +658,6 @@ async fn pause_resume_and_stop_reach_both_sides_and_unsupported_pause_keeps_the_
         relay.handle(&route, ExtensionMessage::MeetingResume).await,
         vec![ExtensionEvent::Resumed]
     );
-    // A pause made in Anarlog's own window reaches the tab on the next poll, once.
     fake.set_status(&cap, RecorderStatus::Paused);
     assert_eq!(relay.poll(&route), vec![ExtensionEvent::Paused]);
     assert_eq!(relay.poll(&route), vec![]);
@@ -692,7 +670,6 @@ async fn pause_resume_and_stop_reach_both_sides_and_unsupported_pause_keeps_the_
         [ExtensionEvent::Refused { .. }]
     ));
     assert!(relay.linked());
-    // Stopped from Anarlog's window: the tab hears it ended.
     fake.world().captures.remove(&cap);
     assert_eq!(relay.poll(&route), vec![ExtensionEvent::Ended]);
     assert!(!relay.linked());
@@ -710,14 +687,12 @@ async fn an_app_restart_refuses_old_links_and_says_a_finished_recording_ended() 
     let cap = fake.app_recording(RecorderStatus::Recording, Some(chrome(Some(MEET))));
     let before = new_route(&fake);
     let linked = before.start(MEET, &peer()).await.unwrap();
-    // A new app process: a fresh route and runtime that never handed this token out.
     fake.world().links.clear();
     let after = new_route(&fake);
     assert_eq!(
         after.poll(&linked.link).unwrap_err().code,
         RefusalCode::NotLinked
     );
-    // The old route's own hold sees the runtime no longer knows the token.
     assert_eq!(
         before.poll(&linked.link).unwrap_err().code,
         RefusalCode::NotLinked
@@ -745,7 +720,6 @@ async fn hands_the_notice_and_camera_once_and_never_again_once_one_may_have_gone
     assert!(route.chat("guessed", "sent").is_err());
     route.detach(&first.link).await.unwrap();
 
-    // No outcome yet: the notice may still be going out, so a second tab doesn't get it.
     let second = route.start(MEET, &peer()).await.unwrap();
     assert_eq!(
         (second.notice.as_deref(), second.camera.as_deref()),
@@ -755,12 +729,10 @@ async fn hands_the_notice_and_camera_once_and_never_again_once_one_may_have_gone
         route.chat(&second.link, "sent").unwrap_err().code,
         RefusalCode::NotLinked
     );
-    // A late outcome from the first tab, after it let go, isn't taken either.
     assert!(route.chat(&first.link, "not_in_call").is_err());
     assert!(fake.world().outcomes.is_empty());
     route.detach(&second.link).await.unwrap();
 
-    // Nothing sent: the next tab may post it; an unconfirmed send is never posted again.
     let fake = Fake::new();
     let cap = fake.app_recording(RecorderStatus::Recording, Some(chrome(Some(MEET))));
     let route = new_route(&fake);
@@ -780,7 +752,6 @@ async fn hands_the_notice_and_camera_once_and_never_again_once_one_may_have_gone
     );
     route.chat(&second.link, "unconfirmed").unwrap();
     route.detach(&second.link).await.unwrap();
-    // Even with a claim store that forgot, the route never hands a possibly-sent notice out again.
     fake.world().claimed.clear();
     assert!(route.start(MEET, &peer()).await.unwrap().notice.is_none());
     assert_eq!(
@@ -788,7 +759,6 @@ async fn hands_the_notice_and_camera_once_and_never_again_once_one_may_have_gone
         vec!["chat:NotInCall", "camera:CameraMissing", "chat:Unconfirmed"]
     );
 
-    // A tab that links while the recording is paused is handed nothing.
     fake.world().links.clear();
     fake.wait(LINK_STALE_MS);
     fake.world().claimed.clear();
@@ -815,7 +785,6 @@ async fn a_claim_whose_tab_lost_the_link_meanwhile_is_released_unsent() {
     while fake.world().links.is_empty() {
         tokio::task::yield_now().await;
     }
-    // The recording stops while the claim is still being written.
     fake.world().captures.remove(&cap);
     gate.notify_one();
     assert!(start.await.unwrap().is_err());
@@ -929,7 +898,6 @@ async fn the_socket_admits_only_this_launch_and_lets_go_when_the_host_goes() {
         .await
         .unwrap();
     assert_eq!(frame(&mut host).await["event"], "started");
-    // Chrome closed the port: the tab's own recording stops.
     drop(host);
     serving.await.unwrap().unwrap();
     assert!(fake.world().captures.is_empty());
@@ -1004,7 +972,6 @@ async fn a_tab_that_lets_go_of_a_recording_it_paused_leaves_it_running() {
         relay.handle(&route, ExtensionMessage::MeetingDetach).await,
         vec![ExtensionEvent::Detached]
     );
-    // Nothing in Anarlog's window resumes a pause, so the recording it keeps is not left paused.
     assert_eq!(
         fake.capture(&cap).map(|view| view.status),
         Some(RecorderStatus::Recording)
@@ -1018,7 +985,6 @@ async fn a_tab_that_lets_go_of_a_recording_it_paused_leaves_it_running() {
         ]
     );
 
-    // The tab's own recording stops instead; it isn't resumed first.
     let fake = Fake::new();
     let route = new_route(&fake);
     let mut relay = Relay::new(peer());
@@ -1053,13 +1019,11 @@ async fn the_tab_hears_paused_only_once_the_recorder_acknowledged_it() {
     while !fake.calls().iter().any(|call| call.starts_with("pause")) {
         tokio::task::yield_now().await;
     }
-    // Still recording until the recorder says otherwise; no UI-only pause.
     assert_eq!(route.poll(&token), Ok(Status::Recording));
     gate.notify_one();
     assert_eq!(pausing.await.unwrap(), Ok(Status::Paused));
     assert_eq!(route.poll(&token), Ok(Status::Paused));
 
-    // A recorder that can't pause is never asked to.
     fake.world().captures.get_mut(&cap).unwrap().pausable = false;
     assert_eq!(
         route
@@ -1115,19 +1079,15 @@ fn endpoint_record(dir: &std::path::Path) -> EndpointRecord {
     serde_json::from_slice(&std::fs::read(dir.join("com.hyprnote.dev.json")).unwrap()).unwrap()
 }
 
-/// Turning the bridge off, or quitting, closes connections that were already open: each lets go
-/// of its tab by owner, tells the tab, and hangs up, rather than outliving the endpoint.
 #[cfg(unix)]
 #[tokio::test]
 async fn closing_the_endpoint_lets_open_connections_go_by_owner_and_hangs_up() {
-    // Short directory so the socket path stays inside `sun_path`.
     let dir = tempfile::Builder::new()
         .prefix("bm")
         .tempdir_in("/tmp")
         .unwrap();
     let endpoints = dir.path().join(ENDPOINT_DIR_NAME);
 
-    // The tab's own recording: the connection stops it and the tab hears it ended.
     let fake = Fake::new();
     let endpoint = serve(
         &endpoints,
@@ -1157,7 +1117,6 @@ async fn closing_the_endpoint_lets_open_connections_go_by_owner_and_hangs_up() {
             .is_err()
     );
 
-    // A recording Anarlog's window started keeps going; dropping the endpoint closes the same way.
     let fake = Fake::new();
     let cap = fake.app_recording(RecorderStatus::Recording, Some(chrome(Some(MEET))));
     let endpoint = serve(
@@ -1177,8 +1136,6 @@ async fn closing_the_endpoint_lets_open_connections_go_by_owner_and_hangs_up() {
     assert!(fake.world().links.is_empty());
 }
 
-/// Closing while a tab's start still waits on the recorder cancels it: what it began stops, the
-/// tab is told nothing was linked, and the next click may start again.
 #[cfg(unix)]
 #[tokio::test]
 async fn closing_during_a_start_cancels_it_and_stops_what_it_began() {
@@ -1215,7 +1172,6 @@ async fn closing_during_a_start_cancels_it_and_stops_what_it_began() {
         vec![format!("start:{MEET}"), "cancel:capture-1".into()]
     );
     assert!(fake.world().captures.is_empty());
-    // A start that is let go clears the in-flight guard too.
     gate.notify_one();
     assert!(route.start(MEET, &peer()).await.is_ok());
 }

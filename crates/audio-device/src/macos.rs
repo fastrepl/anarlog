@@ -124,9 +124,6 @@ const PROCESS_OUTPUT_DEVICES: ca::PropAddr = ca::PropAddr {
     element: ca::PropElement::MAIN,
 };
 
-// Devices other processes are rendering to. Our own playback is skipped: the silence stream that
-// keeps the default output awake would otherwise count as speaker output. A process whose pid
-// cannot be read is skipped too, since counting ourselves is the worse failure.
 fn foreign_running_output_device_ids() -> Result<HashSet<u32>, Error> {
     let self_pid = std::process::id() as i32;
     let processes =

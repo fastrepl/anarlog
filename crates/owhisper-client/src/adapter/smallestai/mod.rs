@@ -48,7 +48,6 @@ impl SmallestAIAdapter {
         };
 
         let supported = if model == PRO_MODEL {
-            // Pulse Pro is English-only and has no streaming endpoint.
             mode == Mode::Batch
                 && languages
                     .iter()
@@ -108,8 +107,6 @@ impl SmallestAIAdapter {
         language::query_value(Mode::Batch, languages).unwrap_or_else(|| "en".to_string())
     }
 
-    /// Pulse takes `word` or `word:weight` entries in one comma-separated
-    /// value, so terms containing either delimiter cannot be expressed.
     pub(crate) fn keywords_query_value(keywords: &[String]) -> Option<String> {
         let keywords: Vec<&str> = keywords
             .iter()

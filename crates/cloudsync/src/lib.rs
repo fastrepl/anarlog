@@ -742,7 +742,6 @@ mod tests {
             .unwrap();
             init(pool, "items", None, None).await.unwrap();
         }
-        // One statement gives every change the same indivisible database version.
         sqlx::query(
             "WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM ids WHERE id < 6564)
              INSERT INTO items SELECT CAST(id AS TEXT), printf('%02048d', id) FROM ids",
@@ -800,7 +799,6 @@ mod tests {
         .fetch_all(&mut *connection)
         .await
         .unwrap();
-        // A chunk can be applied before its acknowledgement is lost.
         sqlx::query("SELECT cloudsync_payload_apply(?)")
             .bind(&payloads[0])
             .fetch_optional(&receiver)
@@ -960,8 +958,6 @@ mod tests {
                 assert!(request_line.starts_with("POST "), "{request_line}");
                 let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
                 let failed = requests.is_empty();
-                // Upstream adopts lastOptimisticVersion as the durable send
-                // checkpoint, so confirm exactly the announced window.
                 let version = body["dbVersionMax"].as_i64().unwrap();
                 requests.push(body);
                 let response = serde_json::json!({
@@ -1145,7 +1141,6 @@ mod tests {
         .await
         .unwrap();
         init(&mut *connection, "items", None, None).await.unwrap();
-        // One statement: several rows share a single db_version.
         sqlx::query("INSERT INTO items (id, value) VALUES ('a', '1'), ('b', '2'), ('c', '3')")
             .execute(&mut *connection)
             .await
@@ -1702,8 +1697,6 @@ mod tests {
 
     #[tokio::test]
     async fn opens_a_database_written_by_the_previous_extension_release() {
-        // Written by sqlite-sync 1.2.0: one synced table holding two local
-        // changes that were never sent.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("cloudsync.db");
         std::fs::write(&path, include_bytes!("fixtures/sqlite-sync-1.2.0.db")).unwrap();

@@ -3,9 +3,6 @@ import CoreAudio
 import Foundation
 import SwiftRs
 
-// The default output device's volume, for ducking other audio during dictation. Input devices
-// and routes are never touched.
-
 private func defaultOutputDevice() -> AudioDeviceID? {
   var device = AudioDeviceID(0)
   var size = UInt32(MemoryLayout<AudioDeviceID>.size)
@@ -33,7 +30,6 @@ private func deviceUID(_ device: AudioDeviceID) -> String? {
   return uid.takeRetainedValue() as String
 }
 
-// A headset keeps a separate volume per profile; its sample rate tells them apart.
 private func sampleRate(_ device: AudioDeviceID) -> Double? {
   var rate = Float64(0)
   var size = UInt32(MemoryLayout<Float64>.size)
@@ -65,8 +61,6 @@ private func isMuted(_ device: AudioDeviceID) -> Bool {
     && AudioObjectGetPropertyData(device, &address, 0, nil, &size, &muted) == noErr && muted != 0
 }
 
-/// `{"device", "profile", "volume"}` for the default output; volume is absent while muted or
-/// without a settable volume. "" when there is no default output.
 @_cdecl("_dictation_output_level")
 public func dictationOutputLevel() -> SRString {
   guard let device = defaultOutputDevice(), let uid = deviceUID(device) else { return SRString("") }
@@ -86,7 +80,6 @@ public func dictationOutputLevel() -> SRString {
   return SRString(String(decoding: data, as: UTF8.self))
 }
 
-/// Sets the default output's volume only while `device` is still the default output.
 @_cdecl("_dictation_set_output_level")
 public func dictationSetOutputLevel(device: SRString, volume: Float) -> Bool {
   guard let current = defaultOutputDevice(), deviceUID(current) == device.toString() else {

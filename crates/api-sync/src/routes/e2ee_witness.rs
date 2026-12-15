@@ -20,8 +20,6 @@ const MAX_EVENTS_PER_BATCH: usize = 64;
 const MAX_EVENT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_WITNESS_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 const MAX_WITNESS_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
-// Keeps each page short enough to download on slow mobile networks. The first
-// event is always returned, so a maximum-size event still fits.
 const MAX_WITNESS_PAGE_BYTES: i32 = 16 * 1024 * 1024;
 const WITNESS_PAGE_SIZE: i32 = 1024;
 const LEGACY_WITNESS_PAGE_SIZE: i32 = 3;
@@ -417,8 +415,6 @@ async fn read_witness_head(
         .header("apikey", &state.config.supabase_service_role_key)
         .bearer_auth(&state.config.supabase_service_role_key)
         .timeout(WITNESS_TIMEOUT)
-        // through=0 keeps the event window empty, so the page RPC returns the
-        // head-only singleton row without materializing any event ciphertext.
         .json(&ReadRpcRequest {
             p_actor_user_id: actor_user_id,
             p_workspace_id: workspace_id,
@@ -1315,8 +1311,6 @@ mod tests {
             .unwrap();
         assert_eq!(publish.status(), StatusCode::OK);
 
-        // Well under the 10s periodic recheck, so only the publish wake can
-        // explain a prompt response.
         let response = tokio::time::timeout(std::time::Duration::from_secs(5), wait)
             .await
             .expect("a same-instance publish must wake the held wait")
@@ -1659,7 +1653,6 @@ mod tests {
         assert!(object_key.starts_with(&format!("{OWNER}/10-")));
         assert!(object_key.ends_with(".ans1"));
 
-        // Re-test commit route cleanly using exact object_key mock for Storage download + RPC commit.
         let commit_server = MockServer::start().await;
         let commit_key = format!("{OWNER}/10-11111111-1111-4111-8111-111111111111.ans1");
         let real_bytes = b"snapshot-body-bytes".to_vec();
@@ -1727,7 +1720,6 @@ mod tests {
         assert_eq!(commit_body["snapshotSequence"], 10);
         commit_server.verify().await;
 
-        // Checksum mismatch on commit is rejected with 400 before RPC commit.
         let bad = test_router(&commit_server)
             .oneshot(request(
                 Method::POST,
@@ -1746,7 +1738,6 @@ mod tests {
             .unwrap();
         assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
 
-        // Object key sequence mismatch is rejected with 400 before Storage verification.
         let bad_seq_key = test_router(&commit_server)
             .oneshot(request(
                 Method::POST,
@@ -1765,7 +1756,6 @@ mod tests {
             .unwrap();
         assert_eq!(bad_seq_key.status(), StatusCode::BAD_REQUEST);
 
-        // Storage delete failure leaves retired deletions queued (does not call finish RPC).
         let retry_server = MockServer::start().await;
         let retry_key = format!("{OWNER}/11-11111111-1111-4111-8111-111111111111.ans1");
         Mock::given(method("GET"))

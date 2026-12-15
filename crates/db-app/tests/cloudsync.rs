@@ -21,10 +21,6 @@ const SYNC_RETRY_INTERVAL: Duration = Duration::from_secs(2);
 const POLICY_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
 const REPLICA_VISIBILITY_TIMEOUT: Duration = Duration::from_secs(90);
 const REPLICA_VISIBILITY_POLL_INTERVAL: Duration = Duration::from_secs(2);
-// A fresh site's first download waits while the provider prepares a snapshot of the
-// whole tenant history, so it grows with every account's data (sqliteai/sqlite-sync#80,
-// #81). This deadline only catches a stuck bootstrap; the latency itself is reported
-// through ANARLOG_CLOUDSYNC_LATENCY_LOG and judged by the deployment verifier.
 const FRESH_SITE_BOOTSTRAP_TIMEOUT: Duration = Duration::from_secs(180);
 const LATENCY_LOG_ENV: &str = "ANARLOG_CLOUDSYNC_LATENCY_LOG";
 
@@ -108,10 +104,6 @@ struct BootstrapCounts {
     bytes: i64,
 }
 
-// Splits one fresh-site bootstrap into the wait before the first received page (the
-// provider still preparing its snapshot answers with empty receives) and the time after
-// it (download, apply, and waiting for the expected record). Resolution is one sync
-// call, which can itself poll several times.
 struct BootstrapTrace {
     started: Instant,
     counts: Mutex<BootstrapCounts>,
@@ -149,9 +141,6 @@ impl BootstrapTrace {
     }
 }
 
-// Content-free: a check label, durations, sync counts, and whether the bootstrap
-// completed. A timed-out bootstrap is recorded too, since it is the slowest case worth
-// reporting.
 fn record_fresh_site_latency(check: &str, trace: &BootstrapTrace, completed: bool) {
     let Ok(path) = std::env::var(LATENCY_LOG_ENV) else {
         return;
@@ -210,9 +199,6 @@ enum SyncStepState {
     Failed,
 }
 
-// A bounded sync step may legitimately leave work behind: upstream reports
-// "out-of-sync" until the server's optimistic version reaches the newest local
-// version, and receive drains one chunk per step.
 fn sync_step_state(result: &CloudsyncNetworkResult) -> SyncStepState {
     let send_failed = result.send.as_ref().is_some_and(|send| {
         send.last_failure.is_some()
@@ -240,7 +226,6 @@ fn sync_step_state(result: &CloudsyncNetworkResult) -> SyncStepState {
     }
 }
 
-// Content-free: versions, counts, and failure classification only.
 fn describe_sync_step(result: &CloudsyncNetworkResult) -> String {
     let failure = |failure: &Option<serde_json::Value>| match failure {
         None => "none".to_string(),
@@ -514,8 +499,6 @@ async fn local_e2ee_record(db: &Db, record_id: &str) -> Option<(String, String)>
         .unwrap()
 }
 
-// Reuses an owner client that already holds the record, so a stale-copy attack does
-// not pay another fresh-site bootstrap. The client is unusable as the owner afterwards.
 async fn reauthenticate_as_stale_record_client(
     db: &Db,
     attacker_token: &str,
@@ -795,8 +778,6 @@ async fn personal_workspace_tokens_block_foreign_encrypted_writes() {
     assert_ne!(owner_payload, initial_owner_payload);
     sync_ok(&owner, "workspace B encrypted note update").await;
 
-    // The only owner bootstrap before the attacks; this client later becomes the
-    // stale-copy UPDATE attacker instead of downloading the record again.
     let owner_round_trip = setup_db(&token_b, &workspace_b).await;
     let round_trip_trace = BootstrapTrace::start();
     let round_trip_title = tokio::time::timeout(FRESH_SITE_BOOTSTRAP_TIMEOUT, async {
@@ -884,8 +865,6 @@ async fn personal_workspace_tokens_block_foreign_encrypted_writes() {
     .await;
     stop_db(&reassignment_attacker, "workspace reassignment attacker").await;
 
-    // Each stale-copy attack gets its own clean owner client, because one denied
-    // batch must not mask the other policy. Both already hold the record.
     let update_attacker = &owner_round_trip;
     reauthenticate_as_stale_record_client(
         update_attacker,
@@ -929,8 +908,6 @@ async fn personal_workspace_tokens_block_foreign_encrypted_writes() {
         expect_policy_sync_completed_or_denied(delete_attacker, "workspace A foreign DELETE").await;
     stop_db(delete_attacker, "foreign DELETE attacker").await;
 
-    // Verification needs fresh sites: an existing client would keep rows that a
-    // successful attack deleted or moved out of its view. Both bootstraps run together.
     let verifier = setup_db(&token_b, &workspace_b).await;
     let workspace_a_verifier = setup_db(&token_a, &workspace_a).await;
     let (verified_record, reassignment_owner_row) = tokio::join!(
@@ -980,7 +957,6 @@ async fn personal_workspace_tokens_block_foreign_encrypted_writes() {
     )
     .await;
 
-    // The owner client was reused as an attacker, so the clean verifier cleans up.
     cleanup_encrypted_records(
         &verifier,
         &note.record_ids,

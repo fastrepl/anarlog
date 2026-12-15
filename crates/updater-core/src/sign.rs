@@ -7,20 +7,10 @@ use crate::{Error, Result, base64_to_utf8};
 
 const MINISIGN_COMMENT_PREFIX: &str = "untrusted comment:";
 
-/// Signs raw artifact bytes with a minisign private key and returns the single-line
-/// base64-encoded minisign signature block expected by [`crate::verify_signature`]
-/// and Tauri's updater.
-///
-/// Accepts either raw multiline minisign secret key text or a base64-encoded copy of
-/// that text (as stored in `TAURI_SIGNING_PRIVATE_KEY`). Supports both unencrypted
-/// secret keys and password-encrypted secret keys (defaulting to an empty password
-/// when `password` is `None` or empty, without ever prompting interactively).
 pub fn sign_artifact(data: &[u8], private_key: &str, password: Option<&str>) -> Result<String> {
     sign_artifact_with_filename(data, None, private_key, password)
 }
 
-/// Signs raw artifact bytes like [`sign_artifact`], optionally recording `filename`
-/// in the minisign trusted comment (`timestamp:<unix>\tfile:<filename>`).
 pub fn sign_artifact_with_filename(
     data: &[u8],
     filename: Option<&str>,
@@ -73,9 +63,6 @@ fn unlock_secret_key(private_key: &str, password: Option<&str>) -> Result<minisi
         Some(password) if !password.is_empty() => {
             Ok(sk_box.into_secret_key(Some(password.to_string()))?)
         }
-        // Try unencrypted first so passwordless keys succeed without running scrypt,
-        // then fall back to an explicit empty password so encrypted keys never trigger
-        // minisign's interactive TTY prompt.
         _ => match sk_box.clone().into_unencrypted_secret_key() {
             Ok(secret_key) => Ok(secret_key),
             Err(err) if matches!(err.kind(), minisign::ErrorKind::Verify) => Err(err.into()),

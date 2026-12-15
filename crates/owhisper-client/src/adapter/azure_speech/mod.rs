@@ -14,8 +14,6 @@ use crate::error::Error;
 const AZURE_MIN_SPEAKERS: u32 = 2;
 const AZURE_MAX_SPEAKERS: u32 = 35;
 const AZURE_DEFAULT_MAX_SPEAKERS: u32 = 8;
-// Azure documents 500 phrases as a phrase list's limit. MAI-Transcribe-2 takes at most 200
-// keywords, and MAI-Transcribe-2.5 at most 10,000 words.
 const AZURE_MAX_PHRASES: usize = 500;
 const MAI_TRANSCRIBE_2_MAX_PHRASES: usize = 200;
 const MAI_TRANSCRIBE_MAX_PHRASE_WORDS: usize = 10_000;
@@ -108,8 +106,6 @@ fn transcription_definition(params: &ListenParams) -> serde_json::Value {
     definition
 }
 
-/// The meeting's terms (title, participants, dictionary) bias recognition through the phrase
-/// list, which fast transcription supports for Azure Transcribe and MAI-Transcribe alike.
 fn phrase_list(params: &ListenParams) -> Vec<&str> {
     let max_phrases = match params.model.as_deref() {
         Some("MAI-Transcribe-2") => MAI_TRANSCRIBE_2_MAX_PHRASES,
@@ -140,8 +136,6 @@ fn azure_transcribe_definition(params: &ListenParams) -> serde_json::Value {
     } else {
         serde_json::json!({ "locales": locales })
     };
-    // Fast transcription leaves diarization off unless the definition asks for it,
-    // which collapses every meeting participant onto a single speaker label.
     definition["diarization"] = serde_json::json!({
         "enabled": true,
         "maxSpeakers": azure_max_speakers(params),
@@ -149,10 +143,6 @@ fn azure_transcribe_definition(params: &ListenParams) -> serde_json::Value {
     definition
 }
 
-/// MAI-Transcribe runs through fast transcription's `enhancedMode`. It takes at most one ISO 639-1
-/// locale and detects the language, including code switching, when none is set. Its timestamps
-/// default to none, which leaves `phrases[].words` empty, so it asks for word timestamps:
-/// https://learn.microsoft.com/en-us/azure/ai-services/speech-service/mai-transcribe
 fn mai_transcribe_definition(model: &str, params: &ListenParams) -> serde_json::Value {
     let mut definition = serde_json::json!({
         "enhancedMode": {

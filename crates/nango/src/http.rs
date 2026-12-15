@@ -81,8 +81,6 @@ impl OwnedNangoHttpClient {
         self
     }
 
-    /// For providers that need request headers the `HttpClient` trait cannot
-    /// express (e.g. `Notion-Version`).
     pub fn into_proxy(self) -> OwnedNangoProxy {
         self.proxy
     }

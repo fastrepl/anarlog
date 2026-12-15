@@ -13,7 +13,6 @@ use crate::adapter::{
 };
 use crate::error::Error;
 
-// https://dev.meta.ai/docs/api-reference/voice/transcribe
 impl BatchSttAdapter for MetaAdapter {
     fn provider_name(&self) -> &'static str {
         "meta"
@@ -127,7 +126,6 @@ async fn do_transcribe_file(
     }
 }
 
-// Muse accepts only RIFF WAV, mono s16, at 16 or 24 kHz.
 fn encode_mono_wav(path: &Path) -> Result<Vec<u8>, Error> {
     use anlg_audio_utils::Source;
 

@@ -1164,8 +1164,6 @@ pub(super) async fn upsert_witness_record_in_batch(
     .execute(&mut **transaction)
     .await?;
     for payload_hash in outbox_hashes {
-        // A feed event is also proof of acceptance. This covers restoring a
-        // backup taken after encryption but before the upload ID was frozen.
         sqlx::query("DELETE FROM e2ee_cloud_outbox WHERE workspace_id = ? AND record_id = ? AND payload_hash = ?")
             .bind(&record.workspace_id).bind(&record.record_id).bind(payload_hash)
             .execute(&mut **transaction).await?;

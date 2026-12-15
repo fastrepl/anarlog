@@ -11,7 +11,6 @@ use super::FireworksAdapter;
 use crate::adapter::{BatchFuture, BatchSttAdapter, ClientWithMiddleware};
 use crate::error::Error;
 
-// https://docs.fireworks.ai/api-reference/audio-transcriptions
 impl BatchSttAdapter for FireworksAdapter {
     fn provider_name(&self) -> &'static str {
         "fireworks"

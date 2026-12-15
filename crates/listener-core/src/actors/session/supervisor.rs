@@ -51,16 +51,12 @@ struct ScheduledRetry {
 }
 
 enum ListenerSlot {
-    /// Batch-only session: a live listener is never spawned.
     Off,
-    /// Live session whose listener is starting; the source buffers audio until it attaches.
     Connecting,
     Attached {
         cell: ActorCell,
         mic_isolated: bool,
     },
-    /// Live transcription fell back to batch. Without `retry` the failure was permanent (until
-    /// credentials change), a retry is in flight, or the session is stopping.
     Fallback {
         retry: Option<ScheduledRetry>,
         attempt: usize,
@@ -75,8 +71,6 @@ enum RecorderSlot {
 
 enum SourceSlot {
     Running(ActorCell),
-    /// Waiting out the restart backoff on a timer, so a Stop is handled meanwhile. Listener work
-    /// that needs the source waits here until capture resumes, so it cannot delay the restart.
     Restarting {
         _timer: ScheduledTimer,
         deferred: Option<ListenerWork>,
@@ -160,7 +154,6 @@ impl SessionState {
         }
     }
 
-    // The configured mode, carried through the listener slot's last transition.
     fn mode(&self) -> SessionModeState {
         let mut mode = SessionModeState::new(
             self.ctx.requested_transcription_mode,
@@ -242,8 +235,6 @@ impl Actor for SessionActor {
         .await
     }
 
-    // Listener is spawned in post_start so that a connection failure enters
-    // batch fallback instead of killing the session -- source and recorder keep running.
     async fn post_start(
         &self,
         myself: ActorRef<Self::Msg>,
@@ -525,9 +516,6 @@ async fn refresh_listener(myself: &ActorRef<SessionMsg>, state: &mut SessionStat
     }
 }
 
-// A source restart can change audio routing (headphones unplugging, a mic swap),
-// which can flip the mic-isolation verdict the listener's provider session was
-// opened with. That session cannot be renegotiated, so refresh the listener.
 async fn refresh_listener_on_isolation_change(
     myself: &ActorRef<SessionMsg>,
     state: &mut SessionState,
@@ -595,7 +583,6 @@ async fn handle_listener_failure(
     apply_listener_event(myself, state, Err((degraded, retry_after))).await;
 }
 
-// Every listener slot transition: an attach attempt's outcome or a running listener's failure.
 async fn apply_listener_event(
     myself: &ActorRef<SessionMsg>,
     state: &mut SessionState,
@@ -1130,7 +1117,6 @@ mod tests {
         ));
     }
 
-    /// Audio that keeps arriving in real time until the session stops.
     #[derive(Clone, Default)]
     struct SteadyAudio {
         samples: Arc<std::sync::atomic::AtomicUsize>,
@@ -1213,7 +1199,6 @@ mod tests {
         Crash,
     }
 
-    /// An on-device live model that stops keeping up with audio, or crashes on it.
     struct FailingLocalModel(LocalModelFailure);
 
     #[ractor::async_trait]
@@ -1251,9 +1236,6 @@ mod tests {
         }
     }
 
-    /// The session supervisor with its real recorder and source, but a live listener that
-    /// fails the way an on-device model does. Native models can't run here, so this stands in
-    /// for the listener and reports retries instead of spawning the native model again.
     struct LocalLiveSession {
         failure: LocalModelFailure,
         retries: tokio::sync::mpsc::UnboundedSender<u64>,
@@ -1671,8 +1653,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Repeatedly trigger listener failure before any timer fires: each reschedule must abort
-        // and supersede the prior timer instead of letting multiple retry chains run in parallel.
         let mut scheduled_generations = Vec::new();
         for _ in 0..4 {
             handle_listener_failure(
@@ -1686,8 +1666,6 @@ mod tests {
         }
         let stale_gen = scheduled_generations[0];
 
-        // Refreshing credentials cancels the pending timer, runs one immediate attempt, and
-        // schedules a single replacement timer.
         SessionActor
             .handle(
                 supervisor.clone(),
@@ -1701,8 +1679,6 @@ mod tests {
         let active_gen = pending_retry(&state).unwrap();
         assert!(active_gen > *scheduled_generations.last().unwrap());
 
-        // A stale RetryListener message that already reached the mailbox before cancellation must
-        // be ignored without spawning another connection attempt or rescheduling timers.
         SessionActor
             .handle(
                 supervisor.clone(),
@@ -1714,7 +1690,6 @@ mod tests {
         assert_eq!(connections.load(Ordering::SeqCst), attempts_after_refresh);
         assert_eq!(pending_retry(&state).unwrap(), active_gen);
 
-        // Only the single active timer generation fires.
         let fired = tokio::time::timeout(Duration::from_secs(4), retry_rx.recv())
             .await
             .expect("the single active retry timer should fire")
@@ -1727,7 +1702,6 @@ mod tests {
             "superseded retry timers must not fire alongside the active schedule"
         );
 
-        // Shutting down cancels any newly scheduled timer.
         handle_listener_failure(
             &supervisor,
             &mut state,
@@ -1846,7 +1820,6 @@ mod tests {
             mic_isolated: false,
         };
         let live = "fallback retry=true attempt=1";
-        // (start, event, next slot, live listener spawns, Active lifecycle events)
         let table = [
             (Slot::Off, Attach, "off", 0, 0),
             (Slot::Connecting, Attach, "attached", 0, 0),
@@ -1998,7 +1971,6 @@ mod tests {
         let unchanged = Slot::Attached {
             mic_isolated: verdict,
         };
-        // (start, slot after the source restarts, live listener spawns)
         let table = [
             (Slot::Off, "off", 0),
             (Slot::Connecting, "connecting", 0),

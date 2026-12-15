@@ -8,18 +8,15 @@ use objc2_core_graphics::{
 
 use crate::geometry::CheckedRect;
 
-/// Snapshot of an on-screen window from the Core Graphics window list.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CgWindowInfo {
     pub window_id: u32,
     pub owner_pid: i32,
     pub layer: i32,
     pub is_onscreen: Option<bool>,
-    /// Window bounds in Core Graphics coordinates (top-left origin).
     pub cg_bounds: CGRect,
 }
 
-/// Enumerate on-screen, non-desktop windows.
 pub fn onscreen_windows() -> Vec<CgWindowInfo> {
     let options =
         CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;

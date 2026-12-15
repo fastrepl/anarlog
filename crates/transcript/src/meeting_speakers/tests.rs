@@ -12,7 +12,6 @@ use crate::{
 };
 
 const CAPTURE: &str = "capture-1";
-/// The epoch ms of the capture's zero, which is its transcript's `started_at_ms`.
 const T0: i64 = 1_800_000_000_000;
 const LAG: i64 = MEET_CUE_DELAY_MS;
 
@@ -69,8 +68,6 @@ fn observation(
     }
 }
 
-/// A reader heartbeating its roster every 5 s until `heard_until`, plus a speaking cue `LAG` after
-/// each turn starts (`None`: the app shows nobody). The capture ends at `ends_at`.
 fn call(
     source: ObservationSource,
     platform: CallPlatform,
@@ -125,7 +122,6 @@ fn meet(
     )
 }
 
-/// Words of 300 ms with 100 ms between them, in one voice, from `from` to `to`.
 fn speech(voice: i32, from: i64, to: i64) -> Vec<VoiceWord> {
     (from..)
         .step_by(400)
@@ -159,13 +155,11 @@ fn names(entries: &[(i32, &str)]) -> BTreeMap<i32, String> {
 #[test]
 fn a_one_on_one_roster_names_every_voice_of_the_other_person_only_once_it_held() {
     let solo = |_| (vec![me(), dana()], Some(2));
-    // The diarizer heard Dana as two voices; both are her.
     let words = [speech(1, 2_000, 20_000), speech(2, 30_000, 31_000)].concat();
     assert_eq!(
         named(&meet(solo, &[], 60_000), &words),
         names(&[(1, "Dana Park"), (2, "Dana Park")])
     );
-    // Too short to be more than someone joining, or the app's count says more people.
     assert!(named(&meet(solo, &[], 10_000), &speech(1, 0, 10_000)).is_empty());
     let crowded = |_| (vec![me(), dana()], Some(6));
     assert!(named(&meet(crowded, &[], 60_000), &speech(1, 0, 60_000)).is_empty());
@@ -194,13 +188,11 @@ fn meet_cues_name_quick_turns_once_its_lag_is_taken_off() {
 fn backchannels_and_overlapping_speech_do_not_flip_a_voice() {
     let mut words = [speech(1, 0, 30_000), speech(2, 30_000, 45_000)].concat();
     let mut turns = vec![(0, Some(alice()))];
-    // Bob says "mm-hm" over Alice three times, and Meet flips to him for a second each time.
     for at in [5_000, 12_000, 20_000] {
         words.extend(speech(2, at, at + 400));
         turns.extend([(at, Some(bob())), (at + 1_000, Some(alice()))]);
     }
     turns.push((30_000, Some(bob())));
-    // Both talk for five seconds while Meet shows Bob; Alice says "right" twice in Bob's turn.
     words.extend([speech(1, 45_000, 50_000), speech(2, 45_000, 50_000)].concat());
     words.extend([speech(1, 33_000, 33_300), speech(1, 38_000, 38_300)].concat());
     assert_eq!(
@@ -213,9 +205,7 @@ fn backchannels_and_overlapping_speech_do_not_flip_a_voice() {
 fn a_voice_without_a_clear_leader_or_enough_cued_speech_stays_unnamed() {
     let turns = [(0, Some(alice())), (10_000, Some(bob())), (20_000, None)];
     let words = [
-        // Half over Alice, half over Bob: the diarizer merged them.
         speech(1, 0, 20_000),
-        // Clearly Alice's for a few seconds, but mostly heard while Meet showed nobody speaking.
         speech(2, 7_000, 10_000),
         speech(2, 25_000, 60_000),
         speech(2, 19_000, 19_800),
@@ -274,8 +264,6 @@ fn a_one_on_one_and_later_cues_must_agree_on_a_merged_voice() {
         names(&[(1, "Dana Park"), (2, "Bob Lee")])
     );
 
-    // The diarizer heard Dana in the 1:1 and Bob after he joined as one voice. Meet also lit
-    // Dana in the 1:1; that speech already voted through the roster and must not vote twice.
     let merged = [speech(1, 5_000, 25_000), speech(1, 45_000, 65_000)].concat();
     let disagreeing = meet(
         roster,
@@ -289,7 +277,6 @@ fn a_one_on_one_and_later_cues_must_agree_on_a_merged_voice() {
 
 #[test]
 fn nothing_holds_after_the_reader_was_last_heard_from() {
-    // The Meet tab stopped answering right after showing Alice; the capture went on.
     let evidence = call(
         ObservationSource::BrowserExtension,
         CallPlatform::GoogleMeet,
@@ -300,8 +287,6 @@ fn nothing_holds_after_the_reader_was_last_heard_from() {
     );
     assert!(named(&evidence, &speech(1, 5_000, 30_000)).is_empty());
 
-    // It went quiet for twenty seconds and came back without a new cue: Alice's tile from before
-    // says nothing about the silence.
     let mut evidence = MeetingSpeakerEvidence::new(CAPTURE, T0);
     let report = |ms, speaking| {
         observation(
@@ -381,8 +366,6 @@ fn sam() -> ObservedParticipant {
     row("w/sam", "Sam Park", Some(false))
 }
 
-/// A 30-second native call with Sam talking throughout, read once a second; `read(second)` may
-/// replace a read with another helper event.
 fn webex_call(
     roster: (Vec<ObservedParticipant>, Option<u32>),
     complete: bool,
@@ -470,7 +453,6 @@ fn a_complete_webex_roster_alone_names_a_one_on_one() {
 #[test]
 fn no_roster_holds_across_a_pause_or_a_lost_read() {
     let solo = (vec![webex_me(), sam()], Some(2));
-    // Ten seconds each side: neither stretch is long enough to call a 1:1.
     let pause = |second: i64| match second {
         10 => Some(MeetingCaptureEvent::Paused {
             at: instant(10_000),
@@ -534,7 +516,6 @@ fn a_provider_reconnect_starts_its_voice_indices_over() {
         names.sort();
         names
     };
-    // Without the restart, two people's "speaker 0" look like one voice nobody leads.
     assert!(heard(&evidence).is_empty());
     evidence.ended_at_ms = None;
     evidence.provider_restarted(instant(20_000));
@@ -616,8 +597,6 @@ fn malformed_stored_evidence_is_dropped_without_losing_the_rest_of_the_context()
     }
 }
 
-// --- Rendering against Anarlog's stored words, hints and assignments ---
-
 fn remote(id: &str, start_ms: i64, speaker_index: i32) -> RenderTranscriptWordInput {
     RenderTranscriptWordInput {
         id: id.into(),
@@ -630,7 +609,6 @@ fn remote(id: &str, start_ms: i64, speaker_index: i32) -> RenderTranscriptWordIn
     }
 }
 
-/// Remote words every 400 ms, ids `<prefix><n>`.
 fn remote_run(prefix: &str, speaker: i32, from: i64, to: i64) -> Vec<RenderTranscriptWordInput> {
     (from..)
         .step_by(400)
@@ -668,7 +646,6 @@ fn with_meetings(meetings: Vec<MeetingSpeakerEvidence>) -> SpeakerContext {
     }
 }
 
-/// Each word id's label, failing if a word is rendered twice.
 fn label_by_word(segments: &[RenderedTranscriptSegment]) -> BTreeMap<String, String> {
     let mut labels = BTreeMap::new();
     for segment in segments {
@@ -711,12 +688,10 @@ fn replayed_live_rewrites_and_deletions_keep_one_word_per_id_under_its_voices_na
             new_words: first,
             replaced_ids: vec![],
         },
-        // The provider merges a later token into a word it already sent...
         StoredLiveTranscriptDelta {
             new_words: vec![finalized("a3", " wordier", 1_200, 1, 0)],
             replaced_ids: vec!["a3".into()],
         },
-        // ...and drops one.
         StoredLiveTranscriptDelta {
             new_words: vec![],
             replaced_ids: vec!["a4".into()],
@@ -763,7 +738,6 @@ fn replayed_live_rewrites_and_deletions_keep_one_word_per_id_under_its_voices_na
         Some((&None, &SpeakerResolutionReason::MeetingActiveSpeaker))
     );
 
-    // The live preview names the same voices the same way.
     let preview = render_transcript_segments(RenderTranscriptRequest {
         speaker_context: Some(context),
         preview: Some(saved.clone()),
@@ -822,7 +796,6 @@ fn manual_and_voiceprint_assignments_win_over_meeting_names() {
             )
         })
         .collect::<Vec<_>>();
-    // A manual correction of one of Alice's words, and a consented voiceprint match for Bob.
     hints.push(hint(
         "user_speaker_assignment",
         "a5",
@@ -853,7 +826,6 @@ fn manual_and_voiceprint_assignments_win_over_meeting_names() {
 
 #[test]
 fn the_final_pass_corrects_provisional_names_and_names_batch_words_without_a_live_transcript() {
-    // Meet showed Alice over the first eight seconds of this voice, then Bob for the rest of it.
     let turns = [(0, Some(alice())), (8_000, Some(bob()))];
     let live = call(
         ObservationSource::BrowserExtension,
@@ -871,8 +843,6 @@ fn the_final_pass_corrects_provisional_names_and_names_batch_words_without_a_liv
     let labels = label_by_word(&render(with_meetings(vec![live]), vec![early], &[]));
     assert!(labels.values().all(|label| label == "Alice Kim"));
 
-    // Live transcription never ran; batch repair later transcribed the capture with its own ids
-    // and diarization. The closed evidence names those words at render.
     let ended = meet(three_way, &turns, 40_000);
     let batch = RenderTranscriptInput {
         started_at: Some(T0),
@@ -886,7 +856,6 @@ fn the_final_pass_corrects_provisional_names_and_names_batch_words_without_a_liv
 
 #[test]
 fn a_later_recording_of_the_session_never_inherits_a_captures_names() {
-    // The first capture crashed before its evidence was closed.
     let mut first = meet(three_way, &[(0, Some(alice()))], 20_000);
     first.ended_at_ms = None;
     let second_start = T0 + 120_000;
@@ -943,12 +912,10 @@ fn an_observed_group_call_overrides_the_calendars_sole_invitee() {
     let calendar_only = render_with(vec![]);
     assert_eq!(calendar_only[0].speaker_label, "Dana Park");
 
-    // Meet shows three other people and nobody lit: the invite list was not the call.
     let group = |_| (vec![me(), alice(), bob(), dana()], Some(4));
     let segments = render_with(vec![meet(group, &[], 30_000)]);
     assert!(segments.iter().all(|s| s.provisional_speaker.is_none()));
 
-    // A 1:1 with the invitee keeps the invitee's provisional link.
     let solo = |_| (vec![me(), dana()], Some(2));
     let segments = render_with(vec![meet(solo, &[], 30_000)]);
     let label = segments[0].provisional_speaker.as_ref().unwrap();
@@ -964,8 +931,6 @@ fn an_observed_group_call_overrides_the_calendars_sole_invitee() {
 
 #[test]
 fn identity_assignment_types_stay_unchanged_by_meeting_names() {
-    // Meeting names never become identity assignments: the render input's assignments are only
-    // what the user and voiceprints recorded.
     let input = RenderTranscriptInput {
         started_at: Some(T0),
         words: remote_run("w", 0, 0, 20_000),

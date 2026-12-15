@@ -1,4 +1,3 @@
-// CLDR windowsZones.xml default (territory=001) Windows ID -> IANA mappings.
 pub fn windows_tz_to_iana(name: &str) -> Option<&'static str> {
     Some(match name {
         "Dateline Standard Time" => "Etc/GMT+12",

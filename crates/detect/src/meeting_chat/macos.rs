@@ -34,17 +34,13 @@ use crate::meeting_automation::{
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// Web views (Teams, Slack) hold thousands of elements; a bound keeps one scan short.
 const MAX_SCAN_NODES: usize = 6_000;
 const RETURN_KEY_CODE: u16 = 36;
 const PASTE_KEY_CODE: u16 = 9;
 const SELECT_ALL_KEY_CODE: u16 = 0;
 const DELETE_KEY_CODE: u16 = 51;
-/// Zoom's own shortcut to show or hide the meeting chat (Command-Shift-H).
 const ZOOM_CHAT_KEY_CODE: u16 = 4;
-/// How long the app may take to come to the front, take the text, or clear its input.
 const STEP_TIMEOUT: Duration = Duration::from_millis(2_000);
-/// The app needs to read the clipboard before it is put back.
 const PASTEBOARD_RESTORE_DELAY: Duration = Duration::from_millis(400);
 const TRANSIENT_TYPES: [&str; 2] = [
     "org.nspasteboard.TransientType",
@@ -56,7 +52,6 @@ struct Scan {
     call: bool,
     input: Option<CFRetained<AXUIElement>>,
     open_chat: Option<CFRetained<AXUIElement>>,
-    /// The window holding the call, raised before any key is pressed.
     window: Option<CFRetained<AXUIElement>>,
 }
 
@@ -71,11 +66,9 @@ pub(super) fn post_notice(
         return Err(Error::PermissionRequired);
     }
     let _guard = lock_meeting_app();
-    // The camera switch may have held the lock for a while.
     if cancelled() {
         return Ok(Outcome::Cancelled);
     }
-    // The confirmed process may have quit and its pid been reused by another app.
     if pid <= 0 || bundle_id_of(pid).as_deref() != Some(app.bundle_id()) {
         return Ok(Outcome::NoCall);
     }
@@ -99,7 +92,6 @@ pub(super) fn post_notice(
     )
 }
 
-/// The app's call and chat, bringing the app to the front first when it shows its call only there.
 fn scan_at_front(
     app: NativeMeetingApp,
     pid: i32,
@@ -136,12 +128,9 @@ fn post_in_call(
             if cancelled() {
                 return Ok(Outcome::Cancelled);
             }
-            // Zoom lays out its chat panel only at the front: pressed from the background, the
-            // button takes the press and nothing opens.
             if !bring_to_front(pid, application, found.window.as_deref()) {
                 return Ok(Outcome::NotSent);
             }
-            // At the front, a chat that was open all along shows; pressing would close it.
             found = scan(app, application)?;
             if found.input.is_none()
                 && let Some(control) = found.open_chat.as_deref()
@@ -153,9 +142,6 @@ fn post_in_call(
                     deadline.min(Instant::now() + STEP_TIMEOUT),
                 )?;
             }
-            // Zoom's chat button can sit in the toolbar's overflow; its shortcut opens it either
-            // way. It goes only to Zoom at the front, after the press showed no chat input for a
-            // whole step, so it opens the chat rather than closing it.
             if found.input.is_none()
                 && app == NativeMeetingApp::Zoom
                 && frontmost_pid() == Some(pid)
@@ -182,12 +168,10 @@ fn post_in_call(
         }
         Ok(deliver(&AxChatInput { pid, input }, message, cancelled))
     })();
-    // Give the front back to whatever had it, unless the person moved on meanwhile.
     give_front_back(previous, pid);
     outcome
 }
 
-/// The call's chat input over Accessibility; keys go to the app's process.
 struct AxChatInput<'a> {
     pid: i32,
     input: &'a AXUIElement,
@@ -236,7 +220,6 @@ impl ChatInput for AxChatInput<'_> {
     }
 }
 
-/// Scans until the call shows its chat input or `until` passes; the last scan either way.
 fn wait_for_input(
     app: NativeMeetingApp,
     application: &AXUIElement,
@@ -251,17 +234,12 @@ fn wait_for_input(
     }
 }
 
-/// One pass over the app's windows: is a call on, and where are its chat input and chat button.
-/// Inputs and buttons count only inside the call's own window (and for Slack, inside the huddle),
-/// so a notice can never land in an ordinary channel or chat.
 fn scan(app: NativeMeetingApp, application: &AXUIElement) -> Result<Scan> {
     let mut result = Scan::default();
     for window in app_windows(application)? {
         let identifier = string_attribute(&window, "AXIdentifier")?.unwrap_or_default();
         let window_call = is_call_window(app, &identifier, &dom_classes(&window)?);
         let mut stack = vec![(window.clone(), window_call)];
-        // Zoom's toolbar buttons list themselves among their own children; without this the
-        // scan loops on them and runs out of nodes before it reaches the chat.
         let mut seen = HashSet::new();
         let mut visited = 0_usize;
         let mut call = window_call;
@@ -292,8 +270,6 @@ fn scan(app: NativeMeetingApp, application: &AXUIElement) -> Result<Scan> {
             };
             call |= marks_call;
             let inside = inside_call || marks_call;
-            // Teams and Webex mark the call with controls beside the chat, not around it: the
-            // window counts.
             let in_scope =
                 inside || matches!(app, NativeMeetingApp::Teams | NativeMeetingApp::Webex);
             if in_scope && input.is_none() && is_chat_input(app, &role, &labels) {
@@ -311,8 +287,6 @@ fn scan(app: NativeMeetingApp, application: &AXUIElement) -> Result<Scan> {
         }
         if call {
             let has_chat = input.is_some() || open_chat.is_some();
-            // Teams floats a compact view of the call, with its controls but no chat, while it
-            // isn't at the front: a call window that holds the chat wins over it.
             if has_chat || !result.call {
                 result.call = true;
                 result.window = Some(window.clone());
@@ -352,8 +326,6 @@ fn placeholder_of(element: &AXUIElement) -> String {
         .unwrap_or_default()
 }
 
-/// Keys go only to the call's app at the front, typing into the chat input: if the person switched
-/// apps or moved focus meanwhile, nothing is pressed.
 fn is_frontmost_with_focus(pid: i32, input: &AXUIElement) -> bool {
     if frontmost_pid() != Some(pid) {
         return false;
@@ -365,8 +337,6 @@ fn is_frontmost_with_focus(pid: i32, input: &AXUIElement) -> bool {
     focused.is_some_and(|focused| *focused == *input)
 }
 
-/// Pastes through the general pasteboard and puts the person's clipboard back once the app has
-/// read it, unless something else changed it meanwhile.
 fn paste_to_pid(pid: i32, text: &str) -> bool {
     let text = text.to_string();
     run_on_main_thread(move || {
@@ -375,7 +345,6 @@ fn paste_to_pid(pid: i32, text: &str) -> bool {
         let markers = TRANSIENT_TYPES.map(NSString::from_str);
         let mut types = vec![unsafe { NSPasteboardTypeString }];
         types.extend(markers.iter().map(|marker| &**marker));
-        // SAFETY: no owner object, so no lazy-provider callbacks.
         unsafe { pasteboard.declareTypes_owner(&NSArray::from_slice(&types), None) };
         if !pasteboard.setString_forType(&NSString::from_str(&text), unsafe {
             NSPasteboardTypeString

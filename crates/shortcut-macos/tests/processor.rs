@@ -7,7 +7,6 @@ use shortcut_macos::{
     Clock, HotKey, HotKeyProcessor, KeyEvent, Modifier, Modifiers, Options, Output, State,
 };
 
-// ---------- Carbon kVK_* keycodes used in tests ----------
 const K_A: u16 = 0x00;
 const K_B: u16 = 0x0B;
 const K_C: u16 = 0x08;
@@ -172,8 +171,6 @@ fn fn_only() -> HotKey {
     HotKey::modifier_only(Modifiers::from([Modifier::Fn]))
 }
 
-// ---------- press-and-hold: stops on release ----------
-
 #[test]
 fn press_and_hold_stops_on_release_standard() {
     Scenario::new(cmd_a())
@@ -233,8 +230,6 @@ fn press_and_hold_releasing_modifier_before_key_still_stops() {
         .run();
 }
 
-// ---------- cancel / ignore on other keys ----------
-
 #[test]
 fn press_and_hold_cancels_on_other_key_standard() {
     Scenario::new(cmd_a())
@@ -262,8 +257,6 @@ fn press_and_hold_ignores_extra_modifier_after_threshold_modifier_only() {
         .add(step(0.5, None, &[Modifier::Option, Modifier::Command]).matched(true))
         .run();
 }
-
-// ---------- dirty / backslide ----------
 
 #[test]
 fn press_and_hold_does_not_trigger_on_backslide_standard() {
@@ -316,8 +309,6 @@ fn multiple_modifiers_no_backslide_activation() {
         )
         .run();
 }
-
-// ---------- double-tap lock ----------
 
 #[test]
 fn double_tap_lock_standard() {
@@ -394,8 +385,6 @@ fn double_tap_lock_disabled_stays_press_and_hold() {
         .run();
 }
 
-// ---------- ESC ----------
-
 #[test]
 fn escape_cancels_from_hold() {
     Scenario::new(cmd_a())
@@ -426,8 +415,6 @@ fn escape_while_holding_hotkey_does_not_restart() {
         )
         .run();
 }
-
-// ---------- multiple modifiers edge cases ----------
 
 #[test]
 fn multiple_modifiers_partial_release_stops() {
@@ -472,8 +459,6 @@ fn key_modifier_changing_modifiers_cancels_within_1s() {
         .run();
 }
 
-// ---------- fn-specific regression ----------
-
 #[test]
 fn modifier_only_fn_triggers_after_fn_plus_key_then_full_release() {
     Scenario::new(fn_only())
@@ -510,8 +495,6 @@ fn modifier_only_fn_does_not_trigger_when_fn_held_after_key_release() {
         )
         .run();
 }
-
-// ---------- mouse click (separate API) ----------
 
 #[test]
 fn mouse_click_discards_modifier_only_within_threshold() {

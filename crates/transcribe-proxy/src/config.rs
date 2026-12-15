@@ -89,9 +89,6 @@ impl SttProxyConfig {
         self
     }
 
-    /// Serves only Anarlog routing, to providers with an EU endpoint, on that endpoint.
-    /// Direct provider requests and async jobs are refused: the former pass client query
-    /// flags through, and the latter store audio and transcripts in Supabase (US).
     pub fn with_eu_residency(mut self) -> Self {
         self.api_keys
             .retain(|provider, _| provider.eu_api_base().is_some());

@@ -1,10 +1,3 @@
-//! Converts the helper's 48 kHz tracks to Anarlog's live rate exactly once.
-//!
-//! Both tracks are placed by the helper's frame index on one host-clock timeline, so output
-//! sample `n` of either track is the same moment. A frame no PCM arrived for (a pause, a late
-//! start, a silent call tap, a device gap) is silence. A chunk with no real sample on either track
-//! is a `Gap`: it keeps transcript offsets capture-relative without claiming a device delivered it.
-
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -13,14 +6,11 @@ use anlg_audio::meeting::NATIVE_SAMPLE_RATE;
 
 use super::wire::Track;
 
-/// Buffered input beyond what the watermark has released. Reached only if the helper stops
-/// sending its clock, which ends the capture instead of growing without bound.
 const MAX_BUFFERED_FRAMES: u64 = 10 * NATIVE_SAMPLE_RATE as u64;
 
 #[derive(Debug)]
 pub(crate) struct Chunk {
     pub frame: CaptureFrame,
-    /// Whether either track had real samples in this chunk.
     pub captured: bool,
 }
 
@@ -40,11 +30,9 @@ impl std::fmt::Display for ConvertError {
 }
 
 struct TrackBuffer {
-    /// Input frame of `samples[0]`.
     start: u64,
     samples: VecDeque<f32>,
     real: VecDeque<bool>,
-    /// End of the last PCM run; per track, the helper only moves forward.
     received_to: u64,
 }
 
@@ -101,7 +89,6 @@ pub(crate) struct Converter {
     taps: Vec<f32>,
     tracks: [TrackBuffer; 2],
     watermark: u64,
-    /// Output samples emitted so far; the next chunk starts here.
     emitted: u64,
     finished: bool,
     pub late_frames: u64,
@@ -127,7 +114,6 @@ impl Converter {
         })
     }
 
-    /// First input frame the next chunk can still change; anything earlier already left.
     fn released(&self) -> u64 {
         if self.emitted == 0 {
             0
@@ -160,7 +146,6 @@ impl Converter {
         buffer.received_to = end;
     }
 
-    /// The helper's clock: input below `frame` is final even on a track with no PCM.
     pub(crate) fn advance(&mut self, frame: u64) {
         self.watermark = self.watermark.max(frame);
     }
@@ -192,7 +177,6 @@ impl Converter {
         Ok(chunks)
     }
 
-    /// Everything up to `frames`, the helper's final padded length, including a short last chunk.
     pub(crate) fn finish(&mut self, frames: u64) -> Vec<Chunk> {
         let total = frames.div_ceil(self.factor);
         self.watermark = u64::MAX;
@@ -252,8 +236,6 @@ fn index(track: Track) -> usize {
     }
 }
 
-/// A linear-phase Blackman-windowed sinc low-pass, centred so conversion adds no delay. The
-/// passband ends below 7/8 of the output Nyquist, so speech keeps its band without aliasing.
 fn low_pass(factor: u64) -> (u64, Vec<f32>) {
     if factor == 1 {
         return (0, vec![1.0]);
@@ -335,15 +317,12 @@ mod tests {
         }
     }
 
-    /// The filter is centred: an impulse lands on the output sample of the same moment, so the
-    /// conversion never shifts one track against the other or against capture time.
     #[test]
     fn conversion_adds_no_delay_and_tracks_share_output_indices() {
         let mut converter = Converter::new(RATE, CHUNK).unwrap();
         let mut mic = vec![0.0; 14_400];
         mic[3_000] = 1.0;
         converter.push(Track::Microphone, 0, &mic);
-        // The call starts 0.1 s late, its impulse 0.125 s into the capture.
         let mut remote = vec![0.0; 9_600];
         remote[6_000 - 4_800] = 1.0;
         converter.push(Track::Remote, 4_800, &remote);
@@ -367,7 +346,6 @@ mod tests {
     #[test]
     fn pauses_and_missing_audio_become_gap_chunks_on_the_same_clock() {
         let mut converter = Converter::new(RATE, CHUNK).unwrap();
-        // 0.5 s of speech, a 2 s pause with no PCM at all, then 0.5 s more.
         converter.push(Track::Microphone, 0, &vec![0.5; 24_000]);
         converter.advance(24_000 + 96_000);
         converter.push(Track::Microphone, 120_000, &vec![0.5; 24_000]);
@@ -375,9 +353,7 @@ mod tests {
         let mic = joined(&chunks, false);
         assert_eq!(mic.len(), 48_000);
         let gaps = chunks.iter().filter(|chunk| !chunk.captured).count();
-        // The pause covers 32,000 output samples: every whole chunk inside it is a gap.
         assert_eq!(gaps, 32_000 / CHUNK - 1);
-        // Paused frames are exactly silent away from the filter's reach at the edges.
         assert!(mic[8_100..39_900].iter().all(|s| *s == 0.0));
         assert!((mic[4_000] - 0.5).abs() < 0.001 && (mic[44_000] - 0.5).abs() < 0.001);
     }
@@ -385,7 +361,6 @@ mod tests {
     #[test]
     fn a_track_without_buffers_is_released_by_the_clock_not_held() {
         let mut converter = Converter::new(RATE, CHUNK).unwrap();
-        // The call tap is silent and delivers nothing; the microphone keeps going.
         converter.push(Track::Microphone, 0, &vec![0.1; 48_000]);
         assert!(
             converter.drain().unwrap().is_empty(),
@@ -409,7 +384,6 @@ mod tests {
         assert_eq!(joined(&chunks, false).len(), 10_000);
         assert!(chunks.iter().all(|chunk| !chunk.captured));
         assert_eq!(chunks.last().unwrap().frame.raw_mic.len(), 10_000 % CHUNK);
-        // A recording stopped at its first frame has nothing to send.
         assert!(run(&mut Converter::new(RATE, CHUNK).unwrap(), 0).is_empty());
     }
 
@@ -421,7 +395,6 @@ mod tests {
         let emitted = joined(&before, true);
         converter.push(Track::Remote, 0, &vec![0.9; 48_000]);
         assert!(converter.late_frames > 40_000);
-        // What already left is unchanged; the late tail beyond it is kept.
         assert!(emitted.iter().all(|s| *s == 0.0));
         let after = run(&mut converter, 48_000);
         assert!(joined(&after, true).iter().any(|s| *s > 0.5));
@@ -442,7 +415,6 @@ mod tests {
             Converter::new(44_100, CHUNK).err(),
             Some(ConvertError::UnsupportedRate(44_100))
         );
-        // At the native rate it is a pass-through.
         let mut converter = Converter::new(48_000, 4).unwrap();
         converter.push(Track::Remote, 2, &[0.25, 0.5]);
         let chunks = run(&mut converter, 4);

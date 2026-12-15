@@ -8,10 +8,6 @@ use serde_json::Value;
 
 use crate::{MeetingExport, Transcript};
 
-/// Renders transcripts as `Speaker: text` paragraphs, mirroring the desktop
-/// transcript view. Transcript rows without complete word-level data (for
-/// example in trimmed cloud snapshots) keep their flat text, interleaved with
-/// the rendered segments by start time.
 pub fn render_transcripts_markdown(export: &MeetingExport) -> String {
     let mut flat = Vec::new();
     let mut renderable = Vec::new();

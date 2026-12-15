@@ -300,7 +300,6 @@ async fn witness_uploads_send_session_metadata_before_bodies() {
     .unwrap();
     let session_records = usize::try_from(session_records).unwrap();
 
-    // A single batch spanning every priority keeps metadata ahead of bodies.
     let batch = pending_e2ee_witness_uploads(db.pool(), "workspace-a", key, 1_000, usize::MAX)
         .await
         .unwrap();

@@ -1,6 +1,3 @@
-//! The process boundary, with a shell script standing in for the helper: it replays recorded
-//! wire messages, answers stdin commands, and can refuse, hang, or die. No audio device is used.
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
@@ -267,13 +264,11 @@ async fn a_capture_streams_audio_acknowledges_pause_and_stops_cleanly() {
             reason: CaptureEndReason::UserStopped,
         })
     );
-    // A user stop keeps the stream open: the listener sees no failure while it shuts down.
     assert!(
         tokio::time::timeout(Duration::from_millis(200), capture.stream.next_event())
             .await
             .is_err()
     );
-    // Staging is released only on request, after the helper finished.
     assert!(fake.dir.join("staging").exists());
     capture.control.release_staging().unwrap();
     assert!(!fake.dir.join("staging").exists());
@@ -381,7 +376,6 @@ async fn a_reopen_asks_for_exactly_the_call_it_had_and_refuses_another() {
         ]
     );
     drop(capture);
-    // A helper that comes back with another scope is not accepted for this capture.
     let fake = Fake::new("run");
     fake.write("start.bin", &one_second());
     let engine = fake.engine(Duration::from_secs(5), Duration::from_secs(5));
@@ -414,8 +408,6 @@ async fn dropping_the_capture_asks_the_helper_to_finish_its_tracks() {
     panic!("the helper was not asked to stop");
 }
 
-/// A raw microphone on speakers hears the call. The capture's own AEC setting decides whether
-/// Anarlog cancels it; headphones leave it raw.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_raw_microphone_is_echo_cancelled_when_the_capture_asks() {
     let remote: Vec<f32> = (0..48_000)
@@ -444,7 +436,6 @@ async fn a_raw_microphone_is_echo_cancelled_when_the_capture_asks() {
         let mut capture = engine.open(request).unwrap();
         assert_eq!(capture.provenance.mic, MicProcessing::Raw);
         let mut frames = 0;
-        // Echo cancellation can hold the first frame back well past 500 ms on a loaded runner.
         let mut wait = Duration::from_secs(10);
         while let Ok(Some(item)) = tokio::time::timeout(wait, capture.stream.next_event()).await {
             if let CaptureEvent::Frame(frame) = item.unwrap() {
@@ -461,8 +452,6 @@ async fn a_raw_microphone_is_echo_cancelled_when_the_capture_asks() {
     }
 }
 
-/// A listener that stops reading backs the audio up into the helper instead of buffering it
-/// here without bound, and controls fail loudly rather than hang.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_unread_stream_applies_backpressure_and_controls_time_out() {
     let fake = Fake::new("run");

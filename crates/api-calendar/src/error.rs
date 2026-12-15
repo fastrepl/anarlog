@@ -18,8 +18,6 @@ pub async fn map_provider_error(
         return CalendarError::MailboxUnavailable;
     }
     if !is_provider_auth_failure(&message) {
-        // A calendar that is gone, forbidden or rate limited is the caller's state, and an outage
-        // is the provider's; only the rest is this server failing.
         return match provider_status(&message) {
             Some(404 | 410) => CalendarError::CalendarNotFound,
             Some(403) if is_rate_limited(&message) => CalendarError::ProviderRateLimited,
@@ -47,13 +45,11 @@ pub async fn map_provider_error(
     ))
 }
 
-/// The provider's status from a Nango proxy error, such as `API error (status 404): ...`.
 fn provider_status(message: &str) -> Option<u16> {
     let (_, rest) = message.split_once("API error (status ")?;
     rest.get(..3)?.parse().ok()
 }
 
-/// Google reports quota and rate limits as 403.
 fn is_rate_limited(message: &str) -> bool {
     let message = message.to_lowercase();
     ["ratelimitexceeded", "quotaexceeded", "dailylimitexceeded"]

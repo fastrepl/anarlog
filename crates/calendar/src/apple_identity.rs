@@ -19,7 +19,6 @@ pub(super) fn identity(event: &AppleEvent) -> (String, Vec<String>) {
         event.event_identifier.clone()
     };
 
-    // An unknown original occurrence must not collapse an entire recurring series.
     if recurring && original.is_none() {
         return (legacy, Vec::new());
     }
@@ -60,8 +59,6 @@ pub(super) fn identity(event: &AppleEvent) -> (String, Vec<String>) {
     if let Some(original) = original.filter(|_| recurring) {
         let seconds = original.timestamp() - 978_307_200;
         let suffix = format!("/RID={seconds}");
-        // EventKit encodes a detached occurrence using Apple-reference-date seconds.
-        // Only strip a suffix that agrees with the explicit occurrenceDate field.
         let master = event
             .event_identifier
             .strip_suffix(&suffix)
@@ -88,7 +85,6 @@ pub(super) fn without_occurrence_suffix<'a>(identifier: &'a str, event: &AppleEv
     if (event.has_recurrence_rules || event.is_detached)
         && let Some(original) = event.occurrence_date
     {
-        // EventKit also appends RID to calendarItemExternalIdentifier for exceptions.
         let suffix = format!("/RID={}", original.timestamp() - 978_307_200);
         return identifier.strip_suffix(&suffix).unwrap_or(identifier);
     }

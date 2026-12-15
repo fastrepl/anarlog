@@ -22,15 +22,11 @@ pub enum RootMsg {
     UpdateSessionConfig(SessionConfigUpdate, RpcReplyPort<()>),
     StopSession(RpcReplyPort<()>),
     StopSessionIfActive(String, RpcReplyPort<bool>),
-    /// `StartSession` for one capture of the session (`capture_id` is fresh per recording). Its
-    /// lifecycle events carry that id, and `StopCaptureIfActive` stops only this recording.
     StartCapture(
         SessionParams,
         String,
         RpcReplyPort<Result<(), StartSessionError>>,
     ),
-    /// Stops the active session only while it records this capture, so a late stop of an earlier
-    /// capture never ends a newer recording of the same session.
     StopCaptureIfActive(String, RpcReplyPort<bool>),
     #[doc(hidden)]
     CompleteDeferredStart(u64),
@@ -340,7 +336,6 @@ impl Cleanup {
         let arm = match (event, &self.retry) {
             (CleanupEvent::SessionEnded, Some(_)) => return,
             (CleanupEvent::SessionEnded, None) => true,
-            // A finished pass was started by startup or by the timer, which has already fired.
             (CleanupEvent::Ran { retry }, _) => retry,
         };
         self.retry =
@@ -383,7 +378,6 @@ impl Cleanup {
                 )
             })();
             if result.is_ok() {
-                // A prior attempt may have succeeded elsewhere (for example on stop).
                 for (session_id, failure) in failures.extract_if(|id, _| !active.contains(id)) {
                     emit_audio_cleanup(&*cleanup_runtime, &session_id, failure, None);
                 }
@@ -509,10 +503,6 @@ async fn handle_start_request(
         return;
     }
 
-    // Yield once back to ractor's biased supervision loop so any already-queued
-    // `ActorFailed` / `ActorTerminated` event reports the real stop reason before reaping.
-    // Track the pending start in `RootState` so queued stops can see and cancel it before the
-    // self-cast continuation runs, and preserve FIFO ordering across queued starts.
     let stopped_ids = state.sessions.stopped_actor_ids();
     if !state.pending_starts.is_empty() || !stopped_ids.is_empty() {
         let id = state.next_deferred_start_id;
@@ -575,8 +565,6 @@ async fn start_session_impl(
     let span = session_span(&session_id);
 
     async {
-        // A stop that came before this start reached the root ended the capture first; one that
-        // comes after queues behind this start and finds it recording.
         if capture_id
             .as_deref()
             .is_some_and(|capture_id| !state.runtime.capture_is_current(capture_id))
@@ -1246,10 +1234,6 @@ mod tests {
             .await
             .unwrap();
 
-        // 1. When a stopped supervisor is observed during StartCapture, handle_start_request must
-        // yield to supervision first instead of reaping as a clean stop. Once ActorFailed is
-        // delivered, the real failure is reported once and CompleteDeferredStart does not reap or
-        // double-emit.
         let (failed_probe, failed_task) = Actor::spawn(None, StoppedSupervisorProbe, ())
             .await
             .unwrap();
@@ -1298,8 +1282,6 @@ mod tests {
             .unwrap();
         assert_eq!(root_snapshot(&state).state, State::Inactive);
 
-        // Complete the deferred start after the supervision event (with capture authority closed so
-        // it exercises `CompleteDeferredStart` without spawning a side session or double-emitting).
         runtime
             .allow_captures
             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -1317,9 +1299,6 @@ mod tests {
             Err(StartSessionError::CaptureEnded)
         );
 
-        // 2. If an orphaned stopped supervisor genuinely received no supervision event even after
-        // yielding, fallback reaping reports an unexpected stop error (never a clean None end) and
-        // ignores late ActorFailed / ActorTerminated without double-emitting.
         let (finalizing_probe, finalizing_task) = Actor::spawn(None, StoppedSupervisorProbe, ())
             .await
             .unwrap();
@@ -1411,8 +1390,6 @@ mod tests {
         let failing_session_id = format!("session-post-stop-fail-{}", uuid::Uuid::new_v4());
         let failing_dir = dir.path().join("sessions").join(&failing_session_id);
         std::fs::create_dir_all(&failing_dir).unwrap();
-        // Blocking regular file at `audio-recovery` makes `SessionActor::post_stop`'s
-        // `delete_transcribed_capture_audio` return an error, emitting a real ractor `ActorFailed`.
         std::fs::write(failing_dir.join("audio-recovery"), b"not a directory").unwrap();
 
         let runtime = Arc::new(LifecycleRecordingRuntime {
@@ -1441,8 +1418,6 @@ mod tests {
         .unwrap();
         ractor::call!(root, RootMsg::StopSession).unwrap();
 
-        // Wait for the real post_stop ActorFailed supervision event and verify a fresh capture on
-        // a second session can start cleanly without masking the failed session's Inactive error.
         let next_session_id = format!("session-after-fail-{}", uuid::Uuid::new_v4());
         ractor::call!(
             root,
@@ -1558,10 +1533,6 @@ mod tests {
             .await
             .unwrap();
 
-        // 1. Previous finalizing supervisor reaches `Stopped` just before `StartSession(B)` runs.
-        // `StartSession(B)` defers via self-cast `CompleteDeferredStart`, which queues behind an
-        // already-queued `StopSession`. `StopSession` must cancel the pending start so
-        // `CompleteDeferredStart` never starts session B afterward.
         let (prev_probe, prev_task) = Actor::spawn(None, StoppedSupervisorProbe, ())
             .await
             .unwrap();
@@ -1634,8 +1605,6 @@ mod tests {
             "cancelled deferred session B must never start after StopSession"
         );
 
-        // 2. Targeted `StopSessionIfActive` cancels a matching deferred start and reports `true`,
-        // while leaving a deferred start with no intervening stop free to proceed cleanly.
         let (prev_probe_2, prev_task_2) = Actor::spawn(None, StoppedSupervisorProbe, ())
             .await
             .unwrap();
@@ -1788,18 +1757,13 @@ mod tests {
         .await
         .unwrap();
 
-        // Each row is one trigger and the cleanup passes run so far, counting the startup pass.
         let table = [
-            // Startup failure schedules a retry, and a failing retry schedules the next one.
             (Step::Wait(31), 2),
             (Step::UnblockDeletion, 2),
-            // A clean retry leaves no timer behind.
             (Step::Wait(30), 3),
             (Step::Wait(60), 3),
-            // A session end while clean schedules one retry.
             (Step::EndSession, 3),
             (Step::Wait(15), 3),
-            // A session end while a retry is scheduled keeps that one timer.
             (Step::EndSession, 3),
             (Step::Wait(16), 4),
             (Step::Wait(60), 4),

@@ -309,7 +309,6 @@ async fn refreshed_credentials_resume_live_transcription_after_authentication_fa
     assert_eq!(chunks.len(), 1);
     assert!(!crate::actors::recorder::delete_transcribed_capture_audio(&session_dir).unwrap());
 
-    // This runtime emits transcript events without a persistence worker to acknowledge audio.
     for chunk in chunks {
         crate::actors::recorder::acknowledge_recovery_chunk(&session_dir, &chunk.id).unwrap();
     }
@@ -409,7 +408,6 @@ async fn live_words_resume_after_stalled_streams_without_restarting_recorder() {
                 }
             }
         }
-        // The first finalized response resets the audio count for the stalled period.
         send_audio(&listener).await;
         let recovered = wait_for_listener(&session_id, Some(listener.get_id())).await;
         assert_eq!(
@@ -467,7 +465,6 @@ async fn stop_during_source_restart_backoff_finishes_promptly() {
         .await
         .unwrap();
 
-    // The first source restart backs off for a second; Stop must not wait it out.
     let stop_requested = std::time::Instant::now();
     supervisor.cast(SessionMsg::Shutdown).unwrap();
     timeout(Duration::from_secs(10), supervisor_task)
@@ -500,8 +497,6 @@ async fn source_restarts_on_time_while_listener_work_waits_for_it() {
         BackoffListenerWork::LanguageChange,
         BackoffListenerWork::CredentialRefresh,
     ] {
-        // Replacing the first listener waits out a Finalize the provider never answers, and the
-        // reconnect after a credential refresh waits on a slow handshake.
         let socket = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = socket.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -600,7 +595,6 @@ async fn source_restarts_on_time_while_listener_work_waits_for_it() {
             restarted >= Duration::from_millis(900) && restarted < Duration::from_millis(2500),
             "{work:?}: {restarted:?}"
         );
-        // The listener work still runs once capture is back.
         wait_for_listener(&session_id, listener).await;
 
         supervisor.cast(SessionMsg::Shutdown).unwrap();

@@ -66,7 +66,6 @@ async fn execute_hook(command: &str, args: &[OsString]) -> HookResult {
     }
 
     let mut cmd = tokio::process::Command::new(parts[0]);
-    // The desktop app has no console on Windows, so a console hook would open a window.
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
 

@@ -1,11 +1,3 @@
-//! Three-way merge of TipTap documents at top-level block granularity.
-//!
-//! Two devices that edited the same note while apart usually touched different
-//! paragraphs. Diffing each side against the last synced version and keeping
-//! every change that does not overlap turns most of those cases into a clean
-//! merge. Only regions both sides rewrote are conflicts; the caller picks which
-//! side those regions keep and stores the other.
-
 use serde_json::{Map, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,11 +19,6 @@ pub struct MergeOutcome {
     pub conflicts: Vec<BlockConflict>,
 }
 
-/// Merges `local` and `remote`, both derived from `base`. Returns `None` when
-/// any input is not a TipTap document, in which case the caller falls back to
-/// whole-value ordering. Regions both sides changed differently keep the
-/// `prefer` side; blocks both sides inserted at the same spot are kept in
-/// chronological order, the non-preferred (earlier) side first.
 pub fn merge_documents(
     base: &Value,
     local: &Value,
@@ -49,7 +36,6 @@ pub fn merge_documents(
         remote_blocks,
         MergeSide::Remote,
     ));
-    // Earlier edit first when two sides insert at the same spot.
     hunks.sort_by_key(|hunk| (hunk.base_start, hunk.base_end, hunk.side == prefer));
     let clusters = cluster_hunks(hunks);
 
@@ -75,8 +61,6 @@ pub fn merge_documents(
     })
 }
 
-/// One side's change to a base range: the blocks in `base[base_start..base_end)`
-/// became `blocks`. An insertion has an empty base range.
 #[derive(Clone, Debug)]
 struct Hunk {
     side: MergeSide,
@@ -115,10 +99,6 @@ struct Cluster {
     hunks: Vec<Hunk>,
 }
 
-// Hunks whose base ranges overlap belong to one region and must be resolved
-// together. Touching ranges stay separate so a deletion right before an edit
-// still merges. Two hunks over exactly the same range are grouped so identical
-// insertions collapse to one.
 fn cluster_hunks(hunks: Vec<Hunk>) -> Vec<Cluster> {
     let mut clusters: Vec<Cluster> = Vec::new();
     for hunk in hunks {
@@ -201,8 +181,6 @@ fn resolve_cluster(
     }
 }
 
-// What one side's document looks like across the cluster's base range: its
-// hunks' replacement blocks, with untouched base blocks between them.
 fn side_version(cluster: &Cluster, base_blocks: &[Value], hunks: &[&Hunk]) -> Vec<Value> {
     let mut version = Vec::new();
     let mut base_cursor = cluster.base_start;
@@ -234,7 +212,6 @@ fn block_keys(blocks: &[Value]) -> Vec<String> {
         .collect()
 }
 
-// Object key order is not significant, so sort keys before comparing blocks.
 fn canonical(value: &Value) -> Value {
     match value {
         Value::Object(object) => {

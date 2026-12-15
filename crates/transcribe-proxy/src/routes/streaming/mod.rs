@@ -568,8 +568,6 @@ pub async fn handler(
         let mut provider_chain =
             state.resolve_anarlog_provider_chain_for_mode(RoutingMode::Live, &params);
         if provider_chain.is_empty() {
-            // Preserve live primary-language fallback when no provider supports the full
-            // multi-language set (e.g., Deepgram-only deployments receiving en + ko).
             match state.selector.select(None) {
                 Ok(default_provider) => provider_chain.push(default_provider),
                 Err(_) => {
@@ -596,8 +594,6 @@ pub async fn handler(
             let needs_remote_session_init =
                 session::session_init_url(&state.config, &selected).is_some();
 
-            // Defer remote session init for fallback candidates so normal sessions do not
-            // open unused upstream sessions on providers we never fall back to.
             if needs_remote_session_init && !candidates.is_empty() {
                 candidates.push(LiveCandidate::Deferred { selected });
                 continue;

@@ -8,7 +8,6 @@ use crate::types::{ResponsesRequest, ResponsesResponse};
 
 const MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 
-// App attribution per https://openrouter.ai/docs/app-attribution
 const APP_REFERER: &str = "https://anarlog.so";
 const APP_TITLE: &str = "Anarlog";
 const APP_CATEGORIES: &str = "writing-assistant,personal-agent";
@@ -46,8 +45,6 @@ impl Client {
         self
     }
 
-    // Centralizes the auth + app-attribution headers so every request method
-    // below only has to build the URL/body and pick GET vs POST.
     fn with_request_headers(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         builder
             .header("Authorization", format!("Bearer {}", self.api_key))

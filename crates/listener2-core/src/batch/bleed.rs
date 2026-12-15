@@ -9,12 +9,6 @@ const BLEED_MIN_MATCHED_WORDS: usize = 2;
 const MIC_CHANNEL: i32 = 0;
 const REMOTE_CHANNEL: i32 = 1;
 
-/// Suppresses remote call audio that leaked through speakers into the direct
-/// microphone (channel 0) and was transcribed identically alongside a remote
-/// channel. Handles both multichannel responses (`results.channels.len() >= 2`)
-/// and single-channel responses whose words carry explicit `word.channel` tags
-/// (`0` for mic and `1`+ for remote, e.g., Gladia). Leaves mono and
-/// mixed-capture responses untouched.
 pub(super) fn suppress_cross_channel_bleed(response: &mut Response) {
     match response.results.channels.as_mut_slice() {
         [] => {}
@@ -47,9 +41,6 @@ pub(super) fn suppress_cross_channel_bleed(response: &mut Response) {
 }
 
 fn suppress_single_channel_vector_bleed(alternative: &mut Alternatives) {
-    // Mixed-capture mono providers tag diarized words with channel 2 and leave
-    // unlabeled words on channel 0. Require channel 1 (RemoteParty) so those
-    // responses are never mistaken for multichannel captures.
     let has_mic = alternative
         .words
         .iter()
@@ -135,10 +126,6 @@ fn word_time_delta(mic: &Word, remote: &Word) -> f64 {
     (word_midpoint(mic) - word_midpoint(remote)).abs()
 }
 
-/// Marks confirmed remote-to-mic bleed words in `suppress` (indexed by the
-/// original word index stored in `mic_refs`). Requires a time-aligned
-/// monotonic contiguous run of at least two matching words so independent
-/// single-word backchannels and distinct overlapping speech stay intact.
 fn mark_bleed_words(mic_refs: &[(usize, &Word)], remote_refs: &[&Word], suppress: &mut [bool]) {
     if mic_refs.len() < BLEED_MIN_MATCHED_WORDS || remote_refs.len() < BLEED_MIN_MATCHED_WORDS {
         return;
@@ -153,8 +140,6 @@ fn mark_bleed_words(mic_refs: &[(usize, &Word)], remote_refs: &[&Word], suppress
         .map(|word| normalize_bleed_token(word))
         .collect();
 
-    // Find the longest monotonic 1-to-1 sequence of time-aligned identical
-    // tokens (patience-sorting LIS on remote index).
     let mut pairs: Vec<(usize, usize)> = Vec::new();
     let mut prev: Vec<Option<usize>> = Vec::new();
     let mut tails: Vec<usize> = Vec::new();
@@ -185,9 +170,6 @@ fn mark_bleed_words(mic_refs: &[(usize, &Word)], remote_refs: &[&Word], suppress
         }
         for ri in matching_ris.into_iter().rev() {
             let pos = tails.partition_point(|&pair_idx| pairs[pair_idx].1 < ri);
-            // When two microphone words compete for the same remote word at the
-            // same run length, keep the pairing with tighter midpoint timing so
-            // a closer echo is suppressed instead of an immediate human repeat.
             if let Some(&existing_idx) = tails.get(pos) {
                 let (existing_mi, existing_ri) = pairs[existing_idx];
                 let new_delta = word_time_delta(mic_word, remote_refs[ri]);
@@ -233,8 +215,6 @@ fn mark_bleed_words(mic_refs: &[(usize, &Word)], remote_refs: &[&Word], suppress
             let next_word = mic_refs[next_mi].1;
             let prev_end = prev_word.end.max(prev_word.start);
             let gap = next_word.start - prev_end;
-            // Only exact contiguous lexical duplicate runs (allowing standalone
-            // punctuation tokens between matched words) qualify as bleed.
             let mic_contiguous = ((prev_mi + 1)..next_mi).all(|idx| mic_norm[idx].is_empty());
             let remote_contiguous = ((prev_ri + 1)..next_ri).all(|idx| remote_norm[idx].is_empty());
             if mic_contiguous && remote_contiguous && gap <= BLEED_MAX_GAP_SECS {
@@ -275,8 +255,6 @@ fn apply_suppression(alternative: &mut Alternatives, suppress: &[bool]) {
         index += 1;
         keep
     });
-    // Rebuild transcript text from surviving words so downstream fallback
-    // tokenization never resurrects suppressed bleed when channel 0 empties.
     alternative.transcript = alternative
         .words
         .iter()
@@ -439,8 +417,6 @@ mod tests {
 
     #[test]
     fn suppresses_bleed_in_single_channel_response_tagged_by_word_channel() {
-        // Gladia returns a single results.channels[0] vector where words carry
-        // channel 0 (mic) vs channel 1 (remote).
         let mut response = response_from_channels(vec![channel_from_words(vec![
             word("Sounds", 0.0, 0.4, 0, Some(0)),
             word("good.", 0.4, 0.8, 0, Some(0)),
@@ -484,7 +460,6 @@ mod tests {
     fn suppresses_bleed_across_extra_remote_channels_and_out_of_order_words() {
         let mut response = response_from_channels(vec![
             channel_from_words(vec![
-                // Out-of-order utterances on channel 0: bleed at 4.0s listed before speech at 1.0s.
                 word("check", 4.05, 4.35, 0, None),
                 word("that", 4.35, 4.65, 0, None),
                 word("my", 1.0, 1.3, 0, None),
@@ -510,7 +485,6 @@ mod tests {
 
     #[test]
     fn leaves_mono_mixed_capture_and_silent_remote_responses_unchanged() {
-        // 1. Plain mono response (channel 0 only).
         let mut mono = response_from_channels(vec![channel_from_words(vec![
             word("hello", 0.0, 0.3, 0, None),
             word("world", 0.3, 0.6, 0, None),
@@ -519,7 +493,6 @@ mod tests {
         suppress_cross_channel_bleed(&mut mono);
         assert_eq!(mono, mono_before);
 
-        // 2. Single-channel mixed-capture response (channel 0 unlabeled + channel 2 diarized).
         let mut mixed = response_from_channels(vec![channel_from_words(vec![
             word("hello", 0.0, 0.3, 0, None),
             word("world", 0.3, 0.6, 0, None),
@@ -530,7 +503,6 @@ mod tests {
         suppress_cross_channel_bleed(&mut mixed);
         assert_eq!(mixed, mixed_before);
 
-        // 3. Stereo response with empty remote channel (in-person recording).
         let mut in_person = response_from_channels(vec![
             channel_from_words(vec![
                 word("in", 0.0, 0.2, 0, None),

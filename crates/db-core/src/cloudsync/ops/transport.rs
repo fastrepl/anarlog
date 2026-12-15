@@ -42,14 +42,8 @@ async fn guarded_network_send_changes_with_interrupt<C: OwnedSqliteConnection>(
     cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<anlg_cloudsync::NetworkResult, anlg_cloudsync::Error> {
     let batch = ensure_pending_payload_fits(connection, interrupt).await?;
-    match interruptible_network_send_changes(
-        connection,
-        interrupt,
-        // Upstream rejects a zero bound; an empty batch sends nothing anyway,
-        // and a lone late write stays bounded to one version.
-        batch.local_db_versions.max(1),
-    )
-    .await
+    match interruptible_network_send_changes(connection, interrupt, batch.local_db_versions.max(1))
+        .await
     {
         Ok(result) => Ok(result),
         Err(send_error) if should_reconcile_send_failure(batch, &send_error, cancelled()) => {

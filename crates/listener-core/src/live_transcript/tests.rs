@@ -652,8 +652,6 @@ fn preserves_provider_speakers_beyond_calendar_attendance() {
     );
 }
 
-// A listener reconnect keeps the session's engine and replays the last few seconds of audio into
-// the new stream, where the provider re-transcribes them with slightly different timing.
 #[test]
 fn checkpointed_engine_ignores_replayed_words_and_keeps_segments_continuous() {
     let mut engine = LiveTranscriptEngine::new("deepgram", &[], Some("self"));
@@ -687,7 +685,6 @@ fn checkpointed_engine_ignores_replayed_words_and_keeps_segments_continuous() {
     assert_eq!(words, ["hello", "there"]);
     let segment_id = checkpoint.segment_delta.unwrap().upserts[0].id.clone();
 
-    // Replay: "there" again with 30 ms of jitter, then new speech.
     assert!(emitted(engine.process(&final_at("there", 0.43, 0.92))).is_empty());
     words.extend(emitted(engine.process(&final_at("friend", 0.92, 1.3))));
     let flushed = engine.flush().expect("flush delivers the held word");
@@ -708,8 +705,6 @@ fn checkpointed_engine_ignores_replayed_words_and_keeps_segments_continuous() {
     );
 }
 
-// A reconnect opens a new provider session, which numbers its voices from zero again whoever is
-// speaking, so its speaker 0 is not the voice the user named before the drop.
 #[test]
 fn reconnected_stream_keeps_its_voices_apart_from_the_dropped_streams() {
     let artem = IdentityAssignment {
@@ -750,7 +745,6 @@ fn reconnected_stream_keeps_its_voices_apart_from_the_dropped_streams() {
         0.0,
         0,
     ))));
-    // The dropped listener checkpoints the engine and its replacement re-applies identities.
     apply(segment_delta(engine.checkpoint()));
     apply(engine.update_identities(&[], Some("self"), vec![artem], false, 10_000));
     apply(segment_delta(engine.process(&spoken(
@@ -854,8 +848,6 @@ fn speaker_assignment_names_later_segments_from_the_same_speaker() {
     );
     assert!(later_segments[0].text.ends_with("yeah let us discuss it"));
 
-    // The processor holds the newest words as partials until the stream moves
-    // on, so flush to settle the other speaker's turn.
     engine
         .process(&spoken("nice", 20.0, 1))
         .expect("other speaker update");
@@ -1209,8 +1201,6 @@ fn elevenlabs_scribe_v3_live_unaligned_partial_does_not_duplicate_finalized_word
         (finalized, partial_snapshots)
     };
 
-    // Unchanged-timing case: unaligned partial words are omitted while aligned preview words
-    // render live and finalize once with diarized speakers.
     let unchanged_frames = [
         r#"{"message_type":"session_started","session_id":"s1","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1256,9 +1246,6 @@ fn elevenlabs_scribe_v3_live_unaligned_partial_does_not_duplicate_finalized_word
     assert_eq!(texts.concat().trim(), "Hello there.");
     assert_eq!(speakers, vec![Some(0), Some(1)]);
 
-    // Timestamp-revision case: partial at 0.1-0.4 followed directly by confirmed segment at 0.5-0.9
-    // must keep the partial provisional (both direct and via the anarlog proxy) and emit
-    // only the confirmed word at 0.5-0.9.
     let revised_forward_frames = [
         r#"{"message_type":"session_started","session_id":"s2","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1293,9 +1280,6 @@ fn elevenlabs_scribe_v3_live_unaligned_partial_does_not_duplicate_finalized_word
         assert_eq!(finalized[0].speaker_index, Some(0));
     }
 
-    // Partial-to-partial revision followed by backward final revision: a later partial at 0.5-0.9
-    // replaces the 0.1-0.4 preview without duplicating, and a final moving earlier to 0.1-0.4
-    // clears the stale 0.5-0.9 preview and finalizes only the confirmed span.
     let revised_snapshot_and_backward_frames = [
         r#"{"message_type":"session_started","session_id":"s3","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1375,9 +1359,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         finalized
     };
 
-    // Case 1: Timestamped commit arrives before stop, followed by a speculative preview,
-    // and the diarized follow-up misses the stop deadline -> committed words persist
-    // without claiming speaker labels while the speculative preview is discarded.
     let stop_without_diarization_frames = [
         r#"{"message_type":"session_started","session_id":"s4","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1411,8 +1392,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         assert_eq!(speakers, vec![None, None, None], "provider={provider}");
     }
 
-    // Case 2: Segment 0 commits without a diarized follow-up, then Segment 1 finalizes with
-    // diarization -> Segment 0 is promoted without speakers and Segment 1 keeps its speaker.
     let skipped_diarization_mid_session_frames = [
         r#"{"message_type":"session_started","session_id":"s5","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1447,8 +1426,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         assert_eq!(speakers, vec![None, None, Some(1)], "provider={provider}");
     }
 
-    // Case 3: Same skipped-diarization sequence with `segment_index` omitted from both frames ->
-    // earlier unindexed commit is promoted instead of silently dropped.
     let unindexed_skipped_diarization_frames = [
         r#"{"message_type":"session_started","session_id":"s6","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1481,9 +1458,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         assert_eq!(speakers, vec![None, None, Some(1)], "provider={provider}");
     }
 
-    // Case 4: Provider-indexed commit followed by a backward-revised diarized follow-up with the
-    // matching `segment_index` replaces the first commit without duplicating it, while a genuinely
-    // distinct later pending commit still survives through stop.
     let indexed_backward_revision_with_later_commit_frames = [
         r#"{"message_type":"session_started","session_id":"s7","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1529,8 +1503,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 5: Repeated text ("Yes.") across two pending commits matches the overlapping second
-    // utterance instead of replacing the first.
     let repeated_text_frames = [
         r#"{"message_type":"session_started","session_id":"s8","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1565,8 +1537,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 6: Unindexed diarized-only segment 0 followed by unindexed commit + indexed final
-    // for segment 1 must not invent a colliding index or duplicate segment 1.
     let unindexed_then_indexed_frames = [
         r#"{"message_type":"session_started","session_id":"s9","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1601,8 +1571,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 7: Touching boundary timestamp (0.1-0.8 then 0.8-1.2) does not count as overlap, so
-    // the earlier indexed commit is promoted instead of discarded.
     let boundary_touching_frames = [
         r#"{"message_type":"session_started","session_id":"s10","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1631,8 +1599,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 8: Delayed earlier unindexed diarized final without a matching pending commit leaves
-    // a later pending commit intact until stop.
     let delayed_earlier_final_frames = [
         r#"{"message_type":"session_started","session_id":"s11","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1670,9 +1636,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 9: Delayed earlier diarized final repeating a later pending utterance across disjoint
-    // spans (both indexed without a matching pending index and unindexed) must not discard the
-    // later pending utterance before stop.
     let delayed_repeated_phrase_indexed_frames = [
         r#"{"message_type":"session_started","session_id":"s12","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1720,8 +1683,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         }
     }
 
-    // Case 10: Touching boundary (First 100-800ms + Second 800-1200ms) retains Second when
-    // First's diarized final arrives and preserves Second on stop.
     let touching_later_pending_frames = [
         r#"{"message_type":"session_started","session_id":"s14","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1754,9 +1715,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 11: Backward-retimed indexed final shifting before an older unindexed pending commit
-    // keeps the older commit pending (rather than promoting it ahead of the watermark) so its
-    // delayed diarized final replaces it once with its speaker label.
     let backward_retimed_before_older_unindexed_frames = [
         r#"{"message_type":"session_started","session_id":"s15","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1800,9 +1758,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 12: A matched final whose retimed span overlaps a distinct unindexed pending commit
-    // keeps the distinct commit whole (so its delayed final can still replace it, or stop flushes
-    // it intact) instead of dropping or splitting it.
     let matched_final_overlapping_distinct_unindexed_frames = [
         r#"{"message_type":"session_started","session_id":"s16","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1848,9 +1803,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 13: An earlier indexed pending commit extending past a backward-retimed later final
-    // stays whole (without advancing the watermark past `final_end`), so both new speech and the
-    // earlier commit's delayed final (even with words retimed across the watermark) emit once.
     let overlapping_earlier_indexed_delayed_final_frames = [
         r#"{"message_type":"session_started","session_id":"s17","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1915,8 +1867,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 14: An unindexed diarized-only frame overlapping an earlier indexed commit that
-    // survived a different indexed final must not claim or erase that earlier commit.
     let unindexed_diarized_does_not_erase_survived_indexed_frames = [
         r#"{"message_type":"session_started","session_id":"s18","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -1970,9 +1920,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 15: An unmatched unindexed final spanning across two unindexed pending commits
-    // resolves overlap at word granularity, preserving uncovered words on both sides through stop,
-    // and a delayed diarized follow-up for the trimmed commit labels only its unresolved suffix.
     let unmatched_unindexed_overlapping_two_commits_frames = [
         r#"{"message_type":"session_started","session_id":"s19","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -2051,8 +1998,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 16: Mixed-index single candidate with identical timestamps replaces a completely
-    // corrected word ("Four." -> "Ford.") in both directions without duplicating the stale word.
     let mixed_index_commit_indexed_frames = [
         r#"{"message_type":"session_started","session_id":"s20","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -2101,8 +2046,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         }
     }
 
-    // Case 17: A unique shared-word match replaces its commit even when its revised end slightly
-    // overlaps an unrelated neighboring commit with no shared words.
     let shared_word_with_unrelated_neighbor_overlap_frames = [
         r#"{"message_type":"session_started","session_id":"s22","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{
@@ -2150,8 +2093,6 @@ fn elevenlabs_scribe_v3_live_saves_committed_words_at_stop_when_diarization_miss
         );
     }
 
-    // Case 18: A different-text mixed-index final with a nonidentical span must not whole-commit
-    // replace an indexed commit and erase uncovered leading speech ("Wait" at 300-400 ms).
     let nonidentical_different_text_mixed_index_frames = [
         r#"{"message_type":"session_started","session_id":"s23","config":{"model_id":"scribe_v3_live","diarize":true}}"#,
         r#"{

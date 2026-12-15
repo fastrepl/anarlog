@@ -10,8 +10,6 @@ use super::{SourceFrame, SourceMsg, SourceState, Stream};
 
 const CAPTURE_FRAME_QUEUE_CAPACITY: usize = 32;
 
-/// Returns the settings the streams opened with so the routing watcher can start from the same
-/// verdict instead of sampling its own.
 pub(super) async fn start_source_loop(
     myself: &ActorRef<SourceMsg>,
     st: &mut SourceState,
@@ -36,16 +34,10 @@ pub(super) async fn start_source_loop(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct CaptureSettings {
     pub(super) enable_aec: bool,
-    /// Every playing output is a headphone; the routing watcher starts from this verdict.
     pub(super) headphone_output: bool,
-    /// Headphones keep speaker output out of the mic, so whatever the mic hears is the local
-    /// user. Not claimed when the mic was swapped away from the user's Bluetooth headset: the
-    /// headset mic sat on their head, the replacement is a room mic as far as we know.
     pub(super) mic_isolated: bool,
 }
 
-// Headphones make AEC pure cost: it burns CPU and can degrade near-end speech. The check covers
-// every output that is playing, not just the default, because meeting apps pick their own speaker.
 pub(super) fn capture_settings(mic_swapped: bool) -> CaptureSettings {
     let headphone_output = anlg_audio_device::headphone_only_output();
     if let Some(device) = &headphone_output {
@@ -74,16 +66,8 @@ fn resolve_capture_settings(
     }
 }
 
-// The mic opens by the provider's device name, which only matches the device layer's name on
-// macOS and Windows. On Linux the mic goes through cpal/ALSA, whose names are ALSA PCM hints and
-// never match PulseAudio source names, so a replacement could not be opened; avoiding HFP there
-// needs a PulseAudio/PipeWire mic capture path.
 const SWAPS_BLUETOOTH_DEFAULT_MIC: bool = cfg!(any(target_os = "macos", target_os = "windows"));
 
-// Opening a Bluetooth headset's mic on Windows forces HFP: the headset gates the mic to silence
-// between words and the wearer's audio drops to 16 kHz. On macOS a HAL open does not, so capture
-// later sets the headset as the default input to complete A2DP→HFP/SCO. Only the system default
-// is swapped to wired; an explicit selection is respected.
 pub fn active_mic_device(explicit: Option<String>, audio: &dyn AudioProvider) -> Option<String> {
     if explicit.is_some() || !SWAPS_BLUETOOTH_DEFAULT_MIC {
         return explicit;
@@ -246,9 +230,6 @@ struct ReadyChannels {
 }
 
 impl ReadyChannels {
-    /// Whether this item shows the capture's clock is alive. Audio always does. Gap padding does
-    /// only while a channel is ready: the native meeting engine pads a pause that way, while the
-    /// legacy engine pads only an outage of both channels, which must still read as unavailable.
     fn observe(&mut self, item: &Option<Result<CaptureEvent, anlg_audio::Error>>) -> bool {
         match item {
             Some(Ok(CaptureEvent::ChannelReady { channel, .. })) => self.set(*channel, true),

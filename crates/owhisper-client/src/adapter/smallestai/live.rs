@@ -33,7 +33,6 @@ impl RealtimeSttAdapter for SmallestAIAdapter {
                 query_pairs.append_pair(key, value);
             }
 
-            // Pulse is the only streaming model; Pulse Pro is pre-recorded only.
             query_pairs.append_pair("model", DEFAULT_MODEL);
             query_pairs.append_pair(
                 "language",
@@ -140,8 +139,6 @@ impl RealtimeSttAdapter for SmallestAIAdapter {
     }
 }
 
-// The WebSocket DTO emits both `transcript` and `transcription`, so they must
-// stay separate fields rather than a serde alias.
 #[derive(Debug, Default, Deserialize)]
 struct SmallestRealtimeMessage {
     #[serde(default, rename = "type")]

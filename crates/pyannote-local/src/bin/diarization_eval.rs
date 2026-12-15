@@ -1,14 +1,3 @@
-//! Scores the local diarizer against RTTM references.
-//!
-//! ```text
-//! cargo run --release -p pyannote-local --features eval --bin diarization-eval -- \
-//!     <dataset_dir> [--collar 0.25] [--limit N] [--config config.json] [--exact-speakers]
-//! ```
-//!
-//! `dataset_dir` holds 16 kHz mono `<stem>.wav` files with a matching
-//! `<stem>.rttm` (or `<stem>.json` in the pyannote.ai diarize response
-//! shape). The final `DER=` line is what the autoresearch loop reads.
-
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

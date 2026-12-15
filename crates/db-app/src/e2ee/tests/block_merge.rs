@@ -114,7 +114,6 @@ async fn concurrent_edits_to_different_paragraphs_merge_on_both_devices() {
             .is_empty()
     );
 
-    // The merged note publishes and the other device picks it up as-is.
     let stats = encrypt_e2ee_replica_changes(b.pool(), &workspace_keys)
         .await
         .unwrap();

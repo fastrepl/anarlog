@@ -12,7 +12,6 @@ pub fn list_ggml_backends() -> Vec<GgmlBackend> {
     vec![]
 }
 
-// https://github.com/ggml-org/llama.cpp/blob/3a9457d/common/arg.cpp#L2300
 #[cfg(all(feature = "actual", not(debug_assertions)))]
 pub fn list_ggml_backends() -> Vec<GgmlBackend> {
     use whisper_rs::whisper_rs_sys::{

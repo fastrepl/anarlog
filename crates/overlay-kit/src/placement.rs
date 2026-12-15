@@ -1,5 +1,3 @@
-//! Coordinate-system-neutral rectangle placement for overlay panels.
-
 use crate::layout::{Alignment, Insets, LayoutRect, LayoutSize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,9 +62,7 @@ pub struct PlacementSpec {
     pub height: PlacementExtent,
     pub horizontal: Alignment,
     pub vertical: Alignment,
-    /// Insets applied to the preferred placement region.
     pub margins: Insets,
-    /// Insets applied to the visible region before the final clamp.
     pub safe_insets: Insets,
 }
 

@@ -315,9 +315,6 @@ impl WebSocketProxy {
         StreamingRunOutcome::Finished
     }
 
-    // Dropping the socket while client audio is still unread makes the kernel
-    // reset the connection, which can discard the frames just sent to the
-    // client, so wait for its Close reply first.
     async fn await_client_close(client_receiver: &mut ClientReceiver) {
         let _ = tokio::time::timeout(CLIENT_CLOSE_TIMEOUT, async {
             while let Some(Ok(message)) = client_receiver.next().await {
@@ -473,9 +470,6 @@ impl WebSocketProxy {
                 .await
             }
             Message::Binary(bytes) => {
-                // Note: Don't consume first_msg_transformer here - it's only meant for text messages.
-                // If the first message is binary, we preserve the transformer for any subsequent text message.
-                // This ensures authentication transformers are applied when a text message eventually arrives.
                 if first_msg_transformer.is_some() {
                     tracing::debug!("binary_message_received_before_text_transform");
                 }
@@ -855,8 +849,6 @@ impl WebSocketProxy {
 
                                 let close_code = upstream_err.to_ws_close_code();
                                 let close_reason = "provider error".to_string();
-                                // A transformed error is the client's terminal event, so the
-                                // stream then closes normally instead of erroring twice.
                                 let (output_text, client_close_code) = match &response_transformer
                                 {
                                     Some(transformer) => match transformer(text_str) {

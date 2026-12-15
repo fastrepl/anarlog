@@ -111,7 +111,6 @@ impl SupabaseClient {
             bytes.extend_from_slice(&chunk);
         }
         if !status.is_success() {
-            // Only the SQLSTATE leaves this function, never the database message.
             let code = serde_json::from_slice::<Value>(&bytes)
                 .ok()
                 .and_then(|body| body.get("code")?.as_str().map(str::to_owned))

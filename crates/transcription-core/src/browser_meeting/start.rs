@@ -1,9 +1,3 @@
-//! An extension start goes through the app window's own record path: the window creates the note
-//! the way its new-note-and-record action does and starts it with the person's selected providers,
-//! carrying this start's request id into the recorder's begin. Only a begin with that request id
-//! takes the reservation, so this side follows, and stops when cancelled, exactly the capture that
-//! begin started. Any other recording of the note, before or after, is the person's own.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -15,17 +9,11 @@ use anlg_audio::meeting::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-/// App → window: create a note to record for this request, or say why not.
 pub const START_REQUEST_EVENT: &str = "anlg:browser-meeting-start";
-/// App → window: start recording that note now with this request id (`go`), or drop it.
 pub const START_GO_EVENT: &str = "anlg:browser-meeting-start-go";
-/// Window → app: a [`StartReply`].
 pub const START_REPLY_EVENT: &str = "anlg:browser-meeting-start-reply";
 
-/// How long the window may take to create the note.
 pub const WINDOW_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the record path may take to open audio and confirm the call, permission prompts
-/// included.
 pub const START_TIMEOUT: Duration = Duration::from_secs(60);
 
 const NO_WINDOW: &str = "Open Anarlog, then click the extension again.";
@@ -57,14 +45,14 @@ pub struct StartGo {
     rename_all_fields = "camelCase"
 )]
 pub enum StartReply {
-    /// The note to record; it isn't recording yet.
     Session {
         request_id: String,
         session_id: String,
     },
-    /// No note was created (already recording, no call recorder, ...).
-    Refused { request_id: String, message: String },
-    /// The record path finished with this request: it began its capture or never will.
+    Refused {
+        request_id: String,
+        message: String,
+    },
     Done {
         request_id: String,
         session_id: String,
@@ -72,18 +60,10 @@ pub enum StartReply {
     },
 }
 
-/// The app around the coordinator: its window, the meeting runtime's reservation, and the record
-/// path's stop. Calls return quickly; the window answers through [`ExtensionStarts::reply`].
 pub trait StartHost: Send + Sync + 'static {
-    /// Sends [`StartRequest`] to the main window; `Err` when there is no window to ask.
     fn request(&self, request: StartRequest) -> Result<(), String>;
     fn answer(&self, go: StartGo);
-    /// `MeetingRuntime::reserve_extension_start`: the capture id the begin carrying this request
-    /// id gets.
     fn reserve(&self, request_id: &str, session_id: &str) -> Result<String, String>;
-    /// Like [`Self::reserve`], but verifies and binds `account_id` under the meeting runtime lock
-    /// so a concurrent account switch refuses the reservation instead of recording under the new
-    /// account.
     fn reserve_for_account(
         &self,
         request_id: &str,
@@ -92,11 +72,7 @@ pub trait StartHost: Send + Sync + 'static {
     ) -> Result<String, String> {
         self.reserve(request_id, session_id)
     }
-    /// `MeetingRuntime::cancel_extension_start`: that request's begin is refused from now on;
-    /// returns the capture it already began, while that is still active.
     fn cancel(&self, request_id: &str) -> Option<CaptureIdentity>;
-    /// Stops exactly this capture through the record path, never a later recording of the same
-    /// note; never waits.
     fn stop(&self, capture: &CaptureIdentity);
 }
 
@@ -108,22 +84,16 @@ enum Signal {
     Ended,
 }
 
-/// How far the window's record path got with a start's request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Attempt {
-    /// Not told to record (yet).
     NotAsked,
-    /// Told to record: the begin carrying this request gets this capture id.
     Asked { capture_id: String },
-    /// The capture this request's begin started.
     Began(CaptureIdentity),
-    /// That capture ended: nothing more begins for this request.
     Over,
 }
 
 struct Pending {
     attempt: Attempt,
-    /// `None` once the start was cancelled: the capture it began stops.
     signals: Option<mpsc::UnboundedSender<Signal>>,
 }
 
@@ -134,9 +104,6 @@ pub struct ExtensionStarts<H: StartHost> {
     start_timeout: Duration,
 }
 
-/// Cancels the start however its future ends without a recording: an error, a timeout, or the
-/// tab's connection closing. The request's begin is refused from then on, and a capture it already
-/// began stops.
 struct Cancel<'a, H: StartHost> {
     starts: &'a ExtensionStarts<H>,
     request_id: Option<String>,
@@ -174,14 +141,10 @@ impl<H: StartHost> ExtensionStarts<H> {
             .unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// Records a new note as the extension's capture and resolves once the recorder confirmed it.
-    /// The caller still checks that it confirmed the tab's own call.
     pub async fn start(&self) -> Result<CaptureIdentity, String> {
         self.start_inner(None).await
     }
 
-    /// Like [`Self::start`], but binds reservation and the resulting [`StartGo`] command to the
-    /// requesting browser session's `account_id`.
     pub async fn start_for_account(&self, account_id: String) -> Result<CaptureIdentity, String> {
         self.start_inner(Some(account_id)).await
     }
@@ -274,12 +237,10 @@ impl<H: StartHost> ExtensionStarts<H> {
                 Attempt::NotAsked | Attempt::Over => None,
             };
             match began {
-                // Kept until the capture ends, so it stops again if the recorder ran it only later.
                 Some(capture) => {
                     entry.attempt = Attempt::Began(capture.clone());
                     Some(capture)
                 }
-                // Nothing began, and the runtime refuses this request's begin from now on.
                 None => {
                     pending.remove(request_id);
                     None
@@ -291,7 +252,6 @@ impl<H: StartHost> ExtensionStarts<H> {
         }
     }
 
-    /// The window's answer, from [`START_REPLY_EVENT`].
     pub fn reply(&self, reply: StartReply) {
         let mut answer = None;
         let mut stop = None;
@@ -308,7 +268,6 @@ impl<H: StartHost> ExtensionStarts<H> {
                     Some(signals) => {
                         let _ = signals.send(Signal::Session(session_id));
                     }
-                    // Nobody waits for this note anymore: don't record it.
                     None => {
                         answer = Some(StartGo {
                             request_id,
@@ -338,8 +297,6 @@ impl<H: StartHost> ExtensionStarts<H> {
                         return;
                     };
                     match (&entry.signals, &entry.attempt) {
-                        // The record path is finished with this request: a begin that didn't come
-                        // yet never will, and what it did begin is followed until confirmed.
                         (Some(signals), Attempt::Asked { .. }) => {
                             match self.host.cancel(&request_id) {
                                 Some(capture) => entry.attempt = Attempt::Began(capture),
@@ -349,7 +306,6 @@ impl<H: StartHost> ExtensionStarts<H> {
                             }
                         }
                         (Some(_), _) => {}
-                        // Its recorder runs by now, so a stop that came too early lands.
                         (None, Attempt::Began(capture)) => stop = Some(capture.clone()),
                         (None, _) => {
                             pending.remove(&request_id);
@@ -366,7 +322,6 @@ impl<H: StartHost> ExtensionStarts<H> {
         }
     }
 
-    /// What the recorder did with a start's capture: confirmed it, or ended it.
     pub fn lifecycle(&self, event: &MeetingLifecycleEvent) {
         let (capture, owner) = match event {
             MeetingLifecycleEvent::Started { capture, owner, .. } => (capture, Some(*owner)),
@@ -394,7 +349,6 @@ impl<H: StartHost> ExtensionStarts<H> {
                     let _ = signals.send(Signal::Started(capture.clone()));
                     None
                 }
-                // Ended before it was confirmed: the start fails.
                 (Some(signals), _) => {
                     let _ = signals.send(Signal::Ended);
                     None
@@ -436,11 +390,9 @@ mod tests {
         answers: Vec<StartGo>,
         stops: Vec<CaptureIdentity>,
         no_window: bool,
-        /// The recorder isn't running the capture yet, so its stop is refused.
         recorder_idle: bool,
     }
 
-    /// The real meeting runtime's reservation, with the window and the record path's stop faked.
     #[derive(Clone)]
     struct Host {
         runtime: Arc<MeetingRuntime>,
@@ -482,7 +434,6 @@ mod tests {
             self.runtime.cancel_extension_start(request_id)
         }
 
-        /// The record path's capture-aware stop: it ends exactly this capture.
         fn stop(&self, capture: &CaptureIdentity) {
             let idle = {
                 let mut window = self.window.lock().unwrap();
@@ -527,8 +478,6 @@ mod tests {
         }
     }
 
-    /// The record path as the plugin drives it: `begin_recording` with the request id the
-    /// window's start carried (`None` for the person's own start), then the engine's confirmation.
     fn record_with(
         host: &Host,
         session_id: &str,
@@ -543,12 +492,10 @@ mod tests {
         Ok(capture)
     }
 
-    /// The person's own start of a note: no request id.
     fn record(host: &Host, session_id: &str) -> CaptureIdentity {
         record_with(host, session_id, None).unwrap()
     }
 
-    /// The window's start of the note the app said go for, carrying that answer's request id.
     fn window_records(host: &Host, go: &StartGo) -> Result<CaptureIdentity, MeetingError> {
         assert!(go.go);
         record_with(host, &go.session_id, Some(&go.request_id))
@@ -562,7 +509,6 @@ mod tests {
         });
     }
 
-    /// The window's oldest request not yet taken by the test.
     async fn next_request(host: &Host) -> String {
         loop {
             {
@@ -584,7 +530,6 @@ mod tests {
         }
     }
 
-    /// The window answers its next request with `session_id` and is told go.
     async fn asked(starts: &Arc<ExtensionStarts<Host>>, host: &Host, session_id: &str) -> StartGo {
         let request_id = next_request(host).await;
         starts.reply(StartReply::Session {
@@ -629,7 +574,6 @@ mod tests {
         assert_eq!(owner(&host), Some(LifecycleOwner::Extension));
         done(&starts, &go);
         assert!(host.window.lock().unwrap().stops.is_empty());
-        // A later recording of another note is the app's again.
         host.runtime.finish(&capture, CaptureEndReason::UserStopped);
         record(&host, "note-2");
         assert_eq!(owner(&host), Some(LifecycleOwner::App));
@@ -653,8 +597,6 @@ mod tests {
             Err("Anarlog is already recording.".into())
         );
 
-        // The record path gave up (a permission was denied) without beginning: the start fails
-        // with its message, whatever the window believes it recorded.
         let start = spawn_start(&starts);
         let go = asked(&starts, &host, "note-3").await;
         starts.reply(StartReply::Done {
@@ -675,8 +617,6 @@ mod tests {
         assert_eq!(owner(&host), Some(LifecycleOwner::App));
     }
 
-    /// The window's JS died after go, before its record path began: no begin and no answer ever
-    /// come. The person then records that note themselves, which is theirs and keeps going.
     #[tokio::test]
     async fn a_start_whose_window_died_after_go_never_touches_the_persons_recording_of_its_note() {
         use anlg_audio::meeting::CaptureAuthority;
@@ -692,8 +632,6 @@ mod tests {
         assert!(host.window.lock().unwrap().stops.is_empty());
     }
 
-    /// The person clicks record on the opened note before the window's own start runs: theirs is
-    /// the app's, and the window's begin finds it recording instead of taking it.
     #[tokio::test]
     async fn the_persons_own_start_of_a_reserved_note_stays_theirs() {
         use anlg_audio::meeting::CaptureAuthority;
@@ -711,9 +649,6 @@ mod tests {
         assert!(host.window.lock().unwrap().stops.is_empty());
     }
 
-    /// A start cancelled (the tab closed, or it timed out) before the window began: the window's
-    /// late begin is refused, so nothing records for nobody, and a newer start of the same note
-    /// still records as the extension's.
     #[tokio::test]
     async fn a_cancelled_starts_late_begin_is_refused_and_a_newer_start_still_records() {
         let (starts, host) = setup();
@@ -734,7 +669,6 @@ mod tests {
         done(&starts, &stale);
         assert!(host.window.lock().unwrap().stops.is_empty());
 
-        // Cancelled before the window answered: its late note is never recorded.
         let start = spawn_start(&starts);
         let request_id = next_request(&host).await;
         cancel(start).await;
@@ -749,9 +683,6 @@ mod tests {
         );
     }
 
-    /// A start cancelled after its window began stops exactly the capture that begin started,
-    /// again once the recorder confirms it if the first stop came too early, and nothing after it:
-    /// the person recording the same note again keeps that recording.
     #[tokio::test]
     async fn a_cancelled_start_stops_only_the_capture_its_own_begin_started() {
         use anlg_audio::meeting::CaptureAuthority;
@@ -794,7 +725,6 @@ mod tests {
         let start = spawn_start(&starts);
         let go = asked(&starts, &host, "note-1").await;
         assert_eq!(start.await.unwrap(), Err(TOO_SLOW.into()));
-        // The window begins only now: it is refused, and nothing was stopped.
         assert_eq!(
             window_records(&host, &go),
             Err(MeetingError::StaleExtensionStart)
@@ -807,9 +737,6 @@ mod tests {
         );
     }
 
-    /// Signing out or switching accounts while the window starts drops the reservation: the
-    /// window's begin is refused instead of recording the new account, and the tab hears it
-    /// didn't start.
     #[tokio::test]
     async fn an_account_change_before_the_windows_begin_refuses_it() {
         let (starts, host) = setup();
@@ -831,7 +758,6 @@ mod tests {
         let (starts, host) = setup();
         host.runtime.set_account(Some("account-a".into()));
 
-        // Switch from A -> B before reservation: reserve_for_account must reject and emit go=false.
         let starts_clone = starts.clone();
         let failed =
             tokio::spawn(async move { starts_clone.start_for_account("account-a".into()).await });
@@ -848,7 +774,6 @@ mod tests {
         assert_eq!(answer.account_id.as_deref(), Some("account-a"));
         assert!(host.runtime.active().is_none());
 
-        // Staying under B succeeds and carries B in StartGo.
         let starts_clone = starts.clone();
         let ok_start =
             tokio::spawn(async move { starts_clone.start_for_account("account-b".into()).await });

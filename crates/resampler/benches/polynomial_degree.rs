@@ -21,7 +21,6 @@ fn bench_degree(
     let output_frames = resampler.output_frames_max();
     let mut output_data = vec![vec![0.0f32; output_frames]; 1];
 
-    // warmup
     for _ in 0..5 {
         let mut output =
             SequentialSliceOfVecs::new_mut(&mut output_data, 1, output_frames).unwrap();
@@ -53,7 +52,6 @@ fn main() {
     let chunk_size = 1024;
     let iterations = 5000;
 
-    // Common STT downsampling: 44100 -> 16000
     let ratio_44_16 = 16000.0 / 44100.0;
     println!(
         "=== 44100 -> 16000 (ratio={ratio_44_16:.4}), chunk_size={chunk_size}, iterations={iterations} ==="
@@ -81,7 +79,6 @@ fn main() {
     );
     println!();
 
-    // Common STT downsampling: 48000 -> 16000
     let ratio_48_16 = 16000.0 / 48000.0;
     println!(
         "=== 48000 -> 16000 (ratio={ratio_48_16:.4}), chunk_size={chunk_size}, iterations={iterations} ==="

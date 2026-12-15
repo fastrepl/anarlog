@@ -186,7 +186,6 @@ pub async fn list_tickets(
         None
     };
 
-    // Build collection ref from the first issue's team, or from the request team_id.
     let collection = issues
         .nodes
         .first()

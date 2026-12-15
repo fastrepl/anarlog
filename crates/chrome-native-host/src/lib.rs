@@ -1,21 +1,12 @@
-//! Chrome native-messaging host for Anarlog's Meet extension: an authenticated proxy between the
-//! extension's port (stdin/stdout) and the running app's socket. It holds no recording state. The
-//! wire shapes match `anlg_transcription_core::browser_meeting`; both test against the same
-//! fixture (`crates/transcription-core/src/browser_meeting/fixtures/wire.json`).
-
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 1;
-/// Under the user's data directory; the app writes its endpoint record here.
 pub const ENDPOINT_DIR_NAME: &str = "anarlog-browser-meeting";
-/// Messages from Chrome; the extension's are small JSON objects.
 const MAX_FROM_CHROME: usize = 256 * 1024;
-/// Chrome refuses messages over 1 MiB from a native host.
 const MAX_TO_CHROME: usize = 1024 * 1024;
-/// The only messages forwarded to the app: the Meet bridge, nothing else.
 const FORWARDED: &[&str] = &[
     "meeting_start",
     "meeting_pause",
@@ -61,8 +52,6 @@ enum HostEvent<'a> {
     Error { message: &'a str },
 }
 
-/// The extension's origin, which Chrome passes as an argument, in the form
-/// `chrome-extension://<32 letters a-p>/`.
 pub fn extension_origin(args: impl IntoIterator<Item = String>) -> Option<String> {
     args.into_iter().find(|arg| {
         arg.strip_prefix("chrome-extension://")
@@ -82,7 +71,6 @@ fn read_frame(reader: &mut impl Read, max: usize, chrome: bool) -> io::Result<Op
         Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
         Err(error) => return Err(error),
     }
-    // Chrome frames in native byte order; the app's socket in little-endian.
     let len = if chrome {
         u32::from_ne_bytes(len)
     } else {
@@ -114,7 +102,6 @@ fn tell_chrome(stdout: &mut impl Write, event: &HostEvent) -> io::Result<()> {
     write_frame(stdout, &serde_json::to_vec(event)?, true)
 }
 
-/// Whether a Chrome message is one of the Meet bridge's; anything else stays here.
 fn forwardable(body: &[u8]) -> bool {
     serde_json::from_slice::<serde_json::Value>(body).is_ok_and(|message| {
         message
@@ -124,8 +111,6 @@ fn forwardable(body: &[u8]) -> bool {
     })
 }
 
-/// Running apps' records that allow this extension, newest first. A record another user could
-/// have written is skipped.
 pub fn endpoints(dir: &Path, origin: &str) -> Vec<EndpointRecord> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return vec![];
@@ -166,8 +151,6 @@ fn private(_metadata: &std::fs::Metadata) -> bool {
 #[cfg(unix)]
 type Socket = std::os::unix::net::UnixStream;
 
-/// Connects to the first record whose app answers, presenting its secret. A refusal ends the
-/// search with the app's reason; a record whose app is gone is skipped.
 #[cfg(unix)]
 fn connect(
     records: &[EndpointRecord],
@@ -213,8 +196,6 @@ fn connect(
     Err(NO_APP.into())
 }
 
-/// Proxies one extension port to the app until either side closes. Returns once the app's side is
-/// closed; when Chrome closes first, the app hears it and lets go of the tab's recording.
 #[cfg(unix)]
 pub fn run(
     stdin: impl Read + Send + 'static,
@@ -242,7 +223,6 @@ pub fn run(
                 break;
             }
         }
-        // Chrome let go: the app reads the end and decides whether the recording stops.
         let _ = to_app.shutdown(std::net::Shutdown::Write);
     });
     let mut from_app = socket;
@@ -309,7 +289,6 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
     }
 
-    /// The app's side as `browser_meeting::serve_connection` speaks it.
     fn fake_app(listener: UnixListener, reply: Value) -> std::thread::JoinHandle<Vec<Value>> {
         std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
@@ -344,7 +323,6 @@ mod tests {
             json!({"type": "welcome", "protocol": 1}),
         );
         record(dir.path(), "com.hyprnote.dev", &socket, "secret-1", ORIGIN);
-        // A gone app's record and another extension's record are skipped.
         record(
             dir.path(),
             "old",
@@ -433,7 +411,6 @@ mod tests {
             ]
         );
 
-        // A record another user could have written is never trusted.
         let path = dir.path().join("com.hyprnote.dev.json");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(endpoints(dir.path(), ORIGIN).is_empty());
@@ -460,7 +437,6 @@ mod tests {
         assert!(read_frame(&mut Cursor::new(truncated), MAX_FROM_CHROME, true).is_err());
     }
 
-    /// The app's module and this host read the same fixture, so neither drifts alone.
     #[test]
     fn speaks_the_shared_wire_fixture() {
         let fixture: Value = serde_json::from_str(include_str!(

@@ -2,21 +2,15 @@ use super::port::BrowserMeetingPort;
 use super::protocol::{ExtensionEvent, ExtensionMessage};
 use super::route::{BrowserMeetingRoute, Command, Peer, Refusal, RefusalCode, Status};
 
-/// The page scripts' outcomes are short names; anything else isn't one.
 const MAX_OUTCOME_LENGTH: usize = 32;
 
 struct Link {
     token: String,
     pausable: bool,
-    /// Goes out with the first `started`, so the extension acts on each once.
     notice: Option<String>,
     camera: Option<String>,
 }
 
-/// One native-host connection: one Meet tab's port, open for the length of its hold. It turns the
-/// extension's messages into route requests and tells the extension each change once; the
-/// transport polls it every second so a pause or stop made in Anarlog's window reaches the tab
-/// too. Messages are handled one at a time, so a stop sent during a start is read once it lands.
 pub struct Relay {
     peer: Peer,
     link: Option<Link>,
@@ -77,7 +71,6 @@ impl Relay {
                 }
                 vec![]
             }
-            // Reports, not commands: one that comes after the link let go is dropped.
             ExtensionMessage::MeetingChat { outcome } => {
                 if let Some(token) = self.token()
                     && outcome.len() <= MAX_OUTCOME_LENGTH
@@ -113,7 +106,6 @@ impl Relay {
         }
     }
 
-    /// Picks up changes made in Anarlog's own window.
     pub fn poll<P: BrowserMeetingPort>(
         &mut self,
         route: &BrowserMeetingRoute<P>,
@@ -127,9 +119,6 @@ impl Relay {
         }
     }
 
-    /// The extension went away mid-recording, or the bridge is closing, so nothing in the tab can
-    /// stop it on leaving the call: the route stops a recording the tab started and lets go of one
-    /// it joined. Returns what to tell the tab, if it can still hear.
     pub async fn close<P: BrowserMeetingPort>(
         &mut self,
         route: &BrowserMeetingRoute<P>,
@@ -157,9 +146,7 @@ impl Relay {
     fn answer(&mut self, status: Result<Status, Refusal>) -> Vec<ExtensionEvent> {
         match status {
             Ok(status) => self.report(status),
-            // Another tab took the recording, or this one never held it: it goes on without us.
             Err(refusal) if refusal.code == RefusalCode::NotLinked => self.report(Status::Detached),
-            // The link and the recording stay as they were.
             Err(refusal)
                 if matches!(
                     refusal.code,
@@ -174,7 +161,6 @@ impl Relay {
         }
     }
 
-    /// Tells the extension each change once; `starting` and `stopping` say nothing.
     fn report(&mut self, status: Status) -> Vec<ExtensionEvent> {
         match status {
             Status::Ended => {

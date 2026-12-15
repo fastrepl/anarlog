@@ -125,9 +125,6 @@ private func makeTranscriber(locale: Locale) -> SpeechTranscriber {
   )
 }
 
-/// `supportedLocale(equivalentTo:)` echoes unknown tags back rather than returning nil
-/// (it answers `nb-NO` for Norwegian, which Apple Speech does not transcribe), so its
-/// answer is only trusted after checking it against `supportedLocales`.
 @available(macOS 26.0, *)
 private func matchSupportedLocale(_ requested: Locale) async -> Locale? {
   guard let candidate = await SpeechTranscriber.supportedLocale(equivalentTo: requested) else {
@@ -152,8 +149,6 @@ private func resolveLocale(_ identifier: String) async throws -> Locale {
   return supported
 }
 
-/// The languages the user has explicitly added in System Settings, narrowed to what
-/// Apple Speech can transcribe. This is the set the app is allowed to install.
 @available(macOS 26.0, *)
 private func preferredSupportedLocales() async -> [String] {
   var resolved: [String] = []
@@ -169,8 +164,6 @@ private func preferredSupportedLocales() async -> [String] {
   return resolved
 }
 
-/// `maximumReservedLocales` is a hard cap, so make room by releasing a locale
-/// that is not the one being installed.
 @available(macOS 26.0, *)
 private func reserveSupportedLocale(_ locale: Locale) async throws {
   let reserved = await AssetInventory.reservedLocales
@@ -199,9 +192,6 @@ private func reportedProgressPercent(_ progress: Progress) -> Int? {
   return Int(min(1.0, progress.fractionCompleted) * 100.0)
 }
 
-/// Installs assets off the bridge actor. `downloadAndInstall()` can return after a
-/// queued first attempt, so we keep watching `AssetInventory.status` until the
-/// locale is actually installed.
 @available(macOS 26.0, *)
 private func installLocaleAssets(key: String, identifier: String) async throws {
   let locale = try await resolveLocale(identifier)
@@ -246,8 +236,6 @@ private func installLocaleAssets(key: String, identifier: String) async throws {
   throw SpeechAnalyzerBridgeError.message("Apple Speech asset install timed out.")
 }
 
-/// Volatile results carry a single run spanning the whole hypothesis, so per-word
-/// timings only materialize on finalized results.
 @available(macOS 26.0, *)
 private func words(from text: AttributedString) -> [WordPayload] {
   var payloads: [WordPayload] = []
@@ -355,11 +343,7 @@ private actor SpeechAnalyzerBridge {
   private var downloadStates: [String: DownloadStatePayload] = [:]
   private var downloadTasks: [String: Task<Void, Never>] = [:]
 
-  // Sessions are only reachable behind a macOS 26 availability check; `Any` keeps the
-  // stored-property type off the older deployment target.
   private var sessions: [TranscriptSource: Any] = [:]
-
-  // MARK: Availability
 
   func availabilityJSON() -> String {
     guard #available(macOS 26.0, *) else {
@@ -398,8 +382,6 @@ private actor SpeechAnalyzerBridge {
     let locales = await SpeechTranscriber.installedLocales
     return encodeJSON(LocalesPayload(locales: locales.map { $0.identifier(.bcp47) }, error: nil))
   }
-
-  // MARK: Assets
 
   func downloadStateJSON(locale identifier: String) async -> String {
     guard #available(macOS 26.0, *) else {
@@ -461,7 +443,6 @@ private actor SpeechAnalyzerBridge {
     state.error = nil
     downloadStates[key] = state
 
-    // AssetInventory work stays off the actor so progress polls can hop back in.
     let task = Task.detached(priority: .utility) {
       do {
         try await installLocaleAssets(key: key, identifier: identifier)
@@ -523,8 +504,6 @@ private actor SpeechAnalyzerBridge {
       ?? DownloadStatePayload(
         status: "idle", currentFile: nil, progressPercent: nil, localPath: "", error: nil)
   }
-
-  // MARK: Live transcription
 
   func startLiveJSON(locale identifier: String) async -> String {
     guard #available(macOS 26.0, *) else {
@@ -716,10 +695,6 @@ private actor SpeechAnalyzerBridge {
     tracingErrors = [:]
   }
 
-  // MARK: File transcription
-
-  /// Batch transcription of raw 16kHz mono samples. The batch path splits a recording
-  /// into per-source channels before transcribing, so it cannot go through a file URL.
   func transcribeSamplesJSON(samplesData: Data, locale identifier: String) async -> String {
     guard #available(macOS 26.0, *) else {
       return encodeJSON(
@@ -848,8 +823,6 @@ private actor SpeechAnalyzerBridge {
     }
   }
 }
-
-// MARK: - C bridge
 
 @_cdecl("_apple_speech_availability")
 public func _appleSpeechAvailability() -> SRString {

@@ -137,8 +137,6 @@ async fn assert_batch_transcription(addr: std::net::SocketAddr) {
     let response: owhisper_interface::batch::Response =
         serde_json::from_str(&body).expect("Pro batch response should be valid");
     match response.results.channels.as_slice() {
-        // Soniox is primary for Pro batch (#7942) and returns one mixed-capture
-        // channel that the desktop diarizes.
         [mixed] => {
             let mixed = mixed
                 .alternatives

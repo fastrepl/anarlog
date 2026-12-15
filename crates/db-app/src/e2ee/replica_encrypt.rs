@@ -187,7 +187,6 @@ async fn encrypt_e2ee_replica_changes_bounded_inner(
         if !queued_remaining || prepared_rows >= max_rows || is_cancelled() {
             break;
         }
-        // Deferred rows stay dirty, but must not occupy every page forever.
         yield_once().await;
         (dirty_rows, queued_remaining) = load_dirty_rows_page_after(
             pool,
@@ -451,7 +450,6 @@ async fn prepare_dirty_row_cancellable(
         .await?;
     check_e2ee_cancellation(is_cancelled)?;
     let manifest_id = key.blind_field_id(&dirty.table_name, &dirty.row_id, ROW_MANIFEST_FIELD);
-    // Rows dirtied before the write-time column existed fall back to now.
     let edited_at_ms = if dirty.dirtied_at_ms > 0 {
         dirty.dirtied_at_ms
     } else {
@@ -468,9 +466,6 @@ async fn prepare_dirty_row_cancellable(
         && states
             .get(&manifest_id)
             .is_some_and(|state| state.value_tag == tombstone_tag);
-    // A restored row can contain defaults before its first chunked column is
-    // applied. Metadata edits must not publish those placeholders, even when
-    // unrelated conflicts keep the row outside a bounded hydration batch.
     let restored_row = states.values().any(|state| {
         state.field_name == ROW_MANIFEST_FIELD
             && keyring.generations().any(|key| {
@@ -531,8 +526,6 @@ async fn prepare_dirty_row_cancellable(
                     ));
                 }
                 values.push((chunk_count_field(field_name), json!(chunks.len())));
-                // Chunks the array no longer reaches are sealed as null so
-                // every replica drops them.
                 let previous_count = states
                     .values()
                     .filter_map(|state| {
@@ -686,8 +679,6 @@ fn prepare_encrypted_field(
     let record_id = key.blind_field_id(table, row_id, field);
     let value_tag = key.value_tag(table, row_id, field, deleted, &value);
     let previous = states.get(&record_id);
-    // A republish re-seals the value this device already holds above a
-    // superseded revision; it keeps the edit time of that value.
     let republish = previous.is_some_and(|state| state.republish);
     if !force && !republish && previous.is_some_and(|state| state.value_tag == value_tag) {
         return Ok(None);

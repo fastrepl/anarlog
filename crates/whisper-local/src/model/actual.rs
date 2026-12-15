@@ -1,5 +1,3 @@
-// https://github.com/tazz4843/whisper-rs/blob/master/examples/audio_transcription.rs
-
 use lazy_static::lazy_static;
 use regex::Regex;
 
@@ -34,7 +32,7 @@ impl LoadedWhisperBuilder {
             let mut p = WhisperContextParameters {
                 gpu_device: 0,
                 use_gpu: true,
-                flash_attn: false, // crash on macos
+                flash_attn: false,
                 ..Default::default()
             };
             p.dtw_parameters.mode = whisper_rs::DtwMode::None;
@@ -201,8 +199,6 @@ impl Whisper {
                 language: language.clone(),
                 start,
                 end,
-                // https://github.com/ggml-org/whisper.cpp/pull/971/files#diff-2d3599a9fad195f2c3c60bd06691bc1815325b3560b5feda41a91fa71194e805R310-R327
-                // We previously implemented it based on above, but after updating to v1.7.6, the API has changed, and we're still unable to figure it out. We're not using it anyway.
                 confidence: 1.0,
                 ..Default::default()
             });

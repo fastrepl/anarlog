@@ -8,7 +8,6 @@ use crate::{
 
 const SPEECH_REDEMPTION_TIME: Duration = Duration::from_millis(150);
 
-/// Transcribed text with times in seconds from the start of the channel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
     pub start: f64,
@@ -33,9 +32,6 @@ impl ChannelTranscript {
     }
 }
 
-/// Transcribes one 16 kHz mono channel: splits it into the engine's windows, detects speech in
-/// each, and records every window's coverage, so a window that heard speech but returned no or
-/// too little text is reported rather than dropped.
 pub fn run(
     engine: &mut dyn Engine,
     samples: &[f32],

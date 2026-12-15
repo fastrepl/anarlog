@@ -1,8 +1,5 @@
-/// A window with at least this much detected speech that returns no words lost audio.
 pub const EMPTY_ON_SPEECH_MIN_SECONDS: f64 = 3.0;
-/// Text that ends this long before detected speech ends lost the window's tail.
 const TRUNCATED_TAIL_SECONDS: f64 = 3.0;
-/// Below this many letters or digits per second of speech, text is too short for its audio.
 const TRUNCATED_MIN_CHARS_PER_SPEECH_SECOND: f64 = 1.0;
 const TRUNCATED_RATE_MIN_SPEECH_SECONDS: f64 = 5.0;
 
@@ -16,13 +13,11 @@ pub enum WindowStatus {
 }
 
 impl WindowStatus {
-    /// Whether the window lost speech that the transcript should have.
     pub fn is_lost(self) -> bool {
         matches!(self, Self::EmptyOnSpeech | Self::Truncated | Self::Failed)
     }
 }
 
-/// One window of a channel. Times are seconds from the start of the channel.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowCoverage {
     pub start: f64,
@@ -41,7 +36,6 @@ pub enum Verdict {
     Failed,
 }
 
-/// How much of a channel's audio its transcript covers, window by window.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Coverage {
     pub windows: Vec<WindowCoverage>,
@@ -69,7 +63,6 @@ impl Coverage {
         }
     }
 
-    /// The spans of the channel whose speech the transcript lost.
     pub fn gaps(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
         self.windows
             .iter()
@@ -86,7 +79,6 @@ impl Coverage {
     }
 }
 
-/// Window counts by status: what coverage reports carry, without text, times or audio.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CoverageCounts {
     pub windows: usize,
@@ -120,24 +112,17 @@ impl CoverageCounts {
         self.empty_on_speech + self.truncated + self.failed
     }
 
-    /// The share of windows with speech whose speech the transcript kept, or `None` when no
-    /// window had speech.
     pub fn ratio(&self) -> Option<f64> {
         let speech = self.windows - self.silent;
         (speech > 0).then(|| (speech - self.lost()) as f64 / speech as f64)
     }
 }
 
-/// Whether a window's detected speech can change how a window without timings classifies:
-/// text with at least one letter or digit per second of the whole window can't fall below the
-/// rate, so it's `Ok` whatever the speech.
 pub fn needs_speech(text: &str, window_seconds: f64) -> bool {
     let chars = text.chars().filter(|c| c.is_alphanumeric()).count() as f64;
     chars < window_seconds * TRUNCATED_MIN_CHARS_PER_SPEECH_SECOND
 }
 
-/// Classifies one transcribed window. `transcribed` is false when the engine failed;
-/// `speech_end` and `last_timing_end` are seconds from the start of the window.
 pub fn classify_window(
     transcribed: bool,
     text: &str,

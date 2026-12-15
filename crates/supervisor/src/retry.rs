@@ -17,8 +17,6 @@ impl Default for RetryStrategy {
     }
 }
 
-/// Spawn an actor with exponential-backoff retries.
-/// Returns `Some(cell)` on first success, `None` if all attempts fail.
 pub async fn spawn_with_retry<F, Fut>(strategy: &RetryStrategy, spawn_fn: F) -> Option<ActorCell>
 where
     F: Fn() -> Fut,

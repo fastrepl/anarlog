@@ -50,8 +50,6 @@ impl SupabaseAuth {
 
         let token_data = jsonwebtoken::decode::<OAuthClaims>(token, &decoding_key, &validation)
             .map_err(|_| Error::InvalidToken)?;
-        // Connector tokens must not authenticate app sessions, even if an older
-        // hook also minted the `authenticated` audience.
         if !token_data.claims.client_id.trim().is_empty() {
             return Err(Error::InvalidToken);
         }

@@ -5,15 +5,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::model::{EU_GEMINI_HYDROGEN, MODEL_LATEST_SONNET};
 use crate::types::ChatCompletionRequest;
 
-/// Output tokens a single completion may request. Clients that omit `max_tokens` get this cap.
 pub const MAX_OUTPUT_TOKENS: u32 = 32_000;
 
-/// Metered completions one account may run at once on a machine. Each holds its slot until its
-/// spend is recorded, so concurrent requests cannot all pass the budget check undebited.
 pub const MAX_CONCURRENT_COMPLETIONS: usize = 8;
 
-/// OpenAI-compatible fields forwarded besides the typed ones on [`ChatCompletionRequest`].
-/// Anything else, including provider routing, plugins and reasoning overrides, is dropped.
 const FORWARDED_FIELDS: &[&str] = &[
     "frequency_penalty",
     "parallel_tool_calls",
@@ -25,7 +20,6 @@ const FORWARDED_FIELDS: &[&str] = &[
     "top_p",
 ];
 
-/// Selectable models a trial account may request; the remaining ones need a paid plan.
 const TRIAL_MODELS: &[&str] = &[
     MODEL_LATEST_SONNET,
     "~anthropic/claude-haiku-latest",
@@ -44,10 +38,8 @@ const TRIAL_MODELS: &[&str] = &[
     EU_GEMINI_HYDROGEN,
 ];
 
-/// Bounds each ledger call, so a stalled database delays a completion by at most this long.
 const LEDGER_TIMEOUT: Duration = Duration::from_secs(2);
 
-// Charged when the provider reports no cost, at the most expensive selectable model's rates.
 const FALLBACK_INPUT_USD_PER_TOKEN: f64 = 8.0 / 1_000_000.0;
 const FALLBACK_OUTPUT_USD_PER_TOKEN: f64 = 40.0 / 1_000_000.0;
 
@@ -67,7 +59,6 @@ impl LlmPlan {
         }
     }
 
-    /// Whether the plan may pick `model`; "Auto" and unlisted ids use the task's default routing.
     pub fn allows_model(self, model: &str) -> bool {
         match self {
             Self::Free => false,
@@ -77,8 +68,6 @@ impl LlmPlan {
     }
 }
 
-/// The authenticated caller, inserted as a request extension by the host app. Requests without
-/// it are treated as an unmetered free caller.
 #[derive(Debug, Clone)]
 pub struct LlmAccount {
     pub user_id: String,
@@ -108,7 +97,6 @@ pub(crate) fn fallback_cost_usd(input_tokens: u32, output_tokens: u32) -> f64 {
         + f64::from(output_tokens) * FALLBACK_OUTPUT_USD_PER_TOKEN
 }
 
-/// Seconds until the ledger's UTC day rolls over.
 pub(crate) fn seconds_until_budget_reset() -> u64 {
     const DAY_SECS: u64 = 24 * 60 * 60;
     let now = SystemTime::now()
@@ -117,7 +105,6 @@ pub(crate) fn seconds_until_budget_reset() -> u64 {
     DAY_SECS - now % DAY_SECS
 }
 
-/// Per-account daily LLM spend, kept in Postgres so every API machine shares it.
 #[derive(Clone)]
 pub struct SpendLedger {
     client: reqwest::Client,
@@ -139,7 +126,6 @@ impl SpendLedger {
         }
     }
 
-    /// Takes one of the account's concurrent completion slots, or `None` when all are in use.
     pub(crate) fn start(&self, user_id: &str) -> Option<MeteredCompletion> {
         let mut running = self.running.lock().unwrap_or_else(PoisonError::into_inner);
         let count = running.entry(user_id.to_string()).or_default();
@@ -188,7 +174,6 @@ impl SpendLedger {
     }
 }
 
-/// A completion admitted against an account's budget. Dropping it frees the account's slot.
 pub(crate) struct MeteredCompletion {
     running: Arc<Mutex<HashMap<String, usize>>>,
     pub(crate) user_id: String,
