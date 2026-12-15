@@ -925,7 +925,10 @@ impl ProductPane {
             .map(|(_, card, _)| card.read(cx).label(cx))
             .filter(|name| !name.is_empty());
         let (title, detail) = if account.signed_in() {
-            let title = name.clone().or_else(|| email.clone()).unwrap_or_default();
+            let title = name
+                .clone()
+                .or_else(|| email.clone())
+                .unwrap_or_else(|| crate::i18n::t("Profile", cx).to_owned());
             let detail = email.filter(|email| *email != title);
             (title, detail)
         } else {
