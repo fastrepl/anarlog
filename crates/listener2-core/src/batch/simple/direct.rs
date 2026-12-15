@@ -9,8 +9,8 @@ use owhisper_client::{
     CohereAdapter, DeepgramAdapter, ElevenLabsAdapter, FireworksAdapter, FishAudioAdapter,
     GladiaAdapter, GoogleCloudAdapter, GoogleGenerativeAiAdapter, GroqAdapter, MetaAdapter,
     MistralAdapter, OpenAIAdapter, OpenRouterAdapter, PyannoteAdapter, RevAiAdapter,
-    SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter, TogetherAdapter,
-    WisprFlowAdapter, XaiAdapter, ZaiAdapter,
+    ScalewayAdapter, SiliconFlowAdapter, SmallestAIAdapter, SonioxAdapter, SpeechmaticsAdapter,
+    TogetherAdapter, WisprFlowAdapter, XaiAdapter, ZaiAdapter,
 };
 use owhisper_interface::batch::{Alternatives, Channel, Response, Results};
 use tracing::Instrument;
@@ -54,14 +54,18 @@ impl PreparedBatchUpload {
 pub(in crate::batch) const CHANNEL_SPLIT_METADATA_KEY: &str = "channel_split";
 
 /// Whisper-based OpenAI-compatible providers downmix a multichannel upload to
-/// mono and return word timestamps without speaker labels, which collapses the
-/// direct mic and every remote participant into a single speaker. Uploading
-/// each recorded channel on its own keeps them apart. Providers that can
-/// diarize (OpenRouter models) or that may return text without word timings
-/// (SiliconFlow, Z.AI) keep the mixed upload: a split would gain nothing or
-/// bypass their speaker handling.
+/// mono and return word or segment timestamps without speaker labels, which
+/// collapses the direct mic and every remote participant into a single
+/// speaker. Uploading each recorded channel on its own keeps them apart.
+/// Providers that can diarize (OpenRouter models) or that may return text
+/// without word timings (SiliconFlow, Z.AI) keep the mixed upload: a split
+/// would gain nothing or bypass their speaker handling.
 pub(super) fn uploads_channels_separately(adapter_kind: AdapterKind, channels: u8) -> bool {
-    channels > 1 && matches!(adapter_kind, AdapterKind::Groq | AdapterKind::Together)
+    channels > 1
+        && matches!(
+            adapter_kind,
+            AdapterKind::Groq | AdapterKind::Scaleway | AdapterKind::Together
+        )
 }
 
 macro_rules! dispatch_batch {
@@ -113,6 +117,7 @@ pub(in crate::batch) async fn run_direct_batch_for_adapter_kind(
         OpenAI => OpenAIAdapter,
         AmazonBedrock => owhisper_client::AmazonBedrockAdapter,
         OpenRouter => OpenRouterAdapter,
+        Scaleway => ScalewayAdapter,
         SiliconFlow => SiliconFlowAdapter,
         Zai => ZaiAdapter,
         Gladia => GladiaAdapter,

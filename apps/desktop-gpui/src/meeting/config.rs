@@ -756,6 +756,7 @@ fn stt_base(provider: &str) -> Option<String> {
         "gladia" => "https://api.gladia.io",
         "openrouter" => "https://openrouter.ai/api/v1",
         "siliconflow" => "https://api.siliconflow.com/v1",
+        "scaleway" => "https://api.scaleway.ai/v1",
         "zai" => "https://api.z.ai/api/paas/v4",
         "wisprflow" => "https://platform-api.wisprflow.ai",
         "azure_speech" | "aws_transcribe" | "cloudflare_workers_ai" | "custom" => return None,
