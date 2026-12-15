@@ -26,6 +26,7 @@ objectStorage:
 googleMeetWorker:
   enabled: true
   replicas: 1
+  # When empty, the worker polls dispatched calendar jobs for the workspace.
   captureJobId: ""
   sttUrl: ""
   recordings:
@@ -37,6 +38,7 @@ zoom:
   enabled: false
 
 observability:
+  # Customer-owned metrics scrape of /health/ready. No telemetry is exported.
   serviceMonitor: false
   extraLabels: {}
 
