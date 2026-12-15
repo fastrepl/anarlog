@@ -2450,8 +2450,14 @@ fn note_menu(
     open(cx, window, Route::Session(SessionId("s-critique".into())));
     capture(cx, window, out, "note-header-summary");
     open(cx, window, Route::Session(SessionId("s-sync".into())));
-    click(cx, window, 888., 70.);
-    click(cx, window, 800., 145.);
+    // macOS draws the note's header in the title bar row, so its ••• and menu sit higher.
+    let (more, move_to) = if cfg!(target_os = "macos") {
+        (23., 97.)
+    } else {
+        (70., 145.)
+    };
+    click(cx, window, 888., more);
+    click(cx, window, 800., move_to);
     capture(cx, window, out, "note-menu-move-to");
     type_text(cx, window, &["escape"]);
     for (session, name) in [
