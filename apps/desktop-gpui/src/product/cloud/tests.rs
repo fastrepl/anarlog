@@ -3936,9 +3936,10 @@ async fn cloud_api_uploads_an_edit_saved_while_the_previous_upload_was_in_flight
     };
     api.observe(ACCOUNT, &revision("1"));
     let first = tokio::spawn(api.sync(ACCOUNT.into(), false));
-    while uploaded_titles().await.is_empty() {
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    crate::test_support::poll_until("the first snapshot upload", async || {
+        !uploaded_titles().await.is_empty()
+    })
+    .await;
     let renamed = id.clone();
     runtime
         .service(move |services| async move {
@@ -5775,9 +5776,10 @@ mod shipping_session {
         let job = runtime
             .abandonable_service(move |_| async move { auth.lease(ACCOUNT, false).await.map(drop) })
             .unwrap();
-        while server.received_requests().await.unwrap().is_empty() {
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-        }
+        crate::test_support::poll_until("the lease request to reach the server", async || {
+            !server.received_requests().await.unwrap().is_empty()
+        })
+        .await;
         runtime.shutdown().await.unwrap();
         let _ = job.receive().await;
 
@@ -6925,17 +6927,14 @@ async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
 
     // Sync must restart immediately while the user remains signed in (without waiting for the next
     // periodic refresh).
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if cloud.sync_state().await.unwrap().status.running {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "sync remained stopped after sign-out was withdrawn"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::test_support::poll_until("sync to restart", async || {
+            cloud.sync_state().await.unwrap().status.running
+        }),
+    )
+    .await
+    .expect("sync remained stopped after sign-out was withdrawn");
 
     runtime.shutdown().await.unwrap();
 }
@@ -7101,14 +7100,10 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
     flush_busy.store(true, Ordering::SeqCst);
     drop(mutations_guard);
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while super::sharing::has_active_auto_publish(&cloud.core) {
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "auto-publish worker did not settle"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::test_support::poll_until("the auto-publish worker to settle", async || {
+        !super::sharing::has_active_auto_publish(&cloud.core)
+    })
+    .await;
     assert_eq!(flush_calls.load(Ordering::SeqCst), 2);
     drop(no_ack);
     drop(no_put);
@@ -7536,8 +7531,7 @@ async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_
         .await;
 
     cloud_2.refresh(false).await.unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    crate::test_support::poll_until("the restarted app to replay the persisted auto-publish", async || {
         let (rev, pending_rows): (i64, i64) = runtime_2
             .service(|services| async move {
                 let rev: i64 = sqlx::query_scalar(
@@ -7561,16 +7555,9 @@ async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_
             .receive()
             .await
             .unwrap();
-        if rev == 2 && pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud_2.core)
-        {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "restarted app did not replay persisted auto-publish (rev={rev}, pending={pending_rows})"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        rev == 2 && pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud_2.core)
+    })
+    .await;
     drop(publish_v2);
 
     // 3. Queue another edit, interrupt with `shutdown()`, and resume while the server already has
@@ -7614,8 +7601,7 @@ async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_
         .await;
 
     cloud_2.refresh(false).await.unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    crate::test_support::poll_until("the resumed replay to record the conflict", async || {
         let (status, pending_rows): (String, i64) = runtime_2
             .service(|services| async move {
                 let status: String = sqlx::query_scalar(
@@ -7639,18 +7625,11 @@ async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_
             .receive()
             .await
             .unwrap();
-        if status == "conflict"
+        status == "conflict"
             && pending_rows == 0
             && !super::sharing::has_active_auto_publish(&cloud_2.core)
-        {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "resumed replay did not record conflict (status={status}, pending={pending_rows})"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    })
+    .await;
     drop(conflict_put);
 
     let sid = session_id.0.to_string();
@@ -8017,11 +7996,10 @@ async fn auto_publish_survives_memo_edits_and_coalesces_concurrent_summary_edit_
     assert_eq!(revisions.current(&session_id), 0);
     drop(mutations_guard);
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while super::sharing::has_active_auto_publish(&cloud.core) {
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::test_support::poll_until("the auto-publish worker to settle", async || {
+        !super::sharing::has_active_auto_publish(&cloud.core)
+    })
+    .await;
     drop(publish_v2);
     assert_eq!(flush_calls.load(Ordering::SeqCst), 1);
 
@@ -8070,11 +8048,10 @@ async fn auto_publish_survives_memo_edits_and_coalesces_concurrent_summary_edit_
     *next_flush_summary_body.lock().unwrap() = Some(body_v4.to_string());
     drop(mutations_guard);
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while super::sharing::has_active_auto_publish(&cloud.core) {
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::test_support::poll_until("the auto-publish worker to settle", async || {
+        !super::sharing::has_active_auto_publish(&cloud.core)
+    })
+    .await;
     drop(publish_v4);
     assert_eq!(flush_calls.load(Ordering::SeqCst), 3);
 
@@ -8692,8 +8669,7 @@ async fn create_share_reflushes_outside_locks_after_concurrent_edit_and_keeps_co
 
     // Releasing lock contention lets the scheduled continuation finish publishing rev 1.
     let _ = release_lock_tx.send(());
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    crate::test_support::poll_until("the scheduled continuation to publish rev 1", async || {
         let pending_rows: i64 = runtime
             .service(|services| async move {
                 Ok(sqlx::query_scalar(
@@ -8707,15 +8683,9 @@ async fn create_share_reflushes_outside_locks_after_concurrent_edit_and_keeps_co
             .receive()
             .await
             .unwrap();
-        if pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud.core) {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "scheduled continuation for rev-0 share did not finish before timeout"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud.core)
+    })
+    .await;
     drop(put_2);
 
     let (rev_2, cached_body_2): (i64, String) = runtime
@@ -8961,8 +8931,7 @@ async fn publish_retry_reflush_lock_contention_preserves_committed_publish_witho
     );
 
     let _ = release_lock_tx.send(());
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    crate::test_support::poll_until("the follow-up reconciliation to publish body_v2", async || {
         let pending_rows: i64 = runtime
             .service(|services| async move {
                 Ok(sqlx::query_scalar(
@@ -8976,15 +8945,9 @@ async fn publish_retry_reflush_lock_contention_preserves_committed_publish_witho
             .receive()
             .await
             .unwrap();
-        if pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud.core) {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "follow-up reconciliation did not publish body_v2 before timeout"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud.core)
+    })
+    .await;
     drop(put_v2);
 
     let (rev, cached_body): (i64, String) = runtime
@@ -9014,8 +8977,6 @@ async fn publish_retry_reflush_lock_contention_preserves_committed_publish_witho
 
 #[tokio::test]
 async fn refresh_skips_auto_publish_replay_when_teardown_invalidates_ticket_before_scheduling() {
-    use std::time::Duration;
-
     let server = MockServer::start().await;
     let directory = tempfile::tempdir().unwrap();
     let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -9118,8 +9079,7 @@ async fn refresh_skips_auto_publish_replay_when_teardown_invalidates_ticket_befo
         .mount_as_scoped(&server)
         .await;
     cloud.refresh(false).await.unwrap();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
+    crate::test_support::poll_until("the pending auto-publish rows to clear", async || {
         let pending_rows: i64 = runtime
             .service(|services| async move {
                 Ok(sqlx::query_scalar(
@@ -9133,12 +9093,9 @@ async fn refresh_skips_auto_publish_replay_when_teardown_invalidates_ticket_befo
             .receive()
             .await
             .unwrap();
-        if pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud.core) {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        pending_rows == 0 && !super::sharing::has_active_auto_publish(&cloud.core)
+    })
+    .await;
     drop(publish_v2);
 
     runtime.shutdown().await.unwrap();
@@ -9275,11 +9232,10 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
                 .await
         }
     });
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    while cloud.core.sync.teardown_requests() == initial_teardown {
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    crate::test_support::poll_until("sign-out to request a sync teardown", async || {
+        cloud.core.sync.teardown_requests() != initial_teardown
+    })
+    .await;
 
     // Saturate the remaining runtime service slots + bounded channel so the immediate recovery
     // admission inside withdrawn `SignOut` receives `ServiceError::Busy`.
@@ -9313,17 +9269,14 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
         let _ = reply.receive().await;
     }
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-    loop {
-        if cloud.sync_state().await.unwrap().status.running {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "sync did not recover after transient service queue Busy on withdrawn sign-out"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    tokio::time::timeout(
+        Duration::from_secs(5),
+        crate::test_support::poll_until("sync to recover", async || {
+            cloud.sync_state().await.unwrap().status.running
+        }),
+    )
+    .await
+    .expect("sync did not recover after transient service queue Busy on withdrawn sign-out");
 
     runtime.shutdown().await.unwrap();
 }

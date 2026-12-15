@@ -109,7 +109,7 @@ pub struct AutomationsView {
 impl AutomationsView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let search =
-            cx.new(|cx| TextInput::new(crate::i18n::t("Search automations...", cx), cx).inline());
+            cx.new(|cx| list::sidebar_input(crate::i18n::t("Search automations...", cx), cx));
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
@@ -816,14 +816,10 @@ impl AutomationsView {
         let focused = self.search.focus_handle(cx).is_focused(window);
         let section = |title: &'static str| {
             div()
-                .px_3()
-                .pt_1()
-                .pb_1()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(title)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(list::section_label(title, colors))
         };
         div()
             .id("automations-nav")
@@ -870,8 +866,7 @@ impl AutomationsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .pt_1()
-                    .map(|view| {
+                    .child(list::list_rows().map(|view| {
                         if items.is_empty() {
                             view.child(list::empty_list(
                                 "ZapIcon",
@@ -885,39 +880,48 @@ impl AutomationsView {
                         } else {
                             view.when(!starters.is_empty(), |view| {
                                 view.child(
-                                    div()
-                                        .pb_2()
-                                        .child(section(crate::i18n::t("Get started", cx)))
-                                        .children(starters.iter().map(|item| {
+                                    section(crate::i18n::t("Get started", cx)).pb_2().children(
+                                        starters.iter().map(|item| {
                                             self.list_item(
                                                 item,
                                                 current.as_ref() == Some(item),
                                                 colors,
                                                 cx,
                                             )
-                                        })),
+                                        }),
+                                    ),
                                 )
                             })
                             .when(!mine.is_empty(), |view| {
-                                view.child(
-                                    div()
-                                        .child(section(crate::i18n::t("My automations", cx)))
-                                        .children(mine.iter().map(|item| {
-                                            self.list_item(
-                                                item,
-                                                current.as_ref() == Some(item),
-                                                colors,
-                                                cx,
-                                            )
-                                        })),
-                                )
+                                view.child(section(crate::i18n::t("My automations", cx)).children(
+                                    mine.iter().map(|item| {
+                                        self.list_item(
+                                            item,
+                                            current.as_ref() == Some(item),
+                                            colors,
+                                            cx,
+                                        )
+                                    }),
+                                ))
                             })
                             .child(self.shared_library.clone())
                         }
-                    }),
+                    })),
             )
             .when_some(self.context.clone(), |view, (position, item)| {
-                view.child(self.context_menu(position, item, colors, cx))
+                view.child(list::drawn_context_menu(
+                    "automation-context-menu",
+                    position,
+                    Self::context_items(&item, cx),
+                    colors,
+                    cx.listener(move |this, index: &usize, _, cx| {
+                        this.choose_context(item.clone(), *index, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.context = None;
+                        cx.notify();
+                    }),
+                ))
             })
             .into_any_element()
     }
@@ -969,105 +973,67 @@ impl AutomationsView {
             }
         };
         let (click, menu) = (item.clone(), item.clone());
-        list::list_row(key, selected, false, colors)
-            .aria_label(match &subtitle {
-                Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                None => title.clone(),
-            })
+        let label = match &subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(key, label, selected, subtitle.is_some(), colors)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.select(click.clone(), cx);
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.select(menu.clone(), cx);
-                    this.context = Some((event.position, menu.clone()));
+                    let items = Self::context_items(&menu, cx);
+                    let chosen = menu.clone();
+                    if !list::native_context_menu(
+                        event.position,
+                        &items,
+                        window,
+                        cx,
+                        move |this, index, _, cx| this.choose_context(chosen, index, cx),
+                    ) {
+                        this.context = Some((event.position, menu.clone()));
+                    }
                     cx.notify();
                 }),
             )
             .child(
                 div()
+                    .size(px(16.))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(glyph),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                                    .child(title),
-                            )
-                            .when_some(subtitle, |view, subtitle| {
-                                view.child(
-                                    div()
-                                        .mt(px(2.))
-                                        .truncate()
-                                        .text_xs()
-                                        .line_height(px(16.))
-                                        .text_color(colors.muted_foreground)
-                                        .child(subtitle),
-                                )
-                            }),
-                    ),
+                    .justify_center()
+                    .child(glyph),
             )
+            .child(list::row_label(title, subtitle, colors))
             .into_any_element()
     }
 
-    fn context_menu(
-        &self,
-        position: Point<Pixels>,
-        item: Selection,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let edit = item.clone();
-        let remove_label = crate::i18n::t(
-            if matches!(item, Selection::Starter(_)) {
-                "Remove"
-            } else {
-                "Delete"
-            },
-            cx,
-        );
-        deferred(
-            anchored().position(position).snap_to_window().child(
-                list::context_menu(colors)
-                    .id("automation-context-menu")
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.context = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        list::context_item("edit", crate::i18n::t("Edit", cx), colors).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.context = None;
-                                this.select(edit.clone(), cx);
-                            }),
-                        ),
-                    )
-                    .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
-                    .child(list::context_item("remove", remove_label, colors).on_click(
-                        cx.listener(move |this, _, _, cx| this.delete(item.clone(), cx)),
-                    )),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+    fn context_items(item: &Selection, cx: &gpui::App) -> Vec<list::MenuItem> {
+        let remove = if matches!(item, Selection::Starter(_)) {
+            "Remove"
+        } else {
+            "Delete"
+        };
+        vec![
+            list::MenuItem::new(crate::i18n::t("Edit", cx)),
+            list::MenuItem::new(crate::i18n::t(remove, cx)).after_separator(),
+        ]
+    }
+
+    fn choose_context(&mut self, item: Selection, index: usize, cx: &mut Context<Self>) {
+        self.context = None;
+        if index == 0 {
+            self.select(item, cx);
+        } else {
+            self.delete(item, cx);
+        }
+        cx.notify();
     }
 
     fn render_overview(&self, colors: Theme, cx: &gpui::App) -> AnyElement {

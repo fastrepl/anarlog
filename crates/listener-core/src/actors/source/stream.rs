@@ -193,7 +193,7 @@ async fn run_stream_loop(mut ctx: StreamContext, mode: ChannelMode) {
     let mut capture_stream = match capture_result {
         Ok(stream) => stream,
         Err(error) => {
-            ctx.report_failure(error.to_string());
+            let _ = ctx.actor.cast(SourceMsg::OpenFailed(error.to_string()));
             return;
         }
     };

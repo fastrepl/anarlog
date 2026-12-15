@@ -10,6 +10,7 @@ use gpui::{
     Pixels, Render, Window, div, linear_color_stop, linear_gradient, list, prelude::*, px, svg,
 };
 
+use super::resource_list::{MenuItem, native_context_menu};
 pub(super) use super::timeline::folder_label;
 use super::timeline::{self, EventWindow, Row, Source, Timeline, local_time};
 use crate::meeting::{
@@ -20,8 +21,11 @@ use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
 /// A pinned section label's height: the label `LABEL_TOP` below its top, then 8px under it.
 const HEADING_HEIGHT: f32 = 28.;
-/// How far a scroll has to go on past Home's top before Open calendar shows.
-const CALENDAR_PULL: f32 = 32.;
+/// How far one pull with the fingers down has to go on past Home's top before Open calendar
+/// pops out: twice the 60 DIP Chromium waits for before a touchpad overscroll starts.
+const CALENDAR_PULL: f32 = 120.;
+/// Open calendar pops out about 16% past its row at 150 ms, then settles by about 350 ms.
+const CALENDAR_POP: gpui::SpringConfig = gpui::SpringConfig::new(576., 24., 1.);
 const CALENDAR_ROW_HEIGHT: f32 = 40.;
 const LABEL_TOP: f32 = 4.;
 /// The space above a section label that follows other rows.
@@ -49,6 +53,8 @@ pub struct LibraryView {
     /// How far scrolls have gone on past the top, and where the list's top was last seen.
     pulled: Pixels,
     scroll_top: Pixels,
+    /// Whether fingers are on the trackpad, once the platform has reported a gesture phase.
+    touching: Option<bool>,
     /// Scroll to top's own focus, so the keyboard reaches it from the timeline.
     top_focus: FocusHandle,
     /// Scroll to top's animation: when it started and how far it had to go.
@@ -244,6 +250,7 @@ impl LibraryView {
             shows_calendar: false,
             pulled: px(0.),
             scroll_top: px(0.),
+            touching: None,
             top_focus: cx.focus_handle().tab_stop(true),
             scrolling_to_top: None,
             menu: None,
@@ -446,6 +453,19 @@ impl LibraryView {
             self.selection = Selection::default();
             cx.notify();
         }
+    }
+
+    fn open_menu(&mut self, menu: NoteMenu, window: &Window, cx: &mut Context<Self>) {
+        let items: Vec<MenuItem> = menu.labels(cx).into_iter().map(MenuItem::new).collect();
+        let (position, chosen) = (menu.position, menu.clone());
+        if !native_context_menu(position, &items, window, cx, move |this, index, _, cx| {
+            this.menu = Some(chosen);
+            this.menu_action(index, cx);
+        }) {
+            self.menu = Some(menu);
+            self.menu_index = 0;
+        }
+        cx.notify();
     }
 
     fn menu_action(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -898,7 +918,7 @@ impl LibraryView {
                     this.focus.focus(window, cx);
                     let ids = this.selected_ids();
                     let bulk = !ids.is_empty();
-                    this.menu = Some(NoteMenu {
+                    let menu = NoteMenu {
                         position: event.position,
                         ids: if bulk {
                             ids
@@ -910,10 +930,9 @@ impl LibraryView {
                         lock: super::note_lock::menu_row(&session, cx)
                             .filter(|_| !bulk)
                             .map(|(_, label, _)| label),
-                    });
-                    this.menu_index = 0;
+                    };
+                    this.open_menu(menu, window, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }),
             )
         })
@@ -929,16 +948,15 @@ impl LibraryView {
                 gpui::MouseButton::Right,
                 cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                     this.focus.focus(window, cx);
-                    this.menu = Some(NoteMenu {
+                    let menu = NoteMenu {
                         position: event.position,
                         ids: Arc::from([]),
                         bulk: false,
                         event: Some(event_ids.clone()),
                         lock: None,
-                    });
-                    this.menu_index = 0;
+                    };
+                    this.open_menu(menu, window, cx);
                     cx.stop_propagation();
-                    cx.notify();
                 }),
             )
         })
@@ -1309,8 +1327,20 @@ impl LibraryView {
         )
     }
 
-    /// Scrolling on up past Home's top shows Open calendar, and scrolling down hides it again.
+    /// One firm pull on up past Home's top shows Open calendar, and scrolling down hides it again.
     fn pull_past_top(&mut self, event: &gpui::ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        match event.touch_phase {
+            gpui::TouchPhase::Started => {
+                self.touching = Some(true);
+                self.pulled = px(0.);
+            }
+            gpui::TouchPhase::Ended | gpui::TouchPhase::Cancelled => self.touching = Some(false),
+            gpui::TouchPhase::Moved => {}
+        }
+        // macOS delivers a flick's coast after the fingers lift as more Moved events, so only
+        // distance pulled with the fingers down counts. Wheel notches never coast.
+        let coasting =
+            self.touching == Some(false) && matches!(event.delta, gpui::ScrollDelta::Pixels(_));
         let delta = event.delta.pixel_delta(px(20.)).y;
         let top = -self.scroll.scroll_px_offset_for_scrollbar().y;
         let before = std::mem::replace(&mut self.scroll_top, top);
@@ -1318,7 +1348,9 @@ impl LibraryView {
             self.pulled = px(0.);
             false
         } else {
-            self.pulled += (delta - before).max(px(0.));
+            if !coasting {
+                self.pulled += (delta - before).max(px(0.));
+            }
             self.shows_calendar || self.pulled >= px(CALENDAR_PULL)
         };
         if shows != self.shows_calendar {
@@ -1327,7 +1359,7 @@ impl LibraryView {
         }
     }
 
-    /// Open calendar, easing in above the timeline as if Home were pulled down.
+    /// Open calendar, springing out above the timeline as if Home were pulled down.
     fn open_calendar_button(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::AnyElement {
         let label = crate::i18n::t_resolved("Open calendar", cx);
         let row = div()
@@ -1336,7 +1368,8 @@ impl LibraryView {
             .overflow_hidden()
             .flex()
             .justify_center()
-            .pt_2()
+            .items_end()
+            .pb_1()
             .child(
                 Button::new("open-calendar", ButtonVariant::Outline, &colors)
                     .label(label.text)
@@ -1355,10 +1388,13 @@ impl LibraryView {
         if cx.reduce_motion() {
             return row.h(px(CALENDAR_ROW_HEIGHT)).into_any_element();
         }
-        row.with_animation(
-            "open-calendar-reveal",
-            gpui::Animation::new(std::time::Duration::from_millis(70)),
-            |row, delta| row.h(px(CALENDAR_ROW_HEIGHT * delta)),
+        row.with_spring(
+            "open-calendar-pop",
+            gpui::SpringAnimation::new(CALENDAR_POP)
+                .to(1.)
+                .from(0.)
+                .with_epsilon(0.01),
+            |row, pop| row.h(px(CALENDAR_ROW_HEIGHT * pop)),
         )
         .into_any_element()
     }

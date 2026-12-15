@@ -9,6 +9,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The PR's merge commit and its base, so HEAD^1 is the base branch.
+          fetch-depth: 2
+      - run: python3 .github/scripts/check_test_waits.py
       - run: |
           python3 .github/scripts/test_check_license_boundary.py
           python3 .github/scripts/check_license_boundary.py

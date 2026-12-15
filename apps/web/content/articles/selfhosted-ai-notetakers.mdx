@@ -36,7 +36,7 @@ Free software still needs hardware, storage, maintenance, and downloaded models.
 
 [Anarlog](/download/) captures microphone and system audio without a meeting bot. You can write during the call, then combine your notes and transcript in a templated summary. Canonical meeting data lives in local SQLite, with recordings and attachments stored separately and portable exports when needed.
 
-**Setup:** choose the installer for your platform, then configure transcription and Intelligence separately. The [models and providers guide](https://docs.anarlog.so/models-and-providers) documents each path. Built-in Parakeet Streaming/Batch and whisper.cpp `.bin` transcription require supported Apple Silicon. Apple Speech also requires compatible macOS 26 system assets. Windows, Linux, and Intel Macs can use a Deepgram-compatible local server or a configured hosted provider.
+**Setup:** choose the installer for your platform, then configure transcription and Intelligence separately. The [models and providers guide](https://docs.anarlog.so/models-and-providers) documents each path. Built-in Parakeet Streaming/Batch and whisper.cpp `.bin` transcription require supported Apple Silicon. Apple Speech also requires compatible macOS 26 system assets. Windows, Linux, and Intel Macs can use a Deepgram-compatible local server or a configured hosted provider. Linux users can follow [our Linux offline setup guide](/blog/linux-offline-ai-meeting-notetaker/) for the APT, .deb, AppImage and Arch installs.
 
 For local summaries, prepare an Ollama or LM Studio model and select it under Intelligence. A local speech model with a cloud summary model is a mixed data path. The [offline Mac setup](/blog/offline-meeting-transcription-mac/) walks through testing both stages.
 

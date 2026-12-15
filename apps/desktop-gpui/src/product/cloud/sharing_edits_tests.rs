@@ -1614,14 +1614,10 @@ async fn serialized_shared_note_save_rebases_queued_edit_and_preserves_close_con
             generation: 1,
         },
     );
-    let started_deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    while !save_a_started.load(std::sync::atomic::Ordering::SeqCst) {
-        assert!(
-            tokio::time::Instant::now() < started_deadline,
-            "first save A did not enter flight"
-        );
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
+    crate::test_support::poll_until("save A to enter flight", async || {
+        save_a_started.load(std::sync::atomic::Ordering::SeqCst)
+    })
+    .await;
     // Simulate typing B while A is in flight and immediately closing the tab (view dropped).
     cloud.enqueue_shared_note_save(
         ACCOUNT.into(),
@@ -1636,18 +1632,11 @@ async fn serialized_shared_note_save_rebases_queued_edit_and_preserves_close_con
         },
     );
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("queued edit B to finish saving against rev 5", async || {
         let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if !snap.saving && snap.latest_revision == Some(6) {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "queued edit B did not finish saving against rev 5"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        !snap.saving && snap.latest_revision == Some(6)
+    })
+    .await;
     let mutations = seen_mutations.lock().unwrap().clone();
     assert_eq!(mutations.len(), 2);
     assert_ne!(
@@ -1687,18 +1676,17 @@ async fn serialized_shared_note_save_rebases_queued_edit_and_preserves_close_con
         },
     );
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    let recovery = loop {
-        let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if let Some(conflict) = snap.conflict {
-            break conflict;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "close-time conflict was not preserved"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    crate::test_support::poll_until("the close-time conflict to be preserved", async || {
+        cloud
+            .shared_note_save_snapshot(ACCOUNT, SHARE)
+            .conflict
+            .is_some()
+    })
+    .await;
+    let recovery = cloud
+        .shared_note_save_snapshot(ACCOUNT, SHARE)
+        .conflict
+        .unwrap();
     assert_eq!(recovery.draft.title, "Unsaved Title C");
     assert_eq!(recovery.draft.body, body_c);
     assert_eq!(recovery.remote.content_revision, 7);
@@ -1776,14 +1764,14 @@ async fn debounced_auto_publish_coalesces_repeated_saves_and_publishes_once() {
         .mount_as_scoped(&server)
         .await;
 
+    // Reschedule inside the 60 ms debounce window, so the three saves coalesce into one publish.
     cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_millis(60));
     tokio::time::sleep(Duration::from_millis(20)).await;
     cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_millis(60));
     tokio::time::sleep(Duration::from_millis(20)).await;
     cloud.schedule_managed_share_auto_publish(session_id, Duration::from_millis(60));
 
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("the debounced auto-publish to fire", async || {
         let rev: i64 = runtime
             .service(|services| async move {
                 Ok(sqlx::query_scalar(
@@ -1799,15 +1787,9 @@ async fn debounced_auto_publish_coalesces_repeated_saves_and_publishes_once() {
             .receive()
             .await
             .unwrap();
-        if rev == 2 {
-            break;
-        }
-        assert!(
-            tokio::time::Instant::now() < deadline,
-            "debounced auto-publish did not fire"
-        );
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        rev == 2
+    })
+    .await;
     drop(publish_mock);
 
     runtime.shutdown().await.unwrap();
@@ -1815,8 +1797,6 @@ async fn debounced_auto_publish_coalesces_repeated_saves_and_publishes_once() {
 
 #[tokio::test]
 async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_reload() {
-    use std::time::Duration;
-
     use crate::product::sharing::comments::SharedNoteDraft;
 
     const ATT_SHARED_2: &str = "77777777-7777-4777-8777-777777777777";
@@ -1884,15 +1864,11 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
             generation: 1,
         },
     );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("the save of rev 5 to finish", async || {
         let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if !snap.saving && snap.latest_revision == Some(5) {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
+        !snap.saving && snap.latest_revision == Some(5)
+    })
+    .await;
     drop(save_rev5);
 
     // 2. Owner publishes revision 6 with a PDF attachment (`ATT_SHARED`) and sync loads it.
@@ -1934,15 +1910,11 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
             generation: 2,
         },
     );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("the save of rev 7 to finish", async || {
         let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if !snap.saving && snap.latest_revision == Some(7) {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
+        !snap.saving && snap.latest_revision == Some(7)
+    })
+    .await;
     drop(save_rev7);
 
     // 3. Conflict returns revision 8 with a new attachment (`ATT_SHARED_2`); after conflict
@@ -1976,15 +1948,13 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
             generation: 3,
         },
     );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    while cloud
-        .shared_note_save_snapshot(ACCOUNT, SHARE)
-        .conflict
-        .is_none()
-    {
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
+    crate::test_support::poll_until("the stale edit to hit the rev 8 conflict", async || {
+        cloud
+            .shared_note_save_snapshot(ACCOUNT, SHARE)
+            .conflict
+            .is_some()
+    })
+    .await;
     drop(conflict_rev8);
 
     cloud.clear_shared_note_conflict(ACCOUNT, SHARE);
@@ -2018,15 +1988,11 @@ async fn coordinator_preserves_newer_base_attachments_after_sync_and_conflict_re
             generation: 4,
         },
     );
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    loop {
+    crate::test_support::poll_until("the save of rev 9 to finish", async || {
         let snap = cloud.shared_note_save_snapshot(ACCOUNT, SHARE);
-        if !snap.saving && snap.latest_revision == Some(9) {
-            break;
-        }
-        assert!(tokio::time::Instant::now() < deadline);
-        tokio::time::sleep(Duration::from_millis(15)).await;
-    }
+        !snap.saving && snap.latest_revision == Some(9)
+    })
+    .await;
     drop(save_rev9);
 
     runtime.shutdown().await.unwrap();
@@ -5855,6 +5821,7 @@ async fn same_revision_cache_refresh_preserves_cleared_web_edit_base_and_seriali
     );
     let (reconcile_res, shared_res) =
         tokio::join!(cloud.reconcile_managed_share_snapshot(input), async {
+            // Start the shared reconcile just after the managed one, so the two overlap.
             tokio::time::sleep(Duration::from_millis(15)).await;
             cloud
                 .reconcile_shared_with_paths(paths, CancellationToken::new())

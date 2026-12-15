@@ -6,15 +6,15 @@ use std::{sync::Arc, time::Duration};
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
 use gpui::{
     Anchor, AnyElement, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyDownEvent,
-    MouseButton, Pixels, Point, Render, SharedString, Subscription, Task, Window, anchored,
-    deferred, div, prelude::*, px, rgb,
+    MouseButton, Pixels, Point, Render, SharedString, Subscription, Task, Window, div, prelude::*,
+    px, rgb,
 };
 
 use super::{
     icon_picker::{IconPicker, IconPickerEvent},
     resource_list::{
-        self as list, Glyph, MenuOwner, context_item, context_menu, dropdown, floating_menu,
-        floating_menu_body, ghost_icon_button, icon, menu_item,
+        self as list, Glyph, MenuOwner, dropdown, floating_menu, floating_menu_body,
+        ghost_icon_button, icon, menu_item,
     },
     templates::{self, Changes, Library, Section, Selection, Sort},
 };
@@ -125,7 +125,7 @@ struct AutoEditor {
 impl TemplatesView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let search =
-            cx.new(|cx| TextInput::new(crate::i18n::t("Search templates...", cx), cx).inline());
+            cx.new(|cx| list::sidebar_input(crate::i18n::t("Search templates...", cx), cx));
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
@@ -864,45 +864,65 @@ impl TemplatesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .map(|view| {
-                        if items.is_empty() {
-                            view.child(
-                                list::empty_list(
-                                    "BookOpenTextIcon",
-                                    if searching {
-                                        "No templates found"
-                                    } else {
-                                        crate::i18n::t("No templates yet", cx)
-                                    },
-                                    colors,
-                                )
-                                .when(!searching, |empty| {
-                                    empty.child(
-                                        div()
-                                            .id("create-first-template")
-                                            .a11y_button("Create my first template")
-                                            .mt_3()
-                                            .text_sm()
-                                            .underline()
-                                            .cursor_pointer()
-                                            .hover(|style| style.text_color(colors.foreground))
-                                            .child("Create my first template")
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.create(cx)),
-                                            ),
+                    .child(
+                        list::list_rows()
+                            .map(|view| {
+                                if items.is_empty() {
+                                    view.child(
+                                        list::empty_list(
+                                            "BookOpenTextIcon",
+                                            if searching {
+                                                "No templates found"
+                                            } else {
+                                                crate::i18n::t("No templates yet", cx)
+                                            },
+                                            colors,
+                                        )
+                                        .when(
+                                            !searching,
+                                            |empty| {
+                                                empty.child(
+                                                    div()
+                                                        .id("create-first-template")
+                                                        .a11y_button("Create my first template")
+                                                        .mt_3()
+                                                        .text_sm()
+                                                        .underline()
+                                                        .cursor_pointer()
+                                                        .hover(|style| {
+                                                            style.text_color(colors.foreground)
+                                                        })
+                                                        .child("Create my first template")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.create(cx)
+                                                        })),
+                                                )
+                                            },
+                                        ),
                                     )
-                                }),
-                            )
-                        } else {
-                            view.child(div().pt_1().children(items.into_iter().map(|item| {
-                                self.list_item(item.clone(), item == current, colors, cx)
-                            })))
-                        }
-                    })
-                    .child(self.shared_library.clone()),
+                                } else {
+                                    view.children(items.into_iter().map(|item| {
+                                        self.list_item(item.clone(), item == current, colors, cx)
+                                    }))
+                                }
+                            })
+                            .child(self.shared_library.clone()),
+                    ),
             )
             .when_some(self.context.clone(), |view, (position, id)| {
-                view.child(self.context_menu(position, id, colors, cx))
+                view.child(list::drawn_context_menu(
+                    "template-context-menu",
+                    position,
+                    self.context_items(&id, cx),
+                    colors,
+                    cx.listener(move |this, index: &usize, _, cx| {
+                        this.choose_context(id.clone(), *index, cx)
+                    }),
+                    cx.listener(|this, _: &(), _, cx| {
+                        this.context = None;
+                        cx.notify();
+                    }),
+                ))
             })
             .into_any_element()
     }
@@ -940,11 +960,11 @@ impl TemplatesView {
             Selection::Mine(id) => Some(id.clone()),
             Selection::Auto => None,
         };
-        list::list_row(key, selected, false, colors)
-            .aria_label(match subtitle {
-                Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                None => title.clone(),
-            })
+        let label = match subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(key, label, selected, subtitle.is_some(), colors)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.select(item.clone(), cx);
@@ -952,37 +972,30 @@ impl TemplatesView {
             .when_some(context_id, |row, id| {
                 row.on_mouse_down(
                     MouseButton::Right,
-                    cx.listener(move |this, event: &gpui::MouseDownEvent, _, cx| {
+                    cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
                         cx.stop_propagation();
                         this.select(Selection::Mine(id.clone()), cx);
-                        this.context = Some((event.position, id.clone()));
+                        let items = this.context_items(&id, cx);
+                        let chosen = id.clone();
+                        if !list::native_context_menu(
+                            event.position,
+                            &items,
+                            window,
+                            cx,
+                            move |this, index, _, cx| this.choose_context(chosen, index, cx),
+                        ) {
+                            this.context = Some((event.position, id.clone()));
+                        }
                         cx.notify();
                     }),
                 )
             })
-            .child(
-                div().flex().items_center().gap_2().child(glyph).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .child(title),
-                        )
-                        .when_some(subtitle, |view, subtitle| {
-                            view.child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .child(subtitle),
-                            )
-                        }),
-                ),
-            )
+            .child(glyph)
+            .child(list::row_label(
+                title,
+                subtitle.map(SharedString::from),
+                colors,
+            ))
             .into_any_element()
     }
 
@@ -1013,51 +1026,23 @@ impl TemplatesView {
         )
     }
 
-    fn context_menu(
-        &self,
-        position: Point<Pixels>,
-        id: Arc<str>,
-        colors: Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let pinned = self.template(&id).is_some_and(|template| template.pinned);
-        let favorite = id.clone();
-        let duplicate = id.clone();
-        deferred(
-            anchored().position(position).snap_to_window().child(
-                context_menu(colors)
-                    .id("template-context-menu")
-                    .occlude()
-                    .on_mouse_down_out(cx.listener(|this, _, _, cx| {
-                        this.context = None;
-                        cx.notify();
-                    }))
-                    .child(
-                        context_item(
-                            "favorite",
-                            if pinned { "Unfavorite" } else { "Favorite" },
-                            colors,
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.toggle_favorite(favorite.clone(), cx)
-                        })),
-                    )
-                    .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.border))
-                    .child(
-                        context_item("duplicate", crate::i18n::t("Duplicate", cx), colors)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.duplicate(duplicate.clone(), cx)
-                            })),
-                    )
-                    .child(
-                        context_item("delete", crate::i18n::t("Delete", cx), colors).on_click(
-                            cx.listener(move |this, _, _, cx| this.delete(id.clone(), cx)),
-                        ),
-                    ),
-            ),
-        )
-        .with_priority(1)
-        .into_any_element()
+    fn context_items(&self, id: &str, cx: &gpui::App) -> Vec<list::MenuItem> {
+        let pinned = self.template(id).is_some_and(|template| template.pinned);
+        vec![
+            list::MenuItem::new(if pinned { "Unfavorite" } else { "Favorite" }),
+            list::MenuItem::new(crate::i18n::t("Duplicate", cx)).after_separator(),
+            list::MenuItem::new(crate::i18n::t("Delete", cx)),
+        ]
+    }
+
+    fn choose_context(&mut self, id: Arc<str>, index: usize, cx: &mut Context<Self>) {
+        self.context = None;
+        match index {
+            0 => self.toggle_favorite(id, cx),
+            1 => self.duplicate(id, cx),
+            _ => self.delete(id, cx),
+        }
+        cx.notify();
     }
 
     fn header_button(

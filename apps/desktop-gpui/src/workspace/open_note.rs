@@ -23,9 +23,9 @@ use desktop_runtime::{
     RuntimeHandle, SessionId,
 };
 use gpui::{
-    Animation, AnimationExt, AnyElement, AnyView, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Hsla, MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString,
-    Subscription, Task, Window, canvas, div, prelude::*, px, rgb, svg,
+    AnyElement, AnyView, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
+    MouseButton, MouseDownEvent, Pixels, Point, Render, SharedString, Stateful, Subscription, Task,
+    Window, canvas, div, prelude::*, px, rgb, svg,
 };
 use serde_json::{Value, json};
 
@@ -2646,6 +2646,43 @@ impl NoteView {
         }
     }
 
+    fn open_tab_menu(
+        &mut self,
+        position: Point<Pixels>,
+        menu: TabMenu,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let rows = self.tab_menu_items(&menu, cx);
+        let items: Vec<_> = rows
+            .iter()
+            .map(|(msgid, disabled, separated)| {
+                let item =
+                    resource_list::MenuItem::new(crate::i18n::t(msgid, cx)).disabled(*disabled);
+                if *separated {
+                    item.after_separator()
+                } else {
+                    item
+                }
+            })
+            .collect();
+        let chosen = menu.clone();
+        if !resource_list::native_context_menu(
+            position,
+            &items,
+            window,
+            cx,
+            move |this, index, _, cx| {
+                if let Some((msgid, ..)) = rows.get(index) {
+                    this.choose_tab_menu(chosen, msgid, cx);
+                }
+            },
+        ) {
+            self.tab_menu = Some((position, menu));
+        }
+        cx.notify();
+    }
+
     fn choose_tab_menu(&mut self, menu: TabMenu, label: &str, cx: &mut Context<Self>) {
         self.tab_menu = None;
         match (menu, label) {
@@ -3478,11 +3515,10 @@ impl NoteView {
                             };
                             view.on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
                                     this.picker = None;
-                                    this.tab_menu = Some((event.position, menu.clone()));
+                                    this.open_tab_menu(event.position, menu.clone(), window, cx);
                                     cx.stop_propagation();
-                                    cx.notify();
                                 }),
                             )
                         },
@@ -3508,10 +3544,10 @@ impl NoteView {
                     .when(active && transcript, |view| {
                         view.on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                            cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                                 if let Some(transcript) = &this.transcript {
                                     transcript.update(cx, |transcript, cx| {
-                                        transcript.open_tab_menu(event.position, cx)
+                                        transcript.open_tab_menu(event.position, window, cx)
                                     });
                                 }
                                 cx.stop_propagation();
@@ -3605,63 +3641,74 @@ impl NoteView {
         )
     }
 
-    /// Shipping's `HeaderMeetingControl`: Record, Stop while live, Share once the meeting is
-    /// over, and nothing while the transcript finalizes.
+    /// Shipping's `HeaderMeetingControl` once the meeting is over: Share, and nothing while the
+    /// transcript finalizes. Record and Stop sit in the dock (`dock_record`).
     fn meeting_control(&self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
-        (self.mode != SessionMode::Finalizing).then(|| self.meeting_button(colors, cx))
+        (self.mode != SessionMode::Finalizing && self.meeting_over())
+            .then(|| self.share_button(colors, cx))
     }
 
-    fn meeting_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.meeting_over() {
-            let popover = self
-                .share
-                .as_ref()
-                .filter(|(session, ..)| {
-                    self.current.as_ref().map(|s| &s.summary.id) == Some(session)
-                })
-                .map(|(_, popover, _)| popover.clone());
-            let open = popover.is_some();
-            let tint = if open {
-                colors.foreground
-            } else {
-                colors.muted_foreground
-            };
-            let share = crate::i18n::t_resolved("Share", cx);
-            return div()
-                .relative()
-                .flex_shrink_0()
-                .child(
-                    div()
-                        .id("record-note")
-                        .a11y_button(share.text)
-                        .a11y_language(share.locale)
-                        .aria_expanded(open)
-                        .size(px(28.))
-                        .rounded(radius::FULL)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_color(tint)
-                        .when(open, |view| view.bg(colors.accent))
-                        .hover(|view| view.bg(colors.accent).text_color(colors.foreground))
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_share(window, cx)))
-                        .group("note-share")
-                        .child(
-                            icon("editor/Share08Icon.svg", 16., tint)
-                                .group_hover("note-share", |style| {
-                                    style.text_color(colors.foreground)
-                                }),
-                        ),
-                )
-                .when_some(popover, |view, popover| {
-                    view.child(sharing::anchor(popover))
-                })
-                .into_any_element();
+    fn share_button(&self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
+        let popover = self
+            .share
+            .as_ref()
+            .filter(|(session, ..)| self.current.as_ref().map(|s| &s.summary.id) == Some(session))
+            .map(|(_, popover, _)| popover.clone());
+        let open = popover.is_some();
+        let tint = if open {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        };
+        let share = crate::i18n::t_resolved("Share", cx);
+        div()
+            .relative()
+            .flex_shrink_0()
+            .child(
+                div()
+                    .id("share-note")
+                    .a11y_button(share.text)
+                    .a11y_language(share.locale)
+                    .aria_expanded(open)
+                    .size(px(28.))
+                    .rounded(radius::FULL)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_color(tint)
+                    .when(open, |view| view.bg(colors.accent))
+                    .hover(|view| view.bg(colors.accent).text_color(colors.foreground))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_share(window, cx)))
+                    .group("note-share")
+                    .child(
+                        icon("editor/Share08Icon.svg", 16., tint)
+                            .group_hover("note-share", |style| style.text_color(colors.foreground)),
+                    ),
+            )
+            .when_some(popover, |view, popover| {
+                view.child(sharing::anchor(popover))
+            })
+    }
+
+    /// The dock's button on this note's page: Record, Stop while live, and Stop dimmed while the
+    /// transcript finalizes. It sends the action it shows.
+    pub(crate) fn dock_record(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let current = self.current.as_ref()?;
+        // Like the rest of the note, hidden while the note is locked.
+        if crate::application::lock::note_access(&current.summary.id, cx)
+            != crate::application::lock::NoteAccess::Open
+        {
+            return None;
         }
         let recording = self.mode == SessionMode::Active;
-        let control = crate::i18n::t_resolved(
-            if recording {
+        let finalizing = self.mode == SessionMode::Finalizing;
+        let label = crate::i18n::t_resolved(
+            if recording || finalizing {
                 "Stop"
             } else if self.details.is_welcome == Some(true) {
                 "Join & record"
@@ -3670,38 +3717,21 @@ impl NoteView {
             },
             cx,
         );
-        div()
-            .id("record-note")
-            .mx_1()
-            .h(px(28.))
-            .pl(px(8.))
-            .pr(px(12.))
-            .rounded(radius::FULL)
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .gap(px(6.))
-            .border_1()
-            .border_color(colors.border)
-            .when(recording, |view| view.bg(colors.card))
-            .hover(|view| view.bg(colors.accent))
-            .text_sm()
-            .line_height(px(20.))
-            .font_weight(crate::ui::theme::MEDIUM)
-            .text_color(colors.foreground)
-            .cursor_pointer()
-            .a11y_button(control.text)
-            .a11y_language(control.locale)
-            .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
-            .map(|view| {
-                if recording {
-                    view.child(icon("editor/SquareIcon.svg", 12., rgb(RECORD_RED).into()))
-                        .child(control.text)
-                } else {
-                    view.child(record_mark()).child(control.text)
-                }
-            })
-            .into_any_element()
+        Some(
+            crate::chat::dock_button(
+                "record-note",
+                label,
+                recording || finalizing,
+                !finalizing,
+                None,
+                window,
+                cx,
+            )
+            .when(!finalizing, |button| {
+                button
+                    .on_click(cx.listener(move |this, _, _, cx| this.start_or_stop(!recording, cx)))
+            }),
+        )
     }
 
     fn header(
@@ -3742,10 +3772,14 @@ impl NoteView {
         // Only the breadcrumb sits over the memo it hands Enter and the arrows on to.
         self.title
             .update(cx, |title, _| title.set_editor_keys(breadcrumb));
-        // Shipping's breadcrumb title is `w-fit` over the title and its placeholder, capped at
-        // `max-w-56`; the input itself draws 14px text.
+        // The title is `w-fit` over itself and its placeholder, uncapped so a long title fills the
+        // room up to the tabs and actions before it ends in an ellipsis; the input draws 14px
+        // semibold text.
         let title_width = {
-            let font = window.text_style().font();
+            let font = gpui::Font {
+                weight: gpui::FontWeight::SEMIBOLD,
+                ..window.text_style().font()
+            };
             let measure = |text: &str| {
                 let run = gpui::TextRun {
                     len: text.len(),
@@ -3762,7 +3796,7 @@ impl NoteView {
             };
             let title = self.title.read(cx).buffer.text.clone();
             let untitled = crate::i18n::t("Untitled", cx);
-            (measure(&title).max(measure(untitled)) + px(2.)).min(px(224.))
+            measure(&title).max(measure(untitled)) + px(2.)
         };
         let in_title_bar = self.title_bar.is_some();
         let header = div()
@@ -3773,9 +3807,12 @@ impl NoteView {
                 |header| header.flex_1().min_w_0().h_full(),
                 |header| header.h(px(48.)).flex_shrink_0().pb(px(2.)),
             )
-            // A standalone window's header starts after the macOS traffic lights.
+            // A standalone window's header starts after the macOS traffic lights, where the main
+            // window's first control does; `TitleBarLeading` insets one in the title bar.
             .pl(if self.standalone && cfg!(target_os = "macos") {
-                crate::zoom::window_controls_gutter(cx) + px(4.)
+                crate::zoom::window_controls_gutter(cx)
+            } else if in_title_bar {
+                px(0.)
             } else {
                 px(12.)
             })
@@ -3783,72 +3820,90 @@ impl NoteView {
             .items_center()
             .gap(px(2.))
             .on_mouse_down(MouseButton::Left, |_, window, cx| window.blur(cx))
-            .when(switcher, |view| {
-                view.child(self.view_switcher(&tabs, &current, colors, cx))
-            })
-            .when(inline_title, |view| {
-                view.child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .w(title_width)
-                        .when(switcher, |view| view.ml_2())
-                        .child(self.title.clone()),
-                )
-            })
-            .when(breadcrumb, |view| {
-                let folder = folder_label(&self.details.folder_path);
-                view.child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap_1()
-                        .when(!folder.is_empty(), |view| {
-                            view.child(
-                                div()
-                                    .id("note-breadcrumb-folder")
-                                    .debug_selector(|| "note-breadcrumb-folder".into())
-                                    .a11y_link(folder.clone())
-                                    .min_w_0()
-                                    .max_w(px(144.))
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(colors.muted_foreground)
-                                    .hover(|view| view.text_color(colors.foreground))
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        cx.emit(NoteEvent::Open(this.folder_route()))
-                                    }))
-                                    .child(folder),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(colors.muted_foreground)
-                                    .child("/"),
-                            )
-                        })
-                        .child(
+            // The title's side takes only the room the tabs and actions leave: the title gives way
+            // first, and starts in the same place on every tab.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .when(inline_title, |view| {
+                        view.child(
                             div()
                                 .flex()
                                 .min_w_0()
                                 .w(title_width)
                                 .child(self.title.clone()),
-                        ),
-                )
-            })
-            // A standalone window's header is its macOS title bar, as is the main window's there.
-            .child(if self.standalone || in_title_bar {
-                crate::platform::windows::title_area()
-            } else {
-                div().flex_1().min_w_0()
-            })
+                        )
+                    })
+                    .when(breadcrumb, |view| {
+                        let folder = folder_label(&self.details.folder_path);
+                        view.child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .items_center()
+                                .gap_1()
+                                .when(!folder.is_empty(), |view| {
+                                    view.child(
+                                        div()
+                                            .id("note-breadcrumb-folder")
+                                            .debug_selector(|| "note-breadcrumb-folder".into())
+                                            .a11y_link(folder.clone())
+                                            .min_w_0()
+                                            .max_w(px(144.))
+                                            .truncate()
+                                            .text_sm()
+                                            .text_color(colors.muted_foreground)
+                                            .hover(|view| view.text_color(colors.foreground))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                cx.emit(NoteEvent::Open(this.folder_route()))
+                                            }))
+                                            .child(folder),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_color(colors.muted_foreground)
+                                            .child("/"),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .min_w_0()
+                                        .w(title_width)
+                                        .child(self.title.clone()),
+                                ),
+                        )
+                    })
+                    // A standalone window's header is its macOS title bar, as is the main window's
+                    // there.
+                    .child(if self.standalone || in_title_bar {
+                        crate::platform::windows::title_area()
+                    } else {
+                        div().flex_1().min_w_0()
+                    }),
+            )
+            // The tabs lead the actions; once the title is gone, the open tab's label truncates.
             .child(
                 div()
                     .flex()
-                    .flex_shrink_0()
+                    .min_w_0()
                     .items_center()
+                    .when(switcher, |view| {
+                        view.child(
+                            div()
+                                .flex()
+                                .min_w_0()
+                                .mr_2()
+                                .child(self.view_switcher(&tabs, &current, colors, cx)),
+                        )
+                    })
                     .when(has_share_comments, |view| {
                         let tint = if comments_open {
                             colors.foreground
@@ -3903,6 +3958,7 @@ impl NoteView {
                             .a11y_language(more.locale)
                             .aria_expanded(self.menu)
                             .size(px(28.))
+                            .flex_shrink_0()
                             .rounded(radius::FULL)
                             .flex()
                             .items_center()
@@ -4265,38 +4321,6 @@ impl NoteView {
         )
         .with_priority(1)
     }
-}
-
-/// Shipping's `RecordingIcon`: a red squircle dot over a halo running Tailwind's
-/// `animate-ping` (scale to 2x and fade out over the first 75% of each second).
-fn record_mark() -> impl IntoElement {
-    let red = gpui::Hsla::from(rgb(RECORD_RED));
-    div()
-        .size(px(12.))
-        .relative()
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .absolute()
-                .rounded(radius::FULL)
-                .bg(red.opacity(0.4))
-                .with_animation(
-                    "record-ping",
-                    Animation::new(Duration::from_secs(1)).repeat(),
-                    |halo, delta| {
-                        let progress = 1. - (1. - (delta / 0.75).min(1.)).powi(3);
-                        let size = 10. * (1. + progress);
-                        halo.size(px(size))
-                            .top(px(6. - size / 2.))
-                            .left(px(6. - size / 2.))
-                            .opacity(1. - progress)
-                    },
-                ),
-        )
-        .child(div().size(px(8.)).rounded(radius::FULL).bg(red))
 }
 
 /// GPUI svgs do not inherit text color, so every icon names its own.
@@ -5025,9 +5049,24 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// The header's Stop and the ••• menu's Stop listening toggled on click, so a recording that
-    /// ended before the note repainted turned a click on the visible Stop into a new recording,
-    /// and a Record shown before a recording started elsewhere stopped it.
+    /// The note beside its dock button, as the workspace and the note's own window lay them out.
+    struct Docked(Entity<NoteView>);
+
+    impl Render for Docked {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let button = self.0.update(cx, |note, cx| note.dock_record(window, cx));
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(div().flex_1().min_h_0().child(self.0.clone()))
+                .children(button)
+        }
+    }
+
+    /// The Stop and the ••• menu's Stop listening toggled on click, so a recording that ended
+    /// before the note repainted turned a click on the visible Stop into a new recording, and a
+    /// Record shown before a recording started elsewhere stopped it.
     #[gpui::test]
     fn recording_controls_send_the_action_they_show(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -5044,8 +5083,10 @@ mod tests {
         .summary
         .id;
         cx.update(crate::ui::theme::UiFonts::init);
-        let (note, cx) =
-            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let (docked, cx) = cx.add_window_view(|window, cx| {
+            Docked(cx.new(|cx| NoteView::new(runtime.clone(), window, cx)))
+        });
+        let note = docked.read_with(cx, |docked, _| docked.0.clone());
         let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         cx.update(|_, cx| {
             let sent = sent.clone();
@@ -5106,8 +5147,9 @@ mod tests {
                     });
                     gpui::point(menu.left() + px(40.), menu.top() + top + px(16.))
                 } else {
-                    // Record and Stop sit just before More.
-                    gpui::point(more.left() - px(24.), more.center().y)
+                    cx.debug_bounds("record-note")
+                        .expect("the dock shows Record or Stop")
+                        .center()
                 };
                 cx.simulate_mouse_down(target, MouseButton::Left, gpui::Modifiers::none());
                 // The recording changes after the press is drawn and before the release is.
@@ -5115,7 +5157,7 @@ mod tests {
                 cx.simulate_mouse_up(target, MouseButton::Left, gpui::Modifiers::none());
                 let got = std::mem::take(&mut *sent.borrow_mut());
                 if got != [expected.clone()] {
-                    let control = if in_menu { "menu" } else { "header" };
+                    let control = if in_menu { "menu" } else { "dock" };
                     wrong.push(format!(
                         "{control} shown {shown:?}, released {clicked:?}: {got:?}"
                     ));
@@ -5123,6 +5165,14 @@ mod tests {
             }
         }
         assert!(wrong.is_empty(), "{wrong:#?}");
+
+        // Locked, the note hides its dock button with the rest of it.
+        cx.update(|_, cx| {
+            crate::application::lock::install_for_test(runtime.clone(), [id.clone()].into(), cx)
+        });
+        note.update(cx, |_, cx| cx.notify());
+        settle(cx, |cx| cx.debug_bounds("note-more").is_none());
+        assert!(cx.debug_bounds("record-note").is_none());
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 

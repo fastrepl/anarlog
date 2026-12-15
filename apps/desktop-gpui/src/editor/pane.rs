@@ -49,6 +49,7 @@ use crate::{
         input::{InputEvent, TextInput, TitleToEditorAction},
         theme::theme,
     },
+    workspace::resource_list::{MenuItem, native_context_menu},
 };
 
 const REMOTELY_DELETED_MESSAGE: &str =
@@ -424,6 +425,7 @@ fn spell_row_key(row: &surface::Row) -> Option<SpellRowKey> {
     })
 }
 
+#[derive(Clone)]
 pub(super) struct SpellMenu {
     pub(super) doc_range: Range<usize>,
     pub(super) revision: u64,
@@ -1191,7 +1193,12 @@ impl EditorPane {
             .collect()
     }
 
-    fn open_spell_menu(&mut self, click: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+    fn open_spell_menu(
+        &mut self,
+        click: Point<Pixels>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         self.spell_menu = None;
         if self.read_only {
             return false;
@@ -1214,7 +1221,11 @@ impl EditorPane {
         else {
             return false;
         };
-        let Some(revision) = self.model.as_ref().map(|model| model.revision) else {
+        let Some((revision, root)) = self
+            .model
+            .as_ref()
+            .map(|model| (model.revision, model.document.root.clone()))
+        else {
             return false;
         };
         let Some(word) = layout.row.text.get(word_bytes.clone()) else {
@@ -1236,16 +1247,59 @@ impl EditorPane {
         } else {
             gpui::point(px(12.), px(40.))
         };
-        self.spell_menu = Some(SpellMenu {
+        let menu = SpellMenu {
             doc_range: doc_start..doc_end,
             revision,
             word,
             suggestions,
             position,
             selected: 0,
-        });
+        };
+        let mut items: Vec<_> = menu
+            .suggestions
+            .iter()
+            .map(|suggestion| MenuItem::new(suggestion.clone()))
+            .collect();
+        if items.is_empty() {
+            items.push(MenuItem::new("No suggestions").disabled(true));
+        }
+        items.push(MenuItem::new("Ignore Spelling").after_separator());
+        items.push(MenuItem::new("Add to Dictionary"));
+        let chosen = menu.clone();
+        if !native_context_menu(click, &items, window, cx, move |this, index, window, cx| {
+            this.choose_native_spelling(chosen, &root, index, window, cx)
+        }) {
+            self.spell_menu = Some(menu);
+        }
         cx.notify();
         true
+    }
+
+    /// Runs a row picked in the native spelling menu, which has a placeholder row when there
+    /// are no suggestions.
+    pub(super) fn choose_native_spelling(
+        &mut self,
+        menu: SpellMenu,
+        root: &super::document::NodeRef,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // A document edited or replaced while the menu was open has a new root, and a replaced
+        // one restarts its revision, so only the root shows the range still holds.
+        if !self
+            .model
+            .as_ref()
+            .is_some_and(|model| Arc::ptr_eq(&model.document.root, root))
+        {
+            return;
+        }
+        let placeholder = usize::from(menu.suggestions.is_empty());
+        self.spell_menu = Some(SpellMenu {
+            selected: index.saturating_sub(placeholder),
+            ..menu
+        });
+        self.activate_spell_menu_selection(window, cx);
     }
 
     pub(super) fn activate_spell_menu_selection(
@@ -6764,8 +6818,8 @@ impl Render for EditorPane {
             })
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                    if this.open_spell_menu(event.position, cx) {
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    if this.open_spell_menu(event.position, window, cx) {
                         cx.stop_propagation();
                     }
                 }),

@@ -50,3 +50,4 @@ pub(crate) use shell::{
     GoBack, GoForward, KEY_CONTEXT, OpenPicker, StartMeeting, ToggleChat, ToggleSidebar,
 };
 pub use shell::{StartupNoteList, WorkspaceAction, WorkspaceView};
+pub(crate) use sidebar::nav_item;

@@ -33,6 +33,8 @@ use gpui::{
 };
 
 const WINDOW: (f32, f32) = (910., 600.);
+/// The star leading Home's Star on GitHub button.
+const STAR_PROMPT_STAR: (f32, f32) = (710., 79.);
 
 fn main() {
     let Some(out) = std::env::var_os("ANLG_SCREENS_DIR").map(PathBuf::from) else {
@@ -162,6 +164,10 @@ fn main() {
         navigation(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("list-sidebars") {
+        list_sidebars(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("toasts") {
         toasts(&mut cx, window, &out);
         return;
@@ -192,6 +198,14 @@ fn main() {
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("meeting-info-self") {
         meeting_info_self(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("header-tabs") {
+        header_tabs(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("star-prompt") {
+        star_prompt(&mut cx, window, &out);
         return;
     }
 
@@ -247,9 +261,9 @@ fn main() {
         Route::Session(SessionId("s-critique".into())),
     );
     capture(&mut cx, window, &out, "note-summary");
-    click(&mut cx, window, 141., 70.);
+    click(&mut cx, window, 781., 70.);
     capture(&mut cx, window, &out, "note-memos");
-    click(&mut cx, window, 154., 70.);
+    click(&mut cx, window, 818., 70.);
     capture(&mut cx, window, &out, "note-transcript");
     // Note pages hide the sidebar; its shortcut still shows it for the visit.
     type_text(&mut cx, window, &["cmd-\\"]);
@@ -450,6 +464,25 @@ fn navigation(
     capture(cx, window, out, "nav-settings");
 }
 
+/// The list sidebars of Folders, Templates, Automations and Contacts after the main window's
+/// navigation sidebar, to compare their rows, search fields and back arrows with it.
+fn list_sidebars(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    for (name, route) in [
+        ("list-sidebar-main", Route::Home),
+        ("list-sidebar-folders", Route::Folders),
+        ("list-sidebar-templates", Route::Templates),
+        ("list-sidebar-automations", Route::Automations),
+        ("list-sidebar-contacts", Route::Contacts),
+    ] {
+        open(cx, window, route);
+        capture(cx, window, out, name);
+    }
+}
+
 /// Settings → General's spoken-languages field: its placeholder, one chip, a chip beside typed
 /// text, and chips wrapping onto a second line.
 fn language_chips(
@@ -477,6 +510,112 @@ fn language_chips(
     );
     settle(cx);
     capture(cx, window, out, "language-chips-wrapped");
+}
+
+/// A note header with view tabs: the title keeps its place on every tab, and a long title ends
+/// in an ellipsis before the tabs or actions give way, beside the docked chat and at the
+/// windows' minimum widths.
+/// Home's GitHub star card, which the fictional library's three finished meetings bring up:
+/// Star on GitHub at rest, then frame by frame its star filling in under the pointer and the
+/// starring pop with small stars, up to GitHub opening and the card leaving.
+fn star_prompt(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    let frame = |cx: &mut HeadlessAppContext, event: PlatformInput| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_event(event, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let step = Duration::from_millis(40);
+    capture(cx, window, out, "star-prompt-rest");
+    frame(
+        cx,
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(STAR_PROMPT_STAR.0), px(STAR_PROMPT_STAR.1)),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }),
+    );
+    for at in (0..=320).step_by(40) {
+        capture(cx, window, out, &format!("star-prompt-hover-{at:03}ms"));
+        cx.advance_clock(step);
+        cx.run_until_parked();
+    }
+    let position = point(px(STAR_PROMPT_STAR.0), px(STAR_PROMPT_STAR.1));
+    frame(
+        cx,
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    );
+    frame(
+        cx,
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }),
+    );
+    for at in (0..=480).step_by(40) {
+        capture(cx, window, out, &format!("star-prompt-click-{at:03}ms"));
+        cx.advance_clock(step);
+        cx.run_until_parked();
+    }
+}
+
+fn header_tabs(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "header-tabs-summary");
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
+    capture(cx, window, out, "header-tabs-transcript");
+    pointer(cx, window, 455., 300.);
+    sql(
+        runtime,
+        "UPDATE sessions SET title = 'Vendor review with Northwind procurement, security, legal and finance on the analytics renewal' WHERE id = 's-vendor'",
+    );
+    open(cx, window, Route::Session(SessionId("s-critique".into())));
+    open(cx, window, Route::Session(SessionId("s-vendor".into())));
+    capture(cx, window, out, "header-tabs-long");
+    chat(cx, window, |chat, window, cx| {
+        chat.event(ChatEvent::OpenRightPanel, window, cx)
+    });
+    capture(cx, window, out, "header-tabs-chat-docked");
+    // Beside the docked chat's 320 points, windows 820 and 740 wide leave the note 500 and 420;
+    // then the main window's minimum with the chat docked, and the note window's minimum.
+    for (width, docked) in [(820., true), (740., true), (500., true), (420., false)] {
+        if !docked {
+            chat(cx, window, |chat, window, cx| {
+                chat.event(ChatEvent::Close, window, cx)
+            });
+        }
+        cx.update_window(window.into(), |_, window, cx| {
+            window.resize(size(px(width), px(WINDOW.1)));
+            window.bounds_changed(cx);
+        })
+        .unwrap();
+        settle(cx);
+        let name = if docked {
+            format!("header-tabs-chat-docked-{width}")
+        } else {
+            format!("header-tabs-{width}")
+        };
+        capture(cx, window, out, &name);
+    }
 }
 
 /// The transcript, its speaker picker and a live note's captions once the self contact is
@@ -696,7 +835,7 @@ fn app_links_and_transcript_selection(
     capture(cx, window, out, "note-app-links");
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     // The select circles of "It does." (Speaker 2) and the Speaker 3 segment after it.
     click(cx, window, 20., 460.);
     click(cx, window, 20., 529.);
@@ -704,7 +843,7 @@ fn app_links_and_transcript_selection(
     click(cx, window, 393., 521.);
     capture(cx, window, out, "transcript-selection-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
 }
 
 /// Every settings page, then Voice's provider and model menus.
@@ -794,23 +933,24 @@ impl desktop_gpui::meeting::upload::Files for NoFiles {
 }
 
 /// Hold the fake model's brief and summary halfway until their streaming captures are taken.
-static BRIEF_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static SUMMARY_GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static BRIEF_GATE: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(false));
+static SUMMARY_GATE: std::sync::LazyLock<tokio::sync::watch::Sender<bool>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(false));
 
 fn gated(
     first: &'static str,
     rest: &'static str,
-    gate: &'static std::sync::atomic::AtomicBool,
+    gate: &'static tokio::sync::watch::Sender<bool>,
 ) -> futures::stream::BoxStream<
     'static,
     desktop_runtime::Result<desktop_gpui::meeting::ai::ProviderEvent>,
 > {
     use desktop_gpui::meeting::ai::ProviderEvent;
     use futures::StreamExt;
+    let mut open = gate.subscribe();
     let rest = futures::stream::once(async move {
-        while !gate.load(std::sync::atomic::Ordering::Acquire) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let _ = open.wait_for(|open| *open).await;
         Ok(ProviderEvent::Text(rest.into()))
     });
     futures::stream::iter([Ok(ProviderEvent::Text(first.into()))])
@@ -914,7 +1054,7 @@ fn ai_features(
     type_text(cx, window, &["escape"]);
     click(cx, window, BRIEF.0, BRIEF.1);
     capture(cx, window, out, "ai-brief-streaming");
-    BRIEF_GATE.store(true, std::sync::atomic::Ordering::Release);
+    BRIEF_GATE.send_replace(true);
     settle(cx);
     capture(cx, window, out, "ai-brief");
 
@@ -977,7 +1117,7 @@ fn ai_features(
     settle(cx);
     settle(cx);
     capture(cx, window, out, "ai-upload-summary");
-    SUMMARY_GATE.store(true, std::sync::atomic::Ordering::Release);
+    SUMMARY_GATE.send_replace(true);
     let saved = || {
         let reply = runtime
             .submit(|services| async move {
@@ -1789,7 +1929,6 @@ fn processing_choice(
         }) {
             break;
         }
-        std::thread::sleep(Duration::from_millis(10));
     }
     capture(cx, window, out, "processing-trial-started");
     click(cx, window, 455., 371.);
@@ -2182,7 +2321,7 @@ fn sharing(
     capture(cx, window, out, "shared-note-revoked");
     // The Research folder's Default access row and its share dialog, signed in.
     open(cx, window, Route::Folders);
-    click(cx, window, 100., 218.);
+    click(cx, window, 100., 186.);
     capture(cx, window, out, "folder-default-access");
     click(cx, window, 840., 24.);
     capture(cx, window, out, "folder-share-pro");
@@ -2202,7 +2341,7 @@ fn note_depth(
 ) {
     // The active summary tab opens the template picker.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    click(cx, window, 62., 70.);
+    click(cx, window, 703., 70.);
     capture(cx, window, out, "summary-picker");
     type_text(cx, window, &["escape"]);
     // A transcript without a summary offers to generate one.
@@ -2212,12 +2351,12 @@ fn note_depth(
     // opens the speaker picker.
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-vendor");
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     capture(cx, window, out, "transcript-edit");
     click(cx, window, 44., 115.);
     capture(cx, window, out, "transcript-speaker");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 122., 70.);
+    click(cx, window, 777., 70.);
     // A note without a memo document: the empty editor with suggested templates.
     open(cx, window, Route::Session(SessionId("s-intro".into())));
     capture(cx, window, out, "memo-templates");
@@ -2293,7 +2432,7 @@ fn note_header(
     type_text(cx, window, &["escape"]);
     // The active summary tab's right-click menu.
     open(cx, window, Route::Session(SessionId("s-critique".into())));
-    right_click(cx, window, 62., 70.);
+    right_click(cx, window, 703., 70.);
     capture(cx, window, out, "summary-tab-menu");
     click(cx, window, 700., 400.);
 }
@@ -2650,15 +2789,15 @@ fn note_title(
     set_live(cx, None);
     open(cx, window, Route::Session(SessionId("s-vendor".into())));
     capture(cx, window, out, "note-title-recorded");
-    // Typing where the title sits beside the view tabs, then Enter.
-    click(cx, window, 240., 63.);
+    // Typing in the title, which leads the header whatever its tabs, then Enter.
+    click(cx, window, 40., 63.);
     write(cx, window, "Vendor review");
     type_text(cx, window, &["enter"]);
     capture(cx, window, out, "note-title-recorded-typed");
     open(cx, window, Route::Session(SessionId("s-critique".into())));
     capture(cx, window, out, "note-title-summary");
     // The Memos tab of a summarized note.
-    click(cx, window, 150., 63.);
+    click(cx, window, 781., 63.);
     capture(cx, window, out, "note-title-summary-memos");
 }
 
@@ -2675,7 +2814,7 @@ fn transcript_files(
     std::fs::create_dir_all(&audio).unwrap();
     std::fs::write(audio.join("audio.wav"), wav(20)).unwrap();
     open(cx, window, Route::Session(SessionId("s-voice-memo".into())));
-    click(cx, window, TRANSCRIPT_TAB_LIVE.0, TRANSCRIPT_TAB_LIVE.1);
+    click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
     capture(cx, window, out, "transcript-audio-empty");
     click(cx, window, 888., 70.);
     capture(cx, window, out, "note-menu-audio");
@@ -2740,18 +2879,18 @@ fn transcript_files(
 
     open(cx, window, Route::Session(SessionId("s-retro".into())));
     click(cx, window, TRANSCRIPT_TAB_AFTER.0, TRANSCRIPT_TAB_AFTER.1);
-    right_click(cx, window, 132., 70.);
+    right_click(cx, window, 777., 70.);
     capture(cx, window, out, "transcript-tab-menu");
     right_click(cx, window, 600., 120.);
     capture(cx, window, out, "timeline-menu");
     click(cx, window, 600., 400.);
     // In edit mode a click selects the second segment; ⌘⇧↓ extends to the last one.
-    click(cx, window, 132., 70.);
+    click(cx, window, 777., 70.);
     click(cx, window, 230., 238.);
     type_text(cx, window, &["cmd-shift-down"]);
     capture(cx, window, out, "transcript-selection");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 132., 70.);
+    click(cx, window, 777., 70.);
 }
 
 type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Transcription>>;
@@ -2760,10 +2899,10 @@ type Pending = futures::future::BoxFuture<'static, desktop_runtime::Result<Trans
 const RETRANSCRIBE: (f32, f32) = (391., 446.);
 const STOP_TRANSCRIPTION: (f32, f32) = (455., 449.);
 
-/// The transcript tab of a finished meeting (Summary, Memos, Transcript) and of a live one
-/// (Memos, Transcript), by window position.
-const TRANSCRIPT_TAB_AFTER: (f32, f32) = (174., 70.);
-const TRANSCRIPT_TAB_LIVE: (f32, f32) = (107., 70.);
+/// The Transcript tab, by window position: the tabs end just before the header's actions, so it
+/// sits beside a finished note's share and More buttons, and beside a live meeting's Stop.
+const TRANSCRIPT_TAB_AFTER: (f32, f32) = (818., 70.);
+const TRANSCRIPT_TAB_LIVE: (f32, f32) = (768., 70.);
 
 fn set_live(cx: &mut HeadlessAppContext, live: Option<LiveMeeting>) {
     cx.update(|cx| {
@@ -3080,12 +3219,14 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
             .execute(services.db.pool())
             .await
             .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-            sqlx::query(
-                "INSERT INTO app_settings (id, value_json) VALUES ('github_star_prompt_answered', 'true')",
-            )
-            .execute(services.db.pool())
-            .await
-            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            if std::env::var("ANLG_SCREENS_ONLY").as_deref() != Ok("star-prompt") {
+                sqlx::query(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('github_star_prompt_answered', 'true')",
+                )
+                .execute(services.db.pool())
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            }
             Ok(())
         })
         .unwrap();
@@ -3126,6 +3267,12 @@ fn updates(
     // With automatic updates on, the downloaded update's one toast takes the notice's place.
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "update-ready-toast");
+    // Restart counts down in its button before the app restarts; clicking it again cancels.
+    click(cx, window, 612., 560.);
+    capture(cx, window, out, "update-restarting");
+    click(cx, window, 612., 560.);
+    pointer(cx, window, 600., 30.);
+    capture(cx, window, out, "update-restart-cancelled");
     open(cx, window, Route::Settings("app".into()));
     pointer(cx, window, 600., 30.);
     capture(cx, window, out, "settings-update-ready");
@@ -3206,22 +3353,22 @@ fn capture_onboarding(
     cx.update(|cx| cx.remove_global::<OnboardingPreview>());
 }
 
-/// Templates and folders, by window position: list rows are 36px tall from y=110.
+/// Templates and folders, by window position: list rows are 30px apart, centred from y=96.
 fn templates_and_folders(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Templates);
-    click(cx, window, 100., 146.);
+    click(cx, window, 100., 126.);
     capture(cx, window, out, "templates-favorite");
-    click(cx, window, 100., 110.);
+    click(cx, window, 100., 96.);
     capture(cx, window, out, "templates-auto");
-    click(cx, window, 100., 254.);
-    click(cx, window, 154., 23.);
+    click(cx, window, 100., 216.);
+    click(cx, window, 150., 23.);
     capture(cx, window, out, "templates-sort");
-    click(cx, window, 154., 23.);
-    click(cx, window, 182., 23.);
+    click(cx, window, 150., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "templates-pro-required");
     // Pro comes from the app-wide account; reset it so later captures stay signed out.
     cx.update(|cx| {
@@ -3244,15 +3391,15 @@ fn templates_and_folders(
             cx,
         )
     });
-    click(cx, window, 100., 146.);
+    click(cx, window, 100., 126.);
     pointer(cx, window, 500., 200.);
     capture(cx, window, out, "templates-pro");
     cx.update(|cx| desktop_gpui::product::account::set(Default::default(), cx));
     open(cx, window, Route::Folders);
-    click(cx, window, 182., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "folders-new");
     click(cx, window, 10., 590.);
-    click(cx, window, 100., 218.);
+    click(cx, window, 100., 186.);
     capture(cx, window, out, "folders-research");
     click(cx, window, 231., 24.);
     capture(cx, window, out, "folders-picker");
@@ -3273,12 +3420,12 @@ fn automations(
     out: &std::path::Path,
 ) {
     for (name, y) in [
-        ("automations-drive", 134.),
-        ("automations-slack", 170.),
-        ("automations-markdown", 278.),
-        ("automations-workflow", 355.),
-        ("automations-archive", 409.),
-        ("automations-blank", 463.),
+        ("automations-drive", 122.),
+        ("automations-slack", 152.),
+        ("automations-markdown", 242.),
+        ("automations-workflow", 314.),
+        ("automations-archive", 360.),
+        ("automations-blank", 406.),
     ] {
         click(cx, window, 100., y);
         pointer(cx, window, 500., 590.);
@@ -3300,7 +3447,7 @@ fn automations(
         }
     }
     // The workflow's trigger select and actions menu, then a row's context menu.
-    click(cx, window, 100., 355.);
+    click(cx, window, 100., 314.);
     click(cx, window, 466., 266.);
     capture(cx, window, out, "automations-trigger-menu");
     click(cx, window, 466., 266.);
@@ -3312,7 +3459,7 @@ fn automations(
         window,
         [PlatformInput::MouseDown(MouseDownEvent {
             button: MouseButton::Right,
-            position: point(px(100.), px(409.)),
+            position: point(px(100.), px(360.)),
             modifiers: Modifiers::default(),
             click_count: 1,
             first_mouse: false,
@@ -3341,7 +3488,7 @@ fn automations(
             cx,
         )
     });
-    click(cx, window, 100., 355.);
+    click(cx, window, 100., 314.);
     click(cx, window, 840., 24.);
     pointer(cx, window, 500., 590.);
     capture(cx, window, out, "automations-pro-disabled");
@@ -3350,7 +3497,7 @@ fn automations(
     capture(cx, window, out, "automations-pro-enabled");
     cx.update(|cx| desktop_gpui::product::account::set(Default::default(), cx));
     // Last: opening the chat automation stores its workflow at the top of the list.
-    click(cx, window, 100., 517.);
+    click(cx, window, 100., 452.);
     pointer(cx, window, 500., 590.);
     capture(cx, window, out, "automations-chat");
 }
@@ -3385,7 +3532,7 @@ fn contacts(
     click(cx, window, 393., 293.);
     capture(cx, window, out, "contacts-company");
     click(cx, window, 700., 580.);
-    click(cx, window, 182., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "contacts-new-person");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Human("h-maya".into()));

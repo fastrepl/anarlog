@@ -453,6 +453,9 @@ pub struct TextInput {
     pub buffer: TextBuffer,
     focus: FocusHandle,
     layout: Option<(Bounds<Pixels>, ShapedLine)>,
+    /// An unfocused breadcrumb title too long for its room, as painted: cut with an ellipsis.
+    /// `layout` keeps the whole line, which still maps clicks and accessibility ranges.
+    ellipsized: Option<ShapedLine>,
     placeholder: String,
     /// The accessible name, shipping's `aria-label`; without it a screen reader reads the
     /// placeholder.
@@ -506,6 +509,7 @@ impl TextInput {
             buffer: TextBuffer::default(),
             focus: cx.focus_handle(),
             layout: None,
+            ellipsized: None,
             placeholder: placeholder.into(),
             label: None,
             scroll: px(0.),
@@ -575,6 +579,7 @@ impl TextInput {
     }
 
     /// Shipping's breadcrumb title: neutral-700 text in light mode, underlined while focused.
+    /// It is always semibold, and ends in an ellipsis while unfocused and too long for its room.
     pub fn breadcrumb(mut self) -> Self {
         self.breadcrumb = true;
         self.editor_keys = true;
@@ -665,10 +670,9 @@ impl TextInput {
             line.closest_index_for_x(pixel_width.max(px(0.)))
                 .min(self.buffer.text.len())
         } else {
-            let style = window.text_style();
             let run = TextRun {
                 len: self.buffer.text.len(),
-                font: style.font(),
+                font: self.line_font(window),
                 color: gpui::black(),
                 background_color: None,
                 underline: None,
@@ -690,6 +694,15 @@ impl TextInput {
         self.focus.focus(window, cx);
         self.reset_caret(cx);
         cx.notify();
+    }
+
+    /// A single line's font: the window's, semibold for a breadcrumb title.
+    fn line_font(&self, window: &Window) -> gpui::Font {
+        let mut font = window.text_style().font();
+        if self.breadcrumb {
+            font.weight = gpui::FontWeight::SEMIBOLD;
+        }
+        font
     }
 
     pub fn cursor_pixel_x(&self) -> Pixels {
@@ -1576,15 +1589,15 @@ impl TextInput {
         _: &mut Context<Self>,
     ) -> Point<Pixels> {
         let colors = theme(window);
-        let style = window.text_style();
         let showing_placeholder = self.buffer.text.is_empty();
-        let text = if showing_placeholder {
+        let text: SharedString = if showing_placeholder {
             self.placeholder.clone()
         } else if self.secret {
             "*".repeat(self.buffer.text.len())
         } else {
             self.buffer.text.clone()
-        };
+        }
+        .into();
         let text_color = if self.breadcrumb && !is_dark(window) {
             rgb(0x404040).into()
         } else if self.muted {
@@ -1598,9 +1611,10 @@ impl TextInput {
                 thickness: px(1.),
                 wavy: false,
             });
+        let font = self.line_font(window);
         let run = TextRun {
             len: text.len(),
-            font: style.font(),
+            font: font.clone(),
             color: if showing_placeholder {
                 colors.muted_foreground
             } else {
@@ -1622,7 +1636,7 @@ impl TextInput {
         );
         let line = window
             .text_system()
-            .shape_line(text.into(), self.text_size, &runs, None);
+            .shape_line(text.clone(), self.text_size, &runs, None);
         let cursor_x = if showing_placeholder {
             px(0.)
         } else {
@@ -1634,6 +1648,20 @@ impl TextInput {
         } else {
             px(0.)
         };
+        // Unfocused, the title has no caret to leave room for.
+        self.ellipsized = (self.breadcrumb
+            && !showing_placeholder
+            && !self.focus.is_focused(window)
+            && line.width > bounds.size.width)
+            .then(|| {
+                let (text, runs) = window
+                    .text_system()
+                    .line_wrapper(font, self.text_size)
+                    .truncate_line(text, bounds.size.width, "…", &runs, gpui::TruncateFrom::End);
+                window
+                    .text_system()
+                    .shape_line(text, self.text_size, &runs, None)
+            });
         let origin = point(bounds.left() - self.scroll, bounds.top());
         let line_bounds = Bounds::new(origin, bounds.size);
         {
@@ -1660,6 +1688,7 @@ impl TextInput {
         let Some((_, line)) = self.layout.clone() else {
             return;
         };
+        let painted = self.ellipsized.clone().unwrap_or_else(|| line.clone());
         let selected = self.buffer.selection();
         if self.focus.is_focused(window)
             && (!selected.is_empty()
@@ -1695,7 +1724,7 @@ impl TextInput {
                 },
             ));
         }
-        if let Err(error) = line.paint(
+        if let Err(error) = painted.paint(
             origin,
             bounds.size.height,
             TextAlign::Left,
