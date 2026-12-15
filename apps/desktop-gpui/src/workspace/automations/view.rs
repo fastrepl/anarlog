@@ -109,7 +109,7 @@ pub struct AutomationsView {
 impl AutomationsView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let search =
-            cx.new(|cx| TextInput::new(crate::i18n::t("Search automations...", cx), cx).inline());
+            cx.new(|cx| list::sidebar_input(crate::i18n::t("Search automations...", cx), cx));
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
@@ -816,14 +816,10 @@ impl AutomationsView {
         let focused = self.search.focus_handle(cx).is_focused(window);
         let section = |title: &'static str| {
             div()
-                .px_3()
-                .pt_1()
-                .pb_1()
-                .text_xs()
-                .line_height(px(16.))
-                .font_weight(crate::ui::theme::MEDIUM)
-                .text_color(colors.muted_foreground)
-                .child(title)
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(list::section_label(title, colors))
         };
         div()
             .id("automations-nav")
@@ -870,8 +866,7 @@ impl AutomationsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .pt_1()
-                    .map(|view| {
+                    .child(list::list_rows().map(|view| {
                         if items.is_empty() {
                             view.child(list::empty_list(
                                 "ZapIcon",
@@ -885,36 +880,33 @@ impl AutomationsView {
                         } else {
                             view.when(!starters.is_empty(), |view| {
                                 view.child(
-                                    div()
-                                        .pb_2()
-                                        .child(section(crate::i18n::t("Get started", cx)))
-                                        .children(starters.iter().map(|item| {
+                                    section(crate::i18n::t("Get started", cx)).pb_2().children(
+                                        starters.iter().map(|item| {
                                             self.list_item(
                                                 item,
                                                 current.as_ref() == Some(item),
                                                 colors,
                                                 cx,
                                             )
-                                        })),
+                                        }),
+                                    ),
                                 )
                             })
                             .when(!mine.is_empty(), |view| {
-                                view.child(
-                                    div()
-                                        .child(section(crate::i18n::t("My automations", cx)))
-                                        .children(mine.iter().map(|item| {
-                                            self.list_item(
-                                                item,
-                                                current.as_ref() == Some(item),
-                                                colors,
-                                                cx,
-                                            )
-                                        })),
-                                )
+                                view.child(section(crate::i18n::t("My automations", cx)).children(
+                                    mine.iter().map(|item| {
+                                        self.list_item(
+                                            item,
+                                            current.as_ref() == Some(item),
+                                            colors,
+                                            cx,
+                                        )
+                                    }),
+                                ))
                             })
                             .child(self.shared_library.clone())
                         }
-                    }),
+                    })),
             )
             .when_some(self.context.clone(), |view, (position, item)| {
                 view.child(list::drawn_context_menu(
@@ -981,11 +973,11 @@ impl AutomationsView {
             }
         };
         let (click, menu) = (item.clone(), item.clone());
-        list::list_row(key, selected, false, colors)
-            .aria_label(match &subtitle {
-                Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                None => title.clone(),
-            })
+        let label = match &subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(key, label, selected, subtitle.is_some(), colors)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.select(click.clone(), cx);
@@ -1011,41 +1003,14 @@ impl AutomationsView {
             )
             .child(
                 div()
+                    .size(px(16.))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(glyph),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                                    .child(title),
-                            )
-                            .when_some(subtitle, |view, subtitle| {
-                                view.child(
-                                    div()
-                                        .mt(px(2.))
-                                        .truncate()
-                                        .text_xs()
-                                        .line_height(px(16.))
-                                        .text_color(colors.muted_foreground)
-                                        .child(subtitle),
-                                )
-                            }),
-                    ),
+                    .justify_center()
+                    .child(glyph),
             )
+            .child(list::row_label(title, subtitle, colors))
             .into_any_element()
     }
 

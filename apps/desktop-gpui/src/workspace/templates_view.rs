@@ -125,7 +125,7 @@ struct AutoEditor {
 impl TemplatesView {
     pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
         let search =
-            cx.new(|cx| TextInput::new(crate::i18n::t("Search templates...", cx), cx).inline());
+            cx.new(|cx| list::sidebar_input(crate::i18n::t("Search templates...", cx), cx));
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed) {
                 this.context = None;
@@ -864,42 +864,50 @@ impl TemplatesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .map(|view| {
-                        if items.is_empty() {
-                            view.child(
-                                list::empty_list(
-                                    "BookOpenTextIcon",
-                                    if searching {
-                                        "No templates found"
-                                    } else {
-                                        crate::i18n::t("No templates yet", cx)
-                                    },
-                                    colors,
-                                )
-                                .when(!searching, |empty| {
-                                    empty.child(
-                                        div()
-                                            .id("create-first-template")
-                                            .a11y_button("Create my first template")
-                                            .mt_3()
-                                            .text_sm()
-                                            .underline()
-                                            .cursor_pointer()
-                                            .hover(|style| style.text_color(colors.foreground))
-                                            .child("Create my first template")
-                                            .on_click(
-                                                cx.listener(|this, _, _, cx| this.create(cx)),
-                                            ),
+                    .child(
+                        list::list_rows()
+                            .map(|view| {
+                                if items.is_empty() {
+                                    view.child(
+                                        list::empty_list(
+                                            "BookOpenTextIcon",
+                                            if searching {
+                                                "No templates found"
+                                            } else {
+                                                crate::i18n::t("No templates yet", cx)
+                                            },
+                                            colors,
+                                        )
+                                        .when(
+                                            !searching,
+                                            |empty| {
+                                                empty.child(
+                                                    div()
+                                                        .id("create-first-template")
+                                                        .a11y_button("Create my first template")
+                                                        .mt_3()
+                                                        .text_sm()
+                                                        .underline()
+                                                        .cursor_pointer()
+                                                        .hover(|style| {
+                                                            style.text_color(colors.foreground)
+                                                        })
+                                                        .child("Create my first template")
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.create(cx)
+                                                        })),
+                                                )
+                                            },
+                                        ),
                                     )
-                                }),
-                            )
-                        } else {
-                            view.child(div().pt_1().children(items.into_iter().map(|item| {
-                                self.list_item(item.clone(), item == current, colors, cx)
-                            })))
-                        }
-                    })
-                    .child(self.shared_library.clone()),
+                                } else {
+                                    view.children(items.into_iter().map(|item| {
+                                        self.list_item(item.clone(), item == current, colors, cx)
+                                    }))
+                                }
+                            })
+                            .child(self.shared_library.clone()),
+                    ),
             )
             .when_some(self.context.clone(), |view, (position, id)| {
                 view.child(list::drawn_context_menu(
@@ -952,11 +960,11 @@ impl TemplatesView {
             Selection::Mine(id) => Some(id.clone()),
             Selection::Auto => None,
         };
-        list::list_row(key, selected, false, colors)
-            .aria_label(match subtitle {
-                Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                None => title.clone(),
-            })
+        let label = match subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(key, label, selected, subtitle.is_some(), colors)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.select(item.clone(), cx);
@@ -982,29 +990,12 @@ impl TemplatesView {
                     }),
                 )
             })
-            .child(
-                div().flex().items_center().gap_2().child(glyph).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .child(title),
-                        )
-                        .when_some(subtitle, |view, subtitle| {
-                            view.child(
-                                div()
-                                    .truncate()
-                                    .text_xs()
-                                    .line_height(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .child(subtitle),
-                            )
-                        }),
-                ),
-            )
+            .child(glyph)
+            .child(list::row_label(
+                title,
+                subtitle.map(SharedString::from),
+                colors,
+            ))
             .into_any_element()
     }
 

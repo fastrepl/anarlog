@@ -11,7 +11,7 @@ use super::{
     data::{Human, Item, Organization, Selection, SortOption},
     dropdown, focus_input, icon_button, menu_trigger,
     ops::Kind,
-    radio_item, text_sm, text_xs,
+    radio_item, text_xs,
 };
 use crate::ui::a11y::Accessible;
 use crate::{
@@ -20,10 +20,15 @@ use crate::{
         theme::{Theme, radius, theme},
     },
     workspace::{
-        resource_list::{MenuItem, drawn_context_menu, native_context_menu},
+        resource_list::{
+            self as list, MenuItem, drawn_context_menu, native_context_menu, sidebar_input,
+        },
         sidebar::{floating_panel, floating_panel_body},
     },
 };
+
+/// A row's avatar, which leaves the 28px row a 4px inset.
+const AVATAR: f32 = 20.;
 
 #[derive(Clone)]
 struct Menu {
@@ -49,14 +54,7 @@ struct Dragged {
 
 impl Render for Dragged {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let colors = theme(window);
-        text_sm(div())
-            .px_3()
-            .py_2()
-            .rounded(radius::MD)
-            .bg(colors.accent)
-            .font_weight(crate::ui::theme::MEDIUM)
-            .child(self.label.clone())
+        crate::workspace::nav_item("dragged-contact", true, theme(window)).child(self.label.clone())
     }
 }
 
@@ -79,9 +77,7 @@ pub struct ContactsList {
 impl ContactsList {
     pub fn new(contacts: WeakEntity<Contacts>, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
-            TextInput::new(crate::i18n::t("Search contacts...", cx), cx)
-                .inline()
-                .label("Search contacts")
+            sidebar_input(crate::i18n::t("Search contacts...", cx), cx).label("Search contacts")
         });
         let subscription = cx.observe(&search, |_, _, cx| cx.notify());
         let locale_subscription = cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
@@ -151,7 +147,7 @@ impl ContactsList {
         if self.new_person.is_some() {
             return;
         }
-        let input = cx.new(|cx| TextInput::new(crate::i18n::t("Add person", cx), cx).inline());
+        let input = cx.new(|cx| sidebar_input(crate::i18n::t("Add person", cx), cx));
         let subscription = cx.subscribe(&input, |this, input, event, cx| match event {
             InputEvent::Submitted => {
                 let name = input.read(cx).buffer.text.trim().to_owned();
@@ -246,33 +242,14 @@ impl ContactsList {
         } else {
             colors.muted_foreground.opacity(0.7)
         };
-        text_sm(div())
-            .id(group.clone())
-            .a11y_row(
-                match &subtitle {
-                    Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                    None => title.clone(),
-                },
-                active,
-            )
+        let label = match &subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(group.clone(), label, active, subtitle.is_some(), colors)
             .group(group.clone())
             .relative()
-            .w_full()
-            .px_3()
-            .py_2()
-            .rounded(radius::LG)
-            .flex()
-            .items_center()
-            .gap_2()
             .overflow_hidden()
-            .cursor_pointer()
-            .map(|row| {
-                if active {
-                    row.bg(colors.accent)
-                } else {
-                    row.hover(move |style| style.bg(colors.accent.opacity(0.5)))
-                }
-            })
             .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
                 if *hovered {
                     let next = Some((kind, hover_id.clone()));
@@ -328,13 +305,7 @@ impl ContactsList {
                             .items_center()
                             .gap_1p5()
                             .min_w_0()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                                    .child(title),
-                            )
+                            .child(div().min_w_0().truncate().child(title))
                             .when(is_self, |view| {
                                 view.child(
                                     div()
@@ -482,7 +453,7 @@ impl ContactsList {
         self.row(
             human.id.clone(),
             Kind::Human,
-            avatar::person(human.avatar.as_ref(), &human.avatar_name(), 32.),
+            avatar::person(human.avatar.as_ref(), &human.avatar_name(), AVATAR),
             title,
             subtitle,
             read_only || human.pinned,
@@ -508,7 +479,7 @@ impl ContactsList {
             avatar::organization(
                 organization.avatar.as_ref(),
                 &organization.name,
-                32.,
+                AVATAR,
                 colors.muted,
                 colors,
             ),
@@ -540,166 +511,99 @@ impl ContactsList {
     }
 
     fn header(&self, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
-        div()
-            .h(px(48.))
-            .flex_shrink_0()
-            .flex()
-            .items_start()
-            .pr_1()
-            .pl(crate::zoom::window_controls_gutter(cx))
-            .pt(crate::zoom::window_controls_top(cx))
-            .child(div().flex_shrink_0().flex().items_center().gap_1().child({
-                let go_home = crate::i18n::t_resolved("Go home", cx);
-                icon_button(
-                    "contacts-back",
-                    "workspace/ArrowLeft02Icon.svg",
-                    16.,
-                    colors,
+        let sort = self.show_sort.then(|| {
+            let sort = self.sort;
+            let sort_options = crate::i18n::t_resolved("Sort options", cx);
+            div()
+                .relative()
+                .child(
+                    menu_trigger(
+                        "contacts-sort",
+                        "contacts/ArrowUpDownIcon.svg",
+                        16.,
+                        self.sort_open,
+                        colors,
+                    )
+                    .a11y_button(sort_options.text)
+                    .a11y_language(sort_options.locale)
+                    .aria_expanded(self.sort_open)
+                    .on_click(cx.listener(|this, event, _, cx| {
+                        if !this.sort_dismissal.closed_by(event) {
+                            this.sort_open = !this.sort_open;
+                        }
+                        cx.notify();
+                    })),
                 )
-                .a11y_button(go_home.text)
-                .a11y_language(go_home.locale)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.contacts(cx, |_, cx| cx.emit(ContactsEvent::Back))
-                }))
-            }))
-            .child(crate::platform::windows::title_area())
-            .child(
-                div()
-                    .ml_1()
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .when(self.show_sort, |view| {
-                        let sort = self.sort;
-                        let sort_options = crate::i18n::t_resolved("Sort options", cx);
-                        view.child(
-                            div()
-                                .relative()
-                                .child(
-                                    menu_trigger(
-                                        "contacts-sort",
-                                        "contacts/ArrowUpDownIcon.svg",
-                                        16.,
-                                        self.sort_open,
+                .when(self.sort_open, |view| {
+                    view.child(dropdown(
+                        true,
+                        32.,
+                        floating_panel(128., colors)
+                            .id("contacts-sort-menu")
+                            .a11y_group(gpui::Role::Menu, sort_options.text)
+                            .a11y_language(sort_options.locale)
+                            .occlude()
+                            .on_mouse_down_out(cx.listener(|this, event, _, cx| {
+                                this.sort_open = false;
+                                this.sort_dismissal.record(event);
+                                cx.notify();
+                            }))
+                            .child(floating_panel_body(colors).children(
+                                SortOption::ALL.into_iter().map(|(option, label)| {
+                                    radio_item(
+                                        SharedString::from(format!("sort-{label}")),
+                                        option.localized_label(cx),
+                                        sort == option,
+                                        true,
                                         colors,
                                     )
-                                    .a11y_button(sort_options.text)
-                                    .a11y_language(sort_options.locale)
-                                    .aria_expanded(self.sort_open)
                                     .on_click(cx.listener(
-                                        |this, event, _, cx| {
-                                            if !this.sort_dismissal.closed_by(event) {
-                                                this.sort_open = !this.sort_open;
-                                            }
+                                        move |this, _, _, cx| {
+                                            this.sort = option;
+                                            this.sort_open = false;
                                             cx.notify();
                                         },
-                                    )),
-                                )
-                                .when(self.sort_open, |view| {
-                                    view.child(dropdown(
-                                        true,
-                                        32.,
-                                        floating_panel(128., colors)
-                                            .id("contacts-sort-menu")
-                                            .a11y_group(gpui::Role::Menu, sort_options.text)
-                                            .a11y_language(sort_options.locale)
-                                            .occlude()
-                                            .on_mouse_down_out(cx.listener(|this, event, _, cx| {
-                                                this.sort_open = false;
-                                                this.sort_dismissal.record(event);
-                                                cx.notify();
-                                            }))
-                                            .child(floating_panel_body(colors).children(
-                                                SortOption::ALL.into_iter().map(
-                                                    |(option, label)| {
-                                                        radio_item(
-                                                            SharedString::from(format!(
-                                                                "sort-{label}"
-                                                            )),
-                                                            option.localized_label(cx),
-                                                            sort == option,
-                                                            true,
-                                                            colors,
-                                                        )
-                                                        .on_click(cx.listener(
-                                                            move |this, _, _, cx| {
-                                                                this.sort = option;
-                                                                this.sort_open = false;
-                                                                cx.notify();
-                                                            },
-                                                        ))
-                                                    },
-                                                ),
-                                            )),
                                     ))
                                 }),
-                        )
-                    })
-                    .child(
-                        icon_button("contacts-add", "workspace/PlusIcon.svg", 16., colors)
-                            .a11y_button("Add contact")
-                            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
-                    ),
-            )
+                            )),
+                    ))
+                })
+                .into_any_element()
+        });
+        let add = icon_button("contacts-add", "workspace/PlusIcon.svg", 16., colors)
+            .a11y_button("Add contact")
+            .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
+            .into_any_element();
+        list::sidebar_header(
+            "contacts-back",
+            colors,
+            cx.listener(|this, _, _, cx| this.contacts(cx, |_, cx| cx.emit(ContactsEvent::Back))),
+            sort.into_iter().chain([add]),
+            cx,
+        )
     }
 
     fn search_box(&self, window: &Window, colors: Theme, cx: &mut Context<Self>) -> gpui::Div {
         let focused = gpui::Focusable::focus_handle(self.search.read(cx), cx).is_focused(window);
         let empty = self.search.read(cx).buffer.text.is_empty();
-        div().pb_2().child(
-            div()
-                .h(px(32.))
-                .w_full()
-                .px_3()
-                .rounded(radius::FULL)
-                .flex()
-                .items_center()
-                .gap_2()
-                .border_1()
-                .border_color(colors.border)
-                .bg(if focused { colors.accent } else { colors.muted })
-                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        this.search
-                            .update(cx, |input, cx| input.set_text(String::new(), cx));
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(
-                    svg()
-                        .path("Search01Icon.svg")
-                        .size(px(16.))
-                        .flex_shrink_0()
-                        .text_color(colors.muted_foreground),
-                )
-                .child(div().flex_1().min_w_0().child(self.search.clone()))
-                .when(!empty, |view| {
-                    let clear = crate::i18n::t_resolved("Clear search", cx);
-                    view.child(
-                        div()
-                            .id("clear-contacts-search")
-                            .a11y_button(clear.text)
-                            .a11y_language(clear.locale)
-                            .size(px(16.))
-                            .flex_shrink_0()
-                            .cursor_pointer()
-                            .group("clear-contacts-search")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.search
-                                    .update(cx, |input, cx| input.set_text(String::new(), cx));
-                            }))
-                            .child(
-                                svg()
-                                    .path("chat/XIcon.svg")
-                                    .size(px(16.))
-                                    .text_color(colors.muted_foreground)
-                                    .group_hover("clear-contacts-search", move |style| {
-                                        style.text_color(colors.foreground)
-                                    }),
-                            ),
-                    )
-                }),
+        list::search_field(
+            &self.search,
+            focused,
+            !empty,
+            colors,
+            cx.listener(|this, _, _, cx| {
+                this.search
+                    .update(cx, |input, cx| input.set_text(String::new(), cx));
+            }),
+            cx,
         )
+        .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            if event.keystroke.key == "escape" {
+                this.search
+                    .update(cx, |input, cx| input.set_text(String::new(), cx));
+                cx.stop_propagation();
+            }
+        }))
     }
 
     fn new_person_form(
@@ -712,49 +616,47 @@ impl ContactsList {
         let focused = gpui::Focusable::focus_handle(input.read(cx), cx).is_focused(window);
         let ready = !input.read(cx).buffer.text.trim().is_empty();
         Some(
-            div().px_2().py_2().child(
-                div()
-                    .h(px(32.))
-                    .w_full()
-                    .px_3()
-                    .rounded(radius::FULL)
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .border_1()
-                    .border_color(colors.border)
-                    .bg(if focused {
-                        colors.accent
-                    } else {
-                        colors.accent.opacity(0.5)
-                    })
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
-                        if event.keystroke.key == "escape" {
-                            this.new_person = None;
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                    }))
-                    .child(div().flex_1().min_w_0().child(input.clone()))
-                    .when(ready, |view| {
-                        let add_person = crate::i18n::t_resolved("Add person", cx);
-                        view.child(
-                            div()
-                                .id("submit-new-person")
-                                .a11y_button(add_person.text)
-                                .a11y_language(add_person.locale)
-                                .flex_shrink_0()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| this.submit_new_person(cx)))
-                                .child(
-                                    svg()
-                                        .path("contacts/ArrowTurnBackwardIcon.svg")
-                                        .size(px(16.))
-                                        .text_color(colors.muted_foreground),
-                                ),
-                        )
-                    }),
-            ),
+            div()
+                .h(px(28.))
+                .w_full()
+                .px_2()
+                .rounded(radius::FULL)
+                .flex()
+                .items_center()
+                .gap_2()
+                .border_1()
+                .border_color(colors.border)
+                .bg(if focused {
+                    colors.accent
+                } else {
+                    colors.accent.opacity(0.5)
+                })
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.new_person = None;
+                        cx.stop_propagation();
+                        cx.notify();
+                    }
+                }))
+                .child(div().flex_1().min_w_0().child(input.clone()))
+                .when(ready, |view| {
+                    let add_person = crate::i18n::t_resolved("Add person", cx);
+                    view.child(
+                        div()
+                            .id("submit-new-person")
+                            .a11y_button(add_person.text)
+                            .a11y_language(add_person.locale)
+                            .flex_shrink_0()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| this.submit_new_person(cx)))
+                            .child(
+                                svg()
+                                    .path("contacts/ArrowTurnBackwardIcon.svg")
+                                    .size(px(16.))
+                                    .text_color(colors.muted_foreground),
+                            ),
+                    )
+                }),
         )
     }
 
@@ -837,46 +739,51 @@ impl Render for ContactsList {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .when_some(me, |view, me| {
-                        let is_active = active(Selection::Person(me.id.clone()));
-                        let is_self = data.is_self(&me.id);
-                        view.child(self.person(me, true, is_self, is_active, colors, cx))
-                    })
-                    .children(self.new_person_form(window, colors, cx))
-                    .children(sections.team.iter().map(|organization| {
-                        let is_active = active(Selection::Organization(organization.id.clone()));
-                        self.organization(organization, true, is_active, colors, cx)
-                    }))
-                    .children(sections.pinned.iter().enumerate().map(|(index, item)| {
-                        let is_self =
-                            matches!(item, Item::Person(human) if data.is_self(&human.id));
-                        let row = self.item(*item, is_self, active(item.selection()), colors, cx);
-                        if searching {
-                            return row;
-                        }
-                        let label = match item {
-                            Item::Person(human) => human.display_name(),
-                            Item::Organization(organization) => organization.name.clone(),
-                        };
-                        let keys = pinned_keys.clone();
-                        row.on_drag(Dragged { index, label }, |dragged, _, _, cx| {
-                            cx.new(|_| dragged.clone())
-                        })
-                        .drag_over::<Dragged>(move |style, _, _, _| style.bg(colors.accent))
-                        .on_drop(cx.listener(
-                            move |this, dragged: &Dragged, _, cx| {
-                                this.reorder(keys.clone(), dragged.index, index, cx)
-                            },
-                        ))
-                    }))
-                    .when(divider, |view| {
-                        view.child(div().mx_3().my_1().h(px(1.)).bg(colors.accent))
-                    })
-                    .children(sections.others.iter().map(|item| {
-                        let is_self =
-                            matches!(item, Item::Person(human) if data.is_self(&human.id));
-                        self.item(*item, is_self, active(item.selection()), colors, cx)
-                    })),
+                    .child(
+                        list::list_rows()
+                            .when_some(me, |view, me| {
+                                let is_active = active(Selection::Person(me.id.clone()));
+                                let is_self = data.is_self(&me.id);
+                                view.child(self.person(me, true, is_self, is_active, colors, cx))
+                            })
+                            .children(self.new_person_form(window, colors, cx))
+                            .children(sections.team.iter().map(|organization| {
+                                let is_active =
+                                    active(Selection::Organization(organization.id.clone()));
+                                self.organization(organization, true, is_active, colors, cx)
+                            }))
+                            .children(sections.pinned.iter().enumerate().map(|(index, item)| {
+                                let is_self =
+                                    matches!(item, Item::Person(human) if data.is_self(&human.id));
+                                let row =
+                                    self.item(*item, is_self, active(item.selection()), colors, cx);
+                                if searching {
+                                    return row;
+                                }
+                                let label = match item {
+                                    Item::Person(human) => human.display_name(),
+                                    Item::Organization(organization) => organization.name.clone(),
+                                };
+                                let keys = pinned_keys.clone();
+                                row.on_drag(Dragged { index, label }, |dragged, _, _, cx| {
+                                    cx.new(|_| dragged.clone())
+                                })
+                                .drag_over::<Dragged>(move |style, _, _, _| style.bg(colors.accent))
+                                .on_drop(cx.listener(
+                                    move |this, dragged: &Dragged, _, cx| {
+                                        this.reorder(keys.clone(), dragged.index, index, cx)
+                                    },
+                                ))
+                            }))
+                            .when(divider, |view| {
+                                view.child(div().mx_2().my_1().h(px(1.)).bg(colors.accent))
+                            })
+                            .children(sections.others.iter().map(|item| {
+                                let is_self =
+                                    matches!(item, Item::Person(human) if data.is_self(&human.id));
+                                self.item(*item, is_self, active(item.selection()), colors, cx)
+                            })),
+                    ),
             )
             .when_some(self.menu.clone(), |view, menu| {
                 let items = Self::menu_actions(&menu, cx)
