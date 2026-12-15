@@ -7428,14 +7428,14 @@ mod tests {
                 == Some(&[("record".to_owned(), "Control+Alt+KeyR".to_owned())])
         });
 
-        // Open Settings -> Meetings and start capturing a new recording shortcut.
+        // Open Settings -> Shortcuts and start capturing a new recording shortcut.
         let _ = cx.update(|cx| {
             cx.update_window(main_window, |_, window, cx| {
                 app.update(cx, |app, cx| {
                     app.open_product(crate::contracts::ProductRoute::Settings, window, cx);
                     if let Some(product) = &app.product {
                         product.update(cx, |product, cx| {
-                            product.navigate_section("meetings", cx);
+                            product.navigate_section("shortcuts", cx);
                             product.start_recording_shortcut_capture(cx);
                         });
                     }
@@ -7447,7 +7447,7 @@ mod tests {
             assert!(recording_status.read(cx).capturing_shortcut);
             assert!(dictation_status.read(cx).capturing_shortcut);
             let product = app.read(cx).product.as_ref().unwrap().read(cx);
-            assert_eq!(product.active_section(), "meetings");
+            assert_eq!(product.active_section(), "shortcuts");
             assert!(product.is_capturing_shortcut(cx));
         });
 
@@ -7468,7 +7468,7 @@ mod tests {
             assert!(!recording_status.read(cx).capturing_shortcut);
             assert!(!dictation_status.read(cx).capturing_shortcut);
             let product = app.read(cx).product.as_ref().unwrap().read(cx);
-            assert_eq!(product.active_section(), "meetings");
+            assert_eq!(product.active_section(), "shortcuts");
             assert!(!product.is_capturing_shortcut(cx));
         });
 

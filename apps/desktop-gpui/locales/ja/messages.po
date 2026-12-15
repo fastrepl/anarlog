@@ -280,6 +280,10 @@ msgstr ""
 msgid "Activity over the past year"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Actual size"
+msgstr ""
+
 #: src/contacts/shared.tsx
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/dictionary/index.tsx
@@ -825,6 +829,14 @@ msgstr ""
 msgid "Blur"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Body text"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Bold"
+msgstr ""
+
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Bounce app icon"
@@ -836,6 +848,10 @@ msgstr ""
 
 #: src/instruction/index.tsx
 msgid "Browser handoff not working? Paste the callback link instead"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Bulleted list"
 msgstr ""
 
 #: src/calendar/components/event-chip.tsx
@@ -1013,6 +1029,10 @@ msgstr ""
 msgid "Checking…"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Checklist"
+msgstr ""
+
 #: src/settings/general/notification.tsx
 msgid "Chime"
 msgstr ""
@@ -1079,6 +1099,10 @@ msgstr ""
 
 #: src/settings/team/index.tsx
 msgid "Claim email domain"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Clear recording shortcut"
 msgstr ""
 
 #: src/contacts/related-notes.tsx
@@ -1172,6 +1196,10 @@ msgstr ""
 
 #: src/settings/sync/index.tsx
 msgid "Cloud sync resumes when the current activity finishes."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Code block"
 msgstr ""
 
 #: src/product/cloud/sync_view.rs
@@ -2179,6 +2207,14 @@ msgstr "ファイル名"
 msgid "Filled {filled} from {provider}."
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Find"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Find and replace"
+msgstr ""
+
 #: src/chat/components/body/empty.tsx
 msgid "Find key decisions."
 msgstr ""
@@ -2246,6 +2282,14 @@ msgstr ""
 msgid "Forever"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Formatting"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Forward"
+msgstr ""
+
 #: src/settings/general/billing.tsx
 msgid "Free"
 msgstr ""
@@ -2309,6 +2353,14 @@ msgstr ""
 msgid "Get started"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Global shortcut"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Global shortcut to start a new meeting recording."
+msgstr ""
+
 #: src/main/windows-title-bar.tsx
 #: src/sidebar/custom-sidebar-header.tsx
 msgid "Go home"
@@ -2364,6 +2416,14 @@ msgstr ""
 msgid "Having trouble? Paste the redirect URL"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Heading"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Heading 1–6"
+msgstr ""
+
 #: src/settings/stats/badge-collection.tsx
 msgid "Hello, Anarlog"
 msgstr ""
@@ -2402,6 +2462,10 @@ msgstr ""
 
 #: src/settings/ai/llm/select.tsx
 msgid "High"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Highlight"
 msgstr ""
 
 #: src/session/components/note-conflict-banner.tsx
@@ -2472,6 +2536,18 @@ msgstr ""
 msgid "Improve with examples"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "In a note"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "In Anarlog"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "In any app"
+msgstr ""
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {absDays} days"
 msgstr ""
@@ -2495,6 +2571,10 @@ msgstr "会議IDを含める"
 
 #: src/settings/stats/index.tsx
 msgid "Includes imported transcripts. Deleted conversations are excluded."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Inline code"
 msgstr ""
 
 #: src/templates/sections-editor.tsx
@@ -2578,6 +2658,10 @@ msgstr ""
 msgid "Invites remaining"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Italic"
+msgstr ""
+
 #: src/crm/enrich-contact.tsx
 msgid "job title"
 msgstr ""
@@ -2641,6 +2725,10 @@ msgstr ""
 
 #: src/settings/developers/cloud-api.tsx
 msgid "Key name (e.g. Claude Code)"
+msgstr ""
+
+#: src/product/navigation.rs
+msgid "Keyboard shortcuts"
 msgstr ""
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
@@ -3112,6 +3200,14 @@ msgstr ""
 msgid "New Note"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "New note"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "New note and start recording"
+msgstr ""
+
 #: src/settings/referrals.tsx
 msgid "New referral invites are available with an active personal Pro trial or paid subscription. Team-only subscriptions aren't eligible."
 msgstr ""
@@ -3389,6 +3485,10 @@ msgstr ""
 msgid "Notion update"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Numbered list"
+msgstr ""
+
 #: src/templates/template-icon-picker.tsx
 msgid "Objects"
 msgstr ""
@@ -3641,6 +3741,10 @@ msgstr ""
 msgid "Plans"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Play or pause the recording in Transcript"
+msgstr ""
+
 #: src/settings/team/index.tsx
 msgid "Policies"
 msgstr ""
@@ -3681,6 +3785,10 @@ msgstr ""
 
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Previous or next tab"
 msgstr ""
 
 #: src/settings/referrals.tsx
@@ -3746,6 +3854,10 @@ msgstr ""
 
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Quote"
 msgstr ""
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
@@ -3832,6 +3944,10 @@ msgstr ""
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Recording shortcut"
 msgstr ""
 
 #: src/settings/general/notification.tsx
@@ -4466,6 +4582,10 @@ msgstr ""
 msgid "Sharing paused to protect your edits"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Shortcuts"
+msgstr ""
+
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Show app in Dock"
@@ -4497,6 +4617,14 @@ msgstr ""
 #: src/calendar/components/session-chip.tsx
 #: src/sidebar/timeline/item.tsx
 msgid "Show in folder"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Show or hide chat"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Show or hide the sidebar"
 msgstr ""
 
 #: src/settings/general/app-settings.tsx
@@ -4806,6 +4934,10 @@ msgstr ""
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Story Collector"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Strikethrough"
 msgstr ""
 
 #: src/settings/general/camera-watermark.tsx
@@ -5197,6 +5329,10 @@ msgstr ""
 
 #: src/settings/developers/cli.tsx
 msgid "Unavailable"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Underline"
 msgstr ""
 
 #: src/main/windows-title-bar.tsx
@@ -5740,4 +5876,12 @@ msgstr ""
 
 #: src/templates/template-sidebar.tsx
 msgid "Z to A"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Zoom in"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Zoom out"
 msgstr ""

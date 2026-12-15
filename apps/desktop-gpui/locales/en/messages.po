@@ -360,6 +360,10 @@ msgstr "Activity"
 msgid "Activity over the past year"
 msgstr "Activity over the past year"
 
+#: src/product/pages.rs
+msgid "Actual size"
+msgstr "Actual size"
+
 #: src/contacts/shared.tsx
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/dictionary/index.tsx
@@ -1047,6 +1051,14 @@ msgstr "Blueprint"
 msgid "Blur"
 msgstr "Blur"
 
+#: src/product/pages.rs
+msgid "Body text"
+msgstr "Body text"
+
+#: src/product/pages.rs
+msgid "Bold"
+msgstr "Bold"
+
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Bounce app icon"
@@ -1067,6 +1079,10 @@ msgstr "Bring your meeting history"
 #: src/instruction/index.tsx
 msgid "Browser handoff not working? Paste the callback link instead"
 msgstr "Browser handoff not working? Paste the callback link instead"
+
+#: src/product/pages.rs
+msgid "Bulleted list"
+msgstr "Bulleted list"
 
 #: src/settings/stats/insights.tsx
 msgid "Busiest day"
@@ -1271,6 +1287,10 @@ msgstr "Checking trial eligibility..."
 msgid "Checking…"
 msgstr "Checking…"
 
+#: src/product/pages.rs
+msgid "Checklist"
+msgstr "Checklist"
+
 #: src/settings/general/notification.tsx
 msgid "Chime"
 msgstr "Chime"
@@ -1411,6 +1431,10 @@ msgstr "Clean up legacy files?"
 msgid "Cleaning up..."
 msgstr "Cleaning up..."
 
+#: src/product/pages.rs
+msgid "Clear recording shortcut"
+msgstr "Clear recording shortcut"
+
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
 #: src/folders/sidebar.tsx
@@ -1523,6 +1547,10 @@ msgstr "Cloud sync resumes after this meeting finishes processing."
 #: src/settings/sync/index.tsx
 msgid "Cloud sync resumes when the current activity finishes."
 msgstr "Cloud sync resumes when the current activity finishes."
+
+#: src/product/pages.rs
+msgid "Code block"
+msgstr "Code block"
 
 #: src/product/cloud/sync_view.rs
 msgid "Codes match"
@@ -2799,6 +2827,14 @@ msgstr "Filename"
 msgid "Filled {filled} from {provider}."
 msgstr "Filled {filled} from {provider}."
 
+#: src/product/pages.rs
+msgid "Find"
+msgstr "Find"
+
+#: src/product/pages.rs
+msgid "Find and replace"
+msgstr "Find and replace"
+
 #: src/chat/components/body/empty.tsx
 msgid "Find key decisions."
 msgstr "Find key decisions."
@@ -2882,6 +2918,14 @@ msgstr "For enabled notifications"
 msgid "Forever"
 msgstr "Forever"
 
+#: src/product/pages.rs
+msgid "Formatting"
+msgstr "Formatting"
+
+#: src/product/pages.rs
+msgid "Forward"
+msgstr "Forward"
+
 #: src/settings/general/billing.tsx
 msgid "Free"
 msgstr "Free"
@@ -2948,6 +2992,14 @@ msgstr "Get Pro"
 #: src/sidebar/automations.tsx
 msgid "Get started"
 msgstr "Get started"
+
+#: src/product/navigation.rs
+msgid "Global shortcut"
+msgstr "Global shortcut"
+
+#: src/product/pages.rs
+msgid "Global shortcut to start a new meeting recording."
+msgstr "Global shortcut to start a new meeting recording."
 
 #: src/sidebar/timeline/index.tsx
 msgid "Go back to now"
@@ -3032,6 +3084,14 @@ msgstr "Having trouble?"
 msgid "Having trouble? Paste the redirect URL"
 msgstr "Having trouble? Paste the redirect URL"
 
+#: src/product/navigation.rs
+msgid "Heading"
+msgstr "Heading"
+
+#: src/product/pages.rs
+msgid "Heading 1–6"
+msgstr "Heading 1–6"
+
 #: src/settings/stats/badge-collection.tsx
 msgid "Hello, Anarlog"
 msgstr "Hello, Anarlog"
@@ -3079,6 +3139,10 @@ msgstr "Hide sync log"
 #: src/settings/ai/llm/select.tsx
 msgid "High"
 msgstr "High"
+
+#: src/product/pages.rs
+msgid "Highlight"
+msgstr "Highlight"
 
 #: src/session/components/note-conflict-banner.tsx
 msgid "History"
@@ -3160,6 +3224,18 @@ msgstr "Improve summary format"
 msgid "Improve with examples"
 msgstr "Improve with examples"
 
+#: src/product/pages.rs
+msgid "In a note"
+msgstr "In a note"
+
+#: src/product/pages.rs
+msgid "In Anarlog"
+msgstr "In Anarlog"
+
+#: src/product/pages.rs
+msgid "In any app"
+msgstr "In any app"
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {absDays} days"
 msgstr "in {absDays} days"
@@ -3192,6 +3268,10 @@ msgstr "Include meeting ID"
 #: src/settings/stats/index.tsx
 msgid "Includes imported transcripts. Deleted conversations are excluded."
 msgstr "Includes imported transcripts. Deleted conversations are excluded."
+
+#: src/product/pages.rs
+msgid "Inline code"
+msgstr "Inline code"
 
 #: src/templates/sections-editor.tsx
 msgid "Insert above"
@@ -3309,6 +3389,10 @@ msgstr "Invited to join"
 msgid "Invites remaining"
 msgstr "Invites remaining"
 
+#: src/product/pages.rs
+msgid "Italic"
+msgstr "Italic"
+
 #: src/crm/enrich-contact.tsx
 msgid "job title"
 msgstr "job title"
@@ -3397,6 +3481,10 @@ msgstr "Kept on this device for 24 hours. Anarlog never inserts these by itself.
 #: src/settings/developers/cloud-api.tsx
 msgid "Key name (e.g. Claude Code)"
 msgstr "Key name (e.g. Claude Code)"
+
+#: src/product/navigation.rs
+msgid "Keyboard shortcuts"
+msgstr "Keyboard shortcuts"
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Kimi Code API key"
@@ -4009,6 +4097,14 @@ msgstr "New meetings are imported automatically while Anarlog is running."
 msgid "New Note"
 msgstr "New Note"
 
+#: src/product/pages.rs
+msgid "New note"
+msgstr "New note"
+
+#: src/product/pages.rs
+msgid "New note and start recording"
+msgstr "New note and start recording"
+
 #. placeholder {0}: accessConfirmation?.label
 #: src/folders/folder-editor.tsx
 msgid "New notes in this folder will be shared with {0} once their summary is ready. Notes already in the folder are not changed."
@@ -4343,6 +4439,10 @@ msgstr "Notion update"
 #: src/sidebar/timeline/upcoming-meeting.ts
 msgid "Now"
 msgstr "Now"
+
+#: src/product/pages.rs
+msgid "Numbered list"
+msgstr "Numbered list"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Objects"
@@ -4713,6 +4813,10 @@ msgstr "Play a sound when a summary or sync finishes"
 msgid "Play from here"
 msgstr "Play from here"
 
+#: src/product/pages.rs
+msgid "Play or pause the recording in Transcript"
+msgstr "Play or pause the recording in Transcript"
+
 #: src/settings/team/index.tsx
 msgid "Policies"
 msgstr "Policies"
@@ -4770,6 +4874,10 @@ msgstr "Preview"
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"
 msgstr "Previous match"
+
+#: src/product/pages.rs
+msgid "Previous or next tab"
+msgstr "Previous or next tab"
 
 #: src/settings/referrals.tsx
 msgid "Previous referral offer · Reward applied"
@@ -4848,6 +4956,10 @@ msgstr "Providers"
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Public on the web"
+
+#: src/product/pages.rs
+msgid "Quote"
+msgstr "Quote"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Re-transcribe"
@@ -4972,6 +5084,10 @@ msgstr "Recording not transcribed yet."
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Recording reminders"
+
+#: src/product/pages.rs
+msgid "Recording shortcut"
+msgstr "Recording shortcut"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5768,6 +5884,10 @@ msgstr "Sharing domain"
 msgid "Sharing paused to protect your edits"
 msgstr "Sharing paused to protect your edits"
 
+#: src/product/navigation.rs
+msgid "Shortcuts"
+msgstr "Shortcuts"
+
 #: src/sidebar/timeline/item.tsx
 msgid "Show All Recurring Events"
 msgstr "Show All Recurring Events"
@@ -5824,6 +5944,14 @@ msgstr "Show in menu bar"
 #: src/product/pages.rs
 msgid "Show in system tray"
 msgstr "Show in system tray"
+
+#: src/product/pages.rs
+msgid "Show or hide chat"
+msgstr "Show or hide chat"
+
+#: src/product/pages.rs
+msgid "Show or hide the sidebar"
+msgstr "Show or hide the sidebar"
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -6247,6 +6375,10 @@ msgstr "Storage"
 #: src/settings/stats/badge-collection.tsx
 msgid "Story Collector"
 msgstr "Story Collector"
+
+#: src/product/pages.rs
+msgid "Strikethrough"
+msgstr "Strikethrough"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Studio"
@@ -6742,6 +6874,10 @@ msgstr "Unavailable"
 #: src/settings/general/primary-recording-device.tsx
 msgid "Unavailable device"
 msgstr "Unavailable device"
+
+#: src/product/pages.rs
+msgid "Underline"
+msgstr "Underline"
 
 #: src/main/windows-title-bar.tsx
 #: src/sidebar/toast/undo-delete-toast.tsx
@@ -7434,3 +7570,11 @@ msgstr "Your workspace provides this plan. Its owners and admins manage billing 
 #: src/templates/template-sidebar.tsx
 msgid "Z to A"
 msgstr "Z to A"
+
+#: src/product/pages.rs
+msgid "Zoom in"
+msgstr "Zoom in"
+
+#: src/product/pages.rs
+msgid "Zoom out"
+msgstr "Zoom out"
