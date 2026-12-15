@@ -2607,7 +2607,6 @@ fn account_states(
     }
     // Recording a dictation shortcut, then a press on Pro-gated content.
     cx.update(|cx| account::set(pro, cx));
-    // The rest of the pages that gained rows, below the fold.
     for page in ["app", "privacy"] {
         open(cx, window, Route::Settings(page.into()));
         scroll_content(cx, window, -600.);

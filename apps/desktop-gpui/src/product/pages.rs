@@ -1946,7 +1946,6 @@ impl PreferencesView {
 
     /// `AudioDeviceRow`: the current default, then the devices sorted by name; a stored
     /// device that is not connected stays listed as unavailable.
-    /// The microphone Meetings and Dictation share; `note` names the other page that uses it.
     fn microphone_row(
         &self,
         note: &'static str,
@@ -2187,8 +2186,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// Dictation transcribes with the speech-to-text model picked in Voice: this names it and opens
-    /// Voice to change it.
     fn dictation_model_row(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let (value, value_locale): (SharedString, _) = match dictation_model_label(
             &self.text("current_stt_provider"),

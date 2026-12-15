@@ -99,7 +99,6 @@ pub struct PreferencesView {
     status: Option<String>,
     active: bool,
     pub(super) lock_available: bool,
-    /// Permissions dictation needs that were missing when Dictation last opened.
     pub(super) dictation_access_missing: Vec<crate::platform::permissions::Permission>,
     pub(super) authenticating: bool,
     pub(super) microphones: Vec<String>,
@@ -1344,8 +1343,6 @@ fn camera_background_from_value(value: &str) -> CameraBackground {
     }
 }
 
-/// What macOS hasn't granted that dictation needs: the microphone to hear, and Accessibility to
-/// type into the focused app. Other platforms don't gate either.
 #[cfg(target_os = "macos")]
 fn missing_dictation_access() -> Vec<crate::platform::permissions::Permission> {
     use crate::platform::permissions::{NativePermissions, Permission, Status};
