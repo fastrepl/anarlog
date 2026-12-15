@@ -584,11 +584,13 @@ impl ProductPane {
         let no_results = crate::i18n::t_resolved("No results found.", cx);
         let requires_pro = crate::i18n::t_resolved("Requires Anarlog Pro", cx);
         let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
+        // The pane's 4px left padding comes first, so the arrow sits where the workspace's
+        // sidebar toggle does.
         let header = div()
             .h(px(48.))
             .flex_shrink_0()
             .pt(crate::zoom::window_controls_top(cx))
-            .pl(crate::zoom::window_controls_gutter(cx))
+            .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
             .pr_1()
             .flex()
             .items_start()
@@ -1036,6 +1038,11 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
         let home = cx.debug_bounds("settings-back").expect("the back arrow");
+        // The workspace's sidebar toggle starts at the gutter, so the arrow takes its place.
+        assert_eq!(
+            home.left(),
+            cx.update(|_, cx| crate::zoom::window_controls_gutter(cx))
+        );
         let title = cx
             .debug_bounds("settings-title")
             .expect("the header's title");
