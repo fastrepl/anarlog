@@ -325,14 +325,23 @@ pub fn text(response: &Response) -> String {
         .flat_map(|alternative| alternative.words.iter())
         .collect();
     words.sort_by(|a, b| a.start.total_cmp(&b.start));
-    let text = words
-        .iter()
-        .map(|word| word.punctuated_word.as_deref().unwrap_or(&word.word))
-        .collect::<Vec<_>>()
-        .join(" ")
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let joined = if words.is_empty() {
+        response
+            .results
+            .channels
+            .iter()
+            .filter_map(|channel| channel.alternatives.first())
+            .map(|alternative| alternative.transcript.as_str())
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        words
+            .iter()
+            .map(|word| word.punctuated_word.as_deref().unwrap_or(&word.word))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let text = joined.split_whitespace().collect::<Vec<_>>().join(" ");
     if response.metadata["provider"] == "zoom_scribe" {
         owhisper_client::ZoomScribeAdapter::normalize_transcript(
             &text,
@@ -400,6 +409,20 @@ mod tests {
                 .to_string()
                 .contains("on this platform")
         );
+    }
+
+    #[test]
+    fn a_transcript_without_word_timings_is_still_pasted() {
+        let response: Response = serde_json::from_value(serde_json::json!({
+            "metadata": {"provider": "zoom_scribe", "model": "zoom-scribe-multilingual"},
+            "results": {"channels": [{"alternatives": [{
+                "transcript": "Large recording.",
+                "confidence": 1.0,
+                "words": []
+            }]}]}
+        }))
+        .unwrap();
+        assert_eq!(text(&response), "Large recording.");
     }
 
     #[test]
