@@ -606,6 +606,10 @@ impl TextInput {
         self.placeholder = placeholder.into();
     }
 
+    pub fn set_label(&mut self, label: impl Into<SharedString>) {
+        self.label = Some(label.into());
+    }
+
     /// A single-line field's text size, as for shipping's `text-xs` inputs.
     pub fn text_size(mut self, size: Pixels) -> Self {
         self.text_size = size;
