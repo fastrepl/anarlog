@@ -141,6 +141,41 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
     app.tree().find(Role::List, "Timeline");
 }
 
+#[test]
+fn the_timeline_scenario_passes_either_side_of_midnight() {
+    for (hour, minute) in [(23, 59), (0, 30)] {
+        let output = desktop_gpui::platform::process::command(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "scenarios::sidebar_names_its_controls_and_lists_the_timeline",
+            ])
+            .env("TZ", zone_where_it_is(hour, minute))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "at {hour:02}:{minute:02}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+fn zone_where_it_is(hour: i64, minute: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let west = now % 86_400 - (hour * 3600 + minute * 60);
+    let sign = if west < 0 { '-' } else { '+' };
+    let west = west.unsigned_abs();
+    format!(
+        "ANLG{sign}{:02}:{:02}:{:02}",
+        west / 3600,
+        west / 60 % 60,
+        west % 60
+    )
+}
+
 /// The bottom bar leads with New before Ask anything, and search and the sort button are gone.
 /// With no other app on the microphone New only makes a note. On a note page the note's Record
 /// takes New's place and leaves the header, and ⌘N still makes a note without recording. The
