@@ -860,8 +860,8 @@ fn settings_pages(
     // Windows draws the app's menu bar above Settings.
     let chrome = if cfg!(target_os = "windows") { 40. } else { 0. };
     for page in [
-        "account",
-        "billing",
+        "profile",
+        "plan",
         "referrals",
         "insights",
         "team",
@@ -2568,22 +2568,22 @@ fn account_states(
         None,
     );
     for (name, state, page) in [
-        ("account-signed-in", free.clone(), "account"),
-        ("billing-free", free.clone(), "billing"),
+        ("profile-signed-in", free.clone(), "profile"),
+        ("plan-free", free.clone(), "plan"),
         ("sync-free", free.clone(), "sync"),
         ("team-free", free.clone(), "team"),
         ("dictation-free", free.clone(), "dictation"),
-        ("billing-trial", trial, "billing"),
-        ("billing-pro", pro.clone(), "billing"),
+        ("plan-trial", trial, "plan"),
+        ("plan-pro", pro.clone(), "plan"),
         ("dictation-pro", pro.clone(), "dictation"),
         ("meetings-pro", pro.clone(), "meetings"),
-        ("billing-team-seat", seat.clone(), "billing"),
+        ("plan-team-seat", seat.clone(), "plan"),
         ("meetings-team-seat", seat, "meetings"),
     ] {
         cx.update(|cx| account::set(state, cx));
         open(cx, window, Route::Settings(page.into()));
         // A new trial opens the app-wide trial dialogs: started, then the payment reminder.
-        if name == "billing-trial" {
+        if name == "plan-trial" {
             capture(cx, window, out, "trial-started");
             click(cx, window, 455., 371.);
             capture(cx, window, out, "trial-reminder");
@@ -2602,8 +2602,10 @@ fn account_states(
     click(cx, window, 600., 180.);
     capture(cx, window, out, "settings-plan-required");
     cx.update(|cx| account::set(free, cx));
-    open(cx, window, Route::Settings("account".into()));
-    click(cx, window, 842., 148.);
+    open(cx, window, Route::Settings("profile".into()));
+    scroll_content(cx, window, -400.);
+    capture(cx, window, out, "settings-profile-sign-in");
+    click(cx, window, 837., 403.);
     capture(cx, window, out, "settings-account-sign-out");
     click(cx, window, 400., 338.);
     capture(

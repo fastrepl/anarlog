@@ -1772,6 +1772,10 @@ msgstr "Connecting..."
 msgid "Connector"
 msgstr "Connector"
 
+#: src/product/profile.rs
+msgid "Contact email"
+msgstr "Contact email"
+
 #: src/contacts/contact-page-header.tsx
 msgid "Contact options"
 msgstr "Contact options"
@@ -2502,6 +2506,10 @@ msgstr "Each example must be 12,000 characters or fewer."
 #: src/session/components/version-history-dialog.tsx
 msgid "Earlier versions of this note, newest first."
 msgstr "Earlier versions of this note, newest first."
+
+#: src/product/account_view.rs
+msgid "Earn free months"
+msgstr "Earn free months"
 
 #: src/main/windows-title-bar.tsx
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
@@ -3481,6 +3489,10 @@ msgstr "Less"
 #: src/session-sharing/attachment-controls.tsx
 msgid "Let people with access play the recording."
 msgstr "Let people with access play the recording."
+
+#: src/product/navigation.rs
+msgid "Library"
+msgstr "Library"
 
 #: src/auth/connect-local-library-dialog.tsx
 msgid "Library connected, but sync could not restart. Try again in sync settings."
@@ -4466,6 +4478,10 @@ msgstr "Open Settings"
 msgid "Open System Settings"
 msgstr "Open System Settings"
 
+#: src/product/account_view.rs
+msgid "Open Team"
+msgstr "Open Team"
+
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/general/billing.tsx
 msgid "Open Teams"
@@ -4673,6 +4689,10 @@ msgstr "Pick a model to download."
 msgid "Pin"
 msgstr "Pin"
 
+#: src/product/navigation.rs
+msgid "Plan and billing"
+msgstr "Plan and billing"
+
 #: src/settings/general/billing.tsx
 msgid "Plan limits"
 msgstr "Plan limits"
@@ -4796,9 +4816,18 @@ msgstr "Pro trial started"
 msgid "Production"
 msgstr "Production"
 
+#: src/product/navigation.rs
+msgid "Profile"
+msgstr "Profile"
+
 #: src/settings/general/e2ee-setup.tsx
 msgid "Protect cloud sync"
 msgstr "Protect cloud sync"
+
+#. placeholder {0}: the workspace name
+#: src/product/account_view.rs
+msgid "provided by {0}"
+msgstr "provided by {0}"
 
 #: src/product/mod.rs
 msgid "Providers"
@@ -4914,6 +4943,10 @@ msgstr "Record"
 #: src/product/pages.rs
 msgid "Record scheduled meetings automatically"
 msgstr "Record scheduled meetings automatically"
+
+#: src/product/navigation.rs
+msgid "Recording"
+msgstr "Recording"
 
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
@@ -5931,6 +5964,18 @@ msgstr "Sign out and sign in again to resume cloud sync."
 #: src/settings/general/account.tsx
 msgid "Sign out of Anarlog?"
 msgstr "Sign out of Anarlog?"
+
+#: src/product/account_view.rs
+msgid "Sign-in"
+msgstr "Sign-in"
+
+#: src/product/account_view.rs
+msgid "Sign-in email"
+msgstr "Sign-in email"
+
+#: src/product/account_view.rs
+msgid "Sign-in methods"
+msgstr "Sign-in methods"
 
 #: src/onboarding/account/after-login.tsx
 #: src/onboarding/index.tsx
@@ -7365,6 +7410,10 @@ msgstr "Your version from this device"
 #: src/settings/stats/insights.tsx
 msgid "Your week at a glance"
 msgstr "Your week at a glance"
+
+#: src/product/account_view.rs
+msgid "Your workspace provides this plan. Its owners and admins manage billing in Team."
+msgstr "Your workspace provides this plan. Its owners and admins manage billing in Team."
 
 #: src/templates/template-sidebar.tsx
 msgid "Z to A"

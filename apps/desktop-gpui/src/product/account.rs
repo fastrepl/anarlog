@@ -197,12 +197,16 @@ impl Account {
 
     /// The best paid plan among the account's workspaces.
     pub fn workspace_tier(&self) -> Option<WorkspaceTier> {
+        self.paid_workspace().map(|workspace| workspace.tier)
+    }
+
+    /// The workspace whose seat gives the account its best paid plan.
+    pub fn paid_workspace(&self) -> Option<&Workspace> {
         self.workspaces
             .iter()
             .flat_map(|workspaces| workspaces.iter())
-            .map(|workspace| workspace.tier)
-            .filter(|tier| *tier != WorkspaceTier::Free)
-            .max()
+            .filter(|workspace| workspace.tier != WorkspaceTier::Free)
+            .max_by_key(|workspace| workspace.tier)
     }
 
     /// Pro features are available through the account's own plan or a paid workspace seat.
@@ -223,6 +227,14 @@ impl Account {
             None if self.billing(now).is_paid || self.billing(now).is_trialing => Tier::Pro,
             None => Tier::Free,
         })
+    }
+
+    /// Whether Plan and billing has a plan change to offer: on Free, in a personal trial, or once
+    /// it has ended. A workspace seat or a paid personal plan has nothing to compare.
+    pub fn can_change_plan(&self, now: i64) -> bool {
+        let billing = self.billing(now);
+        self.workspace_tier().is_none()
+            && (!billing.is_paid || billing.is_trialing || billing.is_paused)
     }
 
     /// Personal trials are offered only to unpaid accounts outside paid workspaces.
@@ -443,6 +455,31 @@ mod tests {
             ],
         );
         assert_eq!(enterprise.tier(NOW), Some(Tier::Enterprise));
+    }
+
+    #[test]
+    fn plan_changes_are_offered_only_without_a_paid_plan_or_workspace_seat() {
+        let trial = claims(&format!(
+            r#"{{"subscription_status":"trialing","trial_end":{}}}"#,
+            NOW + DAY
+        ));
+        let paused = claims(r#"{"entitlements":["hyprnote_pro"],"subscription_status":"paused"}"#);
+        let pro = claims(r#"{"entitlements":["hyprnote_pro"],"subscription_status":"active"}"#);
+        for (claims, offered) in [
+            (Claims::default(), true),
+            (trial, true),
+            (paused, true),
+            (pro, false),
+        ] {
+            assert_eq!(signed_in(claims, vec![]).can_change_plan(NOW), offered);
+        }
+        let seat = signed_in(Claims::default(), vec![workspace(WorkspaceTier::Team)]);
+        assert!(!seat.can_change_plan(NOW));
+        assert_eq!(
+            seat.paid_workspace()
+                .map(|workspace| workspace.name.as_ref()),
+            Some("Acme")
+        );
     }
 
     #[test]

@@ -77,8 +77,33 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "meetings",
+        "notifications",
         "App",
+        "Notifications",
+        "product/BellIcon.svg",
+        &[
+            "Allow notifications",
+            "Disable all notifications",
+            "Summary ready",
+            "Summary complete",
+            "Sync finished",
+            "Cloud sync complete",
+            "Upcoming meetings",
+            "Event notifications",
+            "Recording reminders",
+            "Recording status prompts",
+            "Play a sound when a summary or sync finishes",
+            "Completion sound",
+            "Bounce the app icon",
+            "Bounce app icon",
+            "Stay quiet during Do Not Disturb",
+            "Respect Do-Not-Disturb mode",
+        ],
+        false,
+    ),
+    page_entry(
+        "meetings",
+        "Recording",
         "Meetings",
         "product/Video01Icon.svg",
         &[
@@ -111,8 +136,23 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
+        "dictation",
+        "Recording",
+        "Dictation",
+        "product/Mic01Icon.svg",
+        &[
+            "Enable dictation",
+            "Microphone",
+            "Live transcript preview",
+            "Hands-free dictation",
+            "Click here, then use your dictation shortcut.",
+            "Last dictation",
+        ],
+        true,
+    ),
+    page_entry(
         "transcription",
-        "App",
+        "AI",
         "Voice",
         "product/AudioWaveformIcon.svg",
         &[
@@ -136,7 +176,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "intelligence",
-        "App",
+        "AI",
         "Intelligence",
         "product/SparkleIcon.svg",
         &[
@@ -156,48 +196,8 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "dictation",
-        "App",
-        "Dictation",
-        "product/Mic01Icon.svg",
-        &[
-            "Enable dictation",
-            "Microphone",
-            "Live transcript preview",
-            "Hands-free dictation",
-            "Click here, then use your dictation shortcut.",
-            "Last dictation",
-        ],
-        true,
-    ),
-    page_entry(
-        "notifications",
-        "App",
-        "Notifications",
-        "product/BellIcon.svg",
-        &[
-            "Allow notifications",
-            "Disable all notifications",
-            "Summary ready",
-            "Summary complete",
-            "Sync finished",
-            "Cloud sync complete",
-            "Upcoming meetings",
-            "Event notifications",
-            "Recording reminders",
-            "Recording status prompts",
-            "Play a sound when a summary or sync finishes",
-            "Completion sound",
-            "Bounce the app icon",
-            "Bounce app icon",
-            "Stay quiet during Do Not Disturb",
-            "Respect Do-Not-Disturb mode",
-        ],
-        false,
-    ),
-    page_entry(
         "privacy",
-        "App",
+        "Data",
         "Privacy and data",
         "product/ShieldCheckIcon.svg",
         &[
@@ -222,7 +222,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "sync",
-        "App",
+        "Data",
         "Notes and sync",
         "product/RefreshIcon.svg",
         &[
@@ -235,7 +235,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "developers",
-        "App",
+        "Data",
         "Integrations",
         "product/CodeIcon.svg",
         &[
@@ -257,26 +257,50 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "account",
+        "profile",
         "Account",
-        "Account and billing",
+        "Profile",
         "product/UserIcon.svg",
         &[
             "Account",
             "Your info",
+            "Name",
+            "Job Title",
+            "Contact email",
+            "Phone",
+            "LinkedIn",
+            "Company",
+            "Sign in",
+            "Sign-in",
+            "Sign-in email",
+            "Sign-in methods",
             "Connected accounts",
             "Manage sign-in methods",
             "Sign out",
-            "Billing",
-            "Your plan",
-            "Manage billing",
-            "Add payment method",
-            "Invite friends",
+            "Activity",
             "Your insights",
         ],
         false,
     ),
-    // Shipping unlocks Teams once the account already belongs to a workspace.
+    page_entry(
+        "plan",
+        "Account",
+        "Plan and billing",
+        "product/CreditCardIcon.svg",
+        &[
+            "Billing",
+            "Your plan",
+            "Plan limits",
+            "Compare plans",
+            "Manage billing",
+            "Add payment method",
+            "Start free trial",
+            "Get Pro",
+            "Earn free months",
+            "Invite friends",
+        ],
+        false,
+    ),
     page_entry(
         "team",
         "Account",
@@ -284,6 +308,38 @@ pub const PAGES: &[Page] = &[
         "product/UserGroupIcon.svg",
         &["Teams", "Members", "Join automatically with a work email"],
         true,
+    ),
+    page_entry(
+        "folders",
+        "Library",
+        "Folders",
+        "workspace/Folder01Icon.svg",
+        &[],
+        false,
+    ),
+    page_entry(
+        "calendar",
+        "Library",
+        "Calendar",
+        "workspace/Calendar03Icon.svg",
+        &[],
+        false,
+    ),
+    page_entry(
+        "contacts",
+        "Library",
+        "Contacts",
+        "workspace/UsersIcon.svg",
+        &[],
+        false,
+    ),
+    page_entry(
+        "templates",
+        "Library",
+        "Templates",
+        "workspace/FileTextIcon.svg",
+        &[],
+        false,
     ),
     page_entry(
         "referrals",
@@ -299,38 +355,6 @@ pub const PAGES: &[Page] = &[
         "Insights",
         "product/ChartLineData01Icon.svg",
         &["Hours transcribed", "Daily conversations"],
-        false,
-    ),
-    page_entry(
-        "folders",
-        "App",
-        "Folders",
-        "workspace/Folder01Icon.svg",
-        &[],
-        false,
-    ),
-    page_entry(
-        "calendar",
-        "App",
-        "Calendar",
-        "workspace/Calendar03Icon.svg",
-        &[],
-        false,
-    ),
-    page_entry(
-        "contacts",
-        "App",
-        "Contacts",
-        "workspace/UsersIcon.svg",
-        &[],
-        false,
-    ),
-    page_entry(
-        "templates",
-        "App",
-        "Templates",
-        "workspace/FileTextIcon.svg",
-        &[],
         false,
     ),
     page_entry(
@@ -366,6 +390,9 @@ pub const PAGES: &[Page] = &[
         false,
     ),
 ];
+
+/// The sidebar's groups, top to bottom. PAGES keeps Cmd-K's order, with General first.
+pub const GROUPS: &[&str] = &["Account", "App", "Recording", "AI", "Data", "Library"];
 
 /// Search terms of the rows each page keeps under its collapsed Advanced group.
 const ADVANCED: &[(&str, &[&str])] = &[
@@ -447,8 +474,8 @@ impl AiPage {
     }
 }
 
-/// These open from General's About section, Account and billing or Integrations rather than the
-/// settings sidebar; Cmd-K still lists them.
+/// These open from General's About section, Profile, Plan and billing or Integrations rather than
+/// the settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
     !matches!(
         page.id,
@@ -460,7 +487,8 @@ pub fn in_sidebar(page: Page) -> bool {
 pub fn former_labels(page: Page) -> &'static [&'static str] {
     match page.id {
         "app" => &["Appearance"],
-        "account" => &["Billing"],
+        "profile" => &["Account and billing"],
+        "plan" => &["Account and billing"],
         "privacy" => &["Permissions"],
         "developers" => &["Developers"],
         "transcription" => &["AI", "Transcription", "Dictionary"],
@@ -489,14 +517,12 @@ pub fn page(id: &str) -> Page {
         "appearance" => "app",
         "stats" => "insights",
         "permissions" => "privacy",
-        "billing" => "account",
+        "account" => "profile",
+        "billing" => "plan",
         id => id,
     };
-    PAGES
-        .iter()
-        .find(|page| page.id == id)
-        .copied()
-        .unwrap_or(PAGES[0])
+    let find = |id: &str| PAGES.iter().find(|page| page.id == id).copied();
+    find(id).or_else(|| find("app")).unwrap_or(PAGES[0])
 }
 
 /// Every whitespace-separated query term must appear in the English or localized
@@ -573,7 +599,8 @@ mod tests {
             ("appearance", "app"),
             ("stats", "insights"),
             ("permissions", "privacy"),
-            ("billing", "account"),
+            ("account", "profile"),
+            ("billing", "plan"),
         ] {
             assert_eq!(page(alias), page(canonical));
         }
@@ -592,6 +619,8 @@ mod tests {
         assert_eq!(found("reasoning effort"), ["intelligence"]);
         assert_eq!(found("summaries"), ["intelligence"]);
         assert_eq!(found("teams"), ["team"]);
+        assert_eq!(found("sign out"), ["profile"]);
+        assert_eq!(found("manage billing"), ["plan"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);

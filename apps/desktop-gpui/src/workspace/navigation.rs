@@ -39,10 +39,10 @@ impl Route {
                 Self::Settings("transcription".into())
             }
             "data" => Self::Settings("imports".into()),
-            "account" | "billing" | "stats" | "insights" | "app" | "meetings" | "appearance"
-            | "sync" | "team" | "notifications" | "imports" | "developers" | "privacy"
-            | "permissions" | "transcription" | "intelligence" | "dictation" | "todo"
-            | "referrals" | "crm" => Self::Settings(section.into()),
+            "account" | "billing" | "profile" | "plan" | "stats" | "insights" | "app"
+            | "meetings" | "appearance" | "sync" | "team" | "notifications" | "imports"
+            | "developers" | "privacy" | "permissions" | "transcription" | "intelligence"
+            | "dictation" | "todo" | "referrals" | "crm" => Self::Settings(section.into()),
             _ => Self::Settings("app".into()),
         }
     }
