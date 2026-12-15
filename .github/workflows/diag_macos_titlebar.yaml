@@ -1,5 +1,6 @@
-# Diagnostic only (diag/macos-titlebar-verify): drags, double-clicks and edits the note page's
-# title-bar row of fastrepl/anarlog#8785 on installed macOS builds. Publishes nothing.
+# Diagnostic only (diag/macos-titlebar-verify): drives the title-bar rows of installed macOS builds
+# from release runs (fastrepl/anarlog#8785 and its reland, #8818's Settings header, #8878's drag
+# anchor) with ANAR-96's checks. Publishes nothing.
 name: diag_macos_titlebar
 on:
   push:
@@ -14,37 +15,65 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: control
-            run: "48990314966"
+          # Desktop 2.0.16 as published: stable dry run 49213555527 of cbdc65eb0.
+          - side: control
+            run: "49213555527"
             artifact: anarlog-gpui-stable-macos-silicon
-          - target: rc216
-            run: "49208991577"
+            sha: cbdc65eb0c2699c17080976ca6536203b03e41ed
+          # 2.0.17-rc.1: staging desktop_cd 49486605712 of b1fab8369.
+          - side: candidate
+            run: "49486605712"
             artifact: anarlog-gpui-staging-macos-silicon
+            sha: b1fab836909b55b4b5067545138e369bc303015c
     runs-on: macos-26
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
-      TARGET: ${{ matrix.target }}
+      SIDE: ${{ matrix.side }}
       RUN: ${{ matrix.run }}
       ARTIFACT: ${{ matrix.artifact }}
+      SHA: ${{ matrix.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          path: .diag
           persist-credentials: false
-          sparse-checkout: |
-            .github/diag/macos
-            apps/desktop-gpui/tests/screens
+          sparse-checkout: .github/diag/macos
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.sha }}
+          path: build
+          persist-credentials: false
+          sparse-checkout: apps/desktop-gpui/tests/screens
       - run: printf '0.0.0.0 %s\n' us.i.posthog.com us.posthog.com app.posthog.com eu.i.posthog.com i.posthog.com us-assets.i.posthog.com eu-assets.i.posthog.com | sudo tee -a /etc/hosts >/dev/null
       - run: |
           gh run download "$RUN" -R fastrepl/anarlog -n "$ARTIFACT" -D "$RUNNER_TEMP/dl"
           find "$RUNNER_TEMP/dl" -type f -exec shasum -a 256 {} +
-          sha=$(gh run view "$RUN" -R fastrepl/anarlog --json headSha -q .headSha)
-          echo "run $RUN head $sha"
-          echo "EXPECT_SHAS=${sha:0:7}" >>"$GITHUB_ENV"
-      - run: bash .github/diag/macos/titlebar-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" apps/desktop-gpui/tests/screens "$TARGET"
+          mkdir -p "$RUNNER_TEMP/out"
+          echo "run $RUN $ARTIFACT -> $SHA" > "$RUNNER_TEMP/out/build.txt"
+          echo "EXPECT_SHAS=${SHA:0:7}" >>"$GITHUB_ENV"
+      - run: bash .diag/.github/diag/macos/titlebar-check.sh "$(find "$RUNNER_TEMP/dl" -name '*.dmg' -print -quit)" "$RUNNER_TEMP/out" build/apps/desktop-gpui/tests/screens "$SIDE"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: diag-titlebar-${{ matrix.target }}
+          name: diag-titlebar-${{ matrix.side }}
           path: ${{ runner.temp }}/out
           retention-days: 3
+
+  verdict:
+    needs: check
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/diag/macos
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: diag-titlebar-*
+          path: ${{ runner.temp }}/diag
+      - run: python3 -I .github/diag/macos/verdict.py ab "$RUNNER_TEMP/diag/diag-titlebar-control" "$RUNNER_TEMP/diag/diag-titlebar-candidate" | tee -a "$GITHUB_STEP_SUMMARY"
