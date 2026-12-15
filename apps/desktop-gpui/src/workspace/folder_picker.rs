@@ -9,16 +9,18 @@ use std::{
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, SessionId};
 use gpui::{
-    Context, Entity, EventEmitter, KeyDownEvent, Render, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, EventEmitter, KeyDownEvent, Pixels, Render, SharedString, Subscription,
+    Window, div, prelude::*, px,
 };
 
 use super::{mutations::failure, resource_list::Glyph};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
     input::{InputEvent, TextInput},
-    theme::{Theme, radius, theme},
+    theme::{Theme, inset, radius, theme},
 };
+
+const ROW_PADDING: Pixels = px(8.);
 
 /// Folder paths the shipping picker offers: explicit folders plus folders that only exist on
 /// notes or attachments. `known` marks rows in `folders`.
@@ -331,13 +333,13 @@ impl FolderPicker {
         div()
             .id(id.clone())
             .debug_selector(move || id.to_string())
+            .h(px(28.))
             .flex()
             .items_center()
             .gap_2()
-            .px_3()
-            .py(px(6.))
+            .px(ROW_PADDING)
             .rounded(radius::FULL)
-            .text_sm()
+            .text_size(px(13.))
             .line_height(px(20.))
             .text_color(colors.foreground)
             .cursor_pointer()
@@ -379,7 +381,7 @@ impl Render for FolderPicker {
                     .child(
                         div()
                             .h(px(32.))
-                            .px(px(10.))
+                            .px(inset::MENU + ROW_PADDING)
                             .flex()
                             .items_center()
                             .border_b_1()
@@ -402,12 +404,14 @@ impl Render for FolderPicker {
                             .id("folder-picker-list")
                             .max_h(px(300.))
                             .overflow_y_scroll()
-                            // `CommandList` and `CommandGroup` each pad by 4px.
-                            .p_2()
+                            .p(inset::MENU)
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
                             .when_some(self.error.clone(), |list, error| {
                                 list.child(
                                     div()
-                                        .px(px(10.))
+                                        .px(ROW_PADDING)
                                         .py_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
@@ -417,7 +421,7 @@ impl Render for FolderPicker {
                             .when(loaded && rows.is_empty(), |list| {
                                 list.child(
                                     div()
-                                        .px(px(10.))
+                                        .px(ROW_PADDING)
                                         .py_2()
                                         .text_sm()
                                         .text_color(colors.muted_foreground)
