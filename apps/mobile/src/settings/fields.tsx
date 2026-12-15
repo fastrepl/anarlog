@@ -13,8 +13,6 @@ export { ListItem, Picker, TextInput } from "@expo/ui";
 
 export const FieldFooter = FieldGroup.SectionFooter;
 
-// SwiftUI text styles keep Dynamic Type, and SwiftUI can't resolve the RN-only
-// "ui-monospace" family, so mono roles use the monospaced design instead.
 const variants = {
   label: { font: font({ textStyle: "subheadline", weight: "medium" }) },
   detail: { font: font({ textStyle: "footnote" }), muted: true },
@@ -53,9 +51,6 @@ export function Text({
   );
 }
 
-// The Host tint is muted in dark mode for the native toggles, which left filled buttons
-// as a light pill with a white label. Buttons use the primary fill and label instead;
-// disabled ones keep SwiftUI's own dimmed label.
 export function Button({
   variant = "filled",
   disabled,

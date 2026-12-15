@@ -224,7 +224,6 @@ test("recording recovery preserves the durable capture time while imports ignore
     );
   assert.equal(metadata("recorded").capture_started_at_ms, capture);
   assert.equal(metadata("imported").capture_started_at_ms, null);
-  // Recovery re-catalogs from durable session state without starting a new capture.
   await catalogSessionAudio("recorded", {
     source: "recording",
     filename: "audio.wav",
@@ -592,7 +591,6 @@ test("interrupted recovery copy failure or pre-publication failure keeps the pen
   globalThis.allowOperationalErrors = true;
   globalThis.operationalErrors = [];
 
-  // 1. Writing the frame-aligned recovered file fails mid-copy.
   globalThis.failWriteMatcher = (path) => path.includes("audio-recovered-");
   assert.equal(await recoverInterruptedRecordings(null), 0);
   assert.equal(globalThis.operationalErrors.length, 1);
@@ -613,7 +611,6 @@ test("interrupted recovery copy failure or pre-publication failure keeps the pen
     "failed recovered output should be cleaned up",
   );
 
-  // 2. Copy succeeds, but publication fails before the catalog transaction commits.
   globalThis.failWriteMatcher = null;
   globalThis.failHashMatcher = (path) => path.includes("audio-recovered-");
   assert.equal(await recoverInterruptedRecordings(null), 0);
@@ -643,7 +640,6 @@ test("interrupted recovery copy failure or pre-publication failure keeps the pen
     "uncataloged recovered output should be cleaned up on publication failure",
   );
 
-  // 3. Subsequent startup recovery succeeds from the preserved pending source WAV.
   globalThis.failHashMatcher = null;
   globalThis.allowOperationalErrors = false;
   assert.equal(await recoverInterruptedRecordings(null), 1);
@@ -687,7 +683,6 @@ test("superseded resumed WAVs are retired when unused and retained while an uplo
     contentType: "audio/wav",
   });
 
-  // Unused superseded WAV is retired immediately after catalog swap.
   putFixtureWav(
     v2Path,
     wavHeader(6400, 16000, 1),
@@ -709,7 +704,6 @@ test("superseded resumed WAVs are retired when unused and retained while an uplo
     undefined,
   );
 
-  // Hold both an active upload job and an active playback reader on v2 before v3 swaps it.
   const startedUpload = db
     .prepare(
       `UPDATE attachment_transfer_jobs
@@ -748,7 +742,6 @@ test("superseded resumed WAVs are retired when unused and retained while an uplo
     "superseded WAV must remain on disk while active upload and playback readers reference it",
   );
 
-  // Releasing playback alone still retains v2 while the active upload job is running.
   releasePlayback();
   await retireSupersededSessionAudio("retire-test");
   assert.equal(
@@ -757,7 +750,6 @@ test("superseded resumed WAVs are retired when unused and retained while an uplo
     "superseded WAV must remain on disk while active upload job is still in progress",
   );
 
-  // Re-acquire playback reader, then complete the upload job: playback alone still retains v2.
   const releasePlayback2 = retainSessionAudioReader(
     "retire-test",
     "audio-resume-1.wav",
@@ -775,7 +767,6 @@ test("superseded resumed WAVs are retired when unused and retained while an uplo
     "superseded WAV must remain on disk while playback reader holds it",
   );
 
-  // Releasing the last playback reader retires v2 automatically.
   releasePlayback2();
   await new Promise(setImmediate);
   await retireSupersededSessionAudio("retire-test");
@@ -799,7 +790,6 @@ test("crash recovery preserves local-only and no-summary policies without auto-t
     "INSERT INTO sessions (id) VALUES ('crash-local'), ('crash-local-resume'), ('crash-no-summary')",
   );
 
-  // 1. Fresh local-only crash is recovered with opt-out metadata and never auto-transcribed.
   await recordSessionCaptureStart("crash-local", {
     filename: "audio.wav",
     startedAtMs: 1000,
@@ -812,7 +802,6 @@ test("crash recovery preserves local-only and no-summary policies without auto-t
     new Uint8Array(3200).fill(1),
   );
 
-  // 2. Resumed local-only crash over untranscribed take 1 keeps untranscribed offset at 0.
   putFixtureWav(
     "/fixture/sessions/crash-local-resume/audio.wav",
     wavHeader(3200, 16000, 1),
@@ -841,7 +830,6 @@ test("crash recovery preserves local-only and no-summary policies without auto-t
     new Uint8Array(6400).fill(3),
   );
 
-  // 3. No-summary crash is recovered, auto-transcribed, and keeps skip_auto_summary persisted.
   await recordSessionCaptureStart("crash-no-summary", {
     filename: "audio.wav",
     startedAtMs: 3000,

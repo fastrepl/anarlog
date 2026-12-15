@@ -38,8 +38,6 @@ export function FieldFooter({ children }: { children?: ReactNode }) {
   return <FooterContext.Provider value>{children}</FooterContext.Provider>;
 }
 
-// Typography carries the Geist family, so every Compose row shares the app's sans
-// (or mono for metadata) instead of Roboto.
 const variants = {
   label: Typography.label,
   detail: Typography.caption,

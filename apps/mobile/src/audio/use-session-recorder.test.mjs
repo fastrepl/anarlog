@@ -341,7 +341,6 @@ test("stream.start() rejecting with ERR_AUDIO_STREAM_START_CANCELLED after a sta
     await new Promise(setImmediate);
     assert.equal(getMobileCaptureActive(), true);
 
-    // Record one chunk before the write failure so retry() saves captured audio.
     fixture.send();
     fixture.failNextAppend = true;
     fixture.send();
@@ -399,7 +398,6 @@ test("local-only recording saves audio without starting live transcription, batc
   assert.equal(fixture.published.at(-1).skipAutoSummary, true);
   assert.equal(getMobileCaptureActive(), false);
 
-  // Recording without summaries persists skipAutoSummary and suppresses live automatic summary.
   await recorder.start({ localOnly: false, skipAutoSummary: true });
   fixture.send();
   assert.equal(await recorder.stop(), "saved");
@@ -415,7 +413,6 @@ test("local-only recording saves audio without starting live transcription, batc
   });
   assert.equal(fixture.summaries.length, summariesBefore);
 
-  // A subsequent AI-enabled recording on the same note resumes transcription and summaries normally.
   await recorder.start({ localOnly: false });
   fixture.send();
   assert.equal(await recorder.stop(), "saved");

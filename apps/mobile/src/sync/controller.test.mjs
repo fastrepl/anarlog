@@ -881,8 +881,6 @@ test("JWT-rotation remount during recovered enrollment commits and consumes once
   controller.activate(session);
   await waitFor(() => resolveEnrollment !== undefined);
 
-  // Simulate an hourly JWT rotation remount (suspend + immediate activate)
-  // while the one-time enrollment recovery is in flight.
   controller.suspend();
   controller.activate({ ...session, accessToken: "refreshed-token" });
 
@@ -1040,7 +1038,6 @@ test("superseded 401 during in-place token rotation does not block the queued la
   controller.updateAccessToken({ ...session, accessToken: "token-1" });
   await waitFor(() => rejectT1 !== undefined);
 
-  // A fresher token arrives before token-1's credential request returns 401.
   controller.updateAccessToken({ ...session, accessToken: "token-2" });
   rejectT1(
     Object.assign(new Error("Unauthorized"), { code: "reauth_required" }),
@@ -1052,7 +1049,6 @@ test("superseded 401 during in-place token rotation does not block the queued la
   assert.deepEqual(bootstrappedTokens, ["token-0", "token-1", "token-2"]);
   assert.equal(reportedErrors.length, 0);
 
-  // When the current token itself returns 401, still transition to reauth_required.
   controller.updateAccessToken({ ...session, accessToken: "token-3" });
   await waitFor(() => controller.getSnapshot().phase === "reauth_required");
   assert.equal(reportedErrors.length, 1);

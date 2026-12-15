@@ -425,7 +425,6 @@ test("resumed batch transcription slices only appended audio, preserves edited t
     undefined,
   );
 
-  // Explicit whole-session replacement still transcribes the entire combined WAV.
   fixture.responseBody = JSON.stringify({ text: "Full replacement" });
   await transcribeSession("resumed-batch", { replaceAll: true });
   assert.equal(fixture.uploaded.length, 2);
@@ -517,7 +516,6 @@ test("silent batch continuation completes without overwriting prior transcripts 
         .get().metadata_json,
     ).transcript_status;
 
-  // Malformed HTTP 200 JSON (missing text / empty channels / malformed word entries) must fail and keep continuation pending.
   for (const malformed of [
     JSON.stringify({}),
     JSON.stringify({ results: {} }),
@@ -548,13 +546,11 @@ test("silent batch continuation completes without overwriting prior transcripts 
     );
   }
 
-  // Transport errors must also keep continuation pending for retry.
   fixture.requestError = new Error("network down");
   await transcribeSession("silent-batch");
   assert.equal(statusOf(), "processing");
   fixture.requestError = null;
 
-  // Validated HTTP 200 no-speech response marks continuation complete without touching prior transcripts.
   const summariesBefore = fixture.summaries.length;
   fixture.responseBody = JSON.stringify({ text: "" });
   await transcribeSession("silent-batch");
@@ -581,7 +577,6 @@ test("silent batch continuation completes without overwriting prior transcripts 
   ]);
   assert.equal(fixture.summaries.length, summariesBefore);
 
-  // Also verify Deepgram/native batch response schema with validated 0 words completes cleanly.
   db.exec(`
     UPDATE session_attachments
     SET metadata_json = json_set(metadata_json, '$.transcript_status', 'processing')
@@ -771,13 +766,11 @@ test("batch transcription and pending retries block uploads without AI consent a
   assert.equal(fixture.failures.length, failuresBefore);
   assert.equal(fixture.pending, true);
 
-  // Granting consent for a different provider still blocks OpenAI.
   await grantAiDataSharingConsent(["stt:deepgram"]);
   await retryPendingTranscriptions();
   assert.equal(fixture.requests, requestsBefore);
   assert.equal(fixture.pending, true);
 
-  // Granting consent for OpenAI allows the pending recording to transcribe cleanly.
   await grantAiDataSharingConsent(["stt:openai"]);
   await retryPendingTranscriptions();
   assert.equal(fixture.requests, requestsBefore + 1);
@@ -798,7 +791,6 @@ test("revoking AI consent during preference load or mid-upload aborts batch tran
   await revokeAiDataSharingConsent();
   await grantAiDataSharingConsent(["stt:openai"]);
 
-  // 1. Revoking while readPreferences() is pending prevents any upload from starting.
   let finishPreferences;
   fixture.preferencesWait = new Promise((resolve) => {
     finishPreferences = resolve;
@@ -815,7 +807,6 @@ test("revoking AI consent during preference load or mid-upload aborts batch tran
   assert.equal(fixture.failures.length, failuresBefore);
   assert.equal(fixture.pending, true);
 
-  // 2. Revoking mid-upload aborts the active AbortSignal immediately without marking failure.
   await grantAiDataSharingConsent(["stt:openai"]);
   let finishUpload;
   fixture.uploadWait = new Promise((resolve) => {
@@ -834,7 +825,6 @@ test("revoking AI consent during preference load or mid-upload aborts batch tran
   assert.equal(fixture.failures.length, failuresBefore);
   assert.equal(fixture.pending, true);
 
-  // 3. Re-granting consent lets the pending recording retry and complete cleanly.
   await grantAiDataSharingConsent(["stt:openai"]);
   await retryPendingTranscriptions();
   assert.equal(fixture.requests, requestsBefore + 2);
@@ -906,7 +896,6 @@ test("retryPendingTranscriptions skips local-only audio while manual transcripti
         .get(sessionId).metadata_json,
     );
 
-  // Even with STT consent granted, scheduled retries skip local-only and transcribe no-summary without queuing an automatic summary.
   await grantAiDataSharingConsent(["stt:openai"]);
   await retryPendingTranscriptions();
   assert.equal(fixture.uploaded.length, 1);
@@ -928,18 +917,15 @@ test("retryPendingTranscriptions skips local-only audio while manual transcripti
     undefined,
   );
 
-  // Automatic direct transcription also skips local-only recordings.
   await transcribeSession("local-only", { automatic: true });
   assert.equal(fixture.uploaded.length, 1);
   assert.equal(metaOf("local-only").skip_auto_transcription, true);
 
-  // Manual transcription without STT consent keeps skip_auto_transcription persisted.
   await revokeAiDataSharingConsent();
   await transcribeSession("local-only");
   assert.equal(fixture.uploaded.length, 1);
   assert.equal(metaOf("local-only").skip_auto_transcription, true);
 
-  // Manual transcription with STT consent clears skip_auto_transcription and respects skip_auto_summary.
   await grantAiDataSharingConsent(["stt:openai"]);
   await transcribeSession("local-only");
   assert.equal(fixture.uploaded.length, 2);
@@ -1523,8 +1509,6 @@ test("a phone transcript writes nothing once a desktop flags the audio as record
   for (let tick = 0; fixture.requests === requests && tick < 100; tick++)
     await new Promise(setImmediate);
   assert.equal(fixture.requests, requests + 1);
-  // A desktop appends audio recorded without transcription, and its transcript
-  // of earlier audio, meanwhile.
   db.exec(`UPDATE session_attachments
     SET metadata_json = json_set(metadata_json, '$.untranscribed_audio', json('true'))
     WHERE id = 'session-audio:appended';

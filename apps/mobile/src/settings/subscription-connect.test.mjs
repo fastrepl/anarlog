@@ -204,7 +204,6 @@ test("completing Claude sign-in saves credentials and handles unmounting the nat
   let savedCalls = 0;
   const onSaved = () => {
     savedCalls += 1;
-    // Simulates the completed sign-in dismissing the screen and releasing Expo's native input.
     fixture.released = true;
     fixture.cleanup();
   };
@@ -290,7 +289,6 @@ test("unmounting while Claude credentials are saving aborts without touching the
   )[0].props.onPress();
 
   await saveStartedPromise;
-  // Unmount and release Expo's native input while saveSubscriptionCredential is still in flight.
   fixture.released = true;
   assert.doesNotThrow(() => fixture.cleanup());
   releaseSave();

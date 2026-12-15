@@ -100,7 +100,6 @@ test("opening before note sync never saves empty content, and racing edits prese
     0,
   );
 
-  // The body arrives independently of the meeting, without reopening its screen.
   db.prepare(
     "INSERT INTO session_documents (id, session_id, kind, body_format, body) VALUES ('meeting', 'meeting', 'note', 'markdown', ?)",
   ).run("# Weekly planning\n\nDesktop notes");
@@ -113,8 +112,6 @@ test("opening before note sync never saves empty content, and racing edits prese
     current.document.body,
   );
 
-  // Typing through one autosave keeps the latest edit and advances its baseline,
-  // even when the live query still contains the preceding body.
   delaySave = true;
   draft.edit({ body: "First edit", bodyFormat: "markdown" });
   const saving = draft.flush(true);
@@ -153,7 +150,6 @@ test("opening before note sync never saves empty content, and racing edits prese
   assert.equal(draft.body(), null);
   assert.deepEqual(draft.snapshot(), {});
 
-  // A stale autosave must also leave explicit deletion intact.
   draft.edit({ body: "Edit before deletion", bodyFormat: "markdown" });
   db.exec("UPDATE sessions SET deleted_at = 'deleted' WHERE id = 'meeting'");
   await draft.flush(true);

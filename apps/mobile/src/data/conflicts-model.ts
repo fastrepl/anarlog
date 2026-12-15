@@ -1,6 +1,3 @@
-// Pure mapping for conflict copies and note version history. No React Native
-// imports so the node test can load this file directly.
-
 export type SessionConflictRow = {
   id: string;
   row_id: string;
@@ -64,8 +61,6 @@ function parseDoc(body: string): DocNode | null {
   return null;
 }
 
-// Text nodes inside one block run together; separate blocks get a space so a
-// preview of a list or several paragraphs stays readable.
 function nodeText(node: DocNode): string {
   if (typeof node.text === "string") return node.text;
   if (!Array.isArray(node.content)) return "";

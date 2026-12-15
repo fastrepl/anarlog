@@ -61,7 +61,6 @@ export function useTimelineSessions(accountUserId: string | null) {
     params: [accountUserId, new Date(orderedAt).toISOString(), limit + 1],
     mapRows: mapTimelineRows,
   });
-  // Keep the current rows mounted while the larger live query subscribes.
   if (data !== undefined) previousData.current = data;
   const rows = data ?? previousData.current;
   const sessions = useMemo(() => rows.slice(0, limit), [rows, limit]);
@@ -74,7 +73,6 @@ export function useTimelineSessions(accountUserId: string | null) {
   const items = useMemo(() => buildSessionList(sessions, now), [sessions, now]);
   const hasMore = rows.length > limit;
 
-  // A meeting crossing into the past can change which rows belong in the window.
   if (
     sessions.some((session) => {
       const startedAt = new Date(session.startedAt).getTime();

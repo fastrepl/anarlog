@@ -59,10 +59,6 @@ export function preferencesFromStoredValue(stored: string | null) {
     value && typeof value === "object" && !Array.isArray(value)
       ? (value as Record<string, unknown>)
       : {};
-  // Every build has saved both sharing flags as booleans, so anything else
-  // may hide an earlier opt-out: usage data stays off until the user chooses
-  // again. Records saved before AI consent existed have no
-  // aiConsentedRecipients, which means no consent.
   const sharingSaved =
     typeof preferences.analytics === "boolean" &&
     typeof preferences.errorReports === "boolean";
@@ -81,8 +77,6 @@ export function loadPrivacyPreferences(): Promise<void> {
     const stored = await AsyncStorage.getItem(STORAGE_KEY);
     publish({ ready: true, ...preferencesFromStoredValue(stored) });
   })().catch((error) => {
-    // A failed read must not look like a first install: keep sharing off
-    // until a later call reads the saved choices.
     loading = undefined;
     publish({
       ready: true,
@@ -96,7 +90,6 @@ export function loadPrivacyPreferences(): Promise<void> {
   return loading;
 }
 
-// Tells Anarlog's API to skip its analytics. Send only to env.apiUrl.
 export async function usageDataHeaders(): Promise<Record<string, string>> {
   await loadPrivacyPreferences().catch(() => {});
   return snapshot.analytics ? {} : { "x-anarlog-usage-data": "off" };

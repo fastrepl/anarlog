@@ -43,7 +43,6 @@ export function useTrial() {
         const latest = await supabase!.auth.getSession();
         if (signal.aborted || latest.data.session?.user.id !== accountId)
           return started;
-        // A previous attempt or desktop may have already started this trial.
         const unlocked = await auth.refreshBilling();
         if (started && !unlocked && !signal.aborted)
           throw new Error(

@@ -301,7 +301,6 @@ export async function saveSessionNote(
     ];
     const results = await executeTransaction([
       {
-        // Keep the losing draft recoverable without replacing newly synced content.
         sql: `INSERT INTO e2ee_field_conflicts
           (id, workspace_id, table_name, row_id, field_name, lost_side, value_json, created_at)
           SELECT ?, workspace_id, 'session_documents', ?, 'body', 'local', ?, ? FROM sessions
@@ -355,8 +354,6 @@ export async function saveSessionNote(
   return body;
 }
 
-// Mirrors desktop buildSessionTombstoneStatements: one transaction, the same
-// tombstone timestamp on the session and all child rows.
 const TOMBSTONE_CHILD_TABLES = [
   "session_documents",
   "transcripts",
@@ -401,9 +398,6 @@ export async function saveSessionTitle(
     const patched = retitleBody(note.body, note.body_format, title);
     if (patched !== null) {
       statements.push({
-        // The body was read outside this transaction, so the write is guarded on
-        // it: a saveSessionNote that landed in between must keep its newer text
-        // rather than be overwritten by a stale patch.
         sql: "UPDATE session_documents SET body = ?, updated_at = ? WHERE id = ? AND kind = 'note' AND deleted_at IS NULL AND body = ?",
         params: [patched, now, sessionId, note.body],
       });

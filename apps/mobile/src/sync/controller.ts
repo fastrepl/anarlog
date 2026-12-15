@@ -189,8 +189,6 @@ function errorPhase(error: unknown): FailedSyncPhase {
     : "error";
 }
 
-// The server's answers about the account or this build. The phase or message
-// already shows them to the person, so they are not failures to report.
 function isExpectedOutcome(error: unknown): boolean {
   if (errorPhase(error) !== "error") return true;
   return (error as { code?: unknown } | null)?.code === "upgrade_required";
@@ -585,12 +583,6 @@ export class MobileSyncController {
           );
           if (generation !== this.generation) return;
         } else {
-          // A recovered enrollment carries a one-time sealed key package. If a
-          // same-account JWT rotation remounted the controller while this
-          // request was in flight, finish persisting, claiming, and consuming
-          // it with the latest same-account token before yielding the queue so
-          // the next generation reads the saved key instead of racing a second
-          // enrollment. A cancelled attempt never installs the key.
           const activeForAccount = this.activeSessionFor(accountUserId);
           if (!activeForAccount || attempt.cancelled) return;
           this.setStartingStage(generation, "committing_enrollment");
@@ -856,8 +848,6 @@ export class MobileSyncController {
     }
   }
 
-  // Polls repeat every few seconds, so report only the first failure of a
-  // streak; the next success ends it.
   private reportPollFailure(error: unknown, operation: string): void {
     if (this.failingPolls.has(operation)) return;
     this.failingPolls.add(operation);
@@ -876,8 +866,6 @@ export class MobileSyncController {
     });
   }
 
-  // The native E2EE runtime only queues a replica round on sync-now, so poll
-  // status until that round records a result (or the wait times out).
   private async waitForSyncRound(
     generation: number,
     before: MobileSyncSnapshot,
@@ -982,8 +970,6 @@ export class MobileSyncController {
       claimStarted = true;
       await this.dependencies.claimIdentity(currentSession, keyId);
     } catch (error) {
-      // A lost response can follow a successful remote claim. Keep its key
-      // unless the server definitively rejected it, so retries cannot lose data.
       if (claimStarted && errorPhase(error) === "error") throw error;
       try {
         if (previousKey) {
@@ -1037,7 +1023,6 @@ export class MobileSyncController {
             hasUnsentChanges: snapshot.hasUnsentChanges,
             lastSyncAtMs: snapshot.lastSyncAtMs,
             consecutiveFailures: snapshot.consecutiveFailures,
-            // Native errors can contain request details; retain only known categories.
             errorMessage: snapshot.errorMessage
               ? snapshot.errorMessage.includes("E2EE witness request failed")
                 ? "Encrypted sync request failed. Check your connection and try again."

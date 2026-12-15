@@ -145,8 +145,6 @@ async function currentTitle(sessionId: string): Promise<string> {
   return rows[0]?.title ?? "";
 }
 
-// Writes an older body back as a normal local edit, so it syncs and versions
-// like anything else the user types.
 async function restoreNoteBody(
   sessionId: string,
   body: string,
@@ -154,7 +152,6 @@ async function restoreNoteBody(
 ): Promise<RestoredNote> {
   const document =
     bodyFormat === "markdown" ? stripMarkdownTitle(body) : docToPlainText(body);
-  // A body without its own heading keeps the title the note has now.
   const title = document.title.trim() || (await currentTitle(sessionId));
   const [base] = await execute<{
     id: string;

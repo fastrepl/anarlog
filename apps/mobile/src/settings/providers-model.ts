@@ -420,8 +420,6 @@ export type ProviderConfig = {
   model: string;
 };
 
-// Apple SpeechTranscriber on the phone: needs no key or account, and sends no
-// audio anywhere, so every signed-in account can use it.
 export const ON_DEVICE_TRANSCRIPTION_PROVIDER = "apple_speech";
 
 export function isBuiltInProvider(provider: string) {
@@ -430,8 +428,6 @@ export function isBuiltInProvider(provider: string) {
   );
 }
 
-// Anarlog Pro stays the default. An account that can't use it transcribes on
-// the device instead, when the device can.
 export function activeTranscriptionConfig(
   saved: ProviderConfig,
   access: { canUseAnarlog: boolean; onDeviceAvailable: boolean },
@@ -466,7 +462,6 @@ export function validateProviderConfig(
   if (isBuiltInProvider(config.provider))
     return defaultProviderConfig(kind, config.provider);
   let model = config.model.trim();
-  // Nari retired its :free beta IDs on 2026-09-16 in favor of the GA models.
   if (config.provider === "nari" && /^qwen3-asr(?:-fast)?:free$/.test(model))
     model = model.slice(0, -":free".length);
   if (!model || model.length > 200 || /[\r\n]/.test(model))

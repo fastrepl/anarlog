@@ -635,9 +635,6 @@ export async function completeMobileAttachmentUpload(
       ],
     },
     {
-      // Atomically enqueue remote deletion when the uploaded object could not
-      // be committed to a live, cloud-sync-enabled matching attachment row
-      // (opt-out, tombstone, or version supersession during upload).
       sql: `
         INSERT OR IGNORE INTO attachment_transfer_jobs (
           id, attachment_id, session_id, workspace_id, direction,

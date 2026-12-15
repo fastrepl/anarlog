@@ -53,9 +53,6 @@ import {
 
 const STREAM_SAMPLE_RATE = 16_000;
 const STREAM_CHANNELS = 1;
-// expo-audio can stop delivering buffers after an audio interruption without
-// reporting isStreaming=false (FAS-138); a check without writer progress
-// marks the run stalled.
 const STALL_CHECK_MS = 5_000;
 
 const capturedMs = (writer: SessionWavWriter) =>
@@ -269,8 +266,6 @@ export function useSessionRecorder(
     };
     const abandonStart = async (clearPending: boolean) => {
       const current = stateRef.current;
-      // A write failure during startup already moved this run out of starting
-      // (for example to save_error); preserve that state and its writer.
       if (current.phase !== "starting" || current.runId !== runId) return;
       const writer = current.run?.writer;
       if (writer && writer.durationMs !== writer.previousDurationMs) {

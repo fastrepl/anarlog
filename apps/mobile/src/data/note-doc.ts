@@ -64,8 +64,6 @@ export function docToPlainText(body: string): { title: string; text: string } {
   return { title, text: blocks.flatMap(blockToLines).join("\n") };
 }
 
-// Desktop's markdown notes keep "# Title" as the first line; strip it on read
-// so edits don't duplicate the title (mirror of docToPlainText's heading strip).
 export function stripMarkdownTitle(body: string): {
   title: string;
   text: string;
@@ -111,8 +109,6 @@ function isPlainTextBlock(node: DocNode): boolean {
   );
 }
 
-// A doc the plain-text mobile editor can round-trip without losing structure:
-// an optional leading level-1 heading followed by unmarked text paragraphs.
 export function isPlainTextDoc(body: string): boolean {
   if (body.trim() === "") return true;
   const doc = parseDoc(body);
@@ -126,8 +122,6 @@ export function isPlainTextDoc(body: string): boolean {
   );
 }
 
-// Title-only edits must not flatten the body; patch just the heading (or the
-// markdown title line) and leave everything else untouched. Null = skip write.
 export function retitleBody(
   body: string,
   bodyFormat: string,

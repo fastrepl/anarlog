@@ -28,7 +28,6 @@ const providerValidationUrl = new URL(
   "../../../../packages/provider-validation/src/index.ts",
   import.meta.url,
 ).href;
-// Error reporting loads the analytics module, which reads Metro's __DEV__ global on import.
 globalThis.__DEV__ = false;
 const fixture = (globalThis.mobileSettingsFixture = {
   db: null,
@@ -3237,12 +3236,10 @@ test("summaries block manual, automatic, and title requests without AI consent o
   );
   assert.equal(fixture.requests.length, 0);
 
-  // Granting STT-only consent still blocks LLM summarization.
   await grantAiDataSharingConsent(["stt:anarlog"]);
   await assert.rejects(summarizeSession("note-1"), AiConsentRequiredError);
   assert.equal(fixture.requests.length, 0);
 
-  // Switching to a BYOK provider not yet consented also blocks until approved.
   await grantAiDataSharingConsent(["llm:anarlog"]);
   await saveProviderConfig(
     "account-a",
@@ -3256,7 +3253,6 @@ test("summaries block manual, automatic, and title requests without AI consent o
   await assert.rejects(summarizeSession("note-1"), AiConsentRequiredError);
   assert.equal(fixture.requests.length, 0);
 
-  // Changing an Azure OpenAI endpoint host requires fresh consent instead of inheriting prior approval.
   await saveProviderConfig(
     "account-a",
     "llm",
@@ -3281,7 +3277,6 @@ test("summaries block manual, automatic, and title requests without AI consent o
   await assert.rejects(summarizeSession("note-1"), AiConsentRequiredError);
   assert.equal(fixture.requests.length, 0);
 
-  // Switch back to Anthropic and verify mid-flight revocation aborts the active summary request immediately.
   await saveProviderConfig(
     "account-a",
     "llm",
@@ -3326,7 +3321,6 @@ test("summaries block manual, automatic, and title requests without AI consent o
     0,
   );
 
-  // Re-granting consent lets summary complete; revoking during title generation aborts only the title request.
   await grantAiDataSharingConsent(["llm:anthropic"]);
   let titleSignal = null;
   let requestCount = 0;
@@ -3376,7 +3370,6 @@ test("no-summary recording policy blocks automatic summary recovery after LLM co
     )
     .run();
 
-  // pendingSummaryStatement refuses to queue an automatic summary job for a no-summary recording.
   const job = pendingSummaryStatement("note-1");
   fixture.db.prepare(job.sql).run(...job.params);
   assert.equal(
@@ -3386,7 +3379,6 @@ test("no-summary recording policy blocks automatic summary recovery after LLM co
     undefined,
   );
 
-  // Even if a stale pending job existed and LLM consent is granted, automatic recovery and automatic summary skip it.
   fixture.db
     .prepare("INSERT INTO app_settings (id, value_json) VALUES (?, ?)")
     .run(`${PENDING_SUMMARY_PREFIX}note-1`, '{"generation":"stale"}');
@@ -3395,7 +3387,6 @@ test("no-summary recording policy blocks automatic summary recovery after LLM co
   assert.equal(fixture.requests.length, 0);
   assert.equal(summaryCount(), 0);
 
-  // Explicit manual summary still works once LLM consent is granted.
   await summarizeSession("note-1");
   assert.equal(fixture.requests.length, 1);
   assert.equal(summaryCount(), 1);

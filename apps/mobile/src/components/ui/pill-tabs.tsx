@@ -24,7 +24,6 @@ export function PillTabs({
             accessibilityState={{ selected }}
             hitSlop={Spacing.xxs}
             onPress={() => {
-              // The native controls this replaces reported reselects on Android only.
               if (!selected || Platform.OS === "android") onChange(index);
             }}
             style={[styles.tab, selected && styles.selected]}

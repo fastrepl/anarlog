@@ -1,8 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 
-// Stands in for the web sign-in page and Supabase Auth so the flows can sign
-// in as a free account without a real backend, account, or secret.
 const port = Number(process.env.PORT ?? 8787);
 const user = {
   id: "00000000-0000-4000-8000-00000000e2e1",
