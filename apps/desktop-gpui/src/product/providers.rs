@@ -6238,15 +6238,11 @@ mod tests {
                 .update(cx, |input, cx| input.set_text("key".into(), cx));
             view.save_provider(cx);
         });
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if view.read_with(cx, |view, _| {
+        crate::test_support::wait_until(cx.executor(), "the added provider saved", || {
+            view.read_with(cx, |view, _| {
                 view.adding.is_none() && view.operation.is_none() && view.pending_reload.is_none()
-            }) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+            })
+        });
         assert!(view.read_with(cx, |view, _| view.configured("assemblyai")));
         view.update(cx, |view, cx| view.toggle_card("assemblyai", cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -6610,13 +6606,9 @@ mod tests {
         *fixture.on_device.lock().unwrap() = status;
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(1));
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if fixture.setting("current_stt_provider").as_deref() == Some("soniqo") {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        crate::test_support::wait_until(cx.executor(), "the downloaded model saved", || {
+            fixture.setting("current_stt_provider").as_deref() == Some("soniqo")
+        });
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
@@ -6660,19 +6652,11 @@ mod tests {
                 .advance_clock(std::time::Duration::from_secs(1));
         };
         install(&fixture, "soniqo-parakeet-batch", cx);
-        for _ in 0..100 {
-            cx.run_until_parked();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        cx.run_until_parked();
         install(&fixture, "soniqo-parakeet-streaming", cx);
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if fixture.setting("current_stt_model").as_deref() == Some("soniqo-parakeet-streaming")
-            {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        crate::test_support::wait_until(cx.executor(), "the last pick saved", || {
+            fixture.setting("current_stt_model").as_deref() == Some("soniqo-parakeet-streaming")
+        });
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
         assert_eq!(
             fixture.setting("current_stt_model").unwrap(),
@@ -6803,19 +6787,14 @@ mod tests {
         cx.simulate_resize(gpui::size(px(900.), px(1600.)));
         let transcription = pane.read_with(cx, |pane, _| pane.providers[0].clone());
         let settle = |cx: &mut gpui::VisualTestContext| {
-            for _ in 0..400 {
-                cx.run_until_parked();
-                if transcription.read_with(cx, |view, _| {
+            crate::test_support::wait_until(cx.executor(), "the provider view settle", || {
+                transcription.read_with(cx, |view, _| {
                     view.snapshot.is_some()
                         && view.operation.is_none()
                         && view.pending_reload.is_none()
                         && !view.queued
-                }) {
-                    return;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            panic!("provider view did not settle");
+                })
+            });
         };
         settle(cx);
         cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -6833,13 +6812,10 @@ mod tests {
             .debug_bounds("operation-parakeet:use")
             .expect("the downloaded model's Use");
         cx.simulate_click(use_model.center(), gpui::Modifiers::none());
-        for _ in 0..400 {
-            settle(cx);
-            if transcription.read_with(cx, |view, _| view.provider()) == "deepgram" {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
+        crate::test_support::wait_until(cx.executor(), "Use saving Deepgram", || {
+            transcription.read_with(cx, |view, _| view.provider()) == "deepgram"
+        });
+        settle(cx);
         assert_eq!(
             transcription.read_with(cx, |view, cx| (
                 view.provider(),
