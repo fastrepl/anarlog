@@ -796,6 +796,7 @@ fn is_fresh_credential(credential: &Credential, now: u64) -> bool {
 
 async fn read_stored_credential(
     services: &ProviderServices,
+    runtime_services: &desktop_runtime::Services,
     provider: &str,
 ) -> Result<Option<StoredCredential>> {
     if let Some(raw) = (services.secret)(ProviderKind::Llm, provider.to_owned()).await? {
@@ -806,8 +807,7 @@ async fn read_stored_credential(
     }
     let row_key = format!("ai_provider:llm:{provider}");
     let provider_id = provider.to_owned();
-    let legacy_raw = services
-        .runtime
+    let legacy_raw = runtime_services
         .submit(move |runtime_services| async move {
             let rows = runtime_services
                 .executor
@@ -857,13 +857,14 @@ async fn read_stored_credential(
 
 async fn verify_refresh_commit(
     services: &ProviderServices,
+    runtime_services: &desktop_runtime::Services,
     provider: &str,
     coord: &ProviderCoord,
     start_epoch: u64,
     started_from: &Credential,
 ) -> Result<RefreshCommit> {
     let current_epoch = coord.epoch.load(Ordering::SeqCst);
-    let current_stored = read_stored_credential(services, provider).await?;
+    let current_stored = read_stored_credential(services, runtime_services, provider).await?;
     if current_epoch == start_epoch
         && current_stored.as_ref().map(StoredCredential::credential) == Some(started_from)
     {
@@ -1469,17 +1470,20 @@ pub async fn resolve_with_endpoints(
         (services.clone(), provider.to_owned(), endpoints.clone());
     services
         .runtime
-        .service(move |_| refresh_stored_credential(refresh_services, provider, endpoints))?
+        .service(move |runtime_services| async move {
+            refresh_stored_credential(&refresh_services, &runtime_services, &provider, &endpoints)
+                .await
+        })?
         .receive()
         .await
 }
 
 async fn refresh_stored_credential(
-    services: ProviderServices,
-    provider: String,
-    endpoints: OAuthEndpoints,
+    services: &ProviderServices,
+    runtime_services: &desktop_runtime::Services,
+    provider: &str,
+    endpoints: &OAuthEndpoints,
 ) -> Result<String> {
-    let (services, provider, endpoints) = (&services, provider.as_str(), &endpoints);
     let coord = services.subscription_coordinator.provider(provider);
     let _refresh_lock = coord.refresh.lock().await;
 
@@ -1487,7 +1491,8 @@ async fn refresh_stored_credential(
         let _mutation_lock = coord.mutation.lock().await;
         let epoch = coord.epoch.load(Ordering::SeqCst);
         let now = now_ms();
-        let Some(stored) = read_stored_credential(services, provider).await? else {
+        let Some(stored) = read_stored_credential(services, runtime_services, provider).await?
+        else {
             return Err(failure(format!(
                 "{} subscription is disconnected.",
                 provider_display_name(provider)
@@ -1559,8 +1564,15 @@ async fn refresh_stored_credential(
         if is_reauth_error(provider, status, &headers, &body) {
             let reason = oauth_error_detail(&body).unwrap_or_else(|| status.to_string());
             let _mutation_lock = coord.mutation.lock().await;
-            match verify_refresh_commit(services, provider, &coord, start_epoch, &started_from)
-                .await?
+            match verify_refresh_commit(
+                services,
+                runtime_services,
+                provider,
+                &coord,
+                start_epoch,
+                &started_from,
+            )
+            .await?
             {
                 RefreshCommit::Proceed => {
                     mark_reauth_required(services, provider, &mut credential, reason.clone()).await;
@@ -1603,7 +1615,16 @@ async fn refresh_stored_credential(
     };
     let encoded = serialize(&updated)?;
     let _mutation_lock = coord.mutation.lock().await;
-    match verify_refresh_commit(services, provider, &coord, start_epoch, &started_from).await? {
+    match verify_refresh_commit(
+        services,
+        runtime_services,
+        provider,
+        &coord,
+        start_epoch,
+        &started_from,
+    )
+    .await?
+    {
         RefreshCommit::Proceed => {
             (services.secret_write)(ProviderKind::Llm, provider.into(), encoded.clone()).await?;
             Ok(encoded)
@@ -1851,6 +1872,22 @@ mod tests {
         let header = URL_SAFE_NO_PAD.encode(r#"{"alg":"none"}"#);
         let body = URL_SAFE_NO_PAD.encode(payload.to_string());
         format!("{header}.{body}.sig")
+    }
+
+    async fn stored_credential(
+        services: &ProviderServices,
+        provider: &str,
+    ) -> Option<StoredCredential> {
+        let (read_services, provider) = (services.clone(), provider.to_owned());
+        services
+            .runtime
+            .service(move |runtime_services| async move {
+                read_stored_credential(&read_services, &runtime_services, &provider).await
+            })
+            .unwrap()
+            .receive()
+            .await
+            .unwrap()
     }
 
     fn mock_endpoints(server: &MockServer) -> OAuthEndpoints {
@@ -2467,45 +2504,45 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn delayed_refresh_does_not_restore_disconnected_or_overwrite_reconnected_credentials() {
+    async fn serve_one_gated_response(
+        status_line: &'static str,
+        body: String,
+    ) -> (
+        String,
+        Arc<tokio::sync::Notify>,
+        Arc<tokio::sync::Notify>,
+        tokio::task::JoinHandle<()>,
+    ) {
         use tokio::{
             io::{AsyncReadExt, AsyncWriteExt},
             net::TcpListener,
             sync::Notify,
         };
 
-        async fn serve_one_gated_response(
-            status_line: &'static str,
-            body: String,
-        ) -> (
-            String,
-            Arc<Notify>,
-            Arc<Notify>,
-            tokio::task::JoinHandle<()>,
-        ) {
-            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let addr = listener.local_addr().unwrap();
-            let arrived = Arc::new(Notify::new());
-            let release = Arc::new(Notify::new());
-            let arrived_task = arrived.clone();
-            let release_task = release.clone();
-            let task = tokio::spawn(async move {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let mut buf = [0u8; 4096];
-                let _ = stream.read(&mut buf).await;
-                arrived_task.notify_one();
-                release_task.notified().await;
-                let response = format!(
-                    "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-                let _ = stream.write_all(response.as_bytes()).await;
-                let _ = stream.shutdown().await;
-            });
-            (format!("http://{addr}/oauth/token"), arrived, release, task)
-        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let arrived = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let arrived_task = arrived.clone();
+        let release_task = release.clone();
+        let task = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            arrived_task.notify_one();
+            release_task.notified().await;
+            let response = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        });
+        (format!("http://{addr}/oauth/token"), arrived, release, task)
+    }
 
+    #[tokio::test]
+    async fn delayed_refresh_does_not_restore_disconnected_or_overwrite_reconnected_credentials() {
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
             database: directory.path().join("library.sqlite"),
@@ -2971,7 +3008,7 @@ mod tests {
             None
         );
         assert_eq!(
-            read_stored_credential(&services, "chatgpt").await.unwrap(),
+            stored_credential(&services, "chatgpt").await,
             None,
             "subscription reader must not fall back to legacy_settings_document after disconnect"
         );
@@ -3905,9 +3942,8 @@ mod tests {
         assert!(!clean_err.settings_dirty);
         assert!(!clean_err.pending.settings_dirty());
         assert_eq!(
-            read_stored_credential(&services, "chatgpt")
+            stored_credential(&services, "chatgpt")
                 .await
-                .unwrap()
                 .map(StoredCredential::into_credential)
                 .map(|c| c.access),
             Some("legacy-access".into()),
@@ -3949,7 +3985,7 @@ mod tests {
         assert!(msg.contains("simulated keyring write failure"), "{msg}");
         assert!(msg.contains("simulated rollback failure"), "{msg}");
         assert_eq!(
-            read_stored_credential(&services, "chatgpt").await.unwrap(),
+            stored_credential(&services, "chatgpt").await,
             None,
             "unrolled-back dedicated row shadows legacy_settings_document until repaired"
         );
@@ -3989,9 +4025,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            read_stored_credential(&services, "chatgpt")
+            stored_credential(&services, "chatgpt")
                 .await
-                .unwrap()
                 .map(StoredCredential::into_credential)
                 .map(|c| c.access),
             Some("legacy-access".into()),
@@ -4057,9 +4092,8 @@ mod tests {
             "retrying commit after DB recovers must roll back to the original absent row"
         );
         assert_eq!(
-            read_stored_credential(&services, "chatgpt")
+            stored_credential(&services, "chatgpt")
                 .await
-                .unwrap()
                 .map(StoredCredential::into_credential)
                 .map(|c| c.access),
             Some("legacy-access".into())
@@ -4076,9 +4110,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(
-            read_stored_credential(&services, "chatgpt")
+            stored_credential(&services, "chatgpt")
                 .await
-                .unwrap()
                 .map(StoredCredential::into_credential)
                 .map(|c| c.access),
             Some("new-access".into())
@@ -4194,19 +4227,11 @@ mod tests {
         runtime.shutdown().await.unwrap();
     }
 
-    #[tokio::test]
-    async fn refresh_in_flight_at_quit_still_saves_the_rotated_credential() {
-        let server = MockServer::start().await;
-        let endpoints = mock_endpoints(&server);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        ready.receive().await.unwrap();
-        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
-            Arc::new(Mutex::new(HashMap::new()));
-        let services = ProviderServices {
+    fn memory_services(
+        runtime: &desktop_runtime::RuntimeHandle,
+        secrets: &Arc<Mutex<HashMap<(ProviderKind, String), String>>>,
+    ) -> ProviderServices {
+        ProviderServices {
             runtime: runtime.clone(),
             api_url: String::new(),
             cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
@@ -4233,8 +4258,11 @@ mod tests {
             },
             subscription_coordinator: Default::default(),
             antigravity: None,
-        };
-        let expired = serialize(&Credential {
+        }
+    }
+
+    fn expired_claude_credential() -> String {
+        serialize(&Credential {
             kind: "oauth".into(),
             refresh: "refresh-1".into(),
             access: "access-1".into(),
@@ -4242,25 +4270,52 @@ mod tests {
             account_id: None,
             reauth_required: None,
         })
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn refresh_in_flight_at_quit_still_saves_the_rotated_credential() {
+        let (token_url, arrived, release, server_task) = serve_one_gated_response(
+            "200 OK",
+            json!({
+                "access_token": "access-2",
+                "refresh_token": "refresh-2",
+                "expires_in": 28800
+            })
+            .to_string(),
+        )
+        .await;
+        let endpoints = OAuthEndpoints {
+            claude_token_url: token_url,
+            strict_verification_hosts: false,
+            ..OAuthEndpoints::default()
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
         .unwrap();
-        secrets
-            .lock()
+        ready.receive().await.unwrap();
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> = Default::default();
+        let services = memory_services(&runtime, &secrets);
+        let expired = expired_claude_credential();
+        let legacy_row = json!({ "type": "llm", "api_key": expired }).to_string();
+        runtime
+            .submit(move |runtime_services| async move {
+                runtime_services
+                    .executor
+                    .execute_transaction(vec![TransactionStatement {
+                        sql: "INSERT INTO app_settings (id,value_json,updated_at) VALUES ('ai_provider:llm:claude',?1,strftime('%Y-%m-%dT%H:%M:%fZ','now'))".into(),
+                        params: vec![json!(legacy_row)],
+                        expected_rows_affected: Some(1),
+                    }])
+                    .await
+                    .map_err(failure)
+            })
             .unwrap()
-            .insert((ProviderKind::Llm, "claude".into()), expired.clone());
-        Mock::given(method("POST"))
-            .and(path("/v1/oauth/token"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_delay(Duration::from_millis(500))
-                    .set_body_json(json!({
-                        "access_token": "access-2",
-                        "refresh_token": "refresh-2",
-                        "expires_in": 28800
-                    })),
-            )
-            .expect(1)
-            .mount(&server)
-            .await;
+            .receive()
+            .await
+            .unwrap();
 
         let meeting_ai = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -4269,19 +4324,18 @@ mod tests {
             .unwrap();
         meeting_ai.spawn({
             let services = services.clone();
-            let endpoints = endpoints.clone();
             async move { resolve_with_endpoints(&services, "claude", expired, &endpoints).await }
         });
-        while server
-            .received_requests()
+        tokio::time::timeout(Duration::from_secs(20), arrived.notified())
             .await
-            .unwrap_or_default()
-            .is_empty()
-        {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        runtime.shutdown().await.unwrap();
+            .expect("the token request never arrived");
         meeting_ai.shutdown_background();
+        let quit = runtime.shutdown();
+        tokio::pin!(quit);
+        assert!(futures::poll!(&mut quit).is_pending());
+        release.notify_one();
+        quit.await.unwrap();
+        server_task.await.unwrap();
 
         let stored = secrets
             .lock()
