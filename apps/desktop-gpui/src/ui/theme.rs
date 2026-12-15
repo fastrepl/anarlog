@@ -21,6 +21,11 @@ pub mod radius {
     /// Single-line interactive controls (buttons, icon buttons, inputs/search, selects, segmented
     /// controls, chips/badges), single-line nav/menu rows, pills, indicators and circular avatars.
     pub const FULL: Pixels = px(9999.);
+    pub const FLOATING: Pixels = px(20.);
+
+    pub fn nested(outer: Pixels, inset: Pixels) -> Pixels {
+        (outer - inset).max(SM)
+    }
 
     /// Clamps a uniform radius to half the quad's shorter side for raw `Window::paint_quad`
     /// calls, which do not clamp `corner_radii` automatically.

@@ -16,7 +16,10 @@ use super::{
 use crate::ui::a11y::Accessible;
 use crate::{
     chat::state::{ChatEvent, ChatMode},
-    ui::theme::{Theme, monospace_font, radius, theme},
+    ui::{
+        components::floating,
+        theme::{Theme, monospace_font, radius, theme},
+    },
     workspace::navigation::Route,
 };
 
@@ -782,7 +785,7 @@ impl ChatView {
                 .gap(px(10.))
                 .px(px(10.))
                 .py(px(6.))
-                .rounded(radius::MD)
+                .rounded(floating::inner_radius(floating::MENU_PADDING))
                 .cursor_pointer()
                 .when(active, |view| {
                     view.bg(colors.muted).hover(|s| s.bg(colors.accent))
@@ -831,16 +834,11 @@ impl ChatView {
                         ),
                 )
         });
-        let panel = div()
+        let panel = floating::ring(colors)
             .id("chat-history-menu")
             .a11y_group(gpui::Role::Menu, "Recent chats")
             .occlude()
             .w(px(288.))
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
             .shadow(vec![shadow(10., 15., 0.1), shadow(4., 6., 0.1)])
             .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                 this.history_open = false;
@@ -848,13 +846,8 @@ impl ChatView {
             }))
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(
-                div()
-                    .p(px(6.))
-                    .rounded(radius::LG)
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
-                    .text_color(colors.popover_foreground)
+                floating::panel(colors)
+                    .p(floating::MENU_PADDING)
                     .child(
                         div()
                             .px_2()

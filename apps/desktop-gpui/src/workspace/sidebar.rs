@@ -73,29 +73,6 @@ pub(crate) fn nav_item(
         })
 }
 
-/// The shipping `AppFloatingPanel` inside its chrome ring.
-pub(super) fn floating_panel(width: f32, colors: Theme) -> gpui::Div {
-    div()
-        .w(px(width))
-        .p(px(2.))
-        .rounded(radius::XL)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_chrome)
-        .shadow_lg()
-}
-
-pub(super) fn floating_panel_body(colors: Theme) -> gpui::Div {
-    div()
-        .p(px(6.))
-        .rounded(radius::LG)
-        .border_1()
-        .border_color(colors.app_floating_border)
-        .bg(colors.app_floating_panel)
-        .flex()
-        .flex_col()
-}
-
 impl WorkspaceView {
     /// The top row's leading controls: the sidebar toggle, then on a note page the way back to
     /// Home, which stands alone while the sidebar is hidden. Whichever shows while the sidebar is
