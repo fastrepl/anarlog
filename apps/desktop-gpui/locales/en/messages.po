@@ -6927,6 +6927,10 @@ msgstr "View sync log"
 msgid "Vocabulary"
 msgstr "Vocabulary"
 
+#: src/product/navigation.rs
+msgid "Voice"
+msgstr "Voice"
+
 #: src/chat/components/input/use-dictation.ts
 msgid "Voice input is unavailable while Anarlog is recording a meeting."
 msgstr "Voice input is unavailable while Anarlog is recording a meeting."

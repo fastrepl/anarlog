@@ -113,15 +113,10 @@ fn eu_trial_asks_before_processing_then_a_recorded_note_reaches_summary_and_mark
         tree.try_find(Role::Dialog, "Where should your meetings be processed?")
             .is_none()
     );
-    assert_eq!(
-        tree.find(Role::TabList, "AI")
-            .find(Role::Tab, "Transcription")
-            .selected(),
-        Some(true)
-    );
+    tree.find(Role::Heading, "Voice");
     assert_eq!(
         tree.find(Role::Navigation, "Settings")
-            .find(Role::Button, "AI")
+            .find(Role::Button, "Voice")
             .selected(),
         Some(true)
     );

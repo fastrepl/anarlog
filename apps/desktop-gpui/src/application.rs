@@ -720,7 +720,7 @@ impl ApplicationView {
             &trial_dialogs,
             |this, _, _: &crate::product::trial::OpenProviderSettings, cx| {
                 this.workspace.update(cx, |workspace, cx| {
-                    workspace.open_route(Route::settings("ai"), true, cx)
+                    workspace.open_route(Route::settings("transcription"), true, cx)
                 })
             },
         ));
