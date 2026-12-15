@@ -1326,7 +1326,7 @@ fn conflict(row: &Value) -> Option<Conflict> {
     let title = row["field_name"] == "title";
     let body_format = if title {
         text("body_format")
-    } else if serde_json::from_str::<Value>(&value).is_ok_and(|body| body.is_object()) {
+    } else if serde_json::from_str::<Value>(&value).is_ok_and(|body| body["type"] == "doc") {
         "prosemirror_json".into()
     } else {
         "markdown".into()
@@ -1632,6 +1632,14 @@ mod tests {
             "id": "kept",
             "field_name": "body",
             "value_json": json!("# Agenda").to_string(),
+            "body_format": "prosemirror_json",
+            "created_at": "2023-11-14T22:10:00.000Z",
+        });
+        assert_eq!(conflict(&row).unwrap().body_format.as_ref(), "markdown");
+        let row = json!({
+            "id": "kept",
+            "field_name": "body",
+            "value_json": json!("{\"budget\":42}").to_string(),
             "body_format": "prosemirror_json",
             "created_at": "2023-11-14T22:10:00.000Z",
         });
