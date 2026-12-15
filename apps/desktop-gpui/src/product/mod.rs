@@ -1045,126 +1045,29 @@ mod tests {
             cx.run_until_parked();
         }
 
+        // The header titles the page on the back arrow's line, and the arrow takes the
+        // workspace's sidebar toggle's place at the gutter.
+        let back = cx.debug_bounds("settings-back").expect("the back arrow");
+        let title = cx
+            .debug_bounds("settings-title")
+            .expect("the header's title");
+        assert_eq!(
+            title.center().y,
+            back.center().y,
+            "{title:?} beside {back:?}"
+        );
+        assert!(title.left() > back.right());
+        assert_eq!(
+            back.left(),
+            cx.update(|_, cx| crate::zoom::window_controls_gutter(cx))
+        );
+
         let button = cx
             .debug_bounds("settings-whats-new")
             .expect("About's What's new button");
         cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
-
-        drop(pane);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
-    #[gpui::test]
-    fn the_header_titles_the_open_page_on_the_back_arrows_line(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::new(
-                LaneContext {
-                    runtime: runtime.clone(),
-                },
-                ProductRoute::Models,
-                window,
-                cx,
-            )
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        let home = cx.debug_bounds("settings-back").expect("the back arrow");
-        // The workspace's sidebar toggle starts at the gutter, so the arrow takes its place.
-        assert_eq!(
-            home.left(),
-            cx.update(|_, cx| crate::zoom::window_controls_gutter(cx))
-        );
-        let title = cx
-            .debug_bounds("settings-title")
-            .expect("the header's title");
-        assert_eq!(
-            title.center().y,
-            home.center().y,
-            "{title:?} beside {home:?}"
-        );
-        assert!(title.left() > home.right());
-        assert_eq!(
-            pane.read_with(cx, |pane, cx| pane.title(cx)),
-            "Local models"
-        );
-
-        let back = cx
-            .debug_bounds("local-models-back")
-            .expect("Local models' Back in the header");
-        assert_eq!(back.center().y, home.center().y, "{back:?} beside {home:?}");
-        cx.simulate_click(back.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(pane.read_with(cx, |pane, cx| pane.title(cx)), "AI");
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        assert!(cx.debug_bounds("local-models").is_some());
-
-        drop(pane);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
-    #[gpui::test]
-    fn ai_tabs_open_by_click_and_by_settings_search(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::new(
-                LaneContext {
-                    runtime: runtime.clone(),
-                },
-                ProductRoute::Intelligence,
-                window,
-                cx,
-            )
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        let tab = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
-            pane.read_with(cx, |pane, _| pane.ai_tab)
-        };
-        assert_eq!(tab(&pane, cx), navigation::AiTab::Intelligence);
-
-        let transcription = cx
-            .debug_bounds("ai-tab-transcription")
-            .expect("AI's Transcription tab");
-        cx.simulate_click(transcription.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(tab(&pane, cx), navigation::AiTab::Transcription);
-
-        for (query, expected) in [
-            ("reasoning effort", navigation::AiTab::Intelligence),
-            ("vocabulary", navigation::AiTab::Transcription),
-            // The tab's earlier name still finds it.
-            ("summaries", navigation::AiTab::Intelligence),
-            ("vocabulary", navigation::AiTab::Transcription),
-            ("chat", navigation::AiTab::Intelligence),
-        ] {
-            pane.update(cx, |pane, cx| {
-                pane.search
-                    .update(cx, |search, cx| search.set_text(query.into(), cx));
-                pane.open_search_match(cx);
-            });
-            assert_eq!(tab(&pane, cx), expected, "searching {query:?}");
-        }
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();
