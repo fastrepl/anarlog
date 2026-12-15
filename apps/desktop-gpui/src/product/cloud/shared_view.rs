@@ -1,7 +1,3 @@
-//! Network halves of shipping's shared-note routes (`shared-notes/deeplink.ts`): an account
-//! link refreshes the durable shared-note cache the shared-note view reads, and a handoff link
-//! claims a one-time preview snapshot without signing in.
-
 use std::collections::HashSet;
 
 use anlg_attachment_sync_core::{TransferPaths, valid_sha256};
@@ -26,7 +22,6 @@ const MAX_SHARED_TITLE_BYTES: usize = 4096;
 const MAX_SHARED_BODY_BYTES: usize = 2 * 1024 * 1024;
 const MAX_SHARED_ATTACHMENT_BYTES: u64 = anlg_e2ee::ATTACHMENT_BLOB_MAX_PLAINTEXT_BYTES;
 
-/// One attachment entry in a shared note's manifest (`attachments` / `attachments_json`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedNoteAttachment {
@@ -37,7 +32,6 @@ pub struct SharedNoteAttachment {
     pub sha256: String,
 }
 
-/// A preview claimed from a handoff link.
 #[derive(Clone, Debug)]
 pub struct SharedSnapshot {
     pub share_id: String,
@@ -57,8 +51,6 @@ struct WebEditBase {
 }
 
 impl CloudServices {
-    /// `openAccountSharedNote`: reads the account's copy of `share` and stores it in the local
-    /// cache, or removes the cached copy when access is gone.
     pub async fn refresh_shared(&self, share: String, cancel: CancellationToken) -> Result<()> {
         uuid(&share)?;
         let account = self
@@ -107,9 +99,6 @@ impl CloudServices {
             .await
     }
 
-    /// `syncDurableSharedNoteCache`: refreshes every note shared with the account, removes
-    /// cached notes it can no longer open, reconciles `shared_session_attachment_cache`, and
-    /// purges foreign-viewer caches. Rows cached while the list loads are kept.
     pub async fn reconcile_shared(&self, cancel: CancellationToken) -> Result<()> {
         let paths = default_transfer_paths(&self.core.vault);
         self.reconcile_shared_with_paths(paths, cancel).await
@@ -229,7 +218,6 @@ impl CloudServices {
             .await
     }
 
-    /// `claimSharedNoteHandoff`: the anonymous, one-time preview behind a handoff link.
     pub async fn claim_preview(
         &self,
         request: String,
@@ -598,9 +586,6 @@ async fn remove_cached_share(
     Ok(())
 }
 
-/// Marks any `shared_session_attachment_cache` rows whose parent `shared_session_cache` entry no
-/// longer exists (for example, after `DeleteShare`) as `delete_pending` so the cache runner
-/// deletes their files on disk.
 pub(crate) async fn evict_orphaned_attachment_cache(
     pool: &SqlitePool,
     account: &str,
@@ -637,8 +622,6 @@ pub(crate) async fn reconcile_attachment_cache_tx(
     access_version: i64,
     attachments: &[SharedNoteAttachment],
 ) -> std::result::Result<(), sqlx::Error> {
-    // Only mark attachments removed from the incoming manifest as `delete_pending` so retained
-    // entries keep active download claims and retry scheduling.
     if attachments.is_empty() {
         sqlx::query(
             "UPDATE shared_session_attachment_cache
@@ -754,9 +737,6 @@ pub(crate) async fn reconcile_attachment_cache_tx(
     Ok(())
 }
 
-/// Atomically persists a published receipt snapshot into `shared_session_cache` and reconciles its
-/// `shared_session_attachment_cache` entries in one transaction. Attachment jobs are reconciled
-/// only when the snapshot write accepts that revision.
 #[allow(dead_code)]
 pub(super) async fn persist_published_snapshot_with_attachments(
     pool: &SqlitePool,
@@ -835,10 +815,6 @@ pub(super) async fn persist_published_snapshot_with_attachments(
     Ok(())
 }
 
-/// Guarded cache write for explicit share conflict resolution (`resolve_share_conflict`): clears a
-/// cached `web_edit_base_*` when the cached row's `content_revision` is at or before the
-/// `reviewed_revision` that the owner reviewed, while continuing to refuse newer cache revisions
-/// and unreviewed web edits beyond `reviewed_revision`.
 #[allow(dead_code)]
 pub(super) async fn persist_reviewed_snapshot(
     pool: &SqlitePool,
@@ -933,8 +909,6 @@ pub(super) async fn persist_reviewed_snapshot(
     Ok(())
 }
 
-/// Validates a `read_my_session_share_snapshot_v2` row and normalizes it into the camelCase
-/// conflict snapshot format stored in the publication journal.
 pub(super) fn conflict_snapshot_from_row(row: &Value, expected_share_id: &str) -> Result<Value> {
     let share_id = row["share_id"]
         .as_str()
@@ -1035,9 +1009,6 @@ fn decide_cache_snapshot_transition(
         && existing.access_version <= incoming_access_version
     {
         let web_edit_base = if existing.web_edit_base_provisional {
-            // The cached revision came from a save/conflict receipt that omitted
-            // `web_edit_base_*`. Restore directly only from a fresh by-ID read
-            // executed under the per-share lock; otherwise verify under lock.
             if incoming_has_web_edit_base {
                 match source {
                     SnapshotSource::LockedByIdRead => WebEditBaseRefresh::SetFromAuthoritative,
@@ -1050,9 +1021,6 @@ fn decide_cache_snapshot_transition(
             && incoming_has_web_edit_base
             && !existing.web_edit_base_confirmed_cleared
         {
-            // Unmarked legacy row written before provisional/cleared tracking:
-            // confirm via a fresh by-ID read under the share lock before restoring
-            // so earlier list responses can never resurrect acknowledged bases.
             match source {
                 SnapshotSource::LockedByIdRead => WebEditBaseRefresh::SetFromAuthoritative,
                 SnapshotSource::List => WebEditBaseRefresh::VerifyViaLockedRead,
@@ -1275,9 +1243,6 @@ async fn cache_snapshot_with_source(
         CacheSnapshotTransition::RefreshMetadata {
             web_edit_base: base_refresh,
         } => {
-            // Same revision: never overwrite content or resurrect an explicitly cleared
-            // `web_edit_base_*`. Only repair a provisional or unmarked legacy base after
-            // a locked by-ID read confirms it is still pending, or clear after remote ack.
             match base_refresh {
                 WebEditBaseRefresh::SetFromAuthoritative => {
                     sqlx::query(

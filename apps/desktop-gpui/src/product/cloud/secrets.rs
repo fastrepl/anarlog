@@ -1,7 +1,3 @@
-//! Where cloud secrets live. A sandbox profile keeps its own keychain namespace. A channel run
-//! uses the shipping app's secure store and names, so an update finds the recovery key the
-//! shipping app saved and never asks for it again.
-
 use std::sync::Arc;
 
 use anlg_desktop_identity::{SecretSlot, e2ee};
@@ -11,17 +7,13 @@ use zeroize::Zeroizing;
 
 use super::{auth::SecureStore, transport::failure};
 
-/// The account names of this run's cloud secrets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SecretNames {
-    /// A sandbox profile's namespace in the sandbox service.
     Sandbox(String),
-    /// Shipping's `scope:key` accounts in the channel's service.
     Channel,
 }
 
 impl SecretNames {
-    /// A browser sign-in this app started and hasn't finished.
     pub fn pending_sign_in(&self) -> String {
         match self {
             Self::Sandbox(namespace) => format!("{namespace}:pending-sign-in"),
@@ -29,8 +21,6 @@ impl SecretNames {
         }
     }
 
-    /// The signed-in session's item in this store. A channel run has none: it keeps the
-    /// session in the shipping app's session store, where the CLI and a rollback find it.
     pub fn session(&self) -> Option<String> {
         match self {
             Self::Sandbox(namespace) => Some(format!("{namespace}:session")),
@@ -38,12 +28,10 @@ impl SecretNames {
         }
     }
 
-    /// The recovery key this device uses for the account.
     pub fn recovery(&self, account: &str) -> Result<String> {
         self.e2ee(account, "recovery", e2ee::recovery_key_name)
     }
 
-    /// A recovery key shown during setup but not yet claimed on the server.
     pub fn pending_recovery(&self, account: &str) -> Result<String> {
         self.e2ee(
             account,
@@ -52,12 +40,10 @@ impl SecretNames {
         )
     }
 
-    /// This device's key for receiving the recovery key from another device.
     pub fn enrollment(&self, account: &str) -> Result<String> {
         self.e2ee(account, "enrollment", e2ee::device_key_name)
     }
 
-    /// Where a sandbox kept its sync switch before it followed `cloud_sync_enabled`.
     pub fn legacy_sync_switch(&self, account: &str) -> Option<String> {
         match self {
             Self::Sandbox(namespace) => Some(format!("{namespace}:{account}:sync-enabled")),
@@ -87,8 +73,6 @@ impl SecretNames {
     }
 }
 
-/// The channel's secure store behind this app's flat secret names: a name's first segment is
-/// shipping's scope, so chunking, the dev prefix and legacy locations follow shipping.
 pub struct ChannelStore<F> {
     store: Arc<anlg_desktop_identity::SecureStore<F>>,
 }
@@ -157,8 +141,6 @@ where
     }
 }
 
-/// An in-memory keychain behind `SecretSlot`, rejecting values over Windows' limit like
-/// shipping's tests do.
 #[cfg(test)]
 pub(crate) mod mock {
     use std::{
@@ -262,7 +244,6 @@ mod tests {
         assert_eq!(sandbox.session().as_deref(), Some("gpui-device:session"));
     }
 
-    /// The flat name maps to shipping's service, account and chunk layout per channel.
     #[tokio::test]
     async fn channel_store_reads_and_writes_shippings_keychain_items() {
         let keychain = mock::Keychain::default();
@@ -318,8 +299,6 @@ mod tests {
         );
     }
 
-    /// Long provider credentials (ChatGPT OAuth on Windows) are chunked like shipping writes
-    /// them, under shipping's account for the channel.
     #[tokio::test]
     async fn provider_keys_use_shippings_chunked_accounts() {
         use crate::meeting::config::{ProviderKind, store_secrets};

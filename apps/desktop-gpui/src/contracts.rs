@@ -66,8 +66,6 @@ pub enum ProductRoute {
     Calendar,
 }
 
-/// The downloaded update a restart would install, which Settings offers beside "Automatically
-/// install updates".
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReadyUpdate(pub Option<Arc<str>>);
 

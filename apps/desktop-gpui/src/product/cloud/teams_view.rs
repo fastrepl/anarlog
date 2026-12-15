@@ -1,7 +1,3 @@
-//! `settings/team/index.tsx` for a signed-in account: pending invitations, workspace tabs, the
-//! create form, and the selected workspace's billing, members, invitations, admin policies,
-//! sharing domain, usage, ownership transfer and leave/delete.
-
 use std::{future::Future, sync::Arc, time::Duration};
 
 use desktop_runtime::Result;
@@ -39,7 +35,6 @@ type Load<T> = Option<std::result::Result<T, String>>;
 
 const POLL: Duration = Duration::from_secs(30);
 
-/// What a manager can do in the selected workspace, from its role and plan capabilities.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Caps {
     pub manager: bool,
@@ -74,8 +69,6 @@ impl Caps {
     }
 }
 
-/// `MemberRow`'s permissions: whether the viewer may change this member's role, remove them,
-/// or offer them primary ownership.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MemberControls {
     pub edit_role: bool,
@@ -104,7 +97,6 @@ pub fn member_controls(
     }
 }
 
-/// `WorkspacePolicyForm`'s save: only what the plan lets this manager configure changes.
 pub fn policy_to_save(
     current: &Policy,
     allow_link: bool,
@@ -196,7 +188,6 @@ struct PolicyForm {
 struct SlugForm {
     input: Entity<TextInput>,
     current: String,
-    /// The last value checked, and its answer (`None` while checking).
     checked: Option<(
         String,
         Option<std::result::Result<SlugAvailability, String>>,
@@ -228,7 +219,6 @@ struct Panel {
     error: Option<String>,
     dialog_error: Option<String>,
     subscriptions: Vec<Subscription>,
-    /// The name saves on blur as well as Enter; registered on first render (needs a window).
     blur: Option<Subscription>,
 }
 
@@ -322,7 +312,6 @@ impl TeamsView {
                 .is_some_and(|panel| panel.busy.is_some())
     }
 
-    /// Reloads the workspace list, the account's invitations and the open workspace.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.user.is_none() {
             return;
@@ -339,7 +328,6 @@ impl TeamsView {
                 }
                 match workspaces {
                     Ok(workspaces) => this.workspaces = Some(Ok(workspaces.into())),
-                    // A failed refresh keeps the last list, like a refetching query.
                     Err(error) if this.workspaces.is_none() => {
                         this.workspaces = Some(Err(error.to_string()))
                     }
@@ -355,7 +343,6 @@ impl TeamsView {
         }
     }
 
-    /// The workspace shown: the selected one, else the first, unless creating.
     fn selected_workspace(&self) -> Option<MyWorkspace> {
         if self.creating {
             return None;
@@ -368,8 +355,6 @@ impl TeamsView {
             .cloned()
     }
 
-    /// Opens a fresh panel when the shown workspace changes (`key={workspaceId}`), or updates
-    /// the open one's name, logo and role.
     fn sync_panel(&mut self, cx: &mut Context<Self>) {
         let Some(workspace) = self.selected_workspace() else {
             self.panel = None;
@@ -505,7 +490,6 @@ impl TeamsView {
                     return;
                 };
                 let text = |error: desktop_runtime::ServiceError| error.to_string();
-                // Refetch errors keep the data already shown.
                 if access.is_ok() || panel.access.is_none() {
                     panel.access = Some(access.map_err(text));
                 }
@@ -540,7 +524,6 @@ impl TeamsView {
         self.user.as_ref().map(|(id, _)| id.clone())
     }
 
-    /// Runs a workspace mutation for the open panel; results for another workspace are dropped.
     fn mutate<T: 'static>(
         &mut self,
         busy: Busy,
@@ -730,7 +713,6 @@ impl TeamsView {
         );
     }
 
-    /// `WorkspaceLogoButton`: picks an image, then crops and scales it to a 128px PNG.
     fn pick_logo(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -883,7 +865,6 @@ impl TeamsView {
         }
     }
 
-    /// Leaving or deleting drops the selection: the workspace is gone.
     fn left(this: &mut Self, _: (), cx: &mut Context<Self>) {
         this.selected = None;
         this.panel = None;
@@ -1081,7 +1062,6 @@ impl TeamsView {
         Some(slug.input.read(cx).buffer.text.trim().to_lowercase())
     }
 
-    /// Debounces the availability check by 300 ms, like `useDebounceValue`.
     fn slug_changed(&mut self, cx: &mut Context<Self>) {
         let Some(value) = self.slug_value(cx) else {
             return;
@@ -1260,7 +1240,6 @@ fn policy_form(policy: &Policy, cx: &mut Context<TeamsView>) -> PolicyForm {
     }
 }
 
-/// `compressWorkspaceLogo`: a centre-cropped 128px PNG data URL, at most 120,000 characters.
 fn logo_data_url(bytes: &[u8]) -> anyhow::Result<String> {
     use base64::Engine;
     let image = image::load_from_memory(bytes)?;
@@ -1284,19 +1263,15 @@ fn logo_data_url(bytes: &[u8]) -> anyhow::Result<String> {
     Ok(url)
 }
 
-// ---- Building blocks shared with the Sync page -------------------------------------------
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Variant {
     Primary,
     Outline,
     Ghost,
     Destructive,
-    /// Outline that turns destructive on hover (Sync's Disconnect).
     OutlineDestructive,
 }
 
-/// `Button`: `sm` is `h-7 px-2 text-xs`, the default `h-9 px-4 text-sm`.
 pub(super) fn button(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -1363,9 +1338,6 @@ pub(super) fn button(
         })
 }
 
-/// The DNS TXT record that proves a claimed email domain, or that it is already verified.
-/// `instructions` names the record's purpose, with `{0}` for the domain. `id` keeps each
-/// record's Copy buttons separate when two records are on the page.
 fn domain_record(
     id: &'static str,
     claim: &client::DomainClaim,
@@ -1441,7 +1413,6 @@ fn domain_record(
         .child(row("domain-record-value", "Value", &claim.record_value))
 }
 
-/// A bordered single-line field (`Input` with `bg-card h-9 shadow-none`).
 pub(super) fn field(input: &Entity<TextInput>, colors: &Theme) -> Div {
     div()
         .h(px(36.))
@@ -1461,7 +1432,6 @@ pub(super) fn spinner(size: f32, color: gpui::Hsla) -> gpui::Svg {
     controls::icon("product/LoaderCircleIcon.svg", size, color)
 }
 
-/// `DestructiveConfirmationDialog` (and the invite dialog) inside a glass panel.
 pub(super) fn confirm_dialog(
     title: impl Into<SharedString>,
     description: impl Into<SharedString>,
@@ -1480,7 +1450,6 @@ pub(super) fn confirm_dialog(
     let locale = i18n::current_locale(cx);
     list::modal(
         window,
-        // Opaque: without a backdrop blur, the glass panel's 60% card lets page text through.
         list::glass_dialog(*colors)
             .bg(colors.card)
             .child(
@@ -1609,8 +1578,6 @@ fn skeleton(colors: &Theme) -> Div {
         .gap_2()
         .children((0..3).map(|_| div().h(px(44.)).rounded(radius::LG).bg(colors.muted)))
 }
-
-// ---- Rendering ----------------------------------------------------------------------------
 
 impl TeamsView {
     fn render_invitations(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
@@ -1791,7 +1758,6 @@ impl TeamsView {
             )
     }
 
-    /// `CreateWorkspaceForm` behind the Pro plan gate.
     fn render_create(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let pro = account::is_pro(cx);
         let name = self.create_name.read(cx).buffer.text.trim().to_owned();
@@ -2190,8 +2156,6 @@ impl TeamsView {
             let allowed = setting.is_some()
                 && busy.is_none()
                 && ((domain.is_some() && unverified.is_none()) || enabled);
-            // On Enterprise a verified domain also brings new sign-ups into the team, so
-            // Enterprise verifies under Admin, which says so.
             let verify = unverified.clone().filter(|_| !caps.sso);
             let claim = panel
                 .auto_join_claim
@@ -2352,13 +2316,11 @@ impl TeamsView {
     ) -> Div {
         let viewer = self.viewer_id();
         let border = colors.border;
-        // Like an auto-layout table, columns never shrink below their content.
         let cell = || {
             div()
                 .px_4()
                 .py_3()
                 .whitespace_nowrap()
-                // Table cells centre their content vertically.
                 .flex()
                 .flex_col()
                 .justify_center()
@@ -2757,7 +2719,6 @@ impl TeamsView {
             })
     }
 
-    /// A row's actions (`DropdownMenuContent`, `w-48`), open while `items` is `Some`.
     fn menu(
         &self,
         id: SharedString,
@@ -2776,7 +2737,6 @@ impl TeamsView {
         )
     }
 
-    /// The role select's menu, at least as wide as its trigger.
     fn select_menu(
         &self,
         id: SharedString,
@@ -2803,8 +2763,6 @@ impl TeamsView {
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
-        // Upcoming bot attendance needs an enterprise capture server, which the native app
-        // has no configuration for, so it never counts towards the Admin section.
         if !(caps.manage_policies || caps.custom_subdomain || caps.view_usage) {
             return None;
         }
@@ -3346,14 +3304,11 @@ mod tests {
                 true,
             )
         };
-        // A secondary owner cannot touch another owner; the primary owner can, but never
-        // removes themselves or loses primary status by removal.
         assert!(!owner(Role::Owner, false, false).edit_role);
         assert!(owner(Role::Owner, false, true).remove && owner(Role::Owner, false, true).transfer);
         assert!(!owner(Role::Owner, true, false).remove);
         let viewer = member_controls(Role::Owner, true, true, Some(Role::Owner), true, true);
         assert!(viewer.edit_role && !viewer.remove && !viewer.transfer);
-        // Without the plan's member management, nothing is editable.
         assert_eq!(
             member_controls(Role::Member, false, false, Some(Role::Owner), true, false),
             MemberControls {
@@ -3362,7 +3317,6 @@ mod tests {
                 transfer: false
             }
         );
-        // Enterprise-only admin controls stay hidden on a Team plan.
         let team = Caps::new(
             Role::Owner,
             Some(&access(

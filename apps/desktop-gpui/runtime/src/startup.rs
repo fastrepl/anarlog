@@ -28,7 +28,6 @@ fn suffix(path: &Path, suffix: &str) -> PathBuf {
     name.into()
 }
 
-/// The lock file, or `None` while another process holds it.
 fn lock(path: &Path) -> Result<Option<File>> {
     let file = OpenOptions::new()
         .create(true)
@@ -44,9 +43,6 @@ fn lock(path: &Path) -> Result<Option<File>> {
 }
 
 impl ProfileLease {
-    /// Takes this app's lock and the shipping app's launch and channel locks. While another
-    /// process holds one, retries until `startup.lock_wait` passes: an update relaunch starts
-    /// before the replaced app has exited.
     pub(crate) async fn acquire(
         profile: &Profile,
         startup: &Startup,
@@ -99,8 +95,6 @@ impl ProfileLease {
             parent.join(channel_lock_filename(STABLE_IDENTIFIER)),
             parent.join(channel_lock_filename(NIGHTLY_IDENTIFIER)),
         ];
-        // Every channel's shipping app holds its own while it runs, not only the two that share
-        // a database, so this app never writes the channel's files alongside it.
         if let Some(channel) = channel {
             let own = parent.join(channel_lock_filename(channel));
             if !paths.contains(&own) {
@@ -118,8 +112,6 @@ impl ProfileLease {
     }
 }
 
-/// Opens like the shipping app: the bundled sqlite-sync extension loaded, so a database that
-/// ran sqlite-sync opens and migrates, retrying while the previous process still holds it.
 pub(crate) async fn open(
     profile: &Profile,
     mut progress: impl FnMut(StartupStatus) + Send,
@@ -165,9 +157,6 @@ pub(crate) async fn open(
     Ok(db)
 }
 
-/// Shipping's next start moves notes from a folder older versions kept them in into the channel's
-/// data folder, under the launch lock this app now holds. This app moves no files, so until
-/// shipping has, it refuses instead of opening half of the library.
 pub(crate) fn unfinished_move(
     startup: &Startup,
 ) -> Option<anlg_desktop_identity::vault::UnfinishedMove> {
@@ -175,7 +164,6 @@ pub(crate) fn unfinished_move(
     anlg_desktop_identity::vault::unfinished_move(startup.vault.as_deref()?)
 }
 
-/// A missing marker is retried at the next launch, so failing to write it doesn't stop this one.
 pub(crate) fn record_takeover(startup: &Startup) {
     let (Some(vault), Some(takeover)) = (&startup.vault, &startup.takeover) else {
         return;
@@ -191,8 +179,6 @@ pub(crate) fn record_takeover(startup: &Startup) {
     }
 }
 
-/// Shipping's "Start fresh" leaves a marker for the next launch. Its data moves the database
-/// aside the way shipping does; an isolated profile refuses to open instead.
 pub(crate) fn check_reset(profile: &Profile, startup: &Startup) -> Result<()> {
     if startup.apply_reset {
         let directory = profile

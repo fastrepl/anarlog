@@ -1,6 +1,3 @@
-//! A downloaded update kept on disk until it installs, so one the app didn't install as it quit
-//! (a live meeting, an exit without Quit) installs at the next launch, before the window opens.
-
 use std::{
     fs,
     io::{self, Write},
@@ -9,8 +6,6 @@ use std::{
 
 const PARTIAL: &str = ".partial";
 
-/// Keeps `bytes` as the pending update, named by its version, replacing any other. A save that
-/// fails leaves no pending update.
 pub fn save(dir: &Path, version: &str, bytes: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     for entry in fs::read_dir(dir)? {
@@ -29,7 +24,6 @@ pub fn save(dir: &Path, version: &str, bytes: &[u8]) -> io::Result<()> {
     saved
 }
 
-/// The pending update's version and file; a save that didn't finish leaves none.
 pub fn find(dir: &Path) -> Option<(String, PathBuf)> {
     fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
         let version = entry.file_name().into_string().ok()?;

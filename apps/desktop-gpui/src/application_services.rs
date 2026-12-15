@@ -72,7 +72,6 @@ impl Effects {
 
     pub fn is_capturing(&self) -> bool {
         let Ok(capture) = self.capture.lock() else {
-            // Treat a poisoned lock conservatively as active so destructive model actions stay blocked.
             return true;
         };
         capture.as_ref().is_some_and(|probe| probe())
@@ -217,8 +216,6 @@ impl NativeServices {
         let cloud_config = config(&runtime, &storage, &api).await;
         let shipping_store = storage.shipping_store();
         let profile = storage.root;
-        // A channel run uses the shipping channel's secure store and names, so the secrets the
-        // shipping app saved, the recovery key among them, are found in place.
         let (identifier, store): (&str, Arc<dyn SecureStore>) = match storage.channel {
             Some(channel) => (
                 channel.identifier(),
@@ -363,7 +360,6 @@ impl NativeServices {
             )?
             .receive()
             .await?;
-        // A reply that quit cuts short deletes the agent's copy of the conversation first.
         runtime
             .register_shutdown(
                 desktop_runtime::ShutdownPhase::StopServices,
@@ -374,7 +370,6 @@ impl NativeServices {
                             antigravity.close(),
                         )
                         .await;
-                        // Quit goes on regardless: holding it would keep the agent running too.
                         if closed.is_err() {
                             tracing::warn!(
                                 "Google Antigravity didn't stop within 8 seconds of quit; its session files may remain until sign-out"
@@ -394,7 +389,6 @@ impl NativeServices {
             models,
             calendar: CalendarService::new(api.into(), Arc::new(cloud.clone())),
             developers: DeveloperTools {
-                // Shipping's `externalBin` sidecar, beside the app's executable.
                 bundled_cli: executable("anarlog-cli"),
                 home,
                 command_name: crate::platform::package::channel()
@@ -477,8 +471,6 @@ async fn config(runtime: &RuntimeHandle, storage: &Storage, api: &str) -> Result
             tokio::task::spawn_blocking(move || {
                 let device_name = anlg_desktop_identity::device::device_name()
                     .unwrap_or_else(|| "Anarlog native desktop".into());
-                // Shipping's machine-derived fingerprint keeps this device's sync slot. A
-                // sandbox profile is a separate device.
                 if channel.is_some() {
                     return Ok((anlg_desktop_identity::device::fingerprint(), device_name));
                 }
@@ -514,14 +506,11 @@ async fn config(runtime: &RuntimeHandle, storage: &Storage, api: &str) -> Result
     })
 }
 
-/// Shipping's web sign-in returns to `<scheme>://auth/callback`, with the scheme the app passes.
 fn sign_in_callback(channel: Option<Channel>) -> String {
     let scheme = channel.map_or("anarlog-dev", |channel| channel.schemes()[0]);
     format!("{scheme}://auth/callback")
 }
 
-/// A channel run keeps the sign-in where the shipping app does, so the update keeps the user
-/// signed in and a rollback to the Tauri app still finds the session.
 fn shipping_session(channel: Channel, config: &CloudConfig) -> Result<Arc<dyn SessionStore>> {
     let locations = Locations::resolve(channel.identifier())
         .ok_or_else(|| failure("The application data directory is unavailable"))?;
@@ -534,8 +523,6 @@ fn shipping_session(channel: Channel, config: &CloudConfig) -> Result<Arc<dyn Se
 
 #[cfg(test)]
 mod tests {
-    /// `crates/desktop-identity` pins the same values on the shipping toolchain; a
-    /// `DefaultHasher` change would make every user a new sync device.
     #[test]
     fn fingerprint_matches_the_shipping_toolchain() {
         for (machine_uid, expected) in [

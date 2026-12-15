@@ -2,18 +2,14 @@ import Foundation
 import ServiceManagement
 import WatermarkKit
 
-/// Anarlog Camera's login agent (`anarlog-camera agent`), registered with launchd from this app's
-/// `Contents/Library/LaunchAgents`. Anarlog turns it on with the camera and off without it.
 enum AgentService {
   private static var service: SMAppService { SMAppService.agent(plistName: AgentFiles.plistName) }
 
-  /// Registers the agent, or restarts it when it runs an older Anarlog Camera than this one.
   static func enable() -> (state: String, detail: String?) {
     let service = service
     let ours = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
     if service.status == .enabled {
       if runningVersion() == ours { return (name(service.status), nil) }
-      // launchd keeps an updated agent's old process: unregistering stops it.
       try? service.unregister()
     }
     do {
@@ -37,7 +33,6 @@ enum AgentService {
     }
   }
 
-  /// The version the running agent last reported, if it reported lately.
   private static func runningVersion() -> String? {
     guard
       let attributes = try? FileManager.default.attributesOfItem(atPath: AgentFiles.status.path),

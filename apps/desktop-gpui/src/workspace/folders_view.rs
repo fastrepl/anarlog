@@ -1,6 +1,3 @@
-//! The folders route: `FoldersSidebar` in the left panel and `FolderEditor` (name, icon,
-//! context and materials) in the main surface.
-
 use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
@@ -42,13 +39,11 @@ pub enum FoldersEvent {
 
 impl EventEmitter<FoldersEvent> for FoldersView {}
 
-/// Lets a folder rename or delete refuse while one of its notes is recording or still saving.
 fn capture(cx: &App) -> Option<CaptureService> {
     cx.try_global::<crate::meeting::MeetingServices>()
         .map(|services| services.capture.clone())
 }
 
-/// A confirmation dialog over the route.
 enum Dialog {
     Create {
         input: Entity<TextInput>,
@@ -57,14 +52,9 @@ enum Dialog {
     Delete(Arc<str>),
 }
 
-/// The selected folder's fields.
 struct Editor {
     path: Arc<str>,
-    /// Assigned when the editor is built or retargeted; replies issued for an earlier
-    /// generation are dropped, since its path may now hold another folder.
     generation: u64,
-    /// The folder's catalog id when it has one, so only its own rename moves this editor and its
-    /// text saves to no other folder.
     id: Option<Arc<str>>,
     name: Entity<TextInput>,
     instructions: Entity<TextInput>,
@@ -77,16 +67,13 @@ pub struct FoldersView {
     runtime: RuntimeHandle,
     library: Arc<Library>,
     selected: Option<Arc<str>>,
-    /// The catalog id `Route::Folder` shows, so a rename elsewhere keeps that folder open.
     route: Option<Arc<str>>,
-    /// On macOS, what the `Route::Folder` header starts with as the title bar.
     title_bar: Option<AnyView>,
     search: Entity<TextInput>,
     editor: Option<Editor>,
     editor_generation: u64,
     dialog: Option<Dialog>,
     picker: Option<(Entity<IconPicker>, Subscription)>,
-    /// Icons chosen but not yet read back, so the change shows immediately.
     icon_overrides: std::collections::HashMap<Arc<str>, Glyph>,
     actions_open: bool,
     signed_in: bool,
@@ -157,7 +144,6 @@ impl FoldersView {
         }
     }
 
-    /// Shipping's `ResourceShareButton` dialog for the selected folder.
     fn share(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.editor.as_ref().map(|editor| editor.path.clone()) else {
             return;
@@ -181,7 +167,6 @@ impl FoldersView {
         self.title_bar = Some(leading);
     }
 
-    /// Whether `Route::Folder` draws its header as the title bar: only while it shows a folder.
     pub(super) fn in_title_bar(&self) -> bool {
         self.title_bar.is_some() && self.route.is_some()
     }
@@ -191,8 +176,6 @@ impl FoldersView {
         cx.notify();
     }
 
-    /// Watches the folder list for the life of the workspace: the navigation sidebar lists it
-    /// too.
     pub fn watch(&mut self, cx: &mut Context<Self>) {
         list::watch(
             &self.runtime,
@@ -216,14 +199,10 @@ impl FoldersView {
         self.icon_overrides
             .retain(|path, icon| library.icon(path) != *icon);
         self.library = Arc::new(library);
-        // An inferred folder gets its catalog row on its first save; later saves go by that id.
         if let Some(editor) = self.editor.as_mut().filter(|editor| editor.id.is_none()) {
             editor.id = self.library.ids.get(&editor.path).cloned();
         }
         self.follow_route(cx);
-        // A folder renamed, deleted or replaced elsewhere takes its editor along. Its unsaved
-        // context saves by catalog id, which follows a rename but reaches neither a deleted folder
-        // nor the one now at its path; without an id, saving would create the folder again.
         if self.editor.as_ref().is_some_and(|editor| {
             !self.library.paths.contains(&editor.path)
                 || editor
@@ -248,8 +227,6 @@ impl FoldersView {
         self.commit_instructions(cx);
     }
 
-    /// Shows the folder `Route::Folder` names by catalog row id; `None` once the route shows
-    /// something else.
     pub fn set_route(&mut self, id: Option<Arc<str>>, cx: &mut Context<Self>) {
         self.route = id.clone();
         let Some(id) = id else { return };
@@ -285,8 +262,6 @@ impl FoldersView {
         );
     }
 
-    /// Keeps the route's folder open when another client renames it, and leaves the route once
-    /// the folder is deleted.
     fn follow_route(&mut self, cx: &mut Context<Self>) {
         let Some(id) = &self.route else { return };
         let Some(path) = self
@@ -300,9 +275,6 @@ impl FoldersView {
             return;
         };
         self.selected = Some(path.clone());
-        // Retargeting keeps typed context, which would otherwise save under the old path. Only
-        // the routed folder's own editor moves: another folder's is still open while a new
-        // route's path is read.
         let Some(editor) = self
             .editor
             .as_mut()
@@ -369,7 +341,6 @@ impl FoldersView {
         cx.notify();
     }
 
-    /// `useActiveFolderPath`: the chosen folder, else the first one.
     fn active(&self) -> Option<Arc<str>> {
         self.selected
             .clone()
@@ -429,7 +400,6 @@ impl FoldersView {
         editor
     }
 
-    /// The editor a reply was issued for, unless another has replaced or retargeted it since.
     fn editor_at(&mut self, generation: u64) -> Option<&mut Editor> {
         self.editor
             .as_mut()
@@ -442,7 +412,6 @@ impl FoldersView {
             reply,
             move |this, text, cx| {
                 if let Some(editor) = this.editor_at(generation) {
-                    // Text typed before the first read arrives is kept; it saves on blur.
                     let typed = editor.instructions.read(cx).buffer.text.as_str();
                     if typed.is_empty() && editor.saved_instructions.is_empty() {
                         editor.saved_instructions = text.clone();
@@ -490,7 +459,6 @@ impl FoldersView {
         .detach();
     }
 
-    /// The name field renames on Enter or blur; a blank or nested name restores the old one.
     fn commit_name(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &self.editor else { return };
         let path = editor.path.clone();
@@ -541,7 +509,6 @@ impl FoldersView {
         .detach();
     }
 
-    /// `FolderInstructionsField` saves on blur when the text changed.
     fn commit_instructions(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = &mut self.editor else {
             return;
@@ -841,7 +808,6 @@ impl FoldersView {
         let name_focused = editor.name.focus_handle(cx).is_focused(window);
         let instructions_focused = editor.instructions.focus_handle(cx).is_focused(window);
         let title_bar = self.title_bar.as_ref().filter(|_| self.route.is_some());
-        // In the title bar the name fits its text, leaving the rest of the row empty.
         let name_width = title_bar.map(|_| {
             let font = gpui::Font {
                 weight: gpui::FontWeight::SEMIBOLD,
@@ -1010,8 +976,6 @@ impl FoldersView {
                             .flex()
                             .flex_col()
                             .gap_6()
-                            // The Default access row stays hidden until saved rules share new
-                            // notes, as shipping's `FolderDefaultAccessRunner` does.
                             .child(
                                 div()
                                     .flex()
@@ -1029,7 +993,6 @@ impl FoldersView {
                                             )),
                                     )
                                     .child(
-                                        // `rows={4}` with `px-3 py-2.5 leading-5`.
                                         div()
                                             .w_full()
                                             .px_3()
@@ -1215,7 +1178,6 @@ impl FoldersView {
                 }
             }))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_dialog(cx)))
-            // The delete description sits in the dialog header; the name field follows it.
             .child(
                 div()
                     .flex()
@@ -1347,7 +1309,6 @@ mod tests {
     use super::*;
     use crate::test_support::wait_until;
 
-    /// The first read of a folder's instructions once replaced text typed while it was pending.
     #[gpui::test]
     fn instructions_typed_before_the_first_read_are_not_overwritten(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -1370,7 +1331,6 @@ mod tests {
                 .receive(),
         )
         .unwrap();
-        // Hold the database queue so the instructions read is still pending while typing.
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let hold = runtime
             .submit(|_| async move {
@@ -1424,9 +1384,6 @@ mod tests {
         });
     }
 
-    /// Another client renaming the open folder moved its route onto the folder sorted first, and
-    /// deleting it left the route showing that other folder. Unsaved context then outlived the
-    /// folder: replacing it with a new one at the same path saved that context to the new one.
     #[gpui::test]
     fn an_open_folder_follows_a_rename_elsewhere_and_leaves_its_route_once_deleted(
         cx: &mut gpui::TestAppContext,
@@ -1531,7 +1488,6 @@ mod tests {
                 .instructions
                 .update(cx, |input, cx| input.set_text("Unsaved context".into(), cx));
         });
-        // Another client replaces the folder with a new one at the same path in one sync.
         block_on(
             runtime
                 .submit(move |services| async move {
@@ -1600,8 +1556,6 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// A rename on another device dropped the context typed for the folder open on the Folders
-    /// page, which follows no route, without saving it.
     #[gpui::test]
     fn a_rename_elsewhere_saves_the_open_folders_unsaved_context(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -1651,8 +1605,6 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Retargeting the routed folder's editor after a rename elsewhere dropped its first reads,
-    /// still in flight for the old path, so it showed no context or materials until the next sync.
     #[gpui::test]
     fn a_rename_during_the_first_read_still_shows_the_folders_context_and_materials(
         cx: &mut gpui::TestAppContext,
@@ -1718,7 +1670,6 @@ mod tests {
             view.set_route(Some(id), cx);
             view.select("Clients".into(), cx);
         });
-        // The rename arrives before the editor's first reads are delivered.
         block_on(
             folders::rename(&runtime, "Clients".into(), "Customers".into(), None)
                 .unwrap()
@@ -1761,8 +1712,6 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Replies found their editor by path, so a read issued for a folder that was then replaced
-    /// at the same path filled the replacement's editor with the old folder's context.
     #[gpui::test]
     fn a_replaced_folders_late_reply_never_fills_its_replacements_editor(
         cx: &mut gpui::TestAppContext,
@@ -1827,7 +1776,6 @@ mod tests {
             view.apply_library(library(), cx);
             view.select("Clients".into(), cx);
         });
-        // The database runs jobs in order, so the old editor's reads finish before the swap.
         execute("UPDATE folders SET deleted_at = '2026-12-08T00:00:00Z' WHERE path = 'Clients'");
         execute("UPDATE folder_attachments SET deleted_at = '2026-12-08T00:00:00Z'");
         execute(
@@ -1839,8 +1787,6 @@ mod tests {
              VALUES ('new', 'Clients', 'New.pdf')",
         );
         let replaced = library();
-        // Hold the database so the old replies arrive after the replacement's editor is built
-        // but before its own reads.
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let hold = runtime
             .submit(|_| async move {
@@ -1879,8 +1825,6 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// An inferred folder's editor kept no catalog id after its first save created one, so context
-    /// typed later saved by path into the folder that then replaced it there.
     #[gpui::test]
     fn an_inferred_folders_later_context_never_saves_into_its_replacement(
         cx: &mut gpui::TestAppContext,
@@ -1907,7 +1851,6 @@ mod tests {
             )
             .unwrap()
         };
-        // Only a material names the folder, so it has no catalog row yet.
         execute(
             "INSERT INTO folder_attachments (id, folder_path, filename)
              VALUES ('memo', 'Inbox', 'Memo.pdf')",
@@ -1976,8 +1919,6 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// A folder list arriving while a new folder route's path was still being read moved the
-    /// previous folder's editor, with its context, onto the new folder's page.
     #[gpui::test]
     fn switching_folder_routes_opens_the_next_folder_instead_of_moving_the_open_one(
         cx: &mut gpui::TestAppContext,

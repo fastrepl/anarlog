@@ -1,11 +1,9 @@
-/// One entry of the settings sidebar, mirroring `apps/desktop/src/sidebar/settings-nav-groups.ts`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Page {
     pub id: &'static str,
     pub group: &'static str,
     pub label: &'static str,
     pub icon: &'static str,
-    /// Labels of the controls on the page, so search finds a page by what it contains.
     pub terms: &'static [&'static str],
     pub requires_pro: bool,
 }
@@ -276,7 +274,6 @@ pub const PAGES: &[Page] = &[
         ],
         false,
     ),
-    // Shipping unlocks Teams once the account already belongs to a workspace.
     page_entry(
         "team",
         "Account",
@@ -367,7 +364,6 @@ pub const PAGES: &[Page] = &[
     ),
 ];
 
-/// Search terms of the rows each page keeps under its collapsed Advanced group.
 const ADVANCED: &[(&str, &[&str])] = &[
     (
         "app",
@@ -416,7 +412,6 @@ const ADVANCED: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// The pages holding AI's models: Voice for speech to text, Intelligence for the language model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AiPage {
     Voice,
@@ -437,7 +432,6 @@ impl AiPage {
         }
     }
 
-    /// What the page's models are used for, under its title.
     pub fn subtitle(self) -> &'static str {
         match self {
             Self::Voice => "Used for dictation and meetings.",
@@ -446,8 +440,6 @@ impl AiPage {
     }
 }
 
-/// These open from General's About section, Account and billing or Integrations rather than the
-/// settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
     !matches!(
         page.id,
@@ -455,7 +447,6 @@ pub fn in_sidebar(page: Page) -> bool {
     )
 }
 
-/// Earlier labels of `page` and of pages merged into it, so Cmd-K still finds their new home.
 pub fn former_labels(page: Page) -> &'static [&'static str] {
     match page.id {
         "app" => &["Appearance"],
@@ -469,7 +460,6 @@ pub fn former_labels(page: Page) -> &'static [&'static str] {
     }
 }
 
-/// Pages that open a workspace view instead of a settings page.
 pub fn opens_workspace(page: Page) -> bool {
     matches!(
         page.id,
@@ -498,8 +488,6 @@ pub fn page(id: &str) -> Page {
         .unwrap_or(PAGES[0])
 }
 
-/// Every whitespace-separated query term must appear in the English or localized
-/// group, label, or search terms for `locale`.
 pub fn matches(page: Page, query: &str, locale: &str) -> bool {
     matches_terms(
         [page.group, page.label].iter().chain(page.terms),
@@ -508,8 +496,6 @@ pub fn matches(page: Page, query: &str, locale: &str) -> bool {
     )
 }
 
-/// Whether `query` finds `page` and one of its words names a row the page keeps under
-/// Advanced, so the group should open to show it.
 pub fn opens_advanced(page: Page, query: &str, locale: &str) -> bool {
     matches(page, query, locale)
         && ADVANCED

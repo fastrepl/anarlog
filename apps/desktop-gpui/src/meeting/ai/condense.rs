@@ -1,7 +1,3 @@
-//! Summaries for providers whose context window can't hold a whole meeting, such as Apple
-//! Intelligence's on-device model: the transcript is condensed into notes part by part, and the
-//! summary is written from those notes.
-
 use std::sync::Arc;
 
 use anlg_template_app::{EnhanceUser, Segment, Template, Transcript};
@@ -10,14 +6,10 @@ use desktop_runtime::{CancellationToken, Result, ServiceError, SessionId};
 use super::{Message, Part, ProviderAdapter, Request, Role, StreamObserver, consume};
 use crate::meeting::model::failure;
 
-/// Room left in the window for the summary the final request writes.
 const SUMMARY_RESERVE: usize = 1024;
-/// Condensing rounds before giving up on a meeting whose notes won't shrink into the window.
 const MAX_ROUNDS: usize = 4;
 const NOTES_INSTRUCTIONS: &str = "You condense one part of a meeting transcript into notes for a later summary. Keep decisions, action items with their owners and deadlines, numbers, names, open questions, and the main points of discussion. Write at most 150 words of plain bullet points in the transcript's language. Output only the notes.";
 
-/// There's no tokenizer for the on-device model, so this errs high: three UTF-8 bytes per token
-/// overcounts English and matches one token per CJK character.
 fn estimated_tokens(text: &str) -> usize {
     text.len().div_ceil(3)
 }
@@ -26,7 +18,6 @@ pub(super) fn fits(system: &str, user: &str, window: usize) -> bool {
     estimated_tokens(system) + estimated_tokens(user) + SUMMARY_RESERVE <= window
 }
 
-/// The summary prompt with the transcript replaced by notes small enough for `window`.
 pub(super) async fn fit(
     provider: &dyn ProviderAdapter,
     system: &str,
@@ -105,8 +96,6 @@ async fn condense_all(
     Ok(notes)
 }
 
-/// Groups lines in order into parts of at most `budget` estimated tokens, splitting any line
-/// that alone exceeds it at whitespace.
 fn pack(lines: impl IntoIterator<Item = String>, budget: usize) -> Vec<String> {
     let max_bytes = budget * 3;
     let mut parts = Vec::new();

@@ -216,8 +216,6 @@ impl EditorModel {
         self.last_input_rule = None;
     }
 
-    /// Normalizes a structural selection endpoint (`0` or `units()`, e.g. from `Cmd+A`)
-    /// so subsequent keyboard navigation or Shift-click extension never fails to resolve.
     pub fn normalize_endpoint(&self, position: usize, prefer_end: bool) -> usize {
         if position == 0 || position >= self.document.units() {
             self.document.normalize_caret(position, prefer_end)
@@ -226,8 +224,6 @@ impl EditorModel {
         }
     }
 
-    /// Shipping's `imageTrailingParagraphPlugin`: ensures every top-level image has a
-    /// trailing paragraph. Updates live selection and the latest undo checkpoint when called post-edit.
     pub fn ensure_image_trailing_paragraphs(&mut self) -> bool {
         let insertions = self.document.ensure_image_trailing_paragraphs_offsets();
         if insertions.is_empty() {
@@ -383,8 +379,6 @@ impl EditorModel {
         }
         let (left, _) = split_inline(&from.node.children, from.offset)?;
         let (_, mut right) = split_inline(&to.node.children, to.offset)?;
-        // Joined text takes the code block's schema, as ProseMirror's join clears what code
-        // does not allow; otherwise the saved document fails validation when reopened.
         if from.path != to.path && from.node.kind() == "codeBlock" {
             right = code_content(&right)?;
         }
@@ -457,8 +451,6 @@ impl EditorModel {
         self.replace(range, text)
     }
 
-    /// Reverts an input rule that just fired on the immediately preceding keystroke
-    /// (shipping's `undoInputRule`), restoring the literal trigger characters.
     pub fn undo_input_rule(&mut self) -> EditResult<bool> {
         self.ensure_editable()?;
         let Some(rule) = self.last_input_rule.take() else {
@@ -490,7 +482,6 @@ impl EditorModel {
             return None;
         }
 
-        // 1. Block-level Markdown input rules at the start of a paragraph.
         if resolved.node.kind() == "paragraph" && resolved.offset <= 64 {
             let prefix_slice = split_inline(&resolved.node.children, resolved.offset)
                 .ok()
@@ -514,7 +505,6 @@ impl EditorModel {
             }
         }
 
-        // 2. Inline Markdown & typographic input rules on the preceding window.
         let mut offset = resolved.offset.saturating_sub(128);
         let tail = loop {
             match split_inline(&resolved.node.children, offset) {
@@ -538,7 +528,6 @@ impl EditorModel {
         candidate: &str,
         prefix_units: usize,
     ) -> Option<EditResult<()>> {
-        // Heading: `# ` .. `###### `
         if let Some(hashes) = candidate.strip_suffix(' ')
             && (1..=6).contains(&hashes.len())
             && hashes.bytes().all(|b| b == b'#')
@@ -551,7 +540,6 @@ impl EditorModel {
             }));
         }
 
-        // Code block: ``` (no trailing space required, matches keymap.ts)
         if candidate == "```" {
             let start = resolved.start;
             return Some(self.transaction(|model| {
@@ -560,7 +548,6 @@ impl EditorModel {
             }));
         }
 
-        // Horizontal rule: `--- `, `___ `, `*** `
         if matches!(candidate, "--- " | "___ " | "*** ") {
             let start = resolved.start;
             return Some(self.transaction(|model| {
@@ -590,7 +577,6 @@ impl EditorModel {
             }));
         }
 
-        // Blockquote: `^\s*> $`
         if candidate
             .strip_suffix(' ')
             .is_some_and(|s| s.trim_start() == ">")
@@ -602,7 +588,6 @@ impl EditorModel {
             }));
         }
 
-        // Task list: `^\s*\[([ xX]?)\] $`
         if let Some(inner) = candidate
             .strip_suffix(' ')
             .map(str::trim_start)
@@ -624,7 +609,6 @@ impl EditorModel {
             .as_ref()
             .is_some_and(|p| matches!(p.kind(), "listItem" | "taskItem"));
 
-        // Bullet list: `^\s*[-+*] $`
         if !in_list_item
             && candidate
                 .strip_suffix(' ')
@@ -637,7 +621,6 @@ impl EditorModel {
             }));
         }
 
-        // Ordered list: `^\s*(\d+)\. $`
         if !in_list_item
             && let Some(digits) = candidate
                 .strip_suffix(". ")
@@ -853,7 +836,6 @@ impl EditorModel {
         let candidate = format!("{tail}{text}");
         let trigger_units = text.encode_utf16().count();
 
-        // Symbols (longest match first; `←>` continues `<-` into `↔` when typed char-by-char)
         const SYMBOLS: [(&str, &str); 10] = [
             ("<->", "↔"),
             ("←>", "↔"),
@@ -875,13 +857,11 @@ impl EditorModel {
             }
         }
 
-        // Em-dash: `([^-])--$`
         if text == "-" && tail.ends_with('-') && tail.chars().rev().nth(1).is_some_and(|c| c != '-')
         {
             return Some(self.replace(range.start - 1..range.end, "—"));
         }
 
-        // Abbreviations: `(^|[\s([{])(\((?:c|r|tm)\))$` (case-insensitive)
         if text == ")" {
             const ABBREVS: [(&str, &str); 3] = [("(tm)", "™"), ("(c)", "©"), ("(r)", "®")];
             let lower = candidate.to_ascii_lowercase();
@@ -908,7 +888,6 @@ impl EditorModel {
             }
         }
 
-        // Fractions: `(^|[\s([{])(fraction)([\s.,;:!?])$`
         if text
             .chars()
             .next()
@@ -957,12 +936,10 @@ impl EditorModel {
             }
         }
 
-        // Ellipsis: `...$`
         if text == "." && tail.ends_with("..") {
             return Some(self.replace(range.start - 2..range.end, "…"));
         }
 
-        // Smart quotes
         if matches!(text, "\"" | "'") {
             let open = tail
                 .chars()
@@ -977,8 +954,6 @@ impl EditorModel {
             return Some(self.replace(range.clone(), quote));
         }
 
-        // Inline markdown formatting rules:
-        // Double delimiters first so `**bold**` wins over `*italic*`.
         const MARK_RULES: [(&str, &str); 8] = [
             ("**", "bold"),
             ("__", "bold"),
@@ -1014,7 +989,6 @@ impl EditorModel {
             }
         }
 
-        // HTML underline: `<u>content</u>$` (case-insensitive)
         if self.allow_underline
             && text == ">"
             && candidate.len() >= 8
@@ -1027,7 +1001,7 @@ impl EditorModel {
                 if !content.is_empty() && !content.contains('<') {
                     let open_units = 3usize;
                     let content_units = content.encode_utf16().count();
-                    let close_in_doc = 3usize; // `</u` is in doc; `>` is trigger
+                    let close_in_doc = 3usize;
                     let in_doc_units = open_units + content_units + close_in_doc;
                     if range.start >= in_doc_units {
                         let open_start = range.start - in_doc_units;
@@ -1082,9 +1056,6 @@ impl EditorModel {
         })
     }
 
-    /// Replaces the whole document with `fragment` in one undoable step (shipping's
-    /// `replaceContent`): every top-level block, not the first to last caret, which would
-    /// keep leading or trailing atoms and the wrappers the carets sit in.
     pub fn replace_all(&mut self, fragment: Document) -> EditResult<()> {
         let selection = self.selection;
         self.select(Selection {
@@ -1113,9 +1084,6 @@ impl EditorModel {
         })
     }
 
-    /// Shipping's task identity sweep for inserted tasks: one whose `taskId` or `taskItemId`
-    /// is missing or repeats another task's gets a new one, so a pasted copy is its own task
-    /// instead of being dropped from the note's task list.
     fn distinct_tasks(&mut self, inserted: &HashSet<NodeId>) {
         fn identities(node: &NodeRef, inserted: &HashSet<NodeId>, seen: &mut [HashSet<String>; 2]) {
             if node.kind() == "taskItem" && !inserted.contains(&node.id) {
@@ -1406,7 +1374,6 @@ impl EditorModel {
         self.apply_mark(kind, None)
     }
 
-    /// Shipping's toolbar state (`rangeHasMark`): on when any selected text carries the mark.
     pub fn mark_active(&self, kind: &str) -> bool {
         let range = self.selection.range();
         let Ok(blocks) = super::transform::selected_blocks(&self.document, range.clone()) else {
@@ -1433,8 +1400,6 @@ impl EditorModel {
         })
     }
 
-    /// A selection reaching past one text block, including Select All's structural endpoints,
-    /// which do not resolve as text carets.
     fn spans_blocks(&self, range: Range<usize>) -> bool {
         !range.is_empty()
             && match (
@@ -1780,9 +1745,6 @@ impl EditorModel {
             );
         }
         let before = self.checkpoint();
-        // From the start of a paragraph the atom goes above it, as ProseMirror places a block,
-        // instead of leaving an empty line above the atom. List items and table cells keep their
-        // leading paragraph, which carries the item's marker and the cell's caret.
         let leads_container = index == 0
             && matches!(
                 parent.kind(),
@@ -1912,8 +1874,6 @@ impl EditorModel {
         current.path == first.path
     }
 
-    /// Reorders a block atom (image, fileAttachment, horizontalRule) to `target_position`
-    /// in a single undoable transaction. Dropping onto itself is a no-op.
     pub fn move_block_atom(
         &mut self,
         from_start: usize,
@@ -1931,7 +1891,6 @@ impl EditorModel {
         if !matches!(node.kind(), "image" | "fileAttachment" | "horizontalRule") {
             return Err("Only image, attachment, or divider blocks can be reordered".into());
         }
-        // Only reorder within the same parent container (typically top-level `doc`).
         if from_path.len() != 1 {
             return Ok(());
         }
@@ -2032,7 +1991,6 @@ impl EditorModel {
         Ok(())
     }
 
-    /// The path of block atom `id` that starts at `position`, if it is still there.
     pub fn atom_path(&self, position: usize, id: u64) -> Option<Vec<usize>> {
         let mut node = self.document.root.clone();
         let mut offset = position;
@@ -2153,8 +2111,6 @@ impl EditorModel {
         let path = &resolved.path[..resolved.path.len() - 1];
         let index = *resolved.path.last().expect("textblock");
         let parent = self.document.node(path).expect("parent");
-        // Shipping's `insertParagraphBeforeFirstListItem`: Enter at offset 0 of a non-empty
-        // first item in a top-level list inserts an empty paragraph above the list.
         if matches!(parent.kind(), "listItem" | "taskItem")
             && index == 0
             && resolved.offset == 0
@@ -2219,8 +2175,6 @@ impl EditorModel {
             self.record(before, 8192);
             return Ok(());
         }
-        // Shipping's `liftEmptyBlock`: Enter in an empty paragraph inside a blockquote lifts
-        // it out of the blockquote.
         if parent.kind() == "blockquote" && resolved.node.children.len() == 0 {
             return self.lift_blockquote();
         }
@@ -2357,7 +2311,6 @@ impl EditorModel {
         }
     }
 
-    /// Shipping's `moveListItem` (`Alt+ArrowUp` / `Alt+ArrowDown`).
     pub fn move_list_item(&mut self, up: bool) -> EditResult<bool> {
         self.ensure_editable()?;
         let head = self.normalize_endpoint(self.selection.head, false);
@@ -2441,7 +2394,6 @@ impl EditorModel {
             return Ok(true);
         }
 
-        // At boundary: lift into compatible outer list (exact parity with keymap.ts:128-170).
         let Some(outer_depth) = (1..item_depth.saturating_sub(1)).rev().find(|&d| {
             self.document
                 .node(&resolved.path[..d])
@@ -2462,7 +2414,6 @@ impl EditorModel {
             return Ok(false);
         }
         let before = self.checkpoint();
-        // Remove item (or whole nested list when sole child) from its current list.
         if list.children.len() == 1 {
             let list_parent_path = &list_path[..list_path.len() - 1];
             let list_idx = *list_path.last().expect("list idx");
@@ -2763,7 +2714,6 @@ impl EditorModel {
             self.selection.head >= self.document.units(),
         );
         let resolved = self.document.resolve(head)?;
-        // Only the bounded neighborhood is materialized, even in a multi-megabyte paragraph.
         let start = resolved.offset.saturating_sub(128);
         let end = (resolved.offset + 128).min(resolved.node.children.units());
         let mut safe_start = start;
@@ -2836,7 +2786,6 @@ impl EditorModel {
         Ok(())
     }
 
-    /// Word range under `position` (used for double-click and double-click word drag).
     pub fn word_range_at(&self, position: usize) -> EditResult<Range<usize>> {
         let position = self.normalize_endpoint(position, false);
         let resolved = self.document.resolve(position)?;
@@ -2854,14 +2803,12 @@ impl EditorModel {
         })
     }
 
-    /// Block range under `position` (used for triple-click and triple-click paragraph drag).
     pub fn block_range_at(&self, position: usize) -> EditResult<Range<usize>> {
         let position = self.normalize_endpoint(position, false);
         let resolved = self.document.resolve(position)?;
         Ok(resolved.start..resolved.start + resolved.node.children.units())
     }
 
-    /// Double click: select the word under `position`, as browsers do in shipping's editor.
     pub fn select_word_at(&mut self, position: usize) -> EditResult<()> {
         let range = self.word_range_at(position)?;
         self.select(Selection {
@@ -2871,7 +2818,6 @@ impl EditorModel {
         Ok(())
     }
 
-    /// Triple click: select the whole text block under `position`.
     pub fn select_block_at(&mut self, position: usize) -> EditResult<()> {
         let range = self.block_range_at(position)?;
         self.select(Selection {
@@ -3255,9 +3201,6 @@ impl EditorModel {
         self.replace(self.selection.range(), "")
     }
 
-    /// Shipping's Backspace command chain: delete selection -> undoInputRule (if plain) ->
-    /// revert heading/codeBlock to paragraph -> joinTaskItemBackward / lift task ->
-    /// lift blockquote -> join/delete backward.
     pub fn backspace_smart(&mut self, allow_undo_input_rule: bool) -> EditResult<()> {
         self.ensure_editable()?;
         if !self.selection.is_empty() {
@@ -3424,8 +3367,6 @@ fn task_nodes(node: &NodeRef, tasks: &mut HashSet<NodeId>) {
     node.children.visit(&mut |child| task_nodes(child, tasks));
 }
 
-/// Inline content as a code block holds it: plain text, with hard breaks as newlines. Known
-/// marks are dropped; embedded nodes and future marks refuse the change instead.
 fn code_content(children: &Sequence<NodeRef>) -> EditResult<Sequence<NodeRef>> {
     let mut invalid = false;
     let mut content = Vec::new();

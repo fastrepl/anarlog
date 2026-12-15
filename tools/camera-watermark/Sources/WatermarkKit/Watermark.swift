@@ -3,19 +3,12 @@ import CoreText
 import CoreVideo
 import Foundation
 
-/// Where each part of a style lands in a frame, in a context whose y points up. Every size is a
-/// fraction of the frame's height, so a style reads the same at 360p and 1080p and in a meeting
-/// app's small tile; everything sits along the frame's edges, clear of the person's face.
 public struct WatermarkLayout: Equatable {
-  /// The dark pill (badge), the band (banner) or the coloured tag (glow). None for the mark.
   public var plate: CGRect?
   public var dot: CGRect?
-  /// Anarlog's wordmark, or the person's image.
   public var logo: CGRect
   public var text: CGRect?
-  /// How far the glow reaches in from the frame's edge.
   public var glowWidth: CGFloat?
-  /// The line that draws `text`, cut to fit.
   let line: CTLine?
 
   public static func == (a: WatermarkLayout, b: WatermarkLayout) -> Bool {
@@ -23,10 +16,8 @@ public struct WatermarkLayout: Equatable {
       && a.glowWidth == b.glowWidth
   }
 
-  /// Every rect something is drawn in, for checking what a style covers.
   public var covered: [CGRect] { [plate, dot, logo, text].compactMap { $0 } }
 
-  /// Widest a badge or tag gets, as a share of the frame's width; longer text is cut.
   public static let maxPlateWidth: CGFloat = 0.6
 
   public static func make(_ style: WatermarkStyle, frame: CGSize) -> WatermarkLayout {
@@ -52,7 +43,6 @@ public struct WatermarkLayout: Equatable {
     }
   }
 
-  /// A pill in a corner: [dot] logo text.
   private static func row(
     _ style: WatermarkStyle, frame: CGSize, height: CGFloat, inset: CGFloat, dot hasDot: Bool
   ) -> WatermarkLayout {
@@ -84,7 +74,6 @@ public struct WatermarkLayout: Equatable {
       plate: plate, dot: dotRect, logo: logoRect, text: text, glowWidth: nil, line: line)
   }
 
-  /// A band across the top or bottom edge; its content keeps to the chosen side.
   private static func banner(_ style: WatermarkStyle, frame: CGSize, margin: CGFloat)
     -> WatermarkLayout
   {
@@ -112,7 +101,6 @@ public struct WatermarkLayout: Equatable {
       plate: plate, dot: dot, logo: logoRect, text: text, glowWidth: nil, line: line)
   }
 
-  /// The wordmark `height` tall, or the person's image fitted to `height` and `maxWidth`.
   private static func logoSize(_ style: WatermarkStyle, height: CGFloat, maxWidth: CGFloat)
     -> CGSize
   {
@@ -135,21 +123,16 @@ public struct WatermarkLayout: Equatable {
   }
 }
 
-/// Draws Anarlog's marks on camera frames. Meeting apps mirror only your own preview, so others
-/// read what is drawn here as is: nothing is ever flipped.
 public enum Watermark {
   public static let idleText = "Open Anarlog to use this camera"
 
   static let plateColor = CGColor(srgbRed: 0.11, green: 0.098, blue: 0.09, alpha: 0.74)
 
-  /// The logo's and text's colour: white, or dark on a light glow tag.
   static func ink(_ style: WatermarkStyle) -> CGColor {
     style.layout == .glow && style.colorIsLight
       ? CGColor(srgbRed: 0.11, green: 0.098, blue: 0.09, alpha: 1) : white(1)
   }
 
-  /// The overlay `style` describes, on a frame of `frame` size, at `time` seconds into its loop
-  /// (`WatermarkMotion`). Time 0 is the still frame.
   public static func draw(
     _ style: WatermarkStyle, in ctx: CGContext, frame: CGSize, time: Double = 0
   ) {
@@ -177,13 +160,10 @@ public enum Watermark {
     if faded { ctx.endTransparencyLayer() }
   }
 
-  /// What the mark's colour sweeps to: the badge red over a light mark, white over a dark one.
   static func markAccent(_ style: WatermarkStyle) -> CGColor {
     style.colorIsLight ? CGColor(srgbRed: 0.941, green: 0.271, blue: 0.271, alpha: 1) : white(1)
   }
 
-  /// The mark layout: Anarlog's wordmark filled with its colour sweeping to the accent and back, or
-  /// the person's image breathing.
   private static func drawMark(
     _ style: WatermarkStyle, in ctx: CGContext, rect: CGRect, time: Double
   ) {
@@ -200,7 +180,6 @@ public enum Watermark {
       drawLogo(style, in: ctx, rect: rect, color: style.cgColor)
       return
     }
-    // Inside a transparency layer the shadow applies once, to the filled wordmark as a whole.
     ctx.beginTransparencyLayer(auxiliaryInfo: nil)
     drawLogo(style, in: ctx, rect: rect, color: style.cgColor)
     let base = style.cgColor.components ?? [1, 1, 1, 1]
@@ -234,7 +213,6 @@ public enum Watermark {
       ctx.setFillColor(fill)
       if style.layout == .banner {
         ctx.fill(plate)
-        // A thin accent line along the band's inner edge.
         let line = max(1, (plate.height * 0.035).rounded())
         ctx.setFillColor(style.cgColor)
         ctx.fill(
@@ -259,7 +237,6 @@ public enum Watermark {
     }
   }
 
-  /// A soft band of `style.color` along every edge, strongest at the edge.
   private static func drawGlow(
     _ style: WatermarkStyle, width: CGFloat, strength: Double, in ctx: CGContext, frame: CGSize
   ) {
@@ -290,7 +267,6 @@ public enum Watermark {
     }
   }
 
-  /// Where the idle frame's wordmark sits (y up): centred, a little above the middle.
   public static func idleLogoRect(frame: CGSize) -> CGRect {
     let height = frame.height * 0.09
     let width = height * AnarlogBrand.logoSize.width / AnarlogBrand.logoSize.height
@@ -299,8 +275,6 @@ public enum Watermark {
       height: height)
   }
 
-  /// What the camera shows while Anarlog isn't feeding it: the camera is off in Anarlog, Anarlog
-  /// Camera may not read the camera, or it is still opening the real camera.
   public static func drawIdle(in ctx: CGContext, frame: CGSize) {
     let unit = frame.height
     ctx.saveGState()
@@ -317,7 +291,6 @@ public enum Watermark {
     ctx.restoreGState()
   }
 
-  /// Runs `body` with a CoreGraphics context drawing straight into a 32BGRA buffer.
   public static func withContext(on buffer: CVPixelBuffer, _ body: (CGContext, CGSize) -> Void) {
     CVPixelBufferLockBaseAddress(buffer, [])
     defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
@@ -334,7 +307,6 @@ public enum Watermark {
     body(ctx, CGSize(width: width, height: height))
   }
 
-  /// A 32BGRA buffer of the frame size, for the idle frame and for tests.
   public static func makeBuffer(
     width: Int = CameraIdentity.width, height: Int = CameraIdentity.height
   )
@@ -356,7 +328,6 @@ public enum Watermark {
     CGColor(srgbRed: 1, green: 1, blue: 1, alpha: alpha)
   }
 
-  /// One line of the system font, cut with an ellipsis to `maxWidth`.
   static func textLine(_ text: String, size: CGFloat, color: CGColor, maxWidth: CGFloat) -> CTLine {
     let font =
       CTFontCreateUIFontForLanguage(.emphasizedSystem, size, nil)

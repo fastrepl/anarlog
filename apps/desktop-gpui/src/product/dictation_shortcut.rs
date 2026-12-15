@@ -1,9 +1,5 @@
-//! `settings/dictation-shortcut.tsx`: recording a dictation shortcut stores modifiers plus the
-//! DOM `KeyboardEvent.code` ("Control+Alt+KeyD"), the format the shortcut plugin parses.
-
 use gpui::Keystroke;
 
-/// What a key press does while recording.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Recorded {
     Cancel,
@@ -34,7 +30,6 @@ pub fn record(keystroke: &Keystroke) -> Recorded {
     Recorded::Shortcut(parts.join("+"))
 }
 
-/// The DOM `code` for a GPUI key name, or `None` for modifiers and unmapped keys.
 fn code(key: &str) -> Option<String> {
     let mut chars = key.chars();
     if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -84,7 +79,6 @@ fn code(key: &str) -> Option<String> {
     Some(named.into())
 }
 
-/// The key caps shown for a stored shortcut.
 pub fn labels(shortcut: &str) -> Vec<String> {
     if shortcut.trim().is_empty() {
         return Vec::new();
@@ -150,8 +144,6 @@ pub fn labels(shortcut: &str) -> Vec<String> {
         .collect()
 }
 
-/// The key caps shown for a portal-assigned trigger description (such as KDE's `Ctrl+Alt+Space`
-/// or GNOME's `<Control><Alt>space`).
 pub fn portal_labels(trigger: &str) -> Vec<String> {
     let trimmed = trigger.trim();
     if trimmed.is_empty() {

@@ -1,8 +1,3 @@
-//! Shipping's app-link chips (`editor-bridge/app-link-view.tsx` over `@anlg/editor/app-link`):
-//! an inline bordered button with the provider's mark, or a GitHub issue or PR's done checkbox,
-//! then the link's header and muted subline. Text rows have no inline elements, so the row
-//! reserves each chip's width with no-break spaces and the chip paints over them.
-
 use std::{collections::HashMap, sync::Arc};
 
 use desktop_runtime::RuntimeHandle;
@@ -24,7 +19,6 @@ use crate::ui::theme::{MEDIUM, Theme, radius};
 const NO_BREAK_SPACE: &str = "\u{a0}";
 const HEIGHT: f32 = 24.;
 
-/// Shipping's `getAppLinkDisplayParts`: the chip's header and subline.
 pub fn display_parts(attrs: &Value) -> (String, String) {
     display_parts_for_locale(attrs, crate::i18n::SOURCE_LOCALE)
 }
@@ -177,17 +171,14 @@ pub fn display_parts_for_locale(attrs: &Value, locale: &'static str) -> (String,
     }
 }
 
-/// Shipping's `getAppLinkLabel`, the chip's text outside the editor.
 pub fn label(attrs: &Value) -> String {
     let (header, subline) = display_parts(attrs);
     format!("{header} {subline}")
 }
 
-/// What leads the chip: shipping's `BrandIcon`, or the checkbox for GitHub issues and PRs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mark {
     Checkbox,
-    /// One-color marks: muted, in the chip's text color, or in the brand's color.
     Muted(&'static str),
     Text(&'static str),
     Brand(&'static str, u32),
@@ -201,7 +192,6 @@ fn mark(attrs: &Value) -> Mark {
         "github" => Mark::Muted("editor/GithubLogo.svg"),
         "linear" => Mark::Muted("editor/LinearLogo.svg"),
         "notion" => Mark::Muted("editor/NotionLogo.svg"),
-        // Lobehub's Google and Figma marks take the chip's text color.
         "google" => Mark::Text("editor/GoogleLogo.svg"),
         "figma" => Mark::Text("editor/FigmaLogo.svg"),
         "discord" => Mark::Brand("editor/DiscordLogo.svg", 0x5865f2),
@@ -223,7 +213,6 @@ fn attrs(node: &NodeRef) -> &Value {
     node.fields.get("attrs").unwrap_or(&Value::Null)
 }
 
-/// The public API path for a GitHub issue or PR chip's state.
 fn issue_path(node: &NodeRef) -> Option<String> {
     let attrs = attrs(node);
     if node.kind() != "appLink"
@@ -240,13 +229,11 @@ fn issue_path(node: &NodeRef) -> Option<String> {
     ))
 }
 
-/// GitHub issue and PR states by API path: `None` while loading or after a failure.
 #[derive(Default)]
 struct GithubStates(HashMap<String, Option<bool>>);
 
 impl Global for GithubStates {}
 
-/// Shipping's `useGitHubIssueState`: closed issues and closed or merged PRs show checked.
 pub fn load_states<'a>(
     rows: impl IntoIterator<Item = &'a Arc<Row>>,
     runtime: &RuntimeHandle,
@@ -284,7 +271,6 @@ fn done(node: &NodeRef, cx: &App) -> bool {
 }
 
 pub struct Chip {
-    /// The atom's offset in its row.
     position: usize,
     units: usize,
     mark: Mark,
@@ -293,8 +279,6 @@ pub struct Chip {
     subline: ShapedLine,
 }
 
-/// Replaces each app link's text in `row` with no-break spaces as wide as its chip, measured
-/// with `run` at `font_size`; the chips paint over that space.
 pub fn reserve(
     row: Arc<Row>,
     run: &TextRun,
@@ -375,7 +359,6 @@ pub fn reserve(
 }
 
 impl Chip {
-    /// `border`, `px-2`, the mark, then `gap-1.5` between the mark, header and subline.
     fn width(&self) -> Pixels {
         let mark = if self.mark == Mark::Checkbox {
             20.
@@ -386,7 +369,6 @@ impl Chip {
     }
 }
 
-/// The chip over the atom at `position..position + units` (row offsets) in `layout`.
 fn bounds(layout: &VisibleLayout, position: usize, units: usize) -> Option<Bounds<Pixels>> {
     let start = layout.block_start + layout.row.start + position;
     let line = layout.bounds_for(start..start + units)?;
@@ -400,7 +382,6 @@ fn bounds(layout: &VisibleLayout, position: usize, units: usize) -> Option<Bound
     ))
 }
 
-/// The editor position of the app link chip under `point`, if any.
 pub fn chip_at<'a>(
     layouts: impl IntoIterator<Item = &'a VisibleLayout>,
     point: Point<Pixels>,
@@ -419,7 +400,6 @@ pub fn chip_at<'a>(
     })
 }
 
-/// Paints `chips` over their reserved space in `layout`, with shipping's hover and pointer.
 pub fn paint(layout: VisibleLayout, chips: Vec<Chip>, colors: Theme) -> impl IntoElement {
     canvas(
         move |_, window, _| {
@@ -527,8 +507,6 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
         }
     }
     x += px(6.);
-    // `items-baseline`: the subline sits on the header's baseline, the header's 14px line box
-    // centred in the chip.
     let baseline = |line: &ShapedLine, height: Pixels| {
         (height - line.ascent - line.descent) / 2. + line.ascent
     };

@@ -3,7 +3,6 @@ import MeetingAccessibility
 import XCTest
 
 final class AdapterTests: XCTestCase {
-  // Structure observed in Zoom 7.1.9 on Nov 2; names sanitized, no meeting links.
   func meeting(_ extra: [MeetingAXNode] = []) -> MeetingAXSnapshot {
     .init(
       nodes: [

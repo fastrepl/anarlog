@@ -1,5 +1,3 @@
-//! `TemplateIconPicker`'s popover: colored icons or emoji for templates and folders.
-
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
@@ -82,7 +80,6 @@ fn emoji() -> &'static [Emoji] {
 }
 
 pub enum IconPickerEvent {
-    /// A new icon; `close` when the choice also dismisses the popover.
     Changed { icon: Glyph, close: bool },
 }
 

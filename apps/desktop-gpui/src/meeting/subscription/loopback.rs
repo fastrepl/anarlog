@@ -26,7 +26,6 @@ impl LoopbackServer {
         let ipv4 = TcpListener::bind(("127.0.0.1", port)).await?;
         let actual_port = ipv4.local_addr()?.port();
         let mut listeners = vec![ipv4];
-        // Browsers may resolve `localhost` to IPv6 `::1` first; bind it best-effort on the same port.
         if let Ok(ipv6) = TcpListener::bind(("::1", actual_port)).await {
             listeners.push(ipv6);
         }

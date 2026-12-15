@@ -23,8 +23,6 @@ use super::{
 };
 use crate::product::settings;
 
-/// A channel run reads and writes the shipping app's own pinned tabs and recently opened
-/// notes in `store.json`, so they carry over and a rollback keeps any change.
 #[test]
 fn channel_pins_and_recent_notes_live_in_shipping_store_json() {
     use anlg_desktop_identity::store_json::StoreJson;
@@ -176,7 +174,6 @@ fn picker_scopes_shared_cache_to_viewer_and_deduplicates_managed_local_notes() {
     });
 }
 
-/// Cmd-K found notes by title only, so a participant's name or email typed into it listed nothing.
 #[test]
 fn picker_finds_notes_by_their_participants_names_and_emails() {
     block_on(async {
@@ -210,7 +207,6 @@ fn picker_finds_notes_by_their_participants_names_and_emails() {
     });
 }
 
-/// Cmd-K lists the people the Contacts list shows: every contact but the library's owner.
 #[test]
 fn picker_people_are_the_contacts_except_the_owner_sorted_by_name() {
     block_on(async {
@@ -248,8 +244,6 @@ fn picker_people_are_the_contacts_except_the_owner_sorted_by_name() {
     });
 }
 
-/// Cmd-K lists the folders that have a page (catalog rows) and every organization, each found by
-/// its own words and opened on its page.
 #[test]
 fn picker_entities_include_catalog_folders_and_organizations() {
     block_on(async {
@@ -317,8 +311,6 @@ fn picker_entities_include_catalog_folders_and_organizations() {
     });
 }
 
-/// A runtime that stays opening until the returned lock file is closed, as while another app
-/// still holds the profile.
 fn opening_runtime(directory: &tempfile::TempDir) -> (RuntimeHandle, std::fs::File) {
     let held =
         std::fs::File::create(directory.path().join("com.hyprnote.staging.running.lock")).unwrap();
@@ -339,8 +331,6 @@ fn opening_runtime(directory: &tempfile::TempDir) -> (RuntimeHandle, std::fs::Fi
     (runtime, held)
 }
 
-/// The note list read at launch starts while the library is still opening. It must wait for the
-/// library instead of failing, which would leave the window to read the list after its first frame.
 #[test]
 fn launch_note_list_waits_for_the_library_to_open() {
     let directory = tempfile::tempdir().unwrap();
@@ -353,7 +343,6 @@ fn launch_note_list_waits_for_the_library_to_open() {
     });
 }
 
-/// A launch read that a reload supersedes is cancelled, so the reload doesn't queue behind it.
 #[test]
 fn a_superseded_launch_note_list_is_cancelled() {
     let directory = tempfile::tempdir().unwrap();
@@ -370,8 +359,6 @@ fn a_superseded_launch_note_list_is_cancelled() {
     });
 }
 
-/// The launch note list carries the clock and row settings, so a list shown in the first frame
-/// is drawn with them instead of the defaults.
 #[test]
 fn launch_note_list_carries_the_row_settings() {
     block_on(async {
@@ -456,8 +443,6 @@ fn malformed_workflow_storage_is_an_error_and_remains_unchanged() {
     });
 }
 
-/// Without planner statistics, SQLite read every note to find one session's note body, which
-/// held the note list behind a seconds-long note picker load at startup.
 #[test]
 fn note_picker_finds_each_note_body_through_its_session() {
     block_on(async {
@@ -496,7 +481,6 @@ async fn execute(runtime: &RuntimeHandle, sql: &str, params: Vec<Value>) -> Vec<
         .unwrap()
 }
 
-/// Upcoming's events for a viewer in this machine's timezone.
 async fn upcoming_events(runtime: &RuntimeHandle) -> super::timeline::EventWindow {
     super::timeline::load_events(
         runtime,
@@ -598,7 +582,6 @@ fn timeline_events_carry_their_calendar_colour_and_whether_a_calendar_is_connect
         .await;
         let quiet = load().await;
         assert!(quiet.connected && quiet.events.is_empty());
-        // Four days ahead is past Upcoming's last day, so that day loads in full at any hour.
         execute(
             &runtime,
             "INSERT INTO events(id,title,calendar_id,started_at,ended_at)
@@ -646,7 +629,6 @@ fn note_folder_resolution_follows_moved_and_locked_notes_and_rejects_deleted_not
                 .unwrap()
                 .canonicalize()
                 .unwrap(),
-            // Compare the same file despite macOS symlinks or Windows extended-length paths.
             path.canonicalize().unwrap()
         );
         execute(
@@ -655,7 +637,6 @@ fn note_folder_resolution_follows_moved_and_locked_notes_and_rejects_deleted_not
             vec![json!(session)],
         )
         .await;
-        // Locked notes authenticate in the UI before they are shown in Finder, like shipping.
         assert!(
             notes::directory(&runtime, session.clone())
                 .unwrap()
@@ -776,8 +757,6 @@ fn folder_material_commands_copy_checksum_and_soft_delete_the_catalog_entry() {
     });
 }
 
-/// Accepts the next connection on a nonblocking `listener` as a blocking stream, failing naming
-/// `what` if none arrives.
 fn accept_within(listener: &TcpListener, what: &str) -> TcpStream {
     let mut accepted = None;
     crate::test_support::block_until(what, || match listener.accept() {
@@ -789,7 +768,6 @@ fn accept_within(listener: &TcpListener, what: &str) -> TcpStream {
         Err(error) => panic!("{error}"),
     });
     let stream = accepted.unwrap();
-    // Windows accepts inherit the listener's nonblocking mode.
     stream.set_nonblocking(false).unwrap();
     stream
 }
@@ -996,7 +974,6 @@ fn a_slow_automation_destination_does_not_hold_the_database_queue() {
             .receive()
             .await
             .unwrap();
-        // A destination that accepts the request and never answers.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -1008,7 +985,6 @@ fn a_slow_automation_destination_does_not_hold_the_database_queue() {
         .unwrap();
         let run = super::automation_runner::run(&runtime, id, session, Some(client)).unwrap();
         let stream = accept_within(&listener, "the automation request");
-        // Note opens and saves queue behind this barrier; it must not wait for the request.
         let barrier = runtime.flush().unwrap();
         let (sender, receiver) = std::sync::mpsc::channel();
         std::thread::spawn(move || sender.send(block_on(barrier.receive())));
@@ -1022,8 +998,6 @@ fn a_slow_automation_destination_does_not_hold_the_database_queue() {
     });
 }
 
-/// Quitting closed the database queue before an accepted run finished, so a Slack request that
-/// completed during the drain could not record itself and the workflow stayed "running".
 #[test]
 fn an_automation_that_finishes_while_quitting_records_its_run() {
     block_on(async {
@@ -1058,7 +1032,6 @@ fn an_automation_that_finishes_while_quitting_records_its_run() {
         stream
             .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
-        // Read the whole request, so answering it cannot reset the connection.
         let mut request = Vec::new();
         let mut buffer = [0; 4096];
         loop {
@@ -1081,7 +1054,6 @@ fn an_automation_that_finishes_while_quitting_records_its_run() {
                 break;
             }
         }
-        // The destination answers only once quitting has begun.
         let quitting = {
             let runtime = runtime.clone();
             std::thread::spawn(move || block_on(runtime.shutdown()))
@@ -1135,7 +1107,6 @@ fn an_automation_crossing_shutdown_grace_records_error_and_preserves_replay_guar
             .receive()
             .await
             .unwrap();
-        // A destination that accepts the full request and never answers past shutdown grace.
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let client = super::automation_runner::AutomationClient::new(
             &format!("http://{}", listener.local_addr().unwrap()),
@@ -1174,9 +1145,6 @@ fn an_automation_crossing_shutdown_grace_records_error_and_preserves_replay_guar
             }
         }
 
-        // Shutdown crosses the service grace cutoff while the destination still has not answered;
-        // the runner must cancel the request and record a terminal error instead of stranding
-        // the workflow in "running".
         let quitting = {
             let runtime = runtime.clone();
             std::thread::spawn(move || block_on(runtime.shutdown()))
@@ -1208,7 +1176,6 @@ fn an_automation_crossing_shutdown_grace_records_error_and_preserves_replay_guar
                 .is_some_and(|ids| ids.iter().any(|entry| entry.as_str() == Some(&session.0))),
             "replay reservation must be preserved when in-flight delivery outcome is uncertain"
         );
-        // Replay remains blocked until explicitly cleared with allow_retry.
         let replay =
             super::automation_runner::run(&runtime, id.clone(), session.clone(), None).unwrap();
         assert!(replay.receive().await.is_err());
@@ -1260,7 +1227,6 @@ fn a_signed_out_starter_run_leaves_the_note_for_a_later_delivery() {
         .unwrap();
         assert_eq!(run(Some(client)).await.unwrap(), ["#eng"]);
         assert_eq!(worker.join().unwrap()[0]["channel"], "C1");
-        // Delivered once, so a later run skips the note.
         assert!(run(None).await.unwrap().is_empty());
         runtime.shutdown().await.unwrap();
     });
@@ -1352,8 +1318,6 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
             Some(client),
         )
         .unwrap();
-        // Wait deterministically until `reserve_starter` has actually committed the reservation
-        // before triggering shutdown so rollback is always exercised.
         reserved_rx.recv_timeout(Duration::from_secs(5)).unwrap();
         let reserved = execute(
             &runtime,
@@ -1391,7 +1355,6 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
         let messages = starters.receive().await.unwrap();
         assert_eq!(messages, ["Anarlog quit before this step"]);
         quitting.join().unwrap().unwrap();
-        // The accept blocks until a connection arrives, so connect once to let it see the stop.
         stop_server.store(true, std::sync::atomic::Ordering::SeqCst);
         TcpStream::connect(server_address).expect("wake the fixture listener");
         server.join().unwrap();
@@ -1401,8 +1364,6 @@ fn a_starter_cancelled_during_reservation_stays_retryable_after_relaunch() {
             "cancelled starter must not dispatch a destination request"
         );
 
-        // Relaunching on the same database must allow the unsent starter to deliver the note
-        // while preserving earlier delivered session IDs.
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: directory.path().join("workspace.sqlite"),
         })
@@ -1554,7 +1515,6 @@ fn crm_update_starter_logs_summary_and_handles_missing_and_reconnect_errors() {
                 .contains("success")
         );
 
-        // 424 reconnect_required surfaces an actionable reconnect error.
         let session2 = runtime
             .create_note("Follow-up sync".into())
             .unwrap()
@@ -1603,8 +1563,6 @@ fn crm_update_starter_logs_summary_and_handles_missing_and_reconnect_errors() {
         worker.join().unwrap();
         assert!(messages[0].contains("Reconnect HubSpot"), "{messages:?}");
 
-        // Because 424 happened before any attendee write succeeded, the reservation is released
-        // and re-running after reconnect succeeds.
         let (address, worker) = provider_fixture(vec![
             ("/nango/connections", 200, connections.clone()),
             (
@@ -1632,8 +1590,6 @@ fn crm_update_starter_logs_summary_and_handles_missing_and_reconnect_errors() {
         worker.join().unwrap();
         assert_eq!(retried, ["Logged note in HubSpot"]);
 
-        // If an earlier attendee write succeeded before a 424 error, duplicate protection stays set
-        // so retrying does not duplicate the already-logged contact note.
         let session3 = runtime
             .create_note("Partial sync".into())
             .unwrap()
@@ -1702,7 +1658,6 @@ fn crm_update_starter_logs_summary_and_handles_missing_and_reconnect_errors() {
         .unwrap();
         assert!(duplicate_attempt.is_empty(), "{duplicate_attempt:?}");
 
-        // Non-contact_not_found HTTP 404 responses surface an error instead of silently skipping.
         let session4 = runtime
             .create_note("Route 404 sync".into())
             .unwrap()
@@ -1882,7 +1837,6 @@ fn pre_meeting_brief_automation_writes_empty_memo_from_crm_and_skips_nonempty_me
         assert_eq!(saved_note.body_format.as_ref(), "prosemirror_json");
         assert!(saved_note.body.contains("Review security timeline"));
 
-        // Re-running for the same session is deduplicated.
         let rerun = super::automation_runner::run_pre_meeting_briefs(
             &runtime,
             ai.clone(),
@@ -1899,8 +1853,6 @@ fn pre_meeting_brief_automation_writes_empty_memo_from_crm_and_skips_nonempty_me
             super::automation_runner::PreMeetingBriefRun::DoneNoOp
         );
 
-        // Existing user memos — plain text, attachment-only TipTap docs, and non-blank Markdown
-        // memos like "123" — are never overwritten.
         for (idx, (title, format, body)) in [
             (
                 "Existing Agenda",
@@ -1995,7 +1947,6 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
     block_on(async {
         let (_directory, runtime) = start().await;
 
-        // Rapid independent starter updates (lead time + CRM provider) preserve both fields.
         super::automations::starter_command(
             &runtime,
             super::automations::StarterId::PreMeetingBrief,
@@ -2035,7 +1986,6 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
         assert_eq!(parsed["leadMinutes"], 30);
         assert_eq!(parsed["crmProvider"], "none");
 
-        // Add an overlapping shorter-lead custom workflow requiring HubSpot CRM enrichment.
         let workflows = json!([{
             "id": "wf-hubspot-brief",
             "name": "HubSpot Brief",
@@ -2113,7 +2063,6 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
             .unwrap(),
         );
 
-        // 1. Event with no past notes and no CRM match creates zero orphan notes.
         let (empty_addr, empty_worker) = provider_fixture(vec![
             (
                 "/nango/connections",
@@ -2161,7 +2110,6 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
         .await;
         assert!(orphan_sessions.is_empty(), "must not create orphan note");
 
-        // 2. Event whose start deadline has already passed is skipped without creating a note.
         let expired_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
             ai.clone(),
@@ -2188,8 +2136,6 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
         .await;
         assert!(expired_sessions.is_empty());
 
-        // 3. Overlapping 30m "none" starter + 15m "hubspot" workflow unions CRM sources at 25m,
-        // materializes the session, and persists the CRM-enriched brief.
         let (address, worker) = provider_fixture(vec![
             (
                 "/nango/connections",
@@ -2301,7 +2247,6 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
                 .timestamp_millis(),
         );
 
-        // Past meeting note with Ada so both upcoming meetings have local brief context.
         execute(
             &runtime,
             "INSERT INTO humans(id,name,email) VALUES ('h-ada','Ada Lovelace','ada@acme.com')",
@@ -2327,7 +2272,6 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
         )
         .await;
 
-        // Two distinct Google calendars whose events share the exact same raw provider event ID.
         execute(
             &runtime,
             "INSERT INTO calendars(id,tracking_id_calendar,name,provider,enabled) VALUES
@@ -2356,7 +2300,6 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
         )
         .await;
 
-        // `ev-work` already has a non-empty note; `ev-personal` has no note yet.
         let work_body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Work manual agenda"}]}]}"#;
         execute(
             &runtime,
@@ -2372,8 +2315,6 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
         )
         .await;
 
-        // `ev-direct` has BOTH an older calendar-scoped fallback session AND a newer direct-linked
-        // empty session. Direct `event_id` link must win over the older fallback.
         let fallback_body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Older fallback agenda"}]}]}"#;
         let empty_body = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
         execute(
@@ -2413,8 +2354,6 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
             .unwrap(),
         );
 
-        // 1. Personal calendar event with shared raw provider ID creates its own brief note rather
-        // than matching `cal-work`'s `sess-work`.
         let personal_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
             ai.clone(),
@@ -2456,7 +2395,6 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
         .await;
         assert_eq!(work_doc[0]["body"], work_body);
 
-        // 2. Direct `event_id` link beats an older calendar-scoped fallback session.
         let direct_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
             ai,
@@ -2525,7 +2463,6 @@ fn multi_step_brief_workflow_uses_max_lead_and_merges_all_step_crm_sources() {
 
     block_on(async {
         let (_directory, runtime) = start().await;
-        // One workflow with a 5-min past-notes-only step followed by a 30-min HubSpot step.
         let workflows = json!([{
             "id": "wf-multi-brief",
             "name": "Multi-step Brief",
@@ -2617,8 +2554,6 @@ fn multi_step_brief_workflow_uses_max_lead_and_merges_all_step_crm_sources() {
         )
         .unwrap();
 
-        // At 20 minutes before start (outside step 1's 5m window, inside step 2's 30m window),
-        // execution must honor step 2's lead time and HubSpot source.
         let written = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
             ai.clone(),
@@ -2641,7 +2576,6 @@ fn multi_step_brief_workflow_uses_max_lead_and_merges_all_step_crm_sources() {
         assert_eq!(bodies[1]["provider"], "hubspot");
         assert_eq!(bodies[1]["email"], "ada@acme.com");
 
-        // Workflow-level deduplication records the session once and blocks a second run.
         let stored_rows = execute(
             &runtime,
             "SELECT value_json FROM app_settings WHERE id='automation_workflows'",
@@ -2699,7 +2633,6 @@ fn crm_update_skips_ambiguous_attendee_and_updates_remaining_contacts() {
             "connections": [{"integration_id": "hubspot", "connection_id": "hs-conn-1", "status": "connected"}]
         });
 
-        // 1. Ambiguous first attendee (409 ambiguous_contact) must not block the second attendee.
         let session = note_with_summary(&runtime).await;
         execute(
             &runtime,
@@ -2754,7 +2687,6 @@ fn crm_update_skips_ambiguous_attendee_and_updates_remaining_contacts() {
             ["Logged note in HubSpot; skipped Alex Smith (multiple matching contacts)"]
         );
 
-        // Deduplication stays intact for the note whose write succeeded.
         let replay = super::automation_runner::run_starters(
             &runtime,
             super::automation_runner::Trigger::NoteEnhanced,
@@ -2767,7 +2699,6 @@ fn crm_update_skips_ambiguous_attendee_and_updates_remaining_contacts() {
         .unwrap();
         assert!(replay.is_empty(), "{replay:?}");
 
-        // 2. When 0 writes succeed and attendees are ambiguous, report cleanly without erroring.
         let session_all_ambiguous = runtime
             .create_note("All Ambiguous Sync".into())
             .unwrap()
@@ -2819,7 +2750,6 @@ fn crm_update_skips_ambiguous_attendee_and_updates_remaining_contacts() {
             ["Skipped Alex Smith in HubSpot (multiple matching contacts)"]
         );
 
-        // 3. Non-ambiguous_contact HTTP 409 responses still take the error path.
         let session_other_409 = runtime
             .create_note("Other 409 Sync".into())
             .unwrap()
@@ -2902,8 +2832,6 @@ fn crm_update_pre_dispatch_token_failure_releases_reservation_while_post_dispatc
             "connections": [{"integration_id": "hubspot", "connection_id": "hs-conn-1", "status": "connected"}]
         });
 
-        // 1. Starter: token lease succeeds for `/nango/connections` then fails BEFORE first POST.
-        // Reservation must be released so a retry with a valid token succeeds.
         let starter_session = note_with_summary(&runtime).await;
         execute(
             &runtime,
@@ -2973,7 +2901,6 @@ fn crm_update_pre_dispatch_token_failure_releases_reservation_while_post_dispatc
         worker.join().unwrap();
         assert_eq!(retried, ["Logged note in HubSpot"]);
 
-        // 2. Workflow (step 0 = crm_update): pre-dispatch token failure releases `processedSessionIds`.
         let workflows = json!([{
             "id": "wf-crm-first",
             "name": "CRM First",
@@ -3073,7 +3000,6 @@ fn crm_update_pre_dispatch_token_failure_releases_reservation_while_post_dispatc
         worker.join().unwrap();
         assert_eq!(wf_ok, "Logged note in HubSpot");
 
-        // 3. Error AFTER POST dispatch (HTTP 500) retains starter reservation (unknown write outcome).
         let dispatched_session = runtime
             .create_note("Post-dispatch 500".into())
             .unwrap()
@@ -3136,7 +3062,6 @@ fn crm_update_pre_dispatch_token_failure_releases_reservation_while_post_dispatc
             "post-dispatch 500 must retain reservation"
         );
 
-        // 4. Token failure AFTER an earlier attendee write succeeded retains reservation.
         let partial_session = runtime
             .create_note("Partial then token fail".into())
             .unwrap()
@@ -3334,7 +3259,6 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
         )
         .await;
 
-        // Pre-link an empty note for `ev-linked-moved` to exercise the linked-session path.
         let empty_doc = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
         execute(
             &runtime,
@@ -3374,7 +3298,6 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
             )
         };
 
-        // 1. Event moved earlier during generation so it has already started -> discarded, no note created.
         let ai_past = make_ai(&runtime, Some(("ev-moved-past", started_past.clone())));
         let moved_past_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
@@ -3404,8 +3327,6 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
             .is_empty()
         );
 
-        // 2. Event moved later during generation -> stale brief discarded as RetryLater (not
-        // permanently skipped), no note created, and running for the updated start time succeeds.
         let ai_later = make_ai(&runtime, Some(("ev-moved-later", start_25m)));
         let moved_later_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
@@ -3455,7 +3376,6 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
             super::automation_runner::PreMeetingBriefRun::Written
         );
 
-        // 3. Linked-session path: event moved earlier during generation -> memo stays empty.
         let ai_linked = make_ai(&runtime, Some(("ev-linked-moved", started_past)));
         let linked_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
@@ -3483,7 +3403,6 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
         .await;
         assert_eq!(linked_doc[0]["body"], empty_doc);
 
-        // 4. Unchanged future event still accepts the brief.
         let unchanged_outcome = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
             ai_noop,
@@ -3643,7 +3562,6 @@ fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips()
             .unwrap(),
         );
 
-        // 1. Event path: unusable AI reply returns Err (retryable) without creating a note.
         assert!(
             super::automation_runner::run_pre_meeting_briefs_for_event(
                 &runtime,
@@ -3670,8 +3588,6 @@ fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips()
             .is_empty()
         );
 
-        // 2. Linked-session path: unusable AI reply returns Err without marking processed, so a
-        // subsequent retry with a good AI reply succeeds.
         assert!(
             super::automation_runner::run_pre_meeting_briefs_for_event(
                 &runtime,
@@ -3707,7 +3623,6 @@ fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips()
             super::automation_runner::PreMeetingBriefRun::Written
         );
 
-        // 3. Missing sources still returns DoneNoOp (SkippedNoContext), not an error.
         let skipped = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
             bad_ai,
@@ -3868,7 +3783,6 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
             )
         };
 
-        // 1. Event soft-deleted during generation commits ZERO sessions or documents.
         let ai_canceled = make_ai(
             &runtime,
             Some((
@@ -3915,7 +3829,6 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
             0
         );
 
-        // 2. Event marked declined during generation commits ZERO sessions or documents.
         let ai_declined = make_ai(
             &runtime,
             Some((
@@ -3952,7 +3865,6 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
             0
         );
 
-        // 3. Event rescheduled during generation returns RetryLater and commits ZERO sessions or documents.
         let ai_rescheduled = make_ai(
             &runtime,
             Some((
@@ -3989,7 +3901,6 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
             0
         );
 
-        // 4. Valid event atomically creates the session with brief body, series folder, and participants.
         let ai_ok = make_ai(&runtime, None);
         let written = super::automation_runner::run_pre_meeting_briefs_for_event(
             &runtime,
@@ -4083,7 +3994,6 @@ fn slack_notion_and_linear_starters_release_reservation_on_pre_dispatch_token_fa
             .unwrap()
         };
 
-        // 1. Slack starter: token failure before POST releases reservation; retry succeeds.
         execute(
             &runtime,
             "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES
@@ -4128,7 +4038,6 @@ fn slack_notion_and_linear_starters_release_reservation_on_pre_dispatch_token_fa
         worker.join().unwrap();
         assert_eq!(retried, ["#eng"]);
 
-        // Post-dispatch 500 retains the Slack reservation so a retry skips the note.
         let slack_err_session = create_note_with_summary(&runtime, "sum-slack-err").await;
         let (address, worker) = provider_fixture(vec![(
             "/messenger/slack/messages",
@@ -4168,8 +4077,6 @@ fn slack_notion_and_linear_starters_release_reservation_on_pre_dispatch_token_fa
             "post-dispatch failure must keep starter reservation"
         );
 
-        // 2. Notion starter: connection lookup succeeds, then token failure before POST releases
-        // reservation so retry succeeds.
         execute(
             &runtime,
             "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES
@@ -4223,8 +4130,6 @@ fn slack_notion_and_linear_starters_release_reservation_on_pre_dispatch_token_fa
         worker.join().unwrap();
         assert_eq!(retried, ["Weekly"]);
 
-        // 3. Linear starter: token failure before first issue releases reservation; token failure
-        // after the first issue succeeds retains reservation to avoid duplicate issues.
         execute(
             &runtime,
             "INSERT OR REPLACE INTO app_settings(id,value_json) VALUES
@@ -4285,8 +4190,6 @@ fn slack_notion_and_linear_starters_release_reservation_on_pre_dispatch_token_fa
         worker.join().unwrap();
         assert_eq!(retried, ["2 issues in Eng"]);
 
-        // Partial Linear write: connection + issue 1 succeed, token fails before issue 2 ->
-        // reservation stays in place so later runs skip instead of duplicating issue 1.
         let linear_partial_session = create_note_with_summary(&runtime, "sum-linear-partial").await;
         execute(
             &runtime,
@@ -4393,8 +4296,6 @@ fn recreated_calendar_event_uses_current_attendees_for_crm_brief_enrichment() {
             .unwrap()
             .timestamp_millis();
 
-        // Simulate calendar reconnect: old local calendar + event soft-deleted, new local calendar
-        // + event recreated with the same stable provider calendar/event IDs and updated attendee.
         execute(
             &runtime,
             "INSERT INTO calendars(id,tracking_id_calendar,name,provider,enabled,deleted_at) VALUES
@@ -4542,7 +4443,6 @@ fn recreated_calendar_event_uses_current_attendees_for_crm_brief_enrichment() {
             captured[0]
         );
 
-        // Brief must be persisted into the existing resolved session without creating an orphan.
         let sessions = execute(&runtime, "SELECT id FROM sessions", vec![]).await;
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0]["id"], "sess-reconnect");
@@ -4599,7 +4499,6 @@ fn cancelled_brief_commit_or_save_while_queued_writes_zero_sessions_or_notes() {
 
         let brief_body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Cancelled brief"}]}]}"#;
 
-        // 1. Cancel `commit_scheduled_brief_for_event` while queued behind an active DB job.
         let (entered_tx, entered_rx) = std::sync::mpsc::channel();
         let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         let blocker = runtime
@@ -4639,7 +4538,6 @@ fn cancelled_brief_commit_or_save_while_queued_writes_zero_sessions_or_notes() {
                 .is_empty()
         );
 
-        // 2. Cancel `commit_scheduled_brief_for_event` after event/folder reads, right before the write transaction.
         let (paused_rx, resume_tx, _guard) =
             super::calendar::pause_before_brief_commit_for_test("ev-cancel-pretx".into());
         let cancel_pretx = CancellationToken::new();
@@ -4665,7 +4563,6 @@ fn cancelled_brief_commit_or_save_while_queued_writes_zero_sessions_or_notes() {
                 .is_empty()
         );
 
-        // 3. Cancel `save_brief_if_empty` while queued behind an active DB job on an existing empty note.
         let existing = super::calendar::open_event(&runtime, "ev-cancel-existing".into(), None)
             .unwrap()
             .receive()
@@ -4770,9 +4667,6 @@ fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
 
         let brief_body = r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Timely brief"}]}]}"#;
 
-        // 1. New-session path: set a 1.5s deadline right before commit, pause AFTER pre-transaction
-        // checks pass, let real wall clock pass `started_at`, then resume — SQLite's live clock
-        // guard must reject the write atomically.
         let soon_start = (chrono::Utc::now() + chrono::Duration::milliseconds(1500))
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let soon_start_ms = chrono::DateTime::parse_from_rfc3339(&soon_start)
@@ -4796,7 +4690,6 @@ fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
         )
         .unwrap();
         paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        // The brief expires by the wall clock, so let its start pass while the commit is paused.
         while chrono::Utc::now().timestamp_millis() <= soon_start_ms + 30 {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -4815,9 +4708,6 @@ fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
             .is_empty()
         );
 
-        // 2. Existing-session path (`save_brief_if_empty`): open the session first, then set a
-        // fresh 1.5s deadline immediately before `save_brief_if_empty`, pause right before the
-        // guarded SQL write, let wall clock pass, then resume.
         let existing = super::calendar::open_event(&runtime, "ev-deadline-existing".into(), None)
             .unwrap()
             .receive()
@@ -4862,7 +4752,6 @@ fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
             })
         };
         save_paused_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        // The brief expires by the wall clock, so let its start pass while the save is paused.
         while chrono::Utc::now().timestamp_millis() <= existing_soon_ms + 30 {
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -4883,7 +4772,6 @@ fn scheduled_brief_sql_deadline_guard_aborts_write_after_meeting_start() {
             "prosemirror_json",
         ));
 
-        // 3. Unchanged future event still commits cleanly.
         let committed = super::calendar::commit_scheduled_brief_for_event(
             &runtime,
             "ev-deadline-future".into(),
@@ -5129,8 +5017,6 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
             folders::decode_library(&rows).paths.as_slice(),
             [Arc::<str>::from("Clients"), Arc::from("Clients/Sub")]
         );
-        // Recurring meetings filed into a renamed folder (or below it) follow it; deleting the
-        // folder drops their rules so a new folder of the old name does not inherit them.
         execute(
             &runtime,
             "INSERT INTO app_settings(id,value_json) VALUES ('auto_add_series_folders',?)",
@@ -5155,7 +5041,6 @@ fn folder_route_creates_renames_updates_and_deletes_paths_with_their_series_rule
             rules.sort();
             rules
         };
-        // A path only notes reference gains catalog rows when renamed.
         let renamed = folders::rename(
             &runtime,
             "Clients/Sub".into(),
@@ -5258,8 +5143,6 @@ fn folder_rename_and_delete_match_paths_literally() {
             .join("/");
         let long_path = format!("Q1_2026/{long_relative}");
 
-        // Rename Q1_2026 -> Archive: must rewrite exact, '/' and '\' descendants, and leave
-        // look-alikes (`_`/`%` wildcards, case variants, siblings) untouched.
         execute(
             &runtime,
             "INSERT INTO folders (id, path) VALUES
@@ -5287,7 +5170,6 @@ fn folder_rename_and_delete_match_paths_literally() {
         )
         .await;
 
-        // Session-only target collision is detected, while look-alike names do not collide.
         execute(
             &runtime,
             "INSERT INTO sessions (id, title, folder_path) VALUES ('taken', 'Taken', 'Busy_Target/Sub')",
@@ -5301,7 +5183,6 @@ fn folder_rename_and_delete_match_paths_literally() {
                 .await
                 .is_err()
         );
-        // Clean up the temporary collision fixture before renaming.
         execute(&runtime, "DELETE FROM sessions WHERE id = 'taken'", vec![]).await;
 
         folders::rename(&runtime, "Q1_2026".into(), "Archive".into(), None)
@@ -5359,7 +5240,6 @@ fn folder_rename_and_delete_match_paths_literally() {
             ]
         );
 
-        // Delete Archive (including a backslash child and an overlong renamed path).
         execute(
             &runtime,
             "INSERT INTO sessions (id, title, folder_path) VALUES ('win2', 'Win2', 'Archive\\Sub')",
@@ -5435,8 +5315,6 @@ fn folder_rename_and_delete_match_paths_literally() {
     });
 }
 
-/// A rename whose series-rules read failed returned after the files moved but before the
-/// rollback, so the folder sat at the new path while the catalog kept the old one.
 #[test]
 fn a_folder_rename_that_fails_before_its_transaction_leaves_the_files_in_place() {
     block_on(async {
@@ -5516,7 +5394,6 @@ fn template_route_writes_keep_stored_json_and_settings_consistent() {
             row["sections_json"],
             r#"[{"title":"Blockers","description":"{{ notes }}"}]"#
         );
-        // Duplicates copy stored JSON verbatim, even when it cannot be decoded.
         execute(
             &runtime,
             "UPDATE templates SET sections_json='{kept' WHERE id=?",
@@ -5651,7 +5528,6 @@ fn enabled_starters_run_on_their_trigger_and_record_the_last_run() {
                 .unwrap()
                 .receive()
         };
-        // Slack is not enabled, so the summary trigger has nothing to run.
         assert!(
             run(super::automation_runner::Trigger::NoteEnhanced)
                 .await

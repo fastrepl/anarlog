@@ -1,7 +1,3 @@
-//! Shipping's delete with undo (`session/hooks/useDeleteSession.ts`,
-//! `store/zustand/undo-delete.ts`, `sidebar/toast/undo-delete-toast.tsx`): a note is
-//! tombstoned at once, an Undo toast restores it for five seconds, then its folder is removed.
-
 use std::{sync::Arc, time::Duration};
 
 use anlg_db_app::IgnoredCalendarItemKind;
@@ -24,7 +20,6 @@ use crate::{
     product::sharing::SharingCloud,
 };
 
-/// `UNDO_TIMEOUT_MS`.
 pub const UNDO_TIMEOUT: Duration = Duration::from_secs(5);
 
 const CHILD_TABLES: &[&str] = &[
@@ -36,8 +31,6 @@ const CHILD_TABLES: &[&str] = &[
     "session_attachments",
 ];
 
-/// Tombstones the note and its records with one timestamp so undo restores exactly them, and
-/// hides its calendar event like shipping. `None` when the note was already deleted.
 pub fn soft_delete(
     runtime: &RuntimeHandle,
     id: SessionId,
@@ -81,7 +74,6 @@ pub fn soft_delete(
     })
 }
 
-/// Clears only the rows this deletion tombstoned.
 pub fn restore(runtime: &RuntimeHandle, id: SessionId, tombstone: Arc<str>) -> Result<Reply<()>> {
     runtime.submit(move |services| async move {
         let mut tx = services
@@ -122,8 +114,6 @@ async fn tombstone_rows(
         .map_err(failure)
 }
 
-/// `finalizeSessionDeletion`: once undo has expired, removes the deleted note's folder and any
-/// orphaned interrupted-capture marker.
 fn finalize(
     runtime: &RuntimeHandle,
     id: SessionId,
@@ -166,7 +156,6 @@ fn finalize(
     })
 }
 
-/// Notes deleted together, restored together by one Undo.
 pub(super) struct Pending {
     key: Arc<str>,
     notes: Vec<(SessionId, Arc<str>)>,
@@ -208,9 +197,6 @@ impl Pending {
 }
 
 impl WorkspaceView {
-    /// Shipping's single delete: no confirmation, an Undo toast instead. Edits still waiting
-    /// on the save debounce are saved first, with every note in the deletion read-only
-    /// meanwhile: the tombstone rejects later saves, and Undo would restore the older body.
     pub(super) fn delete_notes(&mut self, ids: &[SessionId], batch: bool, cx: &mut Context<Self>) {
         let ids = self.not_deleting(ids);
         if ids.is_empty() {
@@ -245,7 +231,6 @@ impl WorkspaceView {
                     );
                 }
             });
-            // After the tombstone, so an edit typed from here on cannot land before it.
             cx.update(|cx| hold.release(cx));
         })
         .detach();
@@ -263,7 +248,6 @@ impl WorkspaceView {
             .collect()
     }
 
-    /// Starts saving the notes' drafts in this window and in their note windows.
     fn flush_drafts(&mut self, ids: &[SessionId], cx: &mut Context<Self>) -> Vec<Flush> {
         let notes = self.notes(cx);
         let dirty_memos: Vec<_> = notes
@@ -285,7 +269,6 @@ impl WorkspaceView {
         flushes
     }
 
-    /// The note in this window and those in note windows.
     fn notes(&self, cx: &App) -> Vec<Entity<NoteView>> {
         let windows = cx.windows().into_iter().filter_map(|window| {
             window
@@ -296,12 +279,10 @@ impl WorkspaceView {
     }
 
     fn tombstone(&mut self, ids: &[SessionId], batch: bool, cx: &mut Context<Self>) {
-        // A repeat delete may have started while the drafts saved.
         let ids = self.not_deleting(ids);
         if ids.is_empty() {
             return;
         }
-        // Not the polled marker: it can be stale, and a deleted note's start can still be queued.
         let capturing = cx
             .try_global::<crate::meeting::MeetingServices>()
             .is_some_and(|services| {
@@ -364,7 +345,6 @@ impl WorkspaceView {
                             &[("includes_recording", json!(true))],
                         );
                     }
-                    // Already deleted elsewhere: nothing to undo.
                     Ok(None) => skipped.push(id),
                     Err(_) => failed.push(id),
                 }
@@ -397,7 +377,6 @@ impl WorkspaceView {
             .or_else(|| self.titles.get(id).cloned())
     }
 
-    /// Drops deleted notes from tabs, history and caches, like `invalidateResource`.
     pub(super) fn forget_sessions(&mut self, ids: &Arc<[SessionId]>, cx: &mut Context<Self>) {
         let previous = self.current_route();
         self.navigation.remove_sessions(ids);
@@ -438,7 +417,6 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let toast_id = Pending::toast_id(&key);
-        // The toast's timer holds while the pointer rests on it, and so does the deletion.
         let timeout = {
             let key = key.clone();
             let toast_id = toast_id.clone();
@@ -446,7 +424,6 @@ impl WorkspaceView {
                 let mut wait = UNDO_TIMEOUT;
                 while !wait.is_zero() {
                     cx.background_executor().timer(wait).await;
-                    // A held toast's time left stays put, so the check backs off.
                     wait = cx
                         .update(|cx| toasts::time_left(&toast_id, cx))
                         .filter(|left| !left.is_zero())
@@ -507,7 +484,6 @@ impl WorkspaceView {
         }
     }
 
-    /// The Undo action: restores the group and reopens its first note.
     fn undo_deletion(&mut self, key: &str, cx: &mut Context<Self>) {
         let Some(pending) = self.take_deletion(key, cx) else {
             return;
@@ -579,13 +555,11 @@ impl WorkspaceView {
                 finalize(&self.runtime, id.clone(), !capture_active)
             })
             .collect::<Vec<_>>();
-        // After the folders, like shipping; a failure never undoes the local deletion.
         let revoked = cx
             .try_global::<SharingCloud>()
             .map(|cloud| cloud.0.revoke_deleted_shares(ids));
         cx.spawn(async move |_, cx| {
             for reply in finalized {
-                // Like shipping, a leftover folder is only logged.
                 if let Err(error) = async { reply?.receive().await }.await {
                     tracing::warn!(%error, "deleted note folder was not removed");
                 }
@@ -594,7 +568,6 @@ impl WorkspaceView {
                 && let Err(error) = async { revoked?.receive().await }.await
             {
                 tracing::warn!(%error, "deleted note's shared link was not removed");
-                // The link outlives its note, and nothing else in the app shows it, so it stays.
                 cx.update(|cx| {
                     toasts::show(
                         toasts::Toast::warning(
@@ -610,7 +583,6 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Quitting ends every undo window so no deleted note keeps its folder.
     pub fn confirm_pending_deletions(&mut self, cx: &mut Context<Self>) {
         let keys = self
             .deletions
@@ -665,7 +637,6 @@ mod tests {
         editor::EditorPane,
     };
 
-    // Saves and the tombstone run on the runtime's threads; allow for a loaded CI machine.
     fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
         for _ in 0..2000 {
             cx.run_until_parked();
@@ -677,8 +648,6 @@ mod tests {
         panic!("timed out");
     }
 
-    /// Shuts the runtime down while GPUI's foreground tasks keep running. Blocking this thread on
-    /// the drain can deadlock when it waits on work those tasks finish, so a hang fails instead.
     fn shut_down(runtime: &RuntimeHandle, cx: &mut VisualTestContext) {
         let (done, result) = std::sync::mpsc::channel();
         let runtime = runtime.clone();
@@ -714,7 +683,6 @@ mod tests {
         block_on(reply.receive()).unwrap()
     }
 
-    /// A ready runtime and the main window's workspace.
     fn workspace(
         cx: &mut gpui::TestAppContext,
     ) -> (
@@ -744,7 +712,6 @@ mod tests {
         (directory, runtime, workspace, cx)
     }
 
-    /// The note's memo editor, once its document has loaded.
     fn memo(
         runtime: &RuntimeHandle,
         open: &OpenSession,
@@ -767,7 +734,6 @@ mod tests {
         editor
     }
 
-    /// Types into the editor and reports whether it took the edit.
     fn type_into(editor: &Entity<EditorPane>, cx: &mut VisualTestContext) -> bool {
         editor.update_in(cx, |editor, window, cx| {
             gpui::EntityInputHandler::replace_text_in_range(editor, None, " and more", window, cx)
@@ -775,7 +741,6 @@ mod tests {
         editor.read_with(cx, |editor, _| editor.is_dirty())
     }
 
-    /// Opens the note in the main window with an unsaved edit.
     fn edit_open_note(
         runtime: &RuntimeHandle,
         workspace: &Entity<WorkspaceView>,
@@ -804,8 +769,6 @@ mod tests {
         editor
     }
 
-    /// Deleting a note within the save debounce of an edit lost the edit: its save ran after
-    /// the tombstone and was rejected, so Undo restored the older body.
     #[gpui::test]
     fn deleting_a_note_saves_its_pending_edit_first(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, workspace, cx) = workspace(cx);
@@ -815,7 +778,6 @@ mod tests {
         workspace.update(cx, |workspace, cx| {
             workspace.delete_notes(std::slice::from_ref(&session), false, cx)
         });
-        // Typing while that edit saves once slipped in and then missed the tombstone.
         type_into(&editor, cx);
         settle(cx, |_| deleted(&runtime, &session));
         assert!(
@@ -836,15 +798,12 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// A deletion finished on its own clock while the Undo toast's timer was held, so the
-    /// note could be gone by the time a resting pointer clicked Undo.
     #[gpui::test]
     fn undo_still_restores_a_note_after_its_toast_was_held(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, workspace, cx) = workspace(cx);
         let toasts = cx.update(|_, cx| crate::application::toasts::install(cx));
         let open = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
         let session = open.summary.id.clone();
-        // Hiding the stack holds its timers the way a resting pointer does.
         toasts.update(cx, |toasts, cx| toasts.set_hidden(true, cx));
         workspace.update(cx, |workspace, cx| {
             workspace.delete_notes(std::slice::from_ref(&session), false, cx)
@@ -857,15 +816,12 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// A batch deletion held only its notes with unsaved edits: a clean one took an edit while
-    /// another's saved, and the tombstone then rejected that edit's save.
     #[gpui::test]
     fn a_batch_deletion_holds_its_clean_notes_too(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, workspace, cx) = workspace(cx);
         let edited = block_on(runtime.create_note("Draft".into()).unwrap().receive()).unwrap();
         let clean = block_on(runtime.create_note("Clean".into()).unwrap().receive()).unwrap();
         let editor = edit_open_note(&runtime, &workspace, &edited, cx);
-        // The clean note is open elsewhere, as in a note window.
         let other = memo(&runtime, &clean, cx);
         let ids = [edited.summary.id.clone(), clean.summary.id.clone()];
         workspace.update(cx, |workspace, cx| workspace.delete_notes(&ids, true, cx));
@@ -878,8 +834,6 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// An editor created during a deletion's save, such as a summary shown meanwhile, was not
-    /// held, so its edits missed the deletion's flushes.
     #[gpui::test]
     fn an_editor_opened_while_its_note_is_held_takes_no_edits(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, _workspace, cx) = workspace(cx);
@@ -895,8 +849,6 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// When deletions overlapped, the first to finish thawed the other's notes while that one
-    /// still saved their drafts.
     #[gpui::test]
     fn a_note_held_by_two_deletions_stays_held_until_both_end(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, _workspace, cx) = workspace(cx);
@@ -929,7 +881,6 @@ mod tests {
                 workspace.note.read(cx).session_id() == Some(&session)
             })
         });
-        // Start an in-flight rename, then change the title again right before deleting.
         workspace.update(cx, |workspace, cx| {
             workspace.note.update(cx, |note, cx| {
                 note.edit_title_draft("Intermediate title".into(), cx);
@@ -1030,7 +981,6 @@ mod tests {
         .unwrap();
         assert_eq!(restored.summary.title.as_ref(), "Launch plan");
 
-        // Releasing a deletion hold replays summary headings whose save completed while held.
         settle(cx, |cx| {
             workspace.read_with(cx, |workspace, cx| {
                 workspace.note.read(cx).session_id() == Some(&session)
@@ -1089,15 +1039,11 @@ mod tests {
         let base = replayed_editor.read_with(cx, |editor, _| editor.init.document.clone());
         assert!(base.body.contains("Replayed title"), "{}", base.body);
 
-        // Move focus off the summary editor so external sync updates rebase instead of deferring.
         workspace.update_in(cx, |_, window, cx| {
             cx.focus_handle().focus(window, cx);
         });
         cx.run_until_parked();
 
-        // An external rebase updates the displayed summary body without replacing the pending save base.
-        // `EditorPane::remote_revision` deduplicates by millisecond-precision `updated_at`;
-        // advance past the saved millisecond so the external save always rebases the display.
         std::thread::sleep(Duration::from_millis(5));
         let external = block_on(
             runtime
@@ -1257,7 +1203,6 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        // Switch away so the brief streams in the background, then delete the original note.
         workspace.update(cx, |workspace, cx| {
             workspace.open_session(other_id.clone(), cx);
         });
@@ -1333,7 +1278,6 @@ mod tests {
             .unwrap()
             .unwrap();
 
-        // Switch the main workspace away while the brief job stays alive in the background.
         workspace.update(cx, |workspace, cx| {
             workspace.open_session(other_id.clone(), cx);
         });
@@ -1343,7 +1287,6 @@ mod tests {
             })
         });
 
-        // Open the same note in a standalone window with a newer unsaved draft.
         let reopened = block_on(
             runtime
                 .open_session(target_id.clone(), CancellationToken::new())
@@ -1488,7 +1431,6 @@ mod tests {
         });
         settle(cx, |_| deleted(&runtime, &session));
 
-        // Concurrent startup recovery must defer cleanup while the Undo window is open.
         let deferred_reports = block_on(
             runtime
                 .service({
@@ -1630,8 +1572,6 @@ mod tests {
         });
         settle(cx, |_| deleted(&runtime, &session));
 
-        // Hold the per-session audio lock so startup recovery observes DeletedSession and pauses
-        // right before discard_orphaned runs, then Undo restores the note and drops its hold.
         let activities = crate::meeting::retention::Activities::default();
         let audio_guard = block_on(activities.lock_session_audio(&session.0));
         let recovery_reply = runtime
@@ -1673,7 +1613,6 @@ mod tests {
         assert_eq!(reports.len(), 1);
         assert!(reports[0].result.is_err());
 
-        // Confirmed deletions with no active Undo hold still clean up silently on restart.
         block_on(
             runtime
                 .submit({
@@ -1908,8 +1847,6 @@ mod tests {
             block_on(reply.receive()).unwrap()
         };
 
-        // Delete all three unlocked notes while startup recovery is running and before
-        // MeetingServices installs.
         for session in [&restored_ok, &restored_fail, &confirmed_deleted] {
             window.update_view(|host, _, cx| {
                 host.workspace.update(cx, |workspace, cx| {
@@ -1946,7 +1883,6 @@ mod tests {
         .unwrap();
         assert!(deferred_reports.is_empty());
 
-        // Undo two unlocked notes and confirm deletion of the third BEFORE MeetingServices installs.
         for session in [&restored_ok, &restored_fail] {
             window.update_view(|host, _, cx| {
                 host.workspace.update(cx, |workspace, cx| {
@@ -1967,7 +1903,6 @@ mod tests {
         assert!(has_marker(&restored_ok));
         assert!(has_marker(&restored_fail));
 
-        // Now install MeetingServices + ProviderServices and run the post-startup deferred pass.
         let providers = ProviderServices {
             runtime: runtime.clone(),
             api_url: "http://127.0.0.1:1".into(),
@@ -2051,15 +1986,12 @@ mod tests {
             }
         };
 
-        // The recoverable unlocked note completes recovery and unblocks recording.
         wait_until(&|| !has_marker(&restored_ok));
         block_on(capture.start(restored_ok.clone()).unwrap())
             .unwrap()
             .expect("recording must succeed after queued Undo recovery completes");
         stop_capture();
 
-        // The unrecoverable unlocked note gets a non-dismissible Discard toast; discarding clears
-        // its marker and unblocks recording.
         wait_until(&|| {
             window
                 .draw_tree()

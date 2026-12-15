@@ -1,5 +1,3 @@
-//! Reports the main thread blocking for a second or longer, which users see as a frozen app.
-
 use std::time::Duration;
 
 use gpui::{
@@ -10,7 +8,6 @@ use gpui::{
     },
 };
 
-/// Unoptimized builds routinely block longer, so they only report blocks of five seconds.
 const THRESHOLD: Duration = if cfg!(debug_assertions) {
     Duration::from_secs(5)
 } else {
@@ -26,8 +23,6 @@ pub(super) fn start(cx: &mut App) {
     crate::log_err!(cx.start_hang_monitor(config, |poll| poll.incidents.iter().for_each(report)));
 }
 
-/// One Sentry issue per cause: the source line that spawned the blocking task, or the action,
-/// input or view that blocked. Only code names leave the device, never what the work was about.
 fn report(incident: &HangIncident) {
     if incident.trigger != HangTrigger::Threshold {
         return;
@@ -35,7 +30,6 @@ fn report(incident: &HangIncident) {
     let contains = |outer: &ForegroundEvent, inner: &ForegroundEvent| {
         outer.start_time() <= inner.start_time() && inner.end_time() <= outer.end_time()
     };
-    // Longest first, so an input or draw comes before the action, task or view inside it.
     let blocks = &incident.contributors;
     for (index, block) in blocks.iter().enumerate() {
         if blocks[..index].iter().any(|outer| contains(outer, block)) {
@@ -80,7 +74,6 @@ mod tests {
 
     use crate::telemetry;
 
-    /// Contributors as GPUI hands them over, longest first.
     fn incident(trigger: HangTrigger, contributors: Vec<ForegroundEvent>) -> HangIncident {
         let start = contributors[0].start_time();
         HangIncident {

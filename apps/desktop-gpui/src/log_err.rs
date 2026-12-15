@@ -1,7 +1,3 @@
-/// Logs a failed `Result` at `ERROR` where it's called and evaluates to its value as an
-/// `Option`. Sentry groups tracing events by the line that emitted them, so each call site is its
-/// own issue. GPUI's `log_err` and `detach_and_log_err` go through the `log` bridge, which
-/// carries no location, so every failure they report lands in one issue.
 #[macro_export]
 macro_rules! log_err {
     ($result:expr $(,)?) => {

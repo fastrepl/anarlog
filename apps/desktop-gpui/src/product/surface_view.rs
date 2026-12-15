@@ -121,7 +121,6 @@ impl SurfaceView {
         }
     }
 
-    /// Expands Integrations' Advanced group; other surfaces have none.
     pub fn open_advanced(&mut self, cx: &mut Context<Self>) {
         if let Mounted::Developers(view) = &self.mounted {
             view.update(cx, |view, cx| view.open_advanced(cx));
@@ -140,11 +139,9 @@ impl SurfaceView {
 
     pub fn change_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
         match &self.mounted {
-            // These follow the app-wide account, not the pane's scope.
             Mounted::Teams(_) | Mounted::Sync(_) => {}
             Mounted::Cloud(view) => view.update(cx, |view, cx| view.change_scope(scope, cx)),
             Mounted::Local(view) => view.update(cx, |view, cx| view.change_scope(scope, cx)),
-            // The page follows the app-wide account itself.
             Mounted::Developers(_) => {}
             Mounted::Generic(view) => view.update(cx, |view, cx| view.change_scope(scope, cx)),
         }

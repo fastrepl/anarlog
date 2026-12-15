@@ -43,7 +43,6 @@ CAMERA_HELPER_SRC = "Anarlog Camera.app"
 CAMERA_HELPER_DEST = "Helpers/Anarlog Camera.app"
 CAMERA_HELPER_EXECUTABLE = "Contents/MacOS/anarlog-camera"
 
-# Must match `host_name` in crates/transcription-core/src/browser_meeting/host.rs.
 MEETING_NATIVE_HOSTS = {
     "com.hyprnote.stable": "so.anarlog.browser_meeting",
     "com.hyprnote.nightly": "so.anarlog.nightly.browser_meeting",
@@ -51,7 +50,6 @@ MEETING_NATIVE_HOSTS = {
     "com.hyprnote.dev": "so.anarlog.dev.browser_meeting",
 }
 
-# Sidecars staged per platform (`<path>-<target><exe>` -> `<file name>` beside the main binary).
 EXTERNAL_BIN = {
     "macos": [
         "binaries/char-chrome-native-host",
@@ -68,7 +66,6 @@ EXTERNAL_BIN = {
 
 PE_SUBSYSTEM_WINDOWS_GUI = 2
 
-# Files the Tauri-built 1.4.x installer put in the install directory that GPUI no longer ships.
 TAURI_NSIS_LEFTOVER_FILES = ["CabinSketch-Regular.ttf", "CabinSketch-OFL.txt"]
 
 VERIFIED_BUNDLES = {
@@ -77,7 +74,6 @@ VERIFIED_BUNDLES = {
     "windows": ["nsis"],
 }
 
-# Developer ID designated requirement (see `codesign -d -r-` on a release).
 DESIGNATED_REQUIREMENT = (
     'identifier "{identifier}" and anchor apple generic and '
     "certificate 1[field.1.2.840.113635.100.6.2.6] /* exists */ and "
@@ -101,9 +97,6 @@ HOST_ARCH = {
     "arm64": "aarch64",
 }
 
-# Shared libraries that must always come from the host OS inside Linux AppImages (glibc, loader,
-# GPU/GL/EGL/Vulkan/X11/Wayland/PipeWire/ALSA/fontconfig/FreeType), matching AppImage's excludelist
-# plus scripts/repack-linux-appimage.mjs.
 LINUX_APPIMAGE_EXCLUDED_LIB_PATTERNS = [
     re.compile(pattern)
     for pattern in [
@@ -564,8 +557,6 @@ def notarize_macos_app(app: Path, env: dict):
 def create_macos_updater_tarball(app: Path, output_path: Path):
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.unlink(missing_ok=True)
-    # COPYFILE_DISABLE prevents BSD tar on macOS from adding `._<name>` AppleDouble entries,
-    # which would break the updater's single-top-level-entry check.
     env = {**os.environ, "COPYFILE_DISABLE": "1"}
     subprocess.run(
         ["tar", "-czf", str(output_path), "-C", str(app.parent), app.name],
@@ -621,8 +612,6 @@ def staged_dmg_size_mb(stage: Path) -> int:
             if not entry.is_symlink():
                 total_bytes += entry.lstat().st_size
     stage_mb = (total_bytes + (1024 * 1024) - 1) // (1024 * 1024)
-    # Pad the writable image so hdiutil and Finder (.DS_Store) never hit ENOSPC on
-    # large bundles; the final UDZO conversion compresses unused blocks away.
     return max(stage_mb + 64, int(stage_mb * 1.25) + 16)
 
 
@@ -776,10 +765,8 @@ def bundle_macos(
     macos_bin_dir.mkdir(parents=True, exist_ok=True)
     resources_dir.mkdir(parents=True, exist_ok=True)
 
-    # 1. Main executable.
     copy_executable(args.binary, macos_bin_dir / exe)
 
-    # 2. Platform sidecars.
     sidecars = []
     for sidecar in EXTERNAL_BIN["macos"]:
         src = resolve_sidecar(sidecar, args.target, "", search_dirs=sidecar_dirs)
@@ -792,7 +779,6 @@ def bundle_macos(
         copy_executable(src, dest)
         sidecars.append(dest)
 
-    # 3. Frameworks (e.g. cloudsync.dylib).
     frameworks = []
     for framework in config["bundle"]["macOS"].get("frameworks", []):
         src = (packaging_path / framework).resolve()
@@ -803,14 +789,12 @@ def bundle_macos(
         shutil.copy2(src, dest)
         frameworks.append(dest)
 
-    # 4. Resources (`bundle.resources`).
     for src_rel, dest_rel in config["bundle"].get("resources", {}).items():
         src = (packaging_path / src_rel).resolve()
         if not src.exists():
             sys.exit(f"Missing resource {src}")
         copy_entry(src, resources_dir / dest_rel)
 
-    # 5. macOS-specific files (`bundle.macOS.files`).
     for dest_rel, src_rel in config["bundle"]["macOS"].get("files", {}).items():
         if src_rel is None:
             continue
@@ -819,7 +803,6 @@ def bundle_macos(
             sys.exit(f"Missing macOS bundle file {src_rel} for {dest_rel}")
         copy_entry(src, contents / dest_rel)
 
-    # Ensure AppIcon.icns exists in Contents/Resources if not provided via macOS.files.
     app_icon = resources_dir / "AppIcon.icns"
     if not app_icon.is_file():
         for icon_rel in config["bundle"].get("icon", []):
@@ -829,7 +812,6 @@ def bundle_macos(
                     shutil.copy2(icon_src, app_icon)
                     break
 
-    # 6. Optional macOS direct-distribution meeting helpers.
     helpers = resolve_meeting_helpers(
         config,
         args.target,
@@ -848,7 +830,6 @@ def bundle_macos(
         if camera_dest.exists():
             shutil.rmtree(camera_dest)
         camera_dest.parent.mkdir(parents=True, exist_ok=True)
-        # Preserve Anarlog Camera.app's own Developer ID signature and provisioning profiles.
         if shutil.which("ditto"):
             subprocess.run(
                 ["ditto", str(helpers["camera_app"]), str(camera_dest)], check=True
@@ -856,12 +837,10 @@ def bundle_macos(
         else:
             shutil.copytree(helpers["camera_app"], camera_dest, symlinks=True)
 
-    # 7. PkgInfo & Info.plist.
     (contents / "PkgInfo").write_bytes(b"APPL????")
     info = build_macos_info_plist(config, args.version, packaging_dir=packaging_path)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_XML))
 
-    # 8. Inside-out code signing + notarization (never re-signing Anarlog Camera.app).
     identity = run_env.get("APPLE_SIGNING_IDENTITY")
     if not args.no_sign and identity and shutil.which("codesign"):
         entitlements = (
@@ -877,13 +856,11 @@ def bundle_macos(
         if identity != "-":
             notarize_macos_app(app, run_env)
 
-    # 9. Updater tarball + signature.
     updater = macos_dir / f"{product}.app.tar.gz"
     create_macos_updater_tarball(app, updater)
     if not args.no_sign:
         sign_updater_artifact(updater, env=run_env)
 
-    # 10. DMG.
     if "dmg" in bundles:
         create_macos_dmg(
             app,
@@ -900,9 +877,6 @@ def render_linux_desktop_entry(config, bundle_kind: str):
         raise ValueError(f"Unsupported Linux bundle_kind: {bundle_kind!r}")
     product = config["productName"]
     exe = config["mainBinaryName"]
-    # .deb installs to /usr/bin/<exe>; an absolute Exec keeps an auto-installed
-    # ~/.local/bin/<exe> CLI shim earlier on PATH from taking over menu launches.
-    # AppImage keeps a bare Exec so AppRun invokes the bundled binary on its private PATH.
     exec_cmd = f"/usr/bin/{exe}" if bundle_kind == "deb" else exe
     schemes = deep_link_schemes(config)
     lines = [
@@ -1162,7 +1136,6 @@ def bundle_linux(
             packaging_dir=packaging_dir,
             sidecar_dirs=sidecar_dirs,
         )
-        # Top-level AppDir metadata.
         shutil.copy2(
             appdir / "usr/share/applications" / f"{product}.desktop",
             appdir / f"{product}.desktop",
@@ -1171,7 +1144,6 @@ def bundle_linux(
             shutil.copy2(primary_icon, appdir / f"{exe}.png")
             shutil.copy2(primary_icon, appdir / ".DirIcon")
 
-        # Keep GTK backend hook aligned with scripts/repack-linux-appimage.mjs.
         hooks_dir = appdir / "apprun-hooks"
         hooks_dir.mkdir(parents=True, exist_ok=True)
         gtk_hook = hooks_dir / "linuxdeploy-plugin-gtk.sh"
@@ -1240,8 +1212,6 @@ def render_nsis_script(
         f"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{identifier}"
     )
     install_reg_key = f"Software\\{publisher}\\{product}"
-    # The Tauri-built 1.4.x app keyed its uninstall entry by product name, so upgrading it in place
-    # left a second entry behind. GPUI keeps the identifier key that every 2.x install already has.
     tauri_uninstall_key = (
         f"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{product}"
     )
@@ -1311,8 +1281,6 @@ def render_nsis_script(
             "  IfErrors +2 0",
             "    StrCpy $AppArgs $R1",
             "  ClearErrors",
-            # A running app keeps its executable locked, and a silent install skips the locked
-            # file while still reporting success.
             '  StrCmp $UpdateMode "1" close_app',
             f'  nsExec::Exec \'"$SYSDIR\\cmd.exe" /c tasklist /FI "IMAGENAME eq {nsis_escape(exe)}.exe" /NH | "$SYSDIR\\find.exe" /I "{nsis_escape(exe)}.exe"\'',
             "  Pop $0",
@@ -1505,7 +1473,6 @@ def check_binary(binary, expected, args, checks, extra_env=None):
     channel and version it was built with, the package type the bundler patched in, and the
     folders it reads its resources and sidecars from, which must be where they are."""
     data = binary.read_bytes() if binary.is_file() else b""
-    # A binary without the flag would ignore it and start the app on this channel's real data.
     if b"--print-package" not in data:
         checks.expect(
             False, f"{binary.name} can't report its package (--print-package)"
@@ -1575,7 +1542,6 @@ def verify_macos(config, args, checks, *, packaging_dir=PACKAGING):
         for scheme in kind["CFBundleURLSchemes"]
     ]
     checks.equal(schemes, deep_link_schemes(config), "URL schemes")
-    # App launches as a regular app and toggles the Dock icon at runtime.
     checks.expect(
         "LSUIElement" not in info, "Info.plist sets LSUIElement; app must not"
     )

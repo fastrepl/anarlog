@@ -57,7 +57,6 @@ pub enum Role {
     System,
 }
 
-/// Shipping's chat tools (`chat/tools/index.ts`), by tool name with shipping's input fields.
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "tool", rename_all = "snake_case")]
 pub enum MeetingTool {
@@ -164,13 +163,8 @@ impl MeetingTool {
     }
 }
 
-/// Opens the review tab for a pending edit, like shipping's `openEditTab`. Returns false when
-/// the review can't open, for example after its chat window closed.
 pub type ReviewOpener = Arc<dyn Fn(Arc<str>) -> bool + Send + Sync>;
 
-/// What shipping's tools read from the chat at call time: the tool call (a proposal's id),
-/// the note attached to the message, the shown summary, mentioned folders, Pro access, and
-/// optional user-message metadata written atomically with the user row.
 #[derive(Clone, Default)]
 pub struct ToolContext {
     pub call_id: String,
@@ -196,12 +190,10 @@ pub struct Request {
     pub session: SessionId,
     pub messages: Vec<Message>,
     pub tools_allowed: bool,
-    /// Asks for one JSON object instead of prose (shipping's `Output.object`).
     pub structured: Option<Structured>,
     pub cancellation: CancellationToken,
 }
 
-/// A structured reply's JSON schema and output token cap.
 #[derive(Clone)]
 pub struct Structured {
     pub schema: Value,
@@ -214,8 +206,6 @@ pub trait ProviderAdapter: Send + Sync {
         request: Request,
     ) -> BoxFuture<'static, Result<BoxStream<'static, Result<ProviderEvent>>>>;
 
-    /// Tokens one request may use, prompt and reply together, when that's small enough for a
-    /// meeting transcript to overflow it.
     fn context_window(&self) -> Option<usize> {
         None
     }
@@ -236,7 +226,6 @@ pub struct StreamUpdate {
     pub task: u64,
     pub text: String,
     pub reasoning: String,
-    /// Tool parts as they start and finish, so chat can show cards while a tool waits.
     pub tools: Vec<Part>,
 }
 
@@ -286,8 +275,6 @@ pub struct AiServices {
 }
 
 impl AiServices {
-    /// Cancels active chat sessions, blocks any future chat database writes, and resolves once
-    /// already-accepted chat writes finish (without waiting for queued summaries ahead/behind).
     pub fn pause_chat(&self) -> BoxFuture<'static, ()> {
         let mut rx = {
             let mut state = self
@@ -465,8 +452,6 @@ impl AiServices {
             .map(|(saved, _)| saved)
     }
 
-    /// `summarize`, also returning the provider that wrote the summary, so a follow-up request
-    /// about it (the note's title) goes to the same model.
     pub async fn summarize_with_provider(
         &self,
         base: DocumentSnapshot,
@@ -571,8 +556,6 @@ impl AiServices {
     }
 }
 
-/// Same names as 1.x so the onboarding funnel keeps the welcome demo's note out of real meetings.
-/// None when the session can't be read, so an unknown note is never counted as a real meeting.
 pub(super) async fn meeting_note_completion_event(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -603,9 +586,6 @@ pub(super) async fn meeting_note_completion_event(
     })
 }
 
-/// A generated summary as the editor's document, with an empty paragraph before each heading
-/// that follows content: the blank line people otherwise type between sections, which
-/// Markdown can't carry.
 pub(super) fn summary_document(markdown: &str) -> Result<Value> {
     let mut document = anlg_tiptap::md_to_tiptap_json(markdown).map_err(failure)?;
     if let Some(blocks) = document.get_mut("content").and_then(Value::as_array_mut) {
@@ -626,8 +606,6 @@ pub(super) fn summary_document(markdown: &str) -> Result<Value> {
 }
 
 impl AiServices {
-    /// One system and user prompt without tools (shipping's `streamText`), streaming text to
-    /// `observe`. A structured reply returns its JSON text.
     pub async fn generate(
         &self,
         session: SessionId,
@@ -657,7 +635,6 @@ impl AiServices {
     }
 }
 
-/// [`AiServices::generate`] with a provider already resolved.
 pub async fn generate_with(
     provider: &dyn ProviderAdapter,
     session: SessionId,
@@ -693,7 +670,6 @@ pub async fn generate_with(
         result = provider.stream(request) => result?,
     };
     let output = consume(stream, &cancellation, 0, &observe).await?;
-    // Anthropic answers a structured request through its forced `json` tool.
     match output.tools.into_iter().next() {
         Some((_, name, input)) if name == "json" => Ok(input.to_string()),
         Some(_) => Err(failure("Provider returned an unexpected tool call.")),
@@ -967,8 +943,6 @@ impl ChatSession {
                             *output = value;
                             *state = "output-available".into();
                         }
-                        // The model still sees the failure; the card shows it like shipping's
-                        // `output-error`.
                         Err(failed) => {
                             *output = json!({"error": failed.to_string()});
                             *state = "output-error".into();
@@ -1062,7 +1036,6 @@ impl ChatSession {
     }
 }
 
-/// Tool parts are stored as shipping's typed `tool-<name>` parts, so both apps render them.
 fn stored_parts(parts: &[Part]) -> Result<String> {
     let mut value = serde_json::to_value(parts).map_err(failure)?;
     for part in value.as_array_mut().into_iter().flatten() {
@@ -1176,7 +1149,6 @@ mod tests {
         )
         .unwrap();
 
-        // Acquire the first write guard before any `pause_chat` subscriber exists.
         let guard = ai.try_enter_chat_write().unwrap();
 
         let mut pause = ai.pause_chat();
@@ -1294,8 +1266,6 @@ mod tests {
                             if let Some(tx) = web_entered_tx.lock().unwrap().take() {
                                 let _ = tx.send(());
                             }
-                            // Intentionally ignores cancellation to prove read-only tools neither hold
-                            // the write gate nor block `pause_chat`.
                             Box::pin(futures::future::pending())
                         }
                         MeetingTool::CreateFolder { .. } => {

@@ -1,7 +1,3 @@
-//! Notes whose editors take no edits for now. A deletion holds its notes while their drafts
-//! save, so no newer edit can miss the tombstone, which rejects later saves. Every editor of
-//! a held note is read-only, including one opened during the hold.
-
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
@@ -10,11 +6,6 @@ use std::{
 use desktop_runtime::SessionId;
 use gpui::{App, Global};
 
-/// Monotonic per-session publication-source edit epoch bumped synchronously on the UI thread
-/// whenever a note's title input or summary editor records an edit. Memo edits do not advance this
-/// epoch because shared snapshots publish only the note title and summary. Background cloud
-/// workers read it through `CloudHost` without blocking on the host dispatcher so unsaved summary
-/// or title edits arriving after a flush are never clobbered.
 #[derive(Clone, Default)]
 pub struct EditorRevisions {
     per_session: Arc<Mutex<HashMap<SessionId, u64>>>,
@@ -48,7 +39,6 @@ impl EditorRevisions {
     }
 }
 
-/// Each note's active holds; a note stays held until all of them are released.
 #[derive(Default)]
 pub struct NoteHolds(HashMap<SessionId, usize>);
 
@@ -60,7 +50,6 @@ impl NoteHolds {
             .is_some_and(|holds| holds.0.contains_key(id))
     }
 
-    /// Holds `ids` until the returned hold is released; overlapping holds don't end each other.
     pub fn hold(ids: Vec<SessionId>, cx: &mut App) -> NoteHold {
         let holds = &mut cx.default_global::<Self>().0;
         for id in &ids {

@@ -1,6 +1,3 @@
-//! Settings pages rendered from stored preferences. Copy, order and spacing follow the
-//! shipping components named on each method.
-
 use gpui::{
     AnyElement, Context, Div, Focusable, Hsla, KeyDownEvent, SharedString, Window, deferred, div,
     prelude::*, px,
@@ -69,7 +66,6 @@ fn tildify_path_in(path: &str, home: Option<&std::path::Path>) -> String {
 }
 
 impl PreferencesView {
-    /// `settings/general/index.tsx` (section "app") and `app-settings.tsx`.
     pub(super) fn general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let macos = cfg!(target_os = "macos");
@@ -363,8 +359,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// Linux draws no app menu bar, so the menu items with no other home live under About:
-    /// Help's links, and Quit for desktops that show no tray icon.
     fn menu_items(&self, colors: &Theme, cx: &Context<Self>) -> Div {
         let open = i18n::t_resolved("Open", cx);
         let quit = i18n::t_resolved("Quit", cx);
@@ -414,8 +408,6 @@ impl PreferencesView {
             ))
     }
 
-    /// `settings/general/spoken-languages.tsx`: chips plus a search field that suggests
-    /// languages as you type; Backspace on an empty field removes the last chip.
     fn spoken_languages(&self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
         let main = self.text("ai_language");
         let selected = locale::additional_spoken(&main, &self.text("spoken_languages"));
@@ -439,7 +431,6 @@ impl PreferencesView {
             .border_color(colors.border)
             .bg(colors.card)
             .text_sm()
-            // The shared input's line is 24px; chips and the placeholder share it.
             .line_height(px(24.))
             .cursor_text()
             .on_click(cx.listener(|this, _, window, cx| {
@@ -751,8 +742,6 @@ impl PreferencesView {
         rows
     }
 
-    /// A downloaded update and the Restart that installs it now. With automatic updates on it
-    /// otherwise installs when Anarlog quits.
     fn ready_update(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         let version = cx
             .try_global::<crate::contracts::ReadyUpdate>()?
@@ -793,7 +782,6 @@ impl PreferencesView {
         )
     }
 
-    /// `settings/general/storage/export-location.tsx`.
     fn export_location(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let stored = self.text("export_directory");
         let path = if stored.is_empty() {
@@ -918,8 +906,6 @@ impl PreferencesView {
         .detach();
     }
 
-    /// `settings/appearance/app-icon.tsx`: the Dock icon choices; other plans can only keep
-    /// the current one.
     fn app_icons(&self, colors: &Theme, window: &Window, cx: &mut Context<Self>) -> Div {
         const OPTIONS: [(&str, &str); 10] = [
             ("default", "Default"),
@@ -1087,7 +1073,6 @@ impl PreferencesView {
             )
     }
 
-    /// `settings/general/notification.tsx`.
     pub(super) fn notifications(
         &mut self,
         window: &mut Window,
@@ -1272,8 +1257,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// Microphone detection's delay and excluded apps, for Meetings' Advanced group; they can't
-    /// be changed while detection is off.
     fn detection_settings(
         &self,
         enabled: bool,
@@ -1342,7 +1325,6 @@ impl PreferencesView {
             )
     }
 
-    /// The excluded-apps badges and their installed-apps search popover.
     fn excluded_apps(
         &self,
         enabled: bool,
@@ -1575,7 +1557,6 @@ impl PreferencesView {
             })
     }
 
-    /// Shipping's `handleToggleIgnoredApp`: saves both lists and closes the search.
     fn toggle_excluded(&mut self, id: &str, cx: &mut Context<Self>) {
         use crate::meeting::automation::detect;
         let (ignored, included) = detect::toggle_excluded(
@@ -1588,8 +1569,6 @@ impl PreferencesView {
         self.set("included_platforms", json!(json!(included).to_string()), cx);
     }
 
-    /// `settings/general/index.tsx` (section "meetings"), `meeting-settings.tsx` and
-    /// `audio-settings.tsx`.
     pub(super) fn meetings(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
@@ -1750,8 +1729,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// Global shortcut for starting a new meeting recording: click the pill to bind a new
-    /// modifier+key combination, or click the clear button to disable global interception.
     fn recording_shortcut_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let writable = self.writable("recording_shortcut");
@@ -1933,8 +1910,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// `AudioDeviceRow`: the current default, then the devices sorted by name; a stored
-    /// device that is not connected stays listed as unavailable.
     fn microphone_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let stored = self.text("microphone_device");
@@ -1978,7 +1953,6 @@ impl PreferencesView {
         .into_any_element()
     }
 
-    /// `settings/privacy/index.tsx`.
     pub(super) fn privacy(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let lock_label = i18n::t_resolved("Require unlocking to open Anarlog", cx);
@@ -2092,7 +2066,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// `settings/dictation.tsx` and `dictation-shortcut.tsx`.
     pub(super) fn dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
@@ -2324,7 +2297,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// The `role="status"` card: the dictation phase, setup errors with Retry, and Cancel.
     fn dictation_status(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         use crate::dictation::{DictationStatus, controller::Phase};
         let Some(status) = DictationStatus::global(cx) else {
@@ -2410,7 +2382,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// "Last dictation" with its copy button, while a transcript is kept in memory.
     fn last_dictation(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let transcript = crate::dictation::DictationStatus::global(cx)?
             .read(cx)
@@ -2476,8 +2447,6 @@ impl PreferencesView {
         )
     }
 
-    /// `settings/dictionary/index.tsx`.
-    /// AI's Vocabulary section: the dictionary terms transcription prefers.
     pub(super) fn vocabulary(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let terms = stored_terms(&self.text("personalization_dictionary_terms"));
@@ -2711,7 +2680,6 @@ impl PreferencesView {
         }
     }
 
-    /// Validates before saving, like the shortcut plugin; an invalid choice keeps the old one.
     fn save_dictation_shortcut(&mut self, shortcut: String, cx: &mut Context<Self>) {
         self.set_shortcut_capture(None, cx);
         if crate::recording_shortcut::hotkeys_conflict(&shortcut, &self.text("recording_shortcut"))
@@ -2807,7 +2775,6 @@ fn preview_sound(name: &str) {
     }
 }
 
-/// Shipping's `PlanGate`: content stays visible at 60% opacity and ignores input.
 fn plan_gate(allowed: bool, content: Div, cx: &mut Context<PreferencesView>) -> Div {
     super::account_view::plan_gate(
         allowed,
@@ -2820,8 +2787,6 @@ pub(super) fn stored_terms(stored: &str) -> Vec<String> {
     normalize_terms(serde_json::from_str::<Vec<String>>(stored).unwrap_or_default())
 }
 
-/// `normalizeKeywordList`: trimmed, whitespace-collapsed, at least two characters, and
-/// unique ignoring case, in first-seen order.
 fn normalize_terms(terms: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     terms

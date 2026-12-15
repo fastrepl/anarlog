@@ -1,6 +1,3 @@
-//! Full-text search for the chat's `@` mentions and `search_meetings`, backed by
-//! `desktop_runtime`'s Tantivy projection (`<vault>/search_index`).
-
 use std::collections::BTreeSet;
 
 use chrono::DateTime;
@@ -12,10 +9,8 @@ use serde_json::{Value, json};
 
 use crate::meeting::model::failure;
 
-/// Shipping's default search request limit.
 pub(crate) const LIMIT: usize = 100;
 
-/// Runs a Tantivy search through `desktop_runtime` and records shipping's search telemetry.
 pub async fn query(
     runtime: &RuntimeHandle,
     request: SearchRequest,
@@ -85,7 +80,6 @@ fn timestamp(value: &str) -> i64 {
         .unwrap_or(0)
 }
 
-/// An event's start, else the session's creation, like shipping's `sessionSearchTimestamp`.
 pub(crate) fn session_timestamp(event_json: &str, created_at: &str) -> i64 {
     serde_json::from_str::<Value>(event_json)
         .ok()
@@ -134,7 +128,6 @@ pub struct MentionItem {
     pub label: String,
 }
 
-/// Round-robin over the lists, like shipping's `interleave`.
 fn interleave(lists: Vec<Vec<MentionItem>>) -> Vec<MentionItem> {
     let mut items = Vec::new();
     for index in 0.. {
@@ -147,9 +140,6 @@ fn interleave(lists: Vec<Vec<MentionItem>>) -> Vec<MentionItem> {
     items
 }
 
-/// Shipping's `useMentionConfig().handleSearch`: with a query, matching folder paths then the
-/// Tantivy hits grouped by type in first-seen order; without one, the first notes, people,
-/// organizations and folders. Five at most.
 pub fn mentions(
     runtime: &RuntimeHandle,
     search_query: String,
@@ -261,12 +251,10 @@ pub fn mentions(
     })
 }
 
-/// `normalizeQuery`: trimmed, whitespace runs collapsed.
 pub fn normalize(query: &str) -> String {
     query.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `collectFolderPaths`: every path and its ancestors, sorted.
 fn folder_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut collected = BTreeSet::new();
     for path in paths {
@@ -375,7 +363,6 @@ mod tests {
                 .unwrap();
             assert!(after_delete.is_empty());
 
-            // Dots, colons, and query-parser operators in mention text stay literal and keep folder hits.
             run("INSERT INTO sessions (id, title, folder_path, created_at, updated_at) VALUES \
                  ('s-colon', 'Client:Roadmap', 'Client:Roadmap/Q4', '2026-02-01T00:00:00.000Z', '2026-02-01T00:00:00.000Z'), \
                  ('s-dot', 'Q4.2026', '', '2026-02-02T00:00:00.000Z', '2026-02-02T00:00:00.000Z'), \
@@ -411,7 +398,6 @@ mod tests {
                     .any(|item| item.kind == MentionKind::Session && item.id == "s-op")
             );
 
-            // Cancellation must not be swallowed into folder-only results.
             let cancelled = CancellationToken::new();
             cancelled.cancel();
             let err = mentions(&runtime, "Client:Roadmap".into(), cancelled)

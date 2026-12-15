@@ -1,7 +1,6 @@
 import CaptureCore
 import Foundation
 
-/// A bounded, in-memory snapshot. Raw UI strings are never journaled by the reader.
 public struct MeetingAXNode {
   public let id: String
   public let parentID: String?
@@ -42,15 +41,9 @@ public enum MeetingAXResult: Equatable {
   case unknown(String)
 }
 
-/// Whether this Mac's person is in a call in one app, as its windows show it. Anarlog reads it to
-/// confirm the one call a recording scopes to.
 public struct MeetingCallStatus: Equatable {
-  /// The calls this app's windows can show: "zoom", "google-meet", "teams" or "webex".
   public let platform: String
-  /// "in-call", "not-in-call", or "unknown" when the windows couldn't be read in full. Not in a
-  /// call only covers what the windows show: a browser shows each window's front tab alone.
   public let status: String
-  /// The call's own link when its window shows one (Meet in a browser).
   public let callURL: String?
 
   public init(platform: String, status: String, callURL: String? = nil) {
@@ -60,10 +53,7 @@ public struct MeetingCallStatus: Equatable {
   }
 }
 
-/// Platform policy consumes values, independent of AX IPC, recording, or the UI.
 public enum MeetingAXAdapter {
-  /// Browsers built on Chromium, whose Meet tab exposes the same accessibility tree as Chrome's.
-  /// Only Chrome has been checked live; the others share its renderer.
   static let chromiumBrowsers: Set<String> = [
     "com.google.Chrome", "com.google.Chrome.beta", "com.google.Chrome.dev",
     "com.google.Chrome.canary", "org.chromium.Chromium", "com.brave.Browser",
@@ -71,7 +61,6 @@ public enum MeetingAXAdapter {
     "com.vivaldi.Vivaldi", "com.operasoftware.Opera",
   ]
 
-  /// The Webex app; its meetings run in a native window of their own (`PopOutWindow`).
   static let webexBundleID = "Cisco-Systems.Spark"
 
   public static func supports(bundleID: String) -> Bool {
@@ -87,8 +76,6 @@ public enum MeetingAXAdapter {
       of: #"^/(meet/)?[a-z]{3}-[a-z]{4}-[a-z]{3}/?$"#, options: .regularExpression) != nil
   }
 
-  /// The pages Teams' app shows calls in: personal accounts on `teams.live.com`, work and school
-  /// accounts on Microsoft's two work hosts. A call is still confirmed only by its call controls.
   static let teamsHosts: Set<String> = [
     "teams.live.com", "teams.microsoft.com", "teams.cloud.microsoft",
   ]
@@ -100,7 +87,6 @@ public enum MeetingAXAdapter {
     return teamsHosts.contains(host)
   }
 
-  /// The kind of call `project` can confirm in this app, or nil for an app it can't read.
   public static func platform(bundleID: String) -> String? {
     if bundleID == "us.zoom.xos" { return "zoom" }
     if bundleID == "com.microsoft.teams2" { return "teams" }
@@ -108,8 +94,6 @@ public enum MeetingAXAdapter {
     return chromiumBrowsers.contains(bundleID) ? "google-meet" : nil
   }
 
-  /// `project`'s answer reduced to in a call or not. Only a complete read that found no call
-  /// says "not-in-call"; anything else it can't confirm is "unknown".
   public static func callStatus(bundleID: String, snapshot: MeetingAXSnapshot)
     -> MeetingCallStatus?
   {
@@ -125,9 +109,6 @@ public enum MeetingAXAdapter {
     }
   }
 
-  /// The one app among these reads that shows a confirmed call, with that call's own link from
-  /// the same read, or nil when none or several do. The recorder captures that app's call, so the
-  /// link names the call Anarlog records; no later read can swap in another tab.
   public static func soleCall(_ reads: [(bundleID: String, snapshot: MeetingAXSnapshot)])
     -> (index: Int, callURL: String?)?
   {
@@ -189,7 +170,6 @@ public enum MeetingAXAdapter {
           let name = label.replacingOccurrences(
             of: #" \((Host, me|me|Host|Guest)\)$"#, with: "", options: .regularExpression)
           guard !name.isEmpty else { continue }
-          // IDs refer to AX element occurrences. Equal display names remain distinct.
           roster.append(.init(id: "\(window.id)/\(nameNode.id)", displayName: name, isLocal: local))
         }
       }
@@ -281,7 +261,6 @@ public enum MeetingAXAdapter {
           let labels = Set(
             names[0].labels.filter { name in row.labels.contains { $0.hasPrefix(name + ", ") } })
           guard labels.count == 1, let name = labels.first else { continue }
-          // Organizer/muted status does not establish which participant is this Mac's user.
           roster.append(.init(id: "\(area.id)/\(names[0].id)", displayName: name, isLocal: nil))
         }
       }
@@ -291,7 +270,6 @@ public enum MeetingAXAdapter {
           speakerStatus: "unavailable", rosterVisible: lists.count == 1))
     }
     if bundleID == webexBundleID {
-      // Webex's pre-join screen uses the same window; only a call shows End (or Leave) meeting.
       let calls = nodes.filter { window in
         guard window.role == "AXWindow", window.identifier == "PopOutWindow" else { return false }
         let controls = descendants(window).filter { $0.role == "AXButton" }
@@ -308,8 +286,6 @@ public enum MeetingAXAdapter {
       var roster: [MeetingParticipantObservation] = []
       var count: Int?
       if lists.count == 1 {
-        // One group's header counts everyone, the person included: "..., 2 participant(s), ...".
-        // A second group (a lobby) makes the count say less than the rows, so none is kept.
         let groups = descendants(lists[0]).filter {
           $0.identifier == "GenericParticipantListGroupCellView"
         }
@@ -318,7 +294,6 @@ public enum MeetingAXAdapter {
         {
           count = Int(match.1)
         }
-        // A row's cell reads "<name>, Host, presenter, me, Muted, "; its first text is the name.
         let cells = descendants(lists[0]).filter {
           $0.identifier == "GenericParticipantListCellView"
         }

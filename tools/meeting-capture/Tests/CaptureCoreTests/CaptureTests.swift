@@ -49,7 +49,6 @@ final class CaptureTests: XCTestCase {
     try timeline.stop(at: 10.06)
     try mic.append(buffer(2880, sample: 0.25), hostTime: 10, timeline: timeline)
     try remote.append(buffer(2400, sample: 0.5), hostTime: 10.01, timeline: timeline)
-    // An older callback cannot append duplicate speech or overwrite newer frames.
     try mic.append(buffer(480, sample: 0.9), hostTime: 10, timeline: timeline)
     try mic.close()
     try remote.close()
@@ -105,8 +104,6 @@ final class CaptureTests: XCTestCase {
     XCTAssertTrue(samples.allSatisfy { abs($0) < 0.000001 })
   }
 
-  /// A device clock never runs at exactly its nominal rate. Over a minute at 200 ppm off the host
-  /// clock, every sample still lands on the track, near where the host clock says it was heard.
   func testADeviceClockOffTheHostClockKeepsEverySampleAndStaysAligned() throws {
     for (ppm, rate) in [(200.0, 48_000.0), (-200.0, 48_000.0), (200.0, 44_100.0)] {
       let url = FileManager.default.temporaryDirectory.appendingPathComponent(
@@ -114,7 +111,6 @@ final class CaptureTests: XCTestCase {
       defer { try? FileManager.default.removeItem(at: url) }
       let track = try AudioTrack(url: url)
       let timeline = try CaptureTimeline(origin: 50)
-      // A fast device delivers 0.1 s of frames in less host time than 0.1 s, a slow one in more.
       let period = 0.1 / (1 + ppm / 1_000_000)
       for index in 0..<600 {
         try track.append(
@@ -131,8 +127,6 @@ final class CaptureTests: XCTestCase {
     }
   }
 
-  /// A headset switching to its 16 kHz headset profile and back, with the silence the switch
-  /// costs, keeps each part where the host clock heard it and the track at full length.
   func testARouteSwitchingSampleRateMidRecordingStaysOnTheTimeline() throws {
     let url = FileManager.default.temporaryDirectory.appendingPathComponent(
       UUID().uuidString + ".caf")
@@ -158,8 +152,6 @@ final class CaptureTests: XCTestCase {
       let heard = samples[at..<(at + 48_000)].indices.filter {
         abs(samples[$0] - part.sample) < 0.01
       }
-      // The resampler's filter ramps in and out over a few frames; its latency must not delay
-      // the part, which would misalign it with the other track.
       XCTAssertLessThanOrEqual(
         heard.first.map { $0 - at } ?? .max, 24, "part at \(part.start) starts late")
       XCTAssertGreaterThanOrEqual(heard.count, 47_952, "part at \(part.start) lost samples")

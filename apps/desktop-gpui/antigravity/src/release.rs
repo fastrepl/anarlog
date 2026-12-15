@@ -1,6 +1,3 @@
-//! Google's `antigravity-acp` agent as the ACP registry publishes it, pinned by size and SHA-256.
-//! https://github.com/agentclientprotocol/registry/blob/main/antigravity-acp/agent.json
-
 pub const VERSION: &str = "1.5.2";
 
 pub struct Asset {
@@ -8,7 +5,6 @@ pub struct Asset {
     pub url: &'static str,
     pub sha256: &'static str,
     pub bytes: u64,
-    /// What the archive holds once extracted, for the free-space note in Settings.
     pub unpacked_bytes: u64,
     pub executable: &'static str,
     pub harness: &'static str,
@@ -81,7 +77,6 @@ const WINDOWS_ARM64: Asset = Asset {
     args: &[],
 };
 
-/// The build for this computer, if Google publishes one.
 pub fn current() -> Option<&'static Asset> {
     asset(std::env::consts::OS, std::env::consts::ARCH)
 }

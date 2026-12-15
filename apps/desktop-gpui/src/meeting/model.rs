@@ -18,8 +18,6 @@ pub fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
 
-/// A failed transcription and, when the batch provider failed, the content-free kind of that
-/// failure, so the one error report for the job can carry it.
 #[derive(Debug)]
 pub struct TranscriptionError {
     pub error: ServiceError,
@@ -242,7 +240,6 @@ impl Transcript {
                     end_ms: word.end_ms,
                     channel: word.channel,
                     speaker_index: speakers.get(&word.id).copied().flatten(),
-                    // Live capture words carry real timing; synthetic timing only comes from imports.
                     synthetic_timing: None,
                 })
                 .collect(),

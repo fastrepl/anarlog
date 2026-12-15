@@ -7,7 +7,6 @@ import XCTest
 final class CallAudioScopeTests: XCTestCase {
   let chrome = CallAudioScope.application(pid: 10, bundleID: "com.google.Chrome")
 
-  // Chrome plays a Meet call from its audio helper, so the helper is tapped with Chrome.
   func testAnAppIsTappedWithItsHelpers() {
     let processes = [
       AudioProcess(object: 100, pid: 10, bundleID: "com.google.Chrome"),
@@ -21,7 +20,6 @@ final class CallAudioScopeTests: XCTestCase {
       TapPlan(excluding: false, processes: [100, 101]))
   }
 
-  // Chrome Beta, and a second Chrome with its own profile, were started by launchd.
   func testASeparateBrowserStaysOut() {
     let processes = [
       AudioProcess(object: 100, pid: 10, bundleID: "com.google.Chrome"),
@@ -36,7 +34,6 @@ final class CallAudioScopeTests: XCTestCase {
       tapPlan(chrome, processes: processes, parent: { parents[$0] }).processes, [100, 101])
   }
 
-  // A helper started by a helper (Chrome's audio service under its GPU process) still counts.
   func testAHelperOfAHelperCounts() {
     let processes = [AudioProcess(object: 102, pid: 12, bundleID: "com.google.Chrome.helper")]
     let parents: [Int32: Int32] = [12: 11, 11: 10, 10: 1]
@@ -44,7 +41,6 @@ final class CallAudioScopeTests: XCTestCase {
       tapPlan(chrome, processes: processes, parent: { parents[$0] }).processes, [102])
   }
 
-  // Dia's helpers are company.thebrowser.browser.helper, not a prefix of Dia's bundle ID.
   func testAHelperWithAnotherBundleIDCounts() {
     let dia = CallAudioScope.application(pid: 10, bundleID: "company.thebrowser.dia")
     let processes = [
@@ -98,7 +94,6 @@ final class CallAudioScopeTests: XCTestCase {
   }
 }
 
-/// Device changes rebuild the tap and say so in the journal; nothing ends the recording.
 @MainActor
 final class CallAudioRecoveryTests: XCTestCase {
   final class FakeBackend {
@@ -198,7 +193,6 @@ final class CallAudioRecoveryTests: XCTestCase {
     try await until { fake.opened.count == 2 }
     audio.stop()
     _ = try output.finish(reason: "user_stopped")
-    // The failure is noted once, not on every retry.
     XCTAssertEqual(
       try events(),
       [
@@ -219,9 +213,6 @@ final class CallAudioRecoveryTests: XCTestCase {
       try events(), ["prepared", "call-audio-unavailable", "call-audio-configured", "ended"])
   }
 
-  /// A Mac with no output device, or a tap macOS keeps refusing: the microphone is already
-  /// recording, and the recorder reads Stop only once the start returns. So the start never waits
-  /// for the tap, and Stop ends a recording whose call track stayed silent.
   func testATapThatNeverOpensDoesNotHoldUpTheStart() async throws {
     let fake = FakeBackend()
     fake.failNextOpens = .max
@@ -237,7 +228,6 @@ final class CallAudioRecoveryTests: XCTestCase {
     XCTAssertEqual(try events(), ["prepared", "call-audio-unavailable", "ended"])
   }
 
-  // This test process stands in for a helper its parent started after the recording began.
   func testAHelperThatStartsLaterJoinsTheRunningTap() async throws {
     let fake = FakeBackend()
     let app = getppid()
@@ -250,7 +240,6 @@ final class CallAudioRecoveryTests: XCTestCase {
     ]
     fake.changed?(.processes)
     XCTAssertEqual(fake.updates, [TapPlan(excluding: false, processes: [100, 101])])
-    // A list change that leaves the plan as it was does nothing.
     fake.changed?(.processes)
     XCTAssertEqual(fake.updates.count, 1)
     XCTAssertEqual(fake.opened.count, 1)
@@ -287,7 +276,6 @@ final class CallAudioRecoveryTests: XCTestCase {
     XCTAssertTrue(try events().contains("call-audio-interrupted"))
   }
 
-  // A tap gets no buffers while its app is silent. That is not a stall.
   func testASilentAppIsNotAStall() async throws {
     let fake = FakeBackend()
     let (audio, output) = try capture(fake)
@@ -295,7 +283,6 @@ final class CallAudioRecoveryTests: XCTestCase {
     audio.start()
     fake.deliver?(silence(), captureHostTime())
     try await Task.sleep(for: .milliseconds(1200))
-    // Nor is a tap that never heard anything since it opened, even with its app playing.
     fake.processes[0].isPlaying = true
     fake.changed?(.output)
     try await until { fake.opened.count == 2 }
@@ -324,14 +311,11 @@ final class CallAudioRecoveryTests: XCTestCase {
     return buffer
   }
 
-  /// A full disk is not a bad buffer from a device mid-change: the recording stops and says
-  /// why, instead of going on with a call track it can no longer write.
   func testAFullDiskEndsTheRecording() throws {
     let output = try AudioOutput(
       directory: directory, captureID: "capture", processID: 10, bundleID: "com.example",
       microphoneID: nil)
     try output.started(EventLine("started"))
-    // No file may grow past 64 KB, as on a full disk: about a third of a second of the call.
     let previousSignal = signal(SIGXFSZ, SIG_IGN)
     var previous = rlimit()
     getrlimit(RLIMIT_FSIZE, &previous)

@@ -1,6 +1,3 @@
-//! The templates route: `TemplatesSidebarContent` in the left panel and `TemplateView` (the
-//! template form, or Auto's summary format) in the main surface.
-
 use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, Reply, RuntimeHandle};
@@ -39,7 +36,6 @@ const SAVE_DELAY: Duration = Duration::from_millis(250);
 
 pub enum TemplatesEvent {
     Back,
-    /// Sign in, or upgrade to Pro.
     Product(ProductRoute),
     Navigate(super::navigation::Route),
 }
@@ -59,8 +55,6 @@ struct SectionInputs {
     description: Entity<TextInput>,
 }
 
-/// The open template's editable fields; edits autosave like shipping's form listener. Saves
-/// go through the runtime's FIFO queue, so they land in edit order.
 struct Form {
     id: Arc<str>,
     title: Entity<TextInput>,
@@ -70,9 +64,7 @@ struct Form {
     sections: Vec<SectionInputs>,
     icon: Glyph,
     pending: Changes,
-    /// What the form's saves in flight write, repeated by each newer save.
     saving: Changes,
-    /// The form's newest save, numbered by `TemplatesView::saves`.
     latest_save: u64,
     revision: u64,
     _subscriptions: [Subscription; 2],
@@ -88,7 +80,6 @@ pub struct TemplatesView {
     menu: Option<Menu>,
     context: Option<(Point<Pixels>, Arc<str>)>,
     form: Option<Form>,
-    /// Template saves started, which number them across rebuilt forms.
     saves: u64,
     picker: Option<(Entity<IconPicker>, Subscription)>,
     signed_in: bool,
@@ -98,13 +89,10 @@ pub struct TemplatesView {
     cancel: CancellationToken,
     focus: FocusHandle,
     auto: Option<AutoEditor>,
-    /// The section being dragged by its grip, at its current index.
     dragged_section: Option<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
-/// A section dragged by its grip; the list reorders under the pointer like shipping's
-/// `Reorder.Group`, so the drag itself draws nothing.
 struct SectionDrag;
 
 impl Render for SectionDrag {
@@ -113,8 +101,6 @@ impl Render for SectionDrag {
     }
 }
 
-/// Auto's editable summary format, rebuilt when the stored format changes (shipping keys its
-/// form by the stored value).
 struct AutoEditor {
     stored: Arc<str>,
     initial: String,
@@ -229,7 +215,6 @@ impl TemplatesView {
         self.sync_form(cx);
     }
 
-    /// Shipping's `ResourceShareButton` dialog for the selected template.
     fn share(&mut self, cx: &mut Context<Self>) {
         let (source, title): (Arc<str>, Arc<str>) = match self.current() {
             Selection::Mine(id) => {
@@ -264,7 +249,6 @@ impl TemplatesView {
         self.library.templates.iter().find(|t| t.id.as_ref() == id)
     }
 
-    /// Opens the form for the resolved selection, saving the previous form's edits first.
     fn sync_form(&mut self, cx: &mut Context<Self>) {
         let id = match self.current() {
             Selection::Mine(id) => Some(id),
@@ -421,8 +405,6 @@ impl TemplatesView {
         cx.notify();
     }
 
-    /// Saves the form's pending edits now, with those still saving. Quitting awaits it; a
-    /// failed save keeps the edits for the next one.
     pub(super) fn flush(&mut self, cx: &mut Context<Self>) -> Task<desktop_runtime::Result<()>> {
         let Some(form) = &mut self.form else {
             return Task::ready(Ok(()));
@@ -430,9 +412,6 @@ impl TemplatesView {
         if form.pending.is_empty() && form.saving.is_empty() {
             return Task::ready(Ok(()));
         }
-        // Each save repeats the fields still in flight, so only the newest save puts its edits
-        // back on failure: an older one restoring its values would overwrite newer edits. With
-        // nothing new pending, the repeat still makes the result cover the saves in flight.
         let mut changes = form.saving.clone();
         changes.merge(std::mem::take(&mut form.pending));
         self.saves += 1;
@@ -470,7 +449,6 @@ impl TemplatesView {
         cx.notify();
     }
 
-    /// `useNotifyPlanRequired`: a six-second warning toast with Upgrade.
     fn notify_pro(&mut self, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         crate::product::account::plan_required_toast(
@@ -483,7 +461,6 @@ impl TemplatesView {
         );
     }
 
-    /// Runs a write; ids it returns become the selection, errors become the message.
     fn run<T: 'static>(
         &mut self,
         reply: desktop_runtime::Result<Reply<T>>,
@@ -630,7 +607,6 @@ impl TemplatesView {
                 self.run(
                     reply,
                     move |this, (), cx| {
-                        // Saving the value already stored rebuilds nothing, so reset the form.
                         if let Some(auto) = &mut this.auto
                             && auto.stored.as_ref() == stored
                         {
@@ -716,7 +692,6 @@ impl TemplatesView {
         cx.notify();
     }
 
-    /// `TemplateTargetsInput`: comma-separated entries become tags.
     fn submit_tag(&mut self, cx: &mut Context<Self>) {
         let Some(form) = &mut self.form else { return };
         let Some((tag, _)) = form.tag.take() else {
@@ -768,7 +743,6 @@ impl TemplatesView {
         );
     }
 
-    /// Option+Up/Down walks the list, as shipping's window-level shortcut does.
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
         let search = self.search.read(cx).buffer.text.clone();
         let items = templates::visible(&self.library, &search, self.sort);
@@ -1268,8 +1242,6 @@ impl TemplatesView {
                                 .flex()
                                 .flex_col()
                                 .child(
-                                    // The input centers a 24px line; shipping's
-                                    // textarea sets a 20px line from the top.
                                     div()
                                         .h(px(24.))
                                         .overflow_hidden()
@@ -1300,7 +1272,6 @@ impl TemplatesView {
             .into_any_element()
     }
 
-    /// `PlanGate`: without Pro the content is dimmed and every pointer press explains why.
     fn gate(&self, content: gpui::Div, cx: &mut Context<Self>) -> AnyElement {
         if account::is_pro(cx) {
             return content.into_any_element();
@@ -1543,7 +1514,6 @@ impl TemplatesView {
                                             .child(inputs.title.clone()),
                                     )
                                     .child(
-                                        // `min-h-[100px] p-3 text-sm`; the text scrolls inside.
                                         div()
                                             .h(px(100.))
                                             .w_full()
@@ -1755,7 +1725,6 @@ impl TemplatesView {
             .into_any_element()
     }
 
-    /// `AutoTemplateDetails`: the built-in summary format.
     fn render_auto(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let is_default = self.library.default_id.is_empty();
@@ -2049,8 +2018,6 @@ mod tests {
 
     use super::*;
 
-    /// Template edits waited on a detached timer that quitting never flushed, and a failed save
-    /// dropped them.
     #[gpui::test]
     fn template_edits_are_flushed_on_demand_and_kept_until_they_persist(
         cx: &mut gpui::TestAppContext,
@@ -2107,7 +2074,6 @@ mod tests {
                 cx,
             );
         });
-        // The row is missing, so this save fails and must keep the edit.
         let row = sql("SELECT * FROM templates WHERE id=?");
         let restore = || {
             let row = row[0].clone();
@@ -2136,7 +2102,6 @@ mod tests {
             "Weekly review"
         );
 
-        // A failed save put its title back over a newer save's, and the next flush wrote it.
         sql("DELETE FROM templates WHERE id=?");
         let save_title = |title: &str, cx: &mut gpui::TestAppContext| {
             view.update(cx, |view, cx| {
@@ -2164,8 +2129,6 @@ mod tests {
             "Final"
         );
 
-        // With the debounce's save in flight nothing was pending, so a quit's flush reported
-        // success before that save failed, and the quit dropped the edit it put back.
         sql("DELETE FROM templates WHERE id=?");
         let debounced = save_title("Shipped", cx);
         let quit = view.update(cx, |view, cx| view.flush(cx));
@@ -2184,14 +2147,11 @@ mod tests {
             sql("SELECT title FROM templates WHERE id=?")[0]["title"],
             "Shipped"
         );
-        // With nothing pending or in flight, a flush stays immediate.
         let idle = view.update(cx, |view, cx| view.flush(cx));
         assert!(idle.now_or_never().expect("nothing to save").is_ok());
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Templates drew its own Pro notice, with the old countdown strip and a timer that ignored
-    /// the pointer, instead of the app's toast.
     #[gpui::test]
     fn the_pro_notice_is_an_app_toast_whose_upgrade_opens_billing(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();

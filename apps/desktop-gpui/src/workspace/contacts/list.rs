@@ -1,6 +1,3 @@
-//! `ContactsNav` from shipping's `sidebar/contacts.tsx`, with `ColumnHeader`, `PersonItem`,
-//! `OrganizationItem` and `NewPersonForm`.
-
 use gpui::{
     Context, Entity, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render,
     ScrollHandle, SharedString, Subscription, WeakEntity, Window, div, prelude::*, px, rgb, svg,
@@ -27,7 +24,6 @@ use crate::{
     },
 };
 
-/// A row's avatar, which leaves the 28px row a 4px inset.
 const AVATAR: f32 = 20.;
 
 #[derive(Clone)]
@@ -64,7 +60,6 @@ pub struct ContactsList {
     sort: SortOption,
     sort_open: bool,
     sort_dismissal: Dismissal,
-    /// Shipping hides the sort menu while the sidebar is narrower than 220px.
     show_sort: bool,
     new_person: Option<(Entity<TextInput>, Subscription)>,
     menu: Option<Menu>,
@@ -112,7 +107,6 @@ impl ContactsList {
     }
 
     pub fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
-        // The header is the list's width less the sidebar's 4px right padding.
         let show = width - 4. >= 220.;
         if show != self.show_sort {
             self.show_sort = show;
@@ -878,7 +872,6 @@ mod tests {
             .debug_bounds("contact-pin-p2")
             .expect("pin button mounted on hover");
 
-        // Pressing Pin, drifting slightly inside the button across a redraw, then releasing pins the contact without selecting the row.
         cx.simulate_mouse_down(pin_bounds.center(), MouseButton::Left, Modifiers::none());
         let drifted = pin_bounds.center() + point(px(2.), px(0.));
         cx.simulate_mouse_move(drifted, MouseButton::Left, Modifiers::none());

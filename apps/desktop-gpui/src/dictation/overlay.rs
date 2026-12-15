@@ -1,7 +1,3 @@
-//! The dictation panel: shipping's floating bar in dictation mode (`FloatingBarView.swift` with
-//! `DictationTranscript.swift`). It is always dark, its stop control finishes the dictation
-//! ("Done"), and the expand control toggles the live transcript preview.
-
 use std::{cell::RefCell, rc::Rc};
 
 use gpui::{
@@ -21,10 +17,8 @@ use crate::meeting::{
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::radius;
 
-/// Dictation sends `opacity: 1`, which the panel clamps to its maximum.
 const OPACITY: f32 = 0.95;
 
-/// What shipping's `getDictationPanelState` hands the panel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Panel {
     pub owner: String,
@@ -39,7 +33,6 @@ pub struct Panel {
 }
 
 impl Panel {
-    /// The transcript line's placeholder while no words have arrived.
     pub fn placeholder(&self) -> &'static str {
         if self.preview_unavailable {
             "Live preview is unavailable. Your text will appear when you finish."
@@ -55,7 +48,6 @@ impl Panel {
     }
 }
 
-/// The panel window's size; the expand control is always shown while dictating.
 pub fn size(expanded: bool) -> Size<gpui::Pixels> {
     container_size(expanded, true)
 }
@@ -127,12 +119,10 @@ impl DictationBar {
             .w_full()
             .px(px(4.))
             .text_size(px(15.))
-            // SwiftUI's 15pt system line plus its 5pt `lineSpacing`.
             .line_height(px(23.))
             .text_color(color)
             .child(StyledText::new(text).with_highlights([(
                 highlight,
-                // Highlight colors blend over the line's color, so dim with alpha instead.
                 HighlightStyle {
                     fade_out: Some(0.4),
                     ..HighlightStyle::default()

@@ -56,7 +56,6 @@ use views::{TranscriptAction, TranscriptView};
 pub struct MeetingServices {
     pub capture: CaptureService,
     pub playback: playback::Playback,
-    /// The profile's audio vault (`<vault>/sessions/<session>/audio.*`).
     pub vault: std::path::PathBuf,
 }
 impl Global for MeetingServices {}
@@ -272,7 +271,6 @@ impl MeetingPane {
         });
     }
 
-    /// Follows the capture's status and live words while it records this pane's session.
     fn capture_changed(&mut self, event: &CaptureEvent, cx: &mut Context<Self>) {
         let update = match event {
             CaptureEvent::Changed(update, _) if update.session == self.session => update,

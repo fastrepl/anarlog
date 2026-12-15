@@ -1,8 +1,3 @@
-//! While this device syncs, it checks every 5 seconds for new devices waiting for approval and
-//! asks about each one, whether or not the Sync page is open; nothing is approved without the
-//! user. While this device waits for another device's approval, it checks its own request
-//! every 3 seconds.
-
 use std::time::Duration;
 
 use gpui::Context;

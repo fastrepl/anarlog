@@ -34,29 +34,18 @@ const KEYCHAIN: &str = "macOS could not access your recovery key";
 const DEVICE_LIMIT: &str =
     "Your plan's sync device limit is reached. Replace or remove another device to sync here.";
 const UPDATE_REQUIRED: &str = "This version can no longer sync";
-/// Shipping's `CLOUDSYNC_ACCEPTED_TRANSPORTS`. `accepted_replica` promises that unsent edits
-/// survive hydration (the accepted-state outbox in `anlg_db_sync`, which this app runs too) and
-/// that sync stops on an update-required response; the API requires it since SQLite Cloud
-/// retired.
 const TRANSPORTS: &str = "replica, accepted_replica";
 const APPROVAL: &str = "Approval requested. Approve this device on an enrolled device, then retry";
 const APPROVAL_DENIED: &str = "Another device denied this request";
 const APPROVAL_INTERRUPTED: &str = "Approval was interrupted. Try again to get a new code";
 const APPROVAL_CANCELLED: &str = "Approval cancelled";
-/// Sent by clients that seal the recovery key only after the user confirmed a verification
-/// code; the API lists pending device requests only to them.
 const DEVICE_APPROVAL: (&str, &str) = ("x-anarlog-device-approval", "explicit-v1");
 const LOG_LIMIT: usize = 200;
 const ENABLED: &str = "cloud_sync_enabled";
 
-/// Explicit key-retention policy when stopping or pausing replica synchronization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum KeyRetention<'a> {
-    /// Wipe both `E2eeSyncHook` and all cached attachment keys (sign-out, account switch,
-    /// auth expiry, shutdown). Never preserves or re-caches keys.
     ClearAll,
-    /// Stop replica tasks and clear `E2eeSyncHook`, preserving decrypted workspace keys ONLY if
-    /// they belong to `account` for authenticated `DeleteOnly` attachment cleanup.
     PreserveForAccount(&'a str),
 }
 
@@ -74,8 +63,6 @@ impl KeyRetention<'_> {
     }
 }
 
-/// Decrypted workspace keyrings held strictly for authenticated `DeleteOnly` attachment cleanup
-/// while CloudSync replication is paused, configuring, or blocked for the same signed-in account.
 struct DeleteOnlyKeys {
     account: String,
     keys: HashMap<String, WorkspaceKeyring>,
@@ -129,7 +116,6 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// Owned background tasks for an active replica sync session.
 struct ReplicaRuntime {
     task: ReplicaSyncTask,
     watch: WitnessWatchTask,
@@ -149,21 +135,14 @@ struct ActiveReplica {
     access_token: zeroize::Zeroizing<String>,
     refresh_at: u64,
     runtime: ReplicaRuntime,
-    /// Mirror of active workspace keys owned by this account so pausing to `DeleteOnly`
-    /// transitions cleanly without scraping unowned hook state.
     attachment_keys: DeleteOnlyKeys,
 }
 
-/// Account-scoped pause mode when CloudSync replication is stopped for the signed-in account
-/// while allowing authenticated `DeleteOnly` attachment cleanup.
 struct DeleteOnlyState {
     account: String,
     keys: Option<DeleteOnlyKeys>,
 }
 
-/// Account-scoped sync block (`UpdateRequired`, `DeviceLimit`, `ApprovalPending`,
-/// `KeychainAccess`, `SetupRequired`, `ActivationFailed`). Cleared on sign-out, account switch,
-/// auth expiry, and shutdown so one account cannot lock out another.
 struct BlockedState {
     account: String,
     block: SyncBlock,
@@ -260,8 +239,6 @@ struct ConfigureSession {
     cancel: CancellationToken,
 }
 
-/// Cleans up `SyncPhase::Configuring` synchronously if `Sync::start` is dropped mid-flight
-/// (for example, when `CloudServices::refresh` is cancelled on shutdown).
 struct ConfigureGuard<'a> {
     sync: &'a Sync,
     generation: u64,
@@ -296,8 +273,6 @@ impl Drop for ConfigureGuard<'_> {
     }
 }
 
-/// Epoch-bound cancellation ticket captured before acquiring `Core::mutations` so a refresh or
-/// attachment-cleanup key unlock started before a teardown/sign-out cannot commit after it.
 pub(super) struct SyncTicket {
     stop_epoch: u64,
     cancel: CancellationToken,
@@ -322,23 +297,15 @@ impl SyncTicket {
     }
 }
 
-/// This device's request for another device's approval. The nonce behind the commitment it
-/// registered lives only in memory, so each sync activation commits to a fresh one.
 struct Enrollment {
     account: String,
     public_key: String,
     nonce: DeviceEnrollmentNonce,
-    /// Identifies this attempt: a response to an earlier one never changes it.
     commitment: String,
-    /// The first approver key seen for `nonce`: the nonce is revealed for no other, and only
-    /// a recovery key it sealed is accepted.
     approver: Option<String>,
     code: Option<String>,
-    /// The user confirmed that the other device shows `code`.
     confirmed: bool,
-    /// The sealed package is being opened and saved; cancelling no longer stops it.
     finishing: bool,
-    /// Set once the request was denied, interrupted or cancelled; only a new request continues.
     stopped: Option<&'static str>,
 }
 
@@ -349,9 +316,6 @@ impl Enrollment {
     }
 }
 
-/// A request this device reviews: the approver key whose public half it sent, and the key and
-/// commitment listed when the review started. Approving seals to that key with that approver
-/// key, and only after the code was shown.
 struct Review {
     account: String,
     approver: DeviceEnrollmentApprover,
@@ -425,9 +389,6 @@ impl Sync {
         }
     }
 
-    /// Signals cancellation to any in-flight sync configuration, refresh, or attachment-key
-    /// unlock and advances `stop_epoch` so pre-teardown work cannot commit after acquiring
-    /// `Core::mutations`.
     pub(super) fn begin_teardown_request(&self) -> u64 {
         let (seq, previous_cancel, cfg_cancel) = {
             let mut lifecycle = self.lock_lifecycle();
@@ -691,8 +652,6 @@ impl Sync {
         });
     }
 
-    /// Stops active CloudSync replication while preserving unlocked workspace keys for
-    /// authenticated `DeleteOnly` attachment cleanup for the same signed-in account.
     pub async fn pause(&self, owner: &str) {
         self.transition_to(
             KeyRetention::PreserveForAccount(owner),
@@ -701,8 +660,6 @@ impl Sync {
         .await;
     }
 
-    /// Stops active CloudSync replication and enters an account-scoped blocked state while
-    /// preserving `DeleteOnly` cleanup keys belonging to the same signed-in account.
     async fn block(&self, owner: &str, block: SyncBlock) {
         self.transition_to(
             KeyRetention::PreserveForAccount(owner),
@@ -727,8 +684,6 @@ impl Sync {
         }
     }
 
-    /// Full sync teardown for sign-out, account switch, auth expiry, and shutdown: stops
-    /// replication, clears any account-scoped block, and wipes all cached workspace keys.
     pub async fn stop(&self) {
         *self.lock_enrollment() = None;
         self.lock_reviews().clear();
@@ -801,9 +756,6 @@ impl Sync {
         Ok(())
     }
 
-    /// Ensures unlocked E2EE workspace keys for `required_remote_workspaces` are available for
-    /// authenticated `DeleteOnly` attachment cleanup without starting replica sync or claiming
-    /// a sync device. Returns `Ok(false)` when no recovery key is configured on this device.
     pub async fn ensure_attachment_cleanup_keys(
         &self,
         core: &Core,
@@ -876,9 +828,6 @@ impl Sync {
             }
         }
 
-        // Acquire `Core::mutations` only for the synchronous commit so network/keychain I/O
-        // never blocks sync settings commands with `Busy`, while still serializing against
-        // sign-out/account-switch teardown between `sync.stop()` and `auth.sign_out()`.
         let _guard = tokio::select! {
             biased;
             _ = ticket.cancelled() => return Err(ServiceError::Cancelled),
@@ -898,7 +847,6 @@ impl Sync {
         log.truncate(LOG_LIMIT);
     }
 
-    /// Shipping's `cloud_sync_enabled` device setting, on unless turned off.
     pub async fn enabled(&self, services: &Services) -> Result<bool> {
         Ok(self.setting(services).await?.unwrap_or(true))
     }
@@ -927,15 +875,12 @@ impl Sync {
             )
             .await
             .map_err(|_| failure("Could not read the sync preference"))?;
-        // Every key decodes, with its default when nothing stored one.
         Ok(crate::product::settings::decode(&rows)?
             .get(ENABLED)
             .filter(|setting| setting.source != "Default")
             .and_then(|setting| setting.value.as_bool()))
     }
 
-    /// A sandbox kept its switch in its keychain, off until turned on. Until the device has a
-    /// sync setting, a switch it saved becomes that setting, so a pause outlasts the new default.
     async fn carry_legacy_switch(
         &self,
         auth: &Auth,
@@ -948,7 +893,6 @@ impl Sync {
         if self.setting(services).await?.is_some() {
             return Ok(());
         }
-        // An unreadable keychain also stops sync from starting; the next refresh carries it.
         if let Some(saved) = auth.store.read(slot).await? {
             self.set_enabled(services, saved.as_str() == "true").await?;
         }
@@ -970,9 +914,6 @@ impl Sync {
         Ok(())
     }
 
-    /// The periodic refresh, like shipping's credential exchange: sync starts when the device
-    /// setting allows it, skips redundant restarts while the active token and credentials stay
-    /// fresh, and marks a missing recovery key as setup needed.
     pub async fn resume(
         &self,
         core: &Core,
@@ -1139,8 +1080,6 @@ impl Sync {
                 self.record("INFO", "encrypted sync started");
             }
             Err(ServiceError::Cancelled) => {
-                // A transition that cancelled this configure, such as the block a cancelled
-                // approval sets, already chose the phase; stopping would undo it.
                 let replaced = !matches!(
                     &self.lock_lifecycle().phase,
                     SyncPhase::Configuring(cfg) if cfg.generation == session.generation
@@ -1174,7 +1113,6 @@ impl Sync {
         )
         .await
         {
-            // A device that asked another device for approval finishes enrolling once it is sealed.
             Err(error) if error.to_string().contains(SETUP_REQUIRED) => {
                 let enrollment_slot = core.auth.secrets().enrollment(owner)?;
                 let has_enrollment = self.enrolling(owner)
@@ -1232,8 +1170,6 @@ impl Sync {
         let projection = projection(&credentials, owner)?;
         let shared = keyrings(&credentials, &recovery, &projection)?;
         {
-            // Hold exclusive write guard while workspace bootstrap/reconciliation runs so
-            // attachment delete-guard commits cannot interleave with projection writes.
             let _write_guard = tokio::select! {
                 biased;
                 _ = session.cancel.cancelled() => return Err(ServiceError::Cancelled),
@@ -1296,8 +1232,6 @@ impl Sync {
                 }
             })?;
         }
-        // Build witnesses and validate key material before mutating hook or spawning tasks so
-        // the transition from `Configuring` to `Running` commits atomically with zero awaits.
         let _ = recovery
             .workspace_key(owner)
             .map_err(|_| failure("Invalid workspace key"))?;
@@ -1475,8 +1409,6 @@ impl Sync {
                 .into_iter()
                 .flatten()
                 .find(|grant| grant["workspaceId"] == id && grant["isActive"] == true);
-            // Members without an encryption identity are skipped; a later pass wraps the active
-            // key for them once they publish one, so they never stall everyone else's sync.
             if let Some(active) = active
                 && recipients
                     .iter()
@@ -1671,8 +1603,6 @@ impl Sync {
         Ok(())
     }
 
-    /// Pending requests this device should ask about: unexpired, not yet reviewed by any
-    /// device, and from another device.
     pub async fn device_requests(
         &self,
         core: &Core,
@@ -1698,10 +1628,6 @@ impl Sync {
             .collect())
     }
 
-    /// One step of reviewing another device's request. Only `ApproveDevice` seals: with the
-    /// approver key whose public half went into the code, to the key listed when the review
-    /// started, after the new device's revealed nonce opened its commitment and the code was
-    /// shown.
     async fn review(
         &self,
         core: &Core,
@@ -1718,8 +1644,6 @@ impl Sync {
                     .ok_or_else(|| failure(REQUEST_CHANGED))?;
                 let public_key = text(row, "publicKey")?.to_owned();
                 let commitment = text(row, "commitment")?.to_owned();
-                // Reopening a review this device started keeps its approver key; the API
-                // accepts the same key again.
                 let approver = {
                     let mut reviews = self.lock_reviews();
                     let current = reviews.get(id).is_some_and(|review| {
@@ -1763,8 +1687,6 @@ impl Sync {
                 }
             }
             SyncCommand::DeviceCode(id) => {
-                // The API keeps this device's approver key on the request, so no other device
-                // takes the review over while a check fails: the next one retries with that key.
                 let response = match devices_response(core, lease).await {
                     Ok(response)
                         if !response.status.is_server_error()
@@ -1880,8 +1802,6 @@ impl Sync {
             .and_then(|enrollment| enrollment.stopped)
     }
 
-    /// Checks this device's request again while it waits for another device's approval, and
-    /// starts syncing once the recovery key is accepted.
     pub async fn poll_enrollment(
         &self,
         core: &Core,
@@ -1894,7 +1814,6 @@ impl Sync {
         }
         match self.enroll(core, lease, None).await {
             Ok(()) => {
-                // Like entering the recovery key, finishing the approval turns sync on.
                 self.set_enabled(services, true).await?;
                 self.start(core, services, lease).await
             }
@@ -1909,10 +1828,6 @@ impl Sync {
         }
     }
 
-    /// Registers (or checks) this device's request for another device's approval. The request
-    /// commits to a nonce kept in memory. The first approver key that arrives is locked: the
-    /// nonce is revealed for it only, and the recovery key is accepted only once the user
-    /// confirmed the resulting code and only when that approver key sealed it.
     pub async fn enroll(
         &self,
         core: &Core,
@@ -2038,7 +1953,6 @@ impl Sync {
                         });
                         return Err(failure(APPROVAL_INTERRUPTED));
                     }
-                    // Revealed again for the same approver key on the next check.
                     Err(_) => return Err(failure(APPROVAL)),
                 }
             }
@@ -2060,13 +1974,9 @@ impl Sync {
             });
             return Err(failure(APPROVAL));
         }
-        // A package that arrives before the user confirmed the code stays unopened; the API
-        // returns it again on the next check.
         if !sealed || !confirmed {
             return Err(failure(APPROVAL));
         }
-        // Claimed before opening: a cancel that lands first keeps the package unopened, and one
-        // that lands later no longer stops this attempt halfway between saving and consuming.
         let package: DeviceEnrollmentPackage = serde_json::from_value(result["package"].clone())
             .map_err(|_| failure("Invalid sealed enrollment"))?;
         if self
@@ -2082,7 +1992,6 @@ impl Sync {
             return Err(failure(APPROVAL_INTERRUPTED));
         };
         if let Err(error) = self.save_recovery(&core.auth, owner, &recovery).await {
-            // Nothing was saved, so cancelling can still stop this attempt.
             self.attempt(owner, &commitment, |enrollment| {
                 enrollment.finishing = false
             });
@@ -2106,8 +2015,6 @@ impl Sync {
         Ok(())
     }
 
-    /// Runs `update` on this device's request while it is still the attempt that committed to
-    /// `commitment` and nothing stopped it; a cancelled or restarted attempt is left alone.
     fn attempt<T>(
         &self,
         owner: &str,
@@ -2124,12 +2031,10 @@ impl Sync {
             .map(update)
     }
 
-    /// Why an attempt that is no longer current ended: its stop reason, or a newer request.
     fn superseded(&self, owner: &str) -> ServiceError {
         failure(self.enrollment_stopped(owner).unwrap_or(APPROVAL))
     }
 
-    /// The Sync page's view of this device: preference, block, status, health and log.
     pub async fn state(&self, core: &Core, services: &Services) -> Result<SyncState> {
         let enabled = self.enabled(services).await?;
         let managed = self.managed(services).await?;
@@ -2199,8 +2104,6 @@ impl Sync {
         })
     }
 
-    /// The Sync page's commands, with shipping's ordering: enabling checks the recovery key
-    /// first, and a device change retries a blocked start.
     pub async fn command(
         &self,
         core: &Core,
@@ -2225,7 +2128,6 @@ impl Sync {
                     }
                     let block = block_for(&error);
                     self.block(owner, block.clone()).await;
-                    // A missing key opens the setup dialog rather than failing the switch.
                     if block == SyncBlock::SetupRequired {
                         return Ok(None);
                     }
@@ -2427,8 +2329,6 @@ fn block_for(error: &desktop_runtime::ServiceError) -> SyncBlock {
     }
 }
 
-/// Seals or denies a reviewed request. The API answers 404 or 409 once the request is gone or
-/// changed, for example after the new device restarted it.
 async fn review_step(
     core: &Core,
     lease: &AuthLease,
@@ -2445,7 +2345,6 @@ async fn review_step(
     Transport::checked(response).map(|_| ())
 }
 
-/// `GET /sync/devices` from a client that approves new devices only explicitly.
 pub(super) async fn devices(core: &Core, lease: &AuthLease) -> Result<Value> {
     Transport::checked(devices_response(core, lease).await?)
 }
@@ -2508,8 +2407,6 @@ fn device(fingerprint: &str) -> Result<&str> {
     Ok(fingerprint)
 }
 
-/// `SyncHealthSection`'s counts: notes with an unresolved version from another device, and
-/// encrypted records this build parked.
 async fn health(services: &Services) -> SyncHealth {
     let pool = services.db.pool();
     let conflicted_notes = sqlx::query_scalar::<_, i64>(

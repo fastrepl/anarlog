@@ -1,8 +1,3 @@
-//! The accessibility tree the native app hands to the OS screen-reader adapter, asserted
-//! node by node: roles, names and states, never pixels. The app runs against
-//! [`platform::A11yPlatform`], which builds the AccessKit tree as if VoiceOver were on but
-//! opens no window and reaches nothing outside the process.
-
 #![cfg(not(target_os = "windows"))]
 
 #[cfg(debug_assertions)]
@@ -35,7 +30,6 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// The main window over the screens harness's fictional library.
     pub fn start() -> Self {
         desktop_gpui::platform::os::go_headless();
         let profile = tempfile::tempdir().unwrap();
@@ -47,8 +41,6 @@ impl Harness {
         Self::open_main(profile, runtime, ready, |_| {})
     }
 
-    /// The main window over the screens library with native startup held once the runtime is
-    /// ready, until the returned sender releases it with a result.
     #[cfg(debug_assertions)]
     pub fn held_startup() -> (
         Self,
@@ -69,9 +61,6 @@ impl Harness {
         (app, release)
     }
 
-    /// The tree of the main window's first frame, which GPUI draws while opening the window,
-    /// before any startup reply can land. `launch` installs what `main` sets up before the
-    /// window opens.
     #[cfg(debug_assertions)]
     pub fn first_frame(launch: impl FnOnce(&RuntimeHandle, &mut gpui::App)) -> (Self, Tree) {
         desktop_gpui::platform::os::go_headless();
@@ -95,8 +84,6 @@ impl Harness {
         (harness, tree)
     }
 
-    /// The main window over shipping data whose startup refused to open: shipping has yet to
-    /// move notes from an older storage folder.
     pub fn refused() -> Self {
         desktop_gpui::platform::os::go_headless();
         let profile = tempfile::tempdir().unwrap();
@@ -116,7 +103,6 @@ impl Harness {
             Startup::shipping(base, "com.hyprnote.staging"),
         )
         .unwrap();
-        // A startup that wrongly opens fails the scenario's assertions instead of hanging it.
         let mut state = runtime.state();
         while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
             futures::executor::block_on(state.changed()).unwrap();
@@ -124,7 +110,6 @@ impl Harness {
         Self::open_main(profile, runtime, ready, |_| {})
     }
 
-    /// The main window over a library that fails to open.
     pub fn unopenable() -> Self {
         desktop_gpui::platform::os::go_headless();
         let profile = tempfile::tempdir().unwrap();
@@ -162,10 +147,7 @@ impl Harness {
                 meeting::upload::FilesGlobal, product, ui::theme::UiFonts, workspace::task,
             };
             UiFonts::init(cx);
-            // The app binds its shortcuts with the native menus, which these tests never install.
             cx.bind_keys(desktop_gpui::native_events::workspace_bindings(cx));
-            // Imports, Reminders, GitHub, file pickers and meeting audio answer from here, never
-            // this machine.
             cx.set_global(product::local::imports::InstalledAppsOverride(Arc::new(
                 NoApps,
             )));
@@ -219,11 +201,7 @@ impl Harness {
         }
     }
 
-    /// Lets runtime replies and timers land, ticks the app as the shipping main loop does (live
-    /// recording state among it), then draws so the tree is current.
     pub fn settle(&self) {
-        // Rendering can create views that start asynchronous queries (e.g. Transcript).
-        // Start those before draining their replies, rather than on the final draw.
         self.draw();
         for _ in 0..20 {
             self.platform
@@ -231,10 +209,6 @@ impl Harness {
                 .advance_clock(Duration::from_millis(50));
             self.tick();
         }
-        // The runtime answers on its own threads, so on a busy machine its replies can outlast
-        // the rounds above. Keep ticking, with the clock still, until the work admitted so far
-        // has answered. A job a test holds on purpose ends the wait once nothing has answered
-        // for a second, and the wait never runs past ten.
         let started = Instant::now();
         let mut answered = self.runtime.metrics().completed;
         let mut last_answer = started;
@@ -280,9 +254,7 @@ impl Harness {
         self.window_tree(self.window.into())
     }
 
-    /// The tree of another window the app opened, such as a standalone note.
     pub fn window_tree(&self, window: AnyWindowHandle) -> Tree {
-        // The first frame after activation only turns the builder on.
         self.draw_window(window);
         self.draw_window(window);
         let state = self.platform.window(window);
@@ -322,8 +294,6 @@ impl Harness {
         self.settle();
     }
 
-    /// Settles until `found` sees what it waits for in the tree, failing with the last tree
-    /// after a bounded number of tries.
     pub fn until<T>(&self, what: &str, found: impl Fn(&Tree) -> Option<T>) -> T {
         for _ in 0..50 {
             if let Some(value) = found(&self.tree()) {
@@ -334,13 +304,10 @@ impl Harness {
         panic!("never saw {what}:\n{}", self.tree().outline());
     }
 
-    /// What VoiceOver does on VO-Space: the node's own Click action, not a pointer event.
     pub fn press(&self, node: accesskit::NodeId) {
         self.act(node, accesskit::Action::Click, None);
     }
 
-    /// A field's value set through accessibility, as VoiceOver or automation sets it, without
-    /// focusing the field.
     pub fn set_value(&self, node: accesskit::NodeId, value: &str) {
         self.act(
             node,
@@ -368,7 +335,6 @@ impl Harness {
         self.settle();
     }
 
-    /// What VoiceOver does when it moves to a control: the node's own Focus action.
     pub fn focus(&self, node: accesskit::NodeId) {
         let state = self.platform.window(self.window.into());
         let state = state.borrow();
@@ -383,7 +349,6 @@ impl Harness {
         self.settle();
     }
 
-    /// A pointer wheel over Home's notes; negative moves the content up.
     pub fn scroll(&self, y: f32) {
         let window: AnyWindowHandle = self.window.into();
         self.app.update(|cx| {
@@ -446,7 +411,6 @@ impl Harness {
         self.settle();
     }
 
-    /// Two clicks at `position` close enough together to count as a double-click.
     #[cfg(target_os = "macos")]
     pub fn double_click(&self, position: gpui::Point<gpui::Pixels>) {
         let modifiers = gpui::Modifiers::default();
@@ -474,7 +438,6 @@ impl Harness {
         }
     }
 
-    /// Double-clicks any window passed on to the macOS title bar's action.
     #[cfg(target_os = "macos")]
     pub fn title_bar_double_clicks(&self) -> usize {
         self.platform
@@ -485,7 +448,6 @@ impl Harness {
             .sum()
     }
 
-    /// The pointer moving to `position` and clicking there, hit-tested like a real click.
     pub fn click(&self, position: gpui::Point<gpui::Pixels>) {
         let modifiers = gpui::Modifiers::default();
         self.pointer([
@@ -510,7 +472,6 @@ impl Harness {
         ]);
     }
 
-    /// The pointer moving to `position` without pressing.
     pub fn hover(&self, position: gpui::Point<gpui::Pixels>) {
         self.pointer([gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
             position,
@@ -519,13 +480,10 @@ impl Harness {
         })]);
     }
 
-    /// A pointer wheel at `position`; negative `y` moves the content up.
     pub fn wheel(&self, position: gpui::Point<gpui::Pixels>, y: f32) {
         self.swipe(position, y, gpui::TouchPhase::Moved);
     }
 
-    /// A trackpad scroll in one phase of a gesture: Started and Ended bracket the fingers being
-    /// down, and macOS sends a flick's coast as Moved after Ended.
     pub fn swipe(&self, position: gpui::Point<gpui::Pixels>, y: f32, phase: gpui::TouchPhase) {
         self.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
             position,
@@ -552,8 +510,6 @@ impl Harness {
     }
 }
 
-/// Onboarding done, Home's GitHub star card answered and the screens library seeded, before any
-/// window exists.
 fn prepare(runtime: &RuntimeHandle) {
     let mut state = runtime.state();
     while !matches!(

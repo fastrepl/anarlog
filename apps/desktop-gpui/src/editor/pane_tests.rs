@@ -1,5 +1,3 @@
-//! The note editor driven through GPUI test input: find & replace, drops and image resizing.
-
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use desktop_runtime::{DocumentSnapshot, Profile, RuntimeHandle, SessionId};
@@ -20,8 +18,6 @@ use super::{
 use crate::contracts::{EditorInit, LaneContext};
 use crate::test_support::wait_until;
 
-/// The editor beside a draggable timeline note, inside a parent that records the drops the
-/// editor leaves to it (as the note does for a recording).
 struct Harness {
     editor: Entity<EditorPane>,
     passed: Rc<RefCell<Vec<PathBuf>>>,
@@ -110,7 +106,6 @@ fn frame(cx: &mut VisualTestContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// Draws, then runs foreground work until `done`, letting the runtime's replies land.
 #[track_caller]
 fn settle(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) {
     wait_until(cx.executor(), "the editor settle", || {
@@ -153,7 +148,6 @@ fn replace_moves_to_the_next_match_and_replace_all_is_one_undo(cx: &mut TestAppC
         editor.find_step(true, cx);
         editor.replace_found("cat", false, cx);
     });
-    // The replaced match is gone and the next one ("Fish") is current.
     assert_eq!(editor.update(cx, |editor, _| editor.find_status()), (1, 3));
     assert_eq!(
         texts(&editor, cx),
@@ -270,7 +264,6 @@ fn dropped_files_attach_at_the_drop_but_a_lone_recording_goes_to_the_note(cx: &m
     );
     assert_eq!(passed.borrow().len(), 1);
 
-    // With other files, the recording still goes to the note's upload while they attach.
     let session = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
     drop(cx, vec![photo, recording]);
     let uploads = cx.update(|_, cx| crate::meeting::upload::Uploads::global(cx));
@@ -342,7 +335,6 @@ fn pasted_images_fill_the_column_at_their_aspect_ratio(cx: &mut TestAppContext) 
             editor.read_with(cx, |editor, _| !editor.is_attachment_importing())
         });
     }
-    // Each image's rendered width, its column's width, and its row's height.
     let blocks = |cx: &mut VisualTestContext| {
         editor.read_with(cx, |editor, _| {
             let root = &editor.model.as_ref().unwrap().document.root;
@@ -366,7 +358,6 @@ fn pasted_images_fill_the_column_at_their_aspect_ratio(cx: &mut TestAppContext) 
     });
     let blocks = blocks(cx).unwrap();
     let close = |a: gpui::Pixels, b: gpui::Pixels| (a - b).abs() < px(1.);
-    // Rows are the image plus 4px of padding above and below.
     let (wide, column, row) = blocks[0];
     assert!(column < px(3000.));
     assert!(
@@ -468,7 +459,6 @@ fn a_plain_click_on_a_github_chip_opens_its_task_tab_and_leaves_the_caret(cx: &m
     );
 }
 
-/// A rich paste into a code block once kept only the first copied block.
 #[gpui::test]
 fn a_rich_paste_into_code_keeps_every_copied_block(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(
@@ -498,9 +488,6 @@ fn a_rich_paste_into_code_keeps_every_copied_block(cx: &mut TestAppContext) {
     assert_eq!(texts(&editor, cx), ["codeone\n\ntwo"]);
 }
 
-/// Code paste once normalized its text on the foreground thread, stalling the app on a large
-/// clipboard. Prepared off it, the paste lands only where the selection still is, in the same
-/// document.
 #[gpui::test]
 fn a_code_paste_lands_only_if_the_selection_holds_while_it_is_prepared(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(
@@ -524,7 +511,6 @@ fn a_code_paste_lands_only_if_the_selection_holds_while_it_is_prepared(cx: &mut 
     });
     cx.run_until_parked();
     assert_eq!(texts(&editor, cx), ["code\none\ntwo"]);
-    // A remote revision loaded meanwhile is a new model that can match the revision and caret.
     editor.update(cx, |editor, cx| {
         editor.paste("three".into(), None, false, cx);
         let model = editor.model.as_ref().unwrap();
@@ -565,7 +551,6 @@ fn image_resize_escape_cancels_and_clamps_to_narrow_container(cx: &mut TestAppCo
             .id
     });
 
-    // Escape during active resize drag cancels without altering stored editorWidth.
     editor.update_in(cx, |editor, window, cx| {
         editor.focus.focus(window, cx);
         editor.resize = Some(super::pane::ImageResize {
@@ -585,7 +570,6 @@ fn image_resize_escape_cancels_and_clamps_to_narrow_container(cx: &mut TestAppCo
         json!(50)
     );
 
-    // Narrow container width clamps resize_move even when resize.max started wider.
     editor.update(cx, |editor, cx| {
         editor.image_container_widths.insert(id, px(500.));
         editor.resize = Some(super::pane::ImageResize {
@@ -607,8 +591,6 @@ fn image_resize_escape_cancels_and_clamps_to_narrow_container(cx: &mut TestAppCo
         json!(100.)
     );
 
-    // Narrowing the column before mouse-up (without another pointer move) commits the
-    // previewed capped width relative to the narrowed column instead of snapping.
     editor.update(cx, |editor, cx| {
         editor.image_container_widths.insert(id, px(500.));
         editor.resize = Some(super::pane::ImageResize {
@@ -700,7 +682,6 @@ fn spellcheck_context_menu_replaces_ignores_learns_and_skips_code(cx: &mut TestA
     });
     assert!(editor.read_with(cx, |editor, _| editor.row_misspellings(code_id).is_empty()));
 
-    // Right-click on "speling" opens the spellcheck menu with suggestion "spelling".
     let target = editor.read_with(cx, |editor, _| {
         let layout = editor.layouts.get(&para_id).unwrap();
         let rects = layout.byte_rects(4..11);
@@ -718,13 +699,11 @@ fn spellcheck_context_menu_replaces_ignores_learns_and_skips_code(cx: &mut TestA
     });
     assert_eq!(suggestions, ["spelling"]);
 
-    // Accepting the first suggestion replaces "speling" with "spelling".
     editor.update_in(cx, |editor, window, cx| {
         editor.activate_spell_menu_selection(window, cx)
     });
     assert_eq!(texts(&editor, cx)[0], "Fix spelling and wrogn");
 
-    // Learning "wrogn" notifies the backend and clears remaining misspellings.
     settle(cx, |cx| {
         editor.read_with(cx, |editor, _| editor.row_misspellings(para_id).len() == 1)
     });
@@ -804,7 +783,6 @@ fn title_and_editor_focus_transitions_preserve_cursor_and_transfer_text(cx: &mut
     });
     frame(cx);
 
-    // Tab from breadcrumb title moves focus to editor start.
     title.update_in(cx, |title, window, cx| {
         title.focus_handle(cx).focus(window, cx);
         title.buffer.move_to(0, false);
@@ -813,18 +791,15 @@ fn title_and_editor_focus_transitions_preserve_cursor_and_transfer_text(cx: &mut
     frame(cx);
     assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
 
-    // Tab in plain paragraph is absorbed cleanly without emitting an error banner.
     cx.simulate_keystrokes("tab");
     frame(cx);
     assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
     assert!(editor.read_with(cx, |e, _| e.message.is_empty()));
 
-    // Shift+Tab on first block returns focus to the breadcrumb title.
     cx.simulate_keystrokes("shift-tab");
     frame(cx);
     assert!(cx.update(|window, cx| title.focus_handle(cx).is_focused(window)));
 
-    // Enter mid-title splits "Hello world" -> "Hello" in title and " world" prepended to editor.
     title.update_in(cx, |title, window, cx| {
         title.focus_handle(cx).focus(window, cx);
         title.buffer.move_to(5, false);
@@ -835,7 +810,6 @@ fn title_and_editor_focus_transitions_preserve_cursor_and_transfer_text(cx: &mut
     assert_eq!(texts(&editor, cx)[0], " worldBody text");
     assert!(cx.update(|window, cx| editor.read(cx).focus.is_focused(window)));
 
-    // ArrowUp on first row returns focus back to title.
     cx.simulate_keystrokes("up");
     frame(cx);
     assert!(cx.update(|window, cx| title.focus_handle(cx).is_focused(window)));
@@ -877,7 +851,6 @@ fn link_input_entity_commits_on_submit_prepopulates_and_dismisses(cx: &mut TestA
         Some("https://anarlog.so".into())
     );
 
-    // Reopening pre-populates existing href and Escape dismisses back to editor.
     editor.update_in(cx, |editor, window, cx| editor.open_link_editor(window, cx));
     frame(cx);
     let existing = editor.read_with(cx, |e, cx| {
@@ -900,7 +873,6 @@ fn link_input_entity_commits_on_submit_prepopulates_and_dismisses(cx: &mut TestA
 #[gpui::test]
 fn drag_scroll_sign_word_block_drag_and_cmd_a_shift_click(cx: &mut TestAppContext) {
     let viewport = gpui::Bounds::new(point(px(0.), px(100.)), gpui::size(px(400.), px(200.)));
-    // Above viewport top scrolls UP (negative delta); below bottom scrolls DOWN (positive delta).
     assert!(super::pane::drag_scroll_delta(px(80.), viewport) < px(0.));
     assert!(super::pane::drag_scroll_delta(px(320.), viewport) > px(0.));
     assert_eq!(super::pane::drag_scroll_delta(px(200.), viewport), px(0.));
@@ -923,7 +895,6 @@ fn drag_scroll_sign_word_block_drag_and_cmd_a_shift_click(cx: &mut TestAppContex
         })
     });
 
-    // Double-click "alpha" then drag into "gamma" extends by whole words ("alpha beta gamma").
     let (pt_alpha, pt_gamma, pt_second) = editor.read_with(cx, |e, _| {
         let l1 = e.layouts.get(&p1_id).unwrap();
         let l2 = e.layouts.get(&p2_id).unwrap();
@@ -945,7 +916,6 @@ fn drag_scroll_sign_word_block_drag_and_cmd_a_shift_click(cx: &mut TestAppContex
     let sel = editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection);
     assert_eq!((sel.anchor, sel.head), (1, 17));
 
-    // Triple-click paragraph 1 then drag into paragraph 2 extends across whole blocks.
     cx.simulate_event(gpui::MouseDownEvent {
         position: pt_alpha,
         modifiers: Modifiers::none(),
@@ -961,7 +931,6 @@ fn drag_scroll_sign_word_block_drag_and_cmd_a_shift_click(cx: &mut TestAppContex
     });
     assert_eq!((sel.anchor, sel.head), (1, end));
 
-    // Cmd+A followed by Shift-click in paragraph 2 extends cleanly without structural error.
     editor.update(cx, |e, _| {
         let model = e.model.as_mut().unwrap();
         model.select(super::model::Selection {
@@ -992,7 +961,6 @@ fn accesskit_editor_actions_update_selection_and_plain_text(cx: &mut TestAppCont
     frame(cx);
     assert_eq!(texts(&editor, cx), ["one", "two"]);
 
-    // Emit real AccessKit TextRuns and verify real emitted NodeIds resolve back into ProseMirror.
     editor.update(cx, |editor, _| {
         let model = editor.model.as_mut().unwrap();
         let mut sink = TestA11ySink::new(gpui::Role::MultilineTextInput);
@@ -1080,7 +1048,6 @@ fn drop_on_image_boundary_preserves_selection_and_block_drop_agrees_with_model(
     assert_eq!(blocks[3]["type"], "fileAttachment");
     assert_eq!(blocks[4]["content"][0]["text"], "abcdef");
 
-    // Caret in first half of paragraph resolves before the paragraph; second half resolves after.
     editor.read_with(cx, |e, _| {
         let doc = &e.model.as_ref().unwrap().document;
         let para_idx = (0..doc.root.children.len())
@@ -1129,7 +1096,6 @@ fn title_enter_preserves_suffix_while_loading_and_splits_atom_only_notes(cx: &mu
     let (title, editor) = harness.read_with(cx, |h, _| (h.title.clone(), h.editor.clone()));
     settle(cx, |cx| editor.read_with(cx, |e, _| e.model.is_some()));
 
-    // Simulate an unloaded editor model: Enter in title must keep the suffix intact.
     let saved_model = editor.update(cx, |e, _| e.model.take());
     frame(cx);
     title.update_in(cx, |t, window, cx| {
@@ -1143,7 +1109,6 @@ fn title_enter_preserves_suffix_while_loading_and_splits_atom_only_notes(cx: &mu
         "Project notes"
     );
 
-    // Restore model as a divider-only note: Enter transfers " notes" into a new paragraph.
     editor.update(cx, |e, cx| {
         e.model = saved_model;
         let model = e.model.as_mut().unwrap();
@@ -1203,7 +1168,6 @@ fn select_all_clears_selected_image_and_macos_shifted_list_shortcuts_work(cx: &m
     frame(cx);
     assert_eq!(texts(&editor, cx), [""]);
 
-    // Native macOS GPUI shifted list keystrokes (`&`, `*`, `(` with shift cleared).
     editor.update_in(cx, |e, window, cx| {
         let model = e.model.as_mut().unwrap();
         let before = model.revision;
@@ -1257,8 +1221,6 @@ fn windows_altgr_text_is_typed_instead_of_running_ctrl_shortcuts(cx: &mut TestAp
     } else {
         altgr.control = true;
     }
-    // Windows reports AltGr as Ctrl+Alt (Polish `ą`, Spanish `@`) and inserts the
-    // character through WM_CHAR after the key event.
     for (key, typed) in [("a", "ą"), ("2", "@")] {
         cx.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke {
@@ -1278,8 +1240,6 @@ fn windows_altgr_text_is_typed_instead_of_running_ctrl_shortcuts(cx: &mut TestAp
     assert_eq!(body(&editor, cx)["content"][0]["type"], "paragraph");
 }
 
-/// A native spelling menu stays open across a shared-note update, which replaces the document
-/// and restarts its revision, so the old range passed the revision check and overwrote text.
 #[gpui::test]
 fn native_spelling_pick_after_document_replacement_is_dropped(cx: &mut TestAppContext) {
     let shared = |text: &str| {
@@ -1350,7 +1310,6 @@ fn spellcheck_discards_stale_menu_and_invalidates_on_formatting_and_generation(
         editor.read_with(cx, |e, _| e.row_misspellings(para_id).len() == 1)
     });
 
-    // Open menu on "speling", then mutate the document directly before applying suggestion.
     let target = editor.read_with(cx, |e, _| {
         e.layouts.get(&para_id).unwrap().byte_rects(4..11)[0].center()
     });
@@ -1361,12 +1320,10 @@ fn spellcheck_discards_stale_menu_and_invalidates_on_formatting_and_generation(
     editor.update_in(cx, |e, window, cx| {
         let model = e.model.as_mut().unwrap();
         model.replace(1..1, "Please ").unwrap();
-        // Applying the stale suggestion must be discarded because revision changed.
         e.apply_spell_suggestion("spelling", window, cx);
     });
     assert_eq!(texts(&editor, cx)[0], "Please Fix speling");
 
-    // Inline code formatting immediately invalidates cached misspellings on that word.
     editor.update(cx, |e, cx| {
         let model = e.model.as_mut().unwrap();
         let before = model.revision;
@@ -1403,7 +1360,6 @@ fn spellcheck_discards_stale_menu_and_invalidates_on_formatting_and_generation(
         "code-formatted word must not retain cached misspelling underline"
     );
 
-    // Converting the block to a codeBlock also clears cached misspellings immediately.
     editor.update(cx, |e, cx| {
         let model = e.model.as_mut().unwrap();
         let before = model.revision;
@@ -1471,7 +1427,6 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
         })
     });
 
-    // Hard-break-only selection produces a visible sliver rectangle on the preceding visual row.
     editor.read_with(cx, |e, _| {
         let l2 = e.layouts.get(&p2_id).unwrap();
         let rects = l2.byte_rects(1..2);
@@ -1479,7 +1434,6 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
         assert!(rects[0].size.width > px(0.));
     });
 
-    // Modifier-click on the right edge of the final glyph of a link still activates the link.
     let opened = Rc::new(RefCell::new(Vec::<String>::new()));
     let opened_sub = opened.clone();
     cx.update(|_, cx| {
@@ -1505,7 +1459,6 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
     cx.simulate_mouse_up(right_edge_of_link, MouseButton::Left, secondary);
     assert_eq!(*opened.borrow(), ["https://anarlog.so"]);
 
-    // Flush so the editor is genuinely clean; blurring outside the editing session reloads remote.
     let flushed = editor.update(cx, |e, _| e.flush());
     block_on(flushed).unwrap().unwrap();
     settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
@@ -1517,7 +1470,6 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
         .to_string()
         .into();
 
-    // Focusing link URL field on a clean editor preserves selection and defers the remote reload.
     cx.update(|window, _| window.activate_window());
     cx.run_until_parked();
     editor.update_in(cx, |e, window, cx| {
@@ -1535,7 +1487,6 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
     let sel = editor.read_with(cx, |e, _| e.model.as_ref().unwrap().selection);
     assert_eq!((sel.anchor, sel.head), (1, 6));
 
-    // Blurring the link input outside the editor drains the deferred remote revision.
     editor.update_in(cx, |e, window, cx| {
         e.init.return_focus.focus(window, cx);
     });
@@ -1549,7 +1500,6 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
         );
     });
 
-    // Submitting a URL while another remote revision is deferred applies the link cleanly.
     let mut remote_snapshot_2 = remote_snapshot;
     remote_snapshot_2.observed_seq = None;
     remote_snapshot_2.updated_at = "2099-01-01T00:00:02.000Z".into();
@@ -1639,7 +1589,6 @@ fn dropping_attachment_onto_nested_image_inserts_into_list_item(cx: &mut TestApp
     });
     let img_bounds = editor.read_with(cx, |e, _| e.image_bounds.get(&img_id).unwrap().1);
 
-    // Nested image must not initiate a top-level BlockDrag when dragged across the note.
     cx.simulate_mouse_down(img_bounds.center(), MouseButton::Left, Modifiers::none());
     cx.simulate_mouse_move(
         point(img_bounds.center().x, img_bounds.top() - px(24.)),
@@ -1656,7 +1605,6 @@ fn dropping_attachment_onto_nested_image_inserts_into_list_item(cx: &mut TestApp
         Modifiers::none(),
     );
 
-    // Exercise `drop_hit` end-to-end over the nested image's top and bottom halves.
     let top_point = point(img_bounds.center().x, img_bounds.top() + px(1.));
     let bottom_point = point(img_bounds.center().x, img_bounds.bottom() - px(1.));
     let (top_target, bottom_target) = editor.read_with(cx, |e, _| {
@@ -1767,8 +1715,6 @@ fn partial_cut_across_image_only_first_cell_preserves_table_columns_and_failed_c
     assert_eq!(row1[0]["content"][0]["content"][0]["text"], "c");
     assert_eq!(row1[1]["content"][0]["content"][0]["text"], "d");
 
-    // Failed Cut (selection containing a future/unknown node) must report error without
-    // mutating the clipboard.
     cx.write_to_clipboard(gpui::ClipboardItem::new_string("keep-clipboard".into()));
     editor.update_in(cx, |e, window, cx| {
         let model = e.model.as_mut().unwrap();
@@ -1835,7 +1781,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
 
     let signed_out_account = || crate::product::account::Account::default();
 
-    // Cloud Sync is off while the file is added, so it starts local-only.
     cx.update(|_, cx| {
         crate::product::account::set(pro_account(), cx);
         crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
@@ -1865,9 +1810,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     frame(cx);
     cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
 
-    // Wire the real attachment sync watcher so `AttachmentSyncTrigger` wakes it and its pass
-    // completion drives `bump_attachments_synced(cx)` without manual counter bumps, including
-    // DeleteOnly cleanup passes after downgrade.
     let object_key = format!("ws/{}.anb1", uuid::Uuid::new_v4());
     let upload_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let delete_seen = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2094,7 +2036,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     });
     cx.run_until_parked();
 
-    // An attachment added while Cloud Sync was off stays local-only (`cloud_sync_enabled = 0`).
     let initial = editor
         .read_with(cx, |editor, _| {
             editor.attachment_backup_state(&doc_id).cloned()
@@ -2104,8 +2045,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert!(!initial.backed_up);
     assert_eq!(initial.status(), super::AttachmentBackupStatus::LocalOnly);
 
-    // 0. Persisted SQLite cloud_sync_enabled = false must block enabling a new backup even while
-    // the editor's in-memory CloudSyncPreference cache is still enabled (`read_cloud_sync_enabled`).
     block_on(
         runtime
             .submit(|services| async move {
@@ -2159,7 +2098,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert_eq!(flag_persisted_off, 0);
     assert_eq!(jobs_persisted_off, 0);
 
-    // Re-enable persisted & cached cloud sync before testing upload lifecycle.
     block_on(
         runtime
             .submit(|services| async move {
@@ -2181,8 +2119,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     });
     frame(cx);
 
-    // 1. Terminal upload failure (e.g. HTTP 507) bumps `AttachmentsSynced` and surfaces `Failed`
-    // instead of leaving the card stuck in `Syncing`.
     fail_next_upload.store(true, std::sync::atomic::Ordering::Release);
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
@@ -2205,7 +2141,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert!(after_fail.upload_failed);
     assert_eq!(after_fail.status(), super::AttachmentBackupStatus::Failed);
 
-    // Turning off a failed backup returns cleanly to LocalOnly and completes the failed job.
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
     });
@@ -2220,8 +2155,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         })
     });
 
-    // 2. Toggle cloud backup ON (`0 -> 1`): persists flag, enqueues upload job, wakes the real
-    // watcher via `AttachmentSyncTrigger`, and refreshes editor state to `Syncing`.
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
     });
@@ -2276,8 +2209,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert_eq!(flag_on, 1);
     assert_eq!(upload_jobs, 1);
 
-    // 3. Release the watcher's upload completion: the watcher itself bumps `AttachmentsSynced`,
-    // refreshing the open editor from `Syncing` to `BackedUp`.
     release_upload_tx.send(()).unwrap();
     settle(cx, |cx| {
         editor.read_with(cx, |editor, _| {
@@ -2287,7 +2218,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         })
     });
 
-    // 4. Signed-out account and read-only mode remain blocked from disabling an existing backup.
     cx.update(|_, cx| {
         crate::product::account::set(signed_out_account(), cx);
     });
@@ -2319,9 +2249,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     frame(cx);
     assert!(!editor.read_with(cx, |editor, _| editor.attachment_backup_pending(&doc_id)));
 
-    // 5. Downgraded signed-in owner on a writable note CANNOT enable new backups, CAN disable an
-    // existing backup, wakes the watcher in DeleteOnly mode, transitions `Removing` -> `LocalOnly`,
-    // and then cannot re-enable backup.
     editor.update(cx, |editor, cx| {
         editor.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
@@ -2337,9 +2264,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         "downgraded signed-in owner must retain an interactive removal switch for an existing backup"
     );
 
-    // 5a. If removal hits a terminal failure (e.g. HTTP 400 on downgraded owner delete), the
-    // card surfaces `Failed` (`removal_failed() == true`) instead of staying stuck in `Removing…`,
-    // and keeps an interactive retry control that retries removal without enabling backup again.
     fail_next_delete.store(true, std::sync::atomic::Ordering::Release);
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
@@ -2376,8 +2300,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         "downgraded signed-in owner must retain an interactive retry control when backup removal fails"
     );
 
-    // Retrying removal (`enabled = false`) queues a fresh delete job without re-enabling backup,
-    // enters `Removing`, and drains to `LocalOnly`.
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), false, cx);
     });
@@ -2403,7 +2325,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         after_disable.status(),
         super::AttachmentBackupStatus::Removing
     );
-    // While removing (`!enabled && backed_up`), downgraded owner sees status only (no re-enable switch).
     frame(cx);
     assert!(
         editor
@@ -2443,8 +2364,6 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
     assert_eq!(flag_off, 0);
     assert_eq!(delete_jobs, 1);
 
-    // Once the DeleteOnly pass clears `cloud_object_key`, the watcher notifies the editor and
-    // status transitions from `Removing` to `LocalOnly`.
     release_delete_tx.send(()).unwrap();
     settle(cx, |cx| {
         editor.read_with(cx, |editor, _| {
@@ -2454,14 +2373,12 @@ fn toggling_note_attachment_cloud_backup_updates_db_jobs_and_editor_state(cx: &m
         })
     });
 
-    // Downgraded owner must be blocked from enabling backup again once removed.
     editor.update(cx, |editor, cx| {
         editor.toggle_attachment_cloud_backup(doc_id.clone(), catalog_id.clone(), true, cx);
     });
     frame(cx);
     assert!(!editor.read_with(cx, |editor, _| editor.attachment_backup_pending(&doc_id)));
 
-    // 6. Pro account with read-only mode also refuses enabling private cloud backup.
     cx.update(|_, cx| {
         crate::product::account::set(pro_account(), cx);
     });
@@ -2540,9 +2457,6 @@ fn pathless_attachment_with_failed_removal_keeps_retry_control_while_open_unavai
     });
     frame(cx);
 
-    // Simulate the local file disappearing during opt-out while the preservation download failed
-    // terminally: `cloud_sync_enabled = 0`, `cloud_object_key` still present, `availability = 'absent'`,
-    // and a failed download job.
     std::fs::remove_file(&vault_copy_path).unwrap();
     let object_key = format!("ws/{}.anb1", uuid::Uuid::new_v4());
     {
@@ -2613,8 +2527,6 @@ fn pathless_attachment_with_failed_removal_keeps_retry_control_while_open_unavai
     });
     frame(cx);
 
-    // Open stays unavailable while the local file is missing, yet the pathless error card surfaces
-    // the failed removal state and an interactive retry-removal control for the eligible owner.
     assert!(
         block_on(service.resolve(
             session.clone(),
@@ -2637,7 +2549,6 @@ fn pathless_attachment_with_failed_removal_keeps_retry_control_while_open_unavai
     assert!(!failed_backup.enabled);
     assert!(failed_backup.backed_up);
 
-    // Editor resolution must not silently overwrite the failed preservation download back to queued.
     let failed_phase: String = block_on(
         runtime
             .submit(|services| async move {
@@ -2663,9 +2574,6 @@ fn pathless_attachment_with_failed_removal_keeps_retry_control_while_open_unavai
         "eligible owner must get an interactive retry-removal control on the pathless error card"
     );
 
-    // Tabbing from the editor focuses the retry control on the pathless card, and pressing Space
-    // retries removal (re-queueing preservation download without re-enabling backup or removing the
-    // attachment from the document).
     editor.update_in(cx, |editor, window, cx| {
         editor.focus.focus(window, cx);
     });
@@ -2737,7 +2645,6 @@ fn pathless_attachment_with_failed_removal_keeps_retry_control_while_open_unavai
     assert_eq!(old_phase, "completed");
     assert_eq!(queued_downloads, 1);
 
-    // Signing out hides the backup control on the pathless card.
     cx.update(|_, cx| {
         crate::product::account::set(crate::product::account::Account::default(), cx);
     });
@@ -2783,7 +2690,6 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
             },
             cx,
         );
-        // Cloud Sync is off while the files are added, so they start local-only.
         crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
     });
 
@@ -2810,8 +2716,6 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
     frame(cx);
     cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
 
-    // Without any pointer hover or image selection, both the PDF and the newly imported LocalOnly
-    // image expose keyboard-focusable cloud backup switches.
     assert!(editor.read_with(cx, |editor, _| editor.selected_image.is_none()));
     let handles = editor.read_with(cx, |editor, _| {
         editor.rendered_attachment_backup_focus_handles()
@@ -2822,7 +2726,6 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
         "both file and LocalOnly image must render focusable backup controls without hover"
     );
 
-    // Tab from editor focuses the first backup switch; Space enables backup and Enter disables it.
     editor.update_in(cx, |editor, window, cx| {
         editor.focus.focus(window, cx);
     });
@@ -2854,8 +2757,6 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
         })
     });
 
-    // Tab moves to the newly imported LocalOnly image's backup switch; Space activates it without
-    // hover or pointer selection.
     cx.simulate_keystrokes("tab");
     frame(cx);
     assert!(
@@ -2872,12 +2773,10 @@ fn keyboard_focus_and_local_only_image_expose_cloud_backup_switch_without_hover(
         })
     });
 
-    // Shift+Tab moves back to the previous backup switch.
     cx.simulate_keystrokes("shift-tab");
     frame(cx);
     assert!(cx.update(|window, _| handles[0].is_focused(window)));
 
-    // Read-only mode hides interactive backup controls on both files and images.
     editor.update(cx, |editor, cx| {
         editor.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
     });
@@ -2948,7 +2847,6 @@ fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attac
     std::fs::write(&pdf2_path, b"%PDF-1.7-second").unwrap();
     let pdf2 = block_on(service.import(session.clone(), pdf2_path)).unwrap();
 
-    // Place standalone PDF 1 -> table with image in cell -> standalone PDF 2 far below the fold.
     content.push(json!({
         "type": "fileAttachment",
         "attrs": {"attachmentId": pdf1.id, "name": pdf1.name, "mimeType": pdf1.mime, "size": pdf1.size}
@@ -3008,7 +2906,6 @@ fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attac
         "attachments at bottom of long note should start offscreen and unrendered"
     );
 
-    // 1. Pressing Tab from paragraph 0 at the top must reveal, resolve, and focus offscreen PDF 1.
     editor.update_in(cx, |editor, window, cx| {
         editor.focus.focus(window, cx);
     });
@@ -3022,7 +2919,6 @@ fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attac
             .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
     });
 
-    // 2. Pressing Tab from PDF 1 must land on the image inside the table cell (not skip to PDF 2).
     cx.simulate_keystrokes("tab");
     settle(cx, |cx| {
         editor
@@ -3032,7 +2928,6 @@ fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attac
             .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
     });
 
-    // 3. Pressing Tab from the table-cell image moves to standalone PDF 2 below the table.
     cx.simulate_keystrokes("tab");
     settle(cx, |cx| {
         editor
@@ -3042,7 +2937,6 @@ fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attac
             .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
     });
 
-    // 4. Shift+Tab traverses back in reverse document order: PDF 2 -> table-cell image -> PDF 1.
     cx.simulate_keystrokes("shift-tab");
     settle(cx, |cx| {
         editor
@@ -3104,7 +2998,6 @@ fn external_backend_supports_read_only_and_editable_modes_without_journal(cx: &m
         .detach();
     });
 
-    // Read-only external editor refuses edits.
     editor.update(cx, |e, cx| {
         let model = e.model.as_mut().unwrap();
         let before = model.revision;
@@ -3114,7 +3007,6 @@ fn external_backend_supports_read_only_and_editable_modes_without_journal(cx: &m
     });
     assert!(changed.borrow().is_empty());
 
-    // Switching to editable external document allows edits and emits EditorExternalEvent::Changed.
     let editable_doc = Document::parse(
         json!({"type": "doc", "content": [paragraph("Editable body")]})
             .to_string()
@@ -3170,7 +3062,6 @@ fn comment_anchor_highlight_click_and_selection_comment_action_emit_events(
         .detach();
     });
 
-    // Anchored on "beta" (pos 7..11 in "Alpha beta gamma").
     editor.update(cx, |e, cx| {
         e.set_can_comment(true, cx);
         e.set_comment_anchors(
@@ -3186,7 +3077,6 @@ fn comment_anchor_highlight_click_and_selection_comment_action_emit_events(
         editor.read_with(cx, |e, _| e.layouts.contains_key(&p_id))
     });
 
-    // Click geometrically inside the highlighted "beta" rect -> activates thread and emits AnchorClicked.
     let beta_point = editor.read_with(cx, |e, _| {
         let layout = e.layouts.get(&p_id).expect("row layout");
         let rect = layout.line_rects(7, 11).into_iter().next().expect("rect");
@@ -3208,7 +3098,6 @@ fn comment_anchor_highlight_click_and_selection_comment_action_emit_events(
             if comment_ids.first().map(|s| s.as_ref()) == Some("c-beta")
     )));
 
-    // Selecting "gamma" (pos 12..17) and invoking comment action emits CommentSelectionRequested.
     editor.update(cx, |e, cx| {
         e.model.as_mut().unwrap().select(super::model::Selection {
             anchor: 12,
@@ -3223,7 +3112,6 @@ fn comment_anchor_highlight_click_and_selection_comment_action_emit_events(
             if anchor.quote_exact == "gamma" && anchor.from_hint == Some(12) && anchor.to_hint == Some(17)
     )));
 
-    // Editing before the anchor shifts it cleanly via Mapping::map_anchor.
     editor.update(cx, |e, cx| {
         let model = e.model.as_mut().unwrap();
         let before = model.revision;
@@ -3302,7 +3190,6 @@ fn a11y_editor_map_preserves_soft_wrap_end_affinity_round_trip(cx: &mut TestAppC
         (run0, run0_len, run1, pos0)
     });
 
-    // Install map and drive EditorPane::apply_a11y_selection targeting the end of row 0.
     editor.update(cx, |editor, cx| {
         let model = editor.model.as_ref().unwrap();
         let mut sink = TestA11ySink::new(gpui::Role::MultilineTextInput);
@@ -3335,7 +3222,6 @@ fn a11y_editor_map_preserves_soft_wrap_end_affinity_round_trip(cx: &mut TestAppC
         );
         assert_eq!(editor.model.as_ref().unwrap().selection.head, wrap_doc_pos);
 
-        // Re-emitting with focus_wrap_end == true lands focus on run0 end, not run1 start.
         let model = editor.model.as_ref().unwrap();
         let mut sink = TestA11ySink::new(gpui::Role::MultilineTextInput);
         super::accessibility::emit_editor_a11y_with_affinity(
@@ -3357,7 +3243,6 @@ fn a11y_editor_map_preserves_soft_wrap_end_affinity_round_trip(cx: &mut TestAppC
         );
     });
 
-    // Targeting start of row 1 clears wrap_end and re-emits focus on run1 start.
     editor.update(cx, |editor, cx| {
         let pos = gpui::accesskit::TextPosition {
             node: run1_id,
@@ -3429,8 +3314,6 @@ fn external_shared_editor_disables_underline_and_canonicalizes_enter_blank_parag
         )
     });
 
-    // External shared-note editor excludes underline from toolbar capabilities, keyboard shortcut,
-    // and direct mark toggles / HTML input rules, while allowing bold.
     editor.update(cx, |editor, cx| {
         assert!(!editor.supports_mark("underline"));
         assert!(editor.supports_mark("bold"));
@@ -3460,7 +3343,6 @@ fn external_shared_editor_disables_underline_and_canonicalizes_enter_blank_parag
         );
     });
 
-    // Pressing Secondary+U on selected text must not add an underline mark.
     editor.update(cx, |editor, cx| {
         editor
             .model
@@ -3483,8 +3365,6 @@ fn external_shared_editor_disables_underline_and_canonicalizes_enter_blank_parag
         "Secondary+U must not add underline in external shared-note editor"
     );
 
-    // Pressing Enter at the end of a paragraph creates a trailing blank paragraph whose raw
-    // editor JSON has `"content": []`, which canonicalization must omit to match api-sync.
     editor.update(cx, |editor, cx| {
         let model = editor.model.as_mut().unwrap();
         let end = model.document.units();
@@ -3692,7 +3572,6 @@ fn memo_edits_do_not_advance_share_revisions_while_summary_edits_do(cx: &mut Tes
     let revisions = cx.update(|_, cx| cx.default_global::<super::holds::EditorRevisions>().clone());
     assert_eq!(revisions.current(&session), 0);
 
-    // Typing in the memo editor must NOT advance share-source revisions.
     let memo_edit = Document::parse(
         json!({"type": "doc", "content": [paragraph("Memo note")]})
             .to_string()
@@ -3712,7 +3591,6 @@ fn memo_edits_do_not_advance_share_revisions_while_summary_edits_do(cx: &mut Tes
         "memo edits must not advance publication-source EditorRevisions"
     );
 
-    // Editing the summary editor MUST advance share-source revisions.
     let summary_edit = Document::parse(
         json!({"type": "doc", "content": [paragraph("Edited summary")]})
             .to_string()
@@ -3748,7 +3626,6 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
     let runtime = fixture._runtime.clone();
     let doc_id = editor.read_with(cx, |e, _| e.init.document.id.clone());
 
-    // Flush the fixture's initial edit so both editor and SaveJournal are genuinely clean.
     let flushed = editor.update(cx, |e, _| e.flush());
     block_on(flushed).unwrap().unwrap();
     settle(cx, |cx| {
@@ -3777,7 +3654,6 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
     };
     let clean_updated_at = updated_at();
 
-    // 1. Spurious IME unmark_text on a clean writable editor must not publish/dirty SaveJournal.
     editor.update_in(cx, |e, window, cx| {
         EntityInputHandler::unmark_text(e, window, cx);
     });
@@ -3788,7 +3664,6 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
     });
     assert_eq!(updated_at(), clean_updated_at);
 
-    // 2. Spurious IME unmark_text on a read-only editor must never publish/write to SQLite.
     editor.update_in(cx, |e, window, cx| {
         e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         EntityInputHandler::unmark_text(e, window, cx);
@@ -3800,7 +3675,6 @@ fn unmark_text_on_clean_or_read_only_editor_does_not_publish_to_journal(cx: &mut
     });
     assert_eq!(updated_at(), clean_updated_at);
 
-    // 3. Real IME composition on a writable editor stays unpublished until unmark_text commits.
     editor.update_in(cx, |e, window, cx| {
         e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         let start = e.model.as_ref().unwrap().document.edge_caret(true);
@@ -3830,9 +3704,6 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
 ) {
     use gpui::EntityInputHandler;
 
-    // 1. External (shared-note) editor: writable unmark_text emits EditorExternalEvent::Changed,
-    // while read-only unmark_text clears the active mark without emitting a write and lets later
-    // typing insert at a moved caret without overwriting the composed text.
     cx.executor().allow_parking();
     cx.update(crate::ui::theme::UiFonts::init);
     let ext_dir = tempfile::tempdir().unwrap();
@@ -3871,7 +3742,6 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
         )
     });
 
-    // Writable IME composition stays unpublished until unmark_text alone commits it.
     ext_editor.update_in(vcx, |e, window, cx| {
         let end = e.model.as_ref().unwrap().document.edge_caret(true);
         e.model
@@ -3887,7 +3757,6 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     assert_eq!(emitted.borrow().len(), 1);
     assert_eq!(texts(&ext_editor, vcx), ["Alpha one"]);
 
-    // Lock mid-composition, deliver unmark_text while read-only: mark clears with zero writes.
     ext_editor.update_in(vcx, |e, window, cx| {
         let end = e.model.as_ref().unwrap().document.edge_caret(true);
         e.model
@@ -3909,7 +3778,6 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
         "unmark_text and render while read-only must not emit external change"
     );
 
-    // Unlocking alone publishes the retained composed revision without requiring another edit.
     ext_editor.update(vcx, |e, cx| {
         e.unlock_read_only(super::EditorReadOnlyReason::SharedReadOnly, cx);
     });
@@ -3920,7 +3788,6 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     );
     assert_eq!(texts(&ext_editor, vcx), ["Alpha one 漢"]);
 
-    // Subsequent typing at a moved caret inserts there instead of overwriting " 漢".
     ext_editor.update_in(vcx, |e, window, cx| {
         e.model
             .as_mut()
@@ -3938,10 +3805,6 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     drop(ext_editor);
     block_on(ext_runtime.shutdown()).unwrap();
 
-    // 2. LocalJournal editor: lock mid-composition -> unmark clears mark without publishing ->
-    // unlock alone publishes to SaveJournal -> move caret + type inserts at new caret; close-path
-    // flush after read-only unmark succeeds cleanly, while a remotely deleted note with an
-    // unpublished IME edit immediately returns Conflict instead of hanging.
     let (fixture, cx) = fixture(cx, vec![paragraph("Body")]);
     let editor = fixture.editor.clone();
     let flushed = editor.update(cx, |e, _| e.flush());
@@ -3996,7 +3859,6 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
     assert_eq!(texts(&editor, cx), ["xBody 漢"]);
 
-    // Close-path sequence: compose -> lock -> unmark -> flush while still read-only.
     editor.update_in(cx, |e, window, cx| {
         let end = e.model.as_ref().unwrap().document.edge_caret(true);
         e.model
@@ -4013,8 +3875,6 @@ fn ime_unmark_while_read_only_clears_mark_without_writing_and_preserves_caret_on
     settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
     assert_eq!(texts(&editor, cx), ["xBody 漢 end"]);
 
-    // Deleted note with an unpublished IME edit: compose -> unlock -> compose -> lock -> unmark ->
-    // remote delete watch arrives -> flush returns Conflict immediately instead of hanging.
     editor.update_in(cx, |e, window, cx| {
         e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         let end = e.model.as_ref().unwrap().document.edge_caret(true);
@@ -4084,7 +3944,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
         .unwrap()
     };
 
-    // 1. Read-only mode blocks paste_image and drop_files BEFORE touching vault or SQLite.
     let dropped_png = fixture.directory.path().join("blocked.png");
     std::fs::write(&dropped_png, ONE_PX_PNG).unwrap();
     editor.update_in(cx, |e, window, cx| {
@@ -4108,9 +3967,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
         assert!(e.pending_attachment_preview().is_none());
     });
 
-    // 2. drop_files rejects a stale drop target when the document changes during async copy,
-    // retaining the already-imported file as PendingInsert so inserting at the current caret
-    // reuses it without duplicating files or catalog rows.
     let count_vault_files = |vault: &std::path::Path| -> usize {
         let dir = vault
             .join("sessions")
@@ -4137,7 +3993,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
         .unwrap();
     editor.update_in(cx, |e, window, cx| {
         e.drop_files(std::slice::from_ref(&dropped_png), window, cx);
-        // Mutate the document before the async drop copy completes.
         let model = e.model.as_mut().unwrap();
         let before = model.revision;
         let res = model.replace(1..1, "Edited ");
@@ -4168,7 +4023,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
             "committed stale-drop import must be retained for cursor insertion"
         );
     });
-    // Inserting the retained import reuses the existing copy and catalog row without duplicates.
     editor.update(cx, |e, cx| e.insert_pending_attachment(cx));
     assert!(body(&editor, cx).to_string().contains("\"image\""));
     assert_eq!(count_attachments(), 1);
@@ -4177,8 +4031,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
         assert!(e.pending_attachment_previews().is_empty());
     });
 
-    // 2b. A paste_image import finishing during a temporary read-only lock retains its committed
-    // preview as PendingInsert without mutating the locked document, and inserts once unlocked.
     let (lock_gate_tx, lock_gate_rx) = futures::channel::oneshot::channel::<()>();
     let lock_gate = runtime
         .submit(move |_| async move {
@@ -4213,7 +4065,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
             "committed paste import must be retained across temporary read-only lock"
         );
     });
-    // Cancelling a subsequent picker or failing a subsequent drop must preserve the pending preview.
     let missing_file = fixture.directory.path().join("does-not-exist.pdf");
     editor.update_in(cx, |e, window, cx| {
         e.unlock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
@@ -4250,8 +4101,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
         assert!(e.pending_attachment_previews().is_empty());
     });
 
-    // 3. Stale attachment preview and cloud-backup toggle callbacks are ignored across vault switch,
-    // while committed backup toggles still wake the app-wide sync runner.
     editor.update(cx, |e, _| e.message.clear());
     cx.update(|_, cx| {
         crate::product::account::set(
@@ -4285,8 +4134,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
             .map_or(0, |synced| synced.0)
     });
 
-    // Hold the runtime DB queue while preview resolution and cloud-backup toggles (including one
-    // that errors) are in flight against vault-a, then switch to vault-b before releasing the queue.
     let (vault_gate_tx, vault_gate_rx) = futures::channel::oneshot::channel::<()>();
     let vault_gate = runtime
         .submit(move |_| async move {
@@ -4305,7 +4152,6 @@ fn read_only_guards_paste_image_and_drop_files_and_vault_switch_ignores_stale_ca
     });
     vault_gate_tx.send(()).unwrap();
     block_on(vault_gate.receive()).unwrap();
-    // Deterministically wait for every stale vault-a operation and UI callback to drain.
     settle(cx, |cx| {
         editor.read_with(cx, |e, _| !e.has_pending_attachment_tasks())
     });
@@ -4372,7 +4218,6 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
     block_on(flushed).unwrap().unwrap();
     settle(cx, |cx| editor.read_with(cx, |e, _| !e.is_dirty()));
 
-    // Acquire multiple independent lock reasons.
     editor.update(cx, |e, cx| {
         e.lock_read_only(super::EditorReadOnlyReason::WritersPaused, cx);
         e.lock_read_only(super::EditorReadOnlyReason::WindowClosing, cx);
@@ -4385,8 +4230,6 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
         assert!(e.has_read_only_reason(super::EditorReadOnlyReason::BriefGenerating));
     });
 
-    // replace_content must refuse writes while WritersPaused/WindowClosing is held, even when
-    // BriefGenerating is also present.
     editor.update(cx, |e, cx| {
         e.replace_content(
             r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Blocked write"}]}]}"#,
@@ -4396,7 +4239,6 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
     assert_eq!(texts(&editor, cx), ["Initial note"]);
     assert!(!editor.read_with(cx, |e, _| e.is_dirty()));
 
-    // Releasing each owner preserves every remaining sibling lock until the last one releases.
     editor.update(cx, |e, cx| {
         e.unlock_read_only(super::EditorReadOnlyReason::BriefGenerating, cx);
     });
@@ -4416,7 +4258,6 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
     });
     assert!(!editor.read_with(cx, |e, _| e.is_read_only()));
 
-    // Pending IME composition publishes only when the last read-only lock owner releases.
     editor.update_in(cx, |e, window, cx| {
         let end = e.model.as_ref().unwrap().document.edge_caret(true);
         e.model
@@ -4455,7 +4296,6 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
         })
     });
 
-    // Remote deletion locks the editor against any sibling unlock.
     let delete_id = doc_id.clone();
     block_on(
         runtime
@@ -4488,7 +4328,6 @@ fn multi_owner_read_only_locks_preserve_sibling_and_remotely_deleted_locks(
         assert!(e.has_read_only_reason(super::EditorReadOnlyReason::RemotelyDeleted));
     });
 
-    // Restoring the remotely deleted document clears RemotelyDeleted while preserving sibling locks.
     let mut restored = editor.read_with(cx, |e, _| e.init.document.clone());
     restored.observed_seq = Some(1_000_000);
     restored.updated_at = "2099-01-01T00:00:00.000Z".into();
@@ -4516,14 +4355,12 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
 ) {
     let (fixture, cx) = fixture(cx, vec![paragraph("First"), paragraph("Hello")]);
     let editor = fixture.editor.clone();
-    // Ensure initial layout is recorded and viewport sits at block 0.
     frame(cx);
     assert_eq!(
         editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix),
         0
     );
 
-    // Place caret at the end of the second paragraph and type without draining background tasks.
     editor.update(cx, |editor, cx| {
         let model = editor.model.as_mut().unwrap();
         let end = model.document.units() - 1;
@@ -4532,14 +4369,11 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
         let result = model.type_text(end..end, " world");
         editor.edited(before, result, cx);
     });
-    // Typing at the end of an already-visible paragraph must not snap the viewport to that block.
     assert_eq!(
         editor.read_with(cx, |e, _| e.list.logical_scroll_top().item_ix),
         0
     );
 
-    // Render a single frame (without running background tasks): the edited block must already be
-    // projected and recorded in `layouts`, not waiting on `projecting`.
     frame(cx);
     editor.read_with(cx, |editor, _| {
         assert!(editor.projecting.is_empty());
@@ -4557,8 +4391,6 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
         assert_eq!(layout.row.text.as_ref(), "Hello world");
     });
 
-    // Splitting creates a brand-new block ID (uncached); typing into it must also render on frame 1
-    // instead of flashing an empty 28px placeholder box.
     editor.update(cx, |editor, cx| {
         let model = editor.model.as_mut().unwrap();
         let before = model.revision;
@@ -4585,8 +4417,6 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
         assert_eq!(layout.row.text.as_ref(), "Next");
     });
 
-    // Cross-paragraph replace that shrinks the block count resets the list scroll anchor; the
-    // caret in a tall document scrolled to the bottom must still be brought back onscreen.
     let many: Vec<Value> = (0..60).map(|i| paragraph(&format!("Line {i}"))).collect();
     let fragment =
         Document::parse(json!({"type": "doc", "content": many}).to_string().into()).expect("doc");
@@ -4611,7 +4441,6 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
     editor.update(cx, |editor, cx| {
         let model = editor.model.as_mut().unwrap();
         let end = model.document.units() - 1;
-        // Select from inside paragraph 58 across paragraph 59 and replace with a longer single line.
         let start = end - "Line 59".len() - 4;
         model.select(super::model::Selection {
             anchor: start,
@@ -4641,8 +4470,6 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
         );
     });
 
-    // Pruning past 128 cached blocks must keep offscreen tables cached and, when a background
-    // projection completes on an anchored table, preserve the viewport's scroll offset inside it.
     let table = json!({
         "type": "table",
         "content": (0..25).map(|r| json!({
@@ -4658,7 +4485,6 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
         let model = editor.model.as_mut().unwrap();
         let before = model.revision;
         let result = model.replace_all(table_doc);
-        // Keep the caret outside the table so it takes the background-projection path.
         let end = model.document.units() - 1;
         model.select(super::model::Selection::caret(end));
         editor.edited(before, result, cx);
@@ -4684,7 +4510,6 @@ fn typing_projects_edited_and_new_blocks_synchronously_without_stale_frame_or_sc
     settle(cx, |cx| {
         editor.read_with(cx, |e, _| e.projection.contains_key(&table_id))
     });
-    // Force cache eviction and verify an uncached background rebuild preserves scroll offset.
     editor.update(cx, |editor, cx| {
         editor.list.scroll_to(gpui::ListOffset {
             item_ix: 0,
@@ -4735,7 +4560,6 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
         }),
         ..Default::default()
     };
-    // (local id, cloud_sync_enabled, queued uploads) per attachment, oldest first.
     let backups = || -> Vec<(String, i64, i64)> {
         let session = session.clone();
         block_on(
@@ -4776,7 +4600,6 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
             .map(|(_, enabled, queued)| (enabled, queued))
             .collect()
     };
-    // Points the Device home at this note's workspace, or away from it.
     let set_device_home = |here: bool| {
         let session = session.clone();
         block_on(
@@ -4802,13 +4625,11 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
         .unwrap()
     };
 
-    // Free plan: the pasted image stays local, as before.
     cx.update(|_, cx| {
         crate::product::account::set(account(false), cx);
         crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx);
     });
     paste(cx);
-    // Pro with Cloud Sync turned off (or locked off by a managed policy): still local.
     cx.update(|_, cx| {
         crate::product::account::set(account(true), cx);
         crate::product::cloud::attachments::set_cloud_sync_enabled(false, cx);
@@ -4817,7 +4638,6 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
     cx.run_until_parked();
     assert_eq!(flags(backups()), [(0, 0), (0, 0)]);
 
-    // Pro with Cloud Sync on, but the note lives in the Device home: still local.
     cx.update(|_, cx| crate::product::cloud::attachments::set_cloud_sync_enabled(true, cx));
     set_device_home(true);
     paste(cx);
@@ -4827,8 +4647,6 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
     set_device_home(false);
     assert_eq!(flags(backups()), [(0, 0), (0, 0), (0, 0)]);
 
-    // An image imported while the note can't take it waits to be inserted and isn't backed up
-    // until it is.
     editor.update(cx, |e, cx| {
         e.paste_image(
             gpui::Image::from_bytes(gpui::ImageFormat::Png, ONE_PX_PNG.to_vec()),
@@ -4849,8 +4667,6 @@ fn pasted_attachment_backs_up_on_its_own_only_with_pro_and_cloud_sync_on(cx: &mu
         backups().last().is_some_and(|row| row.1 == 1 && row.2 == 1)
     });
 
-    // Pro with Cloud Sync on: the next image is queued for backup without a click and shows as
-    // syncing rather than local-only.
     paste(cx);
     settle(cx, |_| {
         backups().last().is_some_and(|row| row.1 == 1 && row.2 == 1)

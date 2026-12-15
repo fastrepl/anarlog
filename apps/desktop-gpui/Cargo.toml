@@ -7,8 +7,6 @@ publish = false
 [lints]
 workspace = true
 
-# Upstream GPUI needs a newer toolchain than the repository workspace, so the native app
-# keeps its own workspace and lockfile. Shared crates are path dependencies.
 [workspace]
 members = [".", "antigravity", "runtime"]
 
@@ -17,7 +15,6 @@ dbg_macro = "deny"
 todo = "deny"
 declare_interior_mutable_const = "deny"
 disallowed_methods = "deny"
-# Splitting argument lists or enum variants to satisfy these rarely pays for the churn.
 too_many_arguments = "allow"
 large_enum_variant = "allow"
 
@@ -174,10 +171,7 @@ flate2 = "=1.1.9"
 futures = "0.3"
 futures-util = { workspace = true }
 global-hotkey = "=0.8.0"
-# crates.io 0.2.2 predates upstream's AccessKit integration and platform split; pin the
-# official source instead. Bump every revision together with rust-toolchain.toml.
 gpui = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["profiler"] }
-# Without `font-kit` the macOS backend installs a no-op text system and draws no glyphs.
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["font-kit"] }
 hound = { workspace = true }
 html5ever = "=0.38.0"
@@ -190,11 +184,9 @@ open = "=5.3.3"
 owhisper-client = { workspace = true }
 owhisper-interface = { workspace = true }
 ractor = { workspace = true }
-# The zoom adapter forwards GPUI windows' native handles.
 raw-window-handle = "0.6"
 regex = { workspace = true }
 reqwest = { workspace = true, features = ["json", "stream", "form"] }
-# Windows dialogs with custom button labels need the task dialog from Common Controls v6.
 rfd = { version = "=0.16.0", default-features = false, features = ["common-controls-v6", "xdg-portal", "wayland", "async-std"] }
 rodio = { workspace = true }
 sentry = { workspace = true, features = ["tracing"] }
@@ -227,14 +219,12 @@ flate2 = "=1.1.9"
 anlg-audio-mock = { workspace = true }
 gpui = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["test-support"] }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["font-kit", "test-support"] }
-# The accessibility tests' windowless platform implements GPUI's window-handle traits.
 raw-window-handle = "0.6"
 tempfile = { workspace = true }
 tokio-tungstenite = { workspace = true }
 wiremock = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Keep zbus on async-io so Cargo feature unification does not force a Tokio reactor on GPUI/AccessKit worker threads.
 atspi = { version = "0.25", default-features = false, features = ["async-std", "zbus"] }
 gpui_platform = { git = "https://github.com/zed-industries/zed", rev = "053d91cb14b5fd138f221ec02bd76efb15e7b2af", features = ["x11", "wayland"] }
 ashpd = { version = "=0.11.1", default-features = false, features = ["async-std"] }
@@ -258,8 +248,6 @@ anlg-notification-macos = { path = "../../crates/notification-macos", package = 
 anlg-tcc = { path = "../../crates/tcc", package = "tcc" }
 swift-rs = { workspace = true }
 
-# On-device Whisper runs whisper.cpp in process: on the CPU, and with Metal on Apple Silicon.
-# Intel Macs don't include it.
 [target.'cfg(not(all(target_os = "macos", target_arch = "x86_64")))'.dependencies]
 anlg-transcribe-whisper-local = { workspace = true }
 anlg-whisper-local = { workspace = true }
@@ -274,9 +262,5 @@ swift-rs = { workspace = true, features = ["build"] }
 [target.'cfg(target_os = "windows")'.dependencies]
 anlg-listener2-core = { workspace = true, features = ["directml"] }
 anlg-notification-windows = { path = "../../crates/notification-windows", package = "notification-windows" }
-# The platform adapter forwards GPUI windows' HWND; keep GPUI's version. Single-instance
-# launches check the running app's user. Dictation validates the focused field with UI
-# Automation, types with SendInput, and keeps its panel from taking focus. DWM controls
-# titlebar dark mode and HiDPI scales dynamic minimum window sizes.
 windows = { version = "=0.62.2", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_System_Com", "Win32_System_Console", "Win32_System_Ole", "Win32_System_Pipes", "Win32_System_Threading", "Win32_System_Variant", "Win32_UI_Accessibility", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.6.1"

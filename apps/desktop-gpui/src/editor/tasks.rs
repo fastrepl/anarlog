@@ -1,7 +1,3 @@
-//! Shipping's editor task storage (`editor-bridge/task-storage.ts`, `@anlg/editor/tasks`):
-//! each saved memo or summary mirrors its task items into `action_items`, which automations,
-//! the Cloud API and MCP read.
-
 use std::collections::HashSet;
 
 use anlg_db_execute::TransactionStatement;
@@ -10,10 +6,8 @@ use serde_json::{Value, json};
 
 const DEFAULT_USER_ID: &str = "00000000-0000-0000-0000-000000000000";
 
-/// `resolvedOwnerSql`: the owner, else the CloudSync binding's account or workspace.
 const RESOLVED_OWNER: &str = "COALESCE(NULLIF(?, ?), (SELECT NULLIF(json_extract(value_json, '$.account_user_id'), '') FROM app_settings WHERE id = 'cloudsync_workspace_binding'), (SELECT NULLIF(json_extract(value_json, '$.workspace_id'), '') FROM app_settings WHERE id = 'cloudsync_workspace_binding'))";
 
-/// `useOwnerUserId`.
 const OWNER_SQL: &str = "SELECT user_id FROM (SELECT owner_user_id AS user_id, updated_at, 0 AS source_priority FROM sessions WHERE owner_user_id <> '' AND deleted_at IS NULL UNION ALL SELECT id AS user_id, updated_at, 1 AS source_priority FROM humans WHERE id = owner_user_id AND id <> '' AND deleted_at IS NULL UNION ALL SELECT owner_user_id AS user_id, updated_at, 2 AS source_priority FROM chat_groups WHERE owner_user_id <> '' AND deleted_at IS NULL) ORDER BY source_priority, updated_at DESC, user_id LIMIT 1";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,11 +16,9 @@ pub struct Task {
     pub order: i64,
     pub status: &'static str,
     pub text: String,
-    /// The task item's content, as `JSON.stringify(task.body)`.
     pub body: String,
 }
 
-/// `normalizeTaskStatus`.
 fn status(attrs: &Value) -> &'static str {
     match attrs["status"].as_str() {
         _ if attrs["status"] == true => "done",
@@ -39,7 +31,6 @@ fn status(attrs: &Value) -> &'static str {
     }
 }
 
-/// `getNodeTextContent`: leaves keep their text; inner nodes join children with spaces.
 fn node_text(node: &Value) -> String {
     if let Some(text) = node["text"].as_str() {
         return text.to_owned();
@@ -51,7 +42,6 @@ fn node_text(node: &Value) -> String {
     joined.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `extractTasksFromContent`: task items with an id, in document order.
 pub fn extract(doc: &Value) -> Vec<Task> {
     fn walk(node: &Value, seen: &mut HashSet<String>, tasks: &mut Vec<Task>) {
         if node["type"] == "taskItem"
@@ -95,9 +85,6 @@ fn statement(sql: String, params: Vec<Value>) -> TransactionStatement {
     }
 }
 
-/// Mirrors the tasks of a saved memo (`session_raw_note`) or summary (`enhanced_note`) into
-/// `action_items`, like shipping's `upsertTasksForSource`: unchanged tasks write nothing;
-/// otherwise removed tasks are soft-deleted and every current task is upserted.
 pub fn sync(runtime: &RuntimeHandle, saved: &DocumentSnapshot, body: &str) -> Result<()> {
     let doc: Value = serde_json::from_str(body).map_err(failure)?;
     let tasks = extract(&doc);
@@ -151,8 +138,6 @@ pub fn sync(runtime: &RuntimeHandle, saved: &DocumentSnapshot, body: &str) -> Re
             format!("UPDATE action_items SET deleted_at = ?, updated_at = ?, updated_by = {RESOLVED_OWNER} WHERE source_type = ? AND source_id = ? AND deleted_at IS NULL AND id NOT IN (SELECT value FROM json_each(?))"),
             vec![json!(now), json!(now), json!(owner), json!(DEFAULT_USER_ID), json!(source_type), json!(source_id), json!(retained)],
         )];
-        // `session_id` stays empty: shipping sets it only for `session` sources. A due date
-        // set elsewhere is kept, as shipping carries the stored one forward.
         let session_id = if source_type == "session" { source_id.as_str() } else { "" };
         for task in &tasks {
             statements.push(statement(
@@ -272,7 +257,6 @@ mod tests {
             (&first[1]["status"], &first[1]["text"]),
             (&json!("done"), &json!("Book room"))
         );
-        // Typing elsewhere in the note does not rewrite unchanged tasks.
         save(
             2,
             vec![

@@ -1,7 +1,3 @@
-//! Shipping's `SharedResourceLibrarySection` (`resource-sharing/library.tsx`): folders and
-//! templates others shared with the account, under the sidebar list, and the dialog that adds
-//! an editable copy.
-
 use desktop_runtime::{RuntimeHandle, SaveDocument, ServiceError};
 use gpui::{Context, Entity, FontWeight, Render, SharedString, Window, div, prelude::*, px};
 use serde_json::{Value, json};
@@ -107,7 +103,6 @@ impl SharedLibrary {
     }
 }
 
-/// `resourceDescription`: what the copy brings along.
 pub fn describe(kind: ResourceKind, resource: &SharedResource) -> String {
     let count = |items: &Value, one: &str, many: &str| {
         let count = items.as_array().map_or(0, Vec::len);
@@ -128,7 +123,6 @@ pub fn describe(kind: ResourceKind, resource: &SharedResource) -> String {
     }
 }
 
-/// `availableFolderPath`: the shared folder's name, numbered when it is taken.
 pub fn available_path(name: &str, taken: &[String]) -> String {
     let name = name.trim().trim_matches('/');
     let name = if name.is_empty() {
@@ -173,7 +167,6 @@ fn failure(message: &str) -> ServiceError {
     ServiceError::Failed(message.to_owned().into())
 }
 
-/// `importSharedFolder`: a new folder with the shared context and a note for each shared one.
 async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runtime::Result<()> {
     let taken = runtime
         .read(
@@ -203,8 +196,6 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
             "This shared folder has a path that can't be imported",
         ));
     }
-    // Check every destination before creating anything so a deeply nested note does not leave a
-    // partial folder import behind.
     let mut destinations = Vec::with_capacity(notes.len());
     for note in notes {
         let folder = match note["relativeFolderPath"]
@@ -274,7 +265,6 @@ async fn import_folder(runtime: &RuntimeHandle, payload: &Value) -> desktop_runt
     Ok(())
 }
 
-/// `createTemplate(parseSharedTemplatePayload(...))`.
 async fn import_automation(
     runtime: &RuntimeHandle,
     payload: &Value,

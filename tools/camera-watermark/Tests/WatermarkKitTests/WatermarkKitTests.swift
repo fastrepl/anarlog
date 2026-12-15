@@ -141,8 +141,6 @@ final class WatermarkStyleTests: XCTestCase {
 }
 
 final class WatermarkLayoutTests: XCTestCase {
-  /// Where a face sits in a webcam frame (y up): the middle, from the chin to the brow. A style
-  /// along the top edge may cross the top of the head, not the face.
   private func faceBox(_ frame: CGSize) -> CGRect {
     CGRect(
       x: frame.width * 0.3, y: frame.height * 0.2, width: frame.width * 0.4,
@@ -222,7 +220,6 @@ final class WatermarkTests: XCTestCase {
     let frame = try XCTUnwrap(Compositor().compose(white, overlay: .badge))
     XCTAssertEqual(CVPixelBufferGetWidth(frame), CameraIdentity.width)
     XCTAssertEqual(CVPixelBufferGetHeight(frame), CameraIdentity.height)
-    // Memory rows run top to bottom: the badge is near the last rows.
     let pill = pixel(frame, x: 60, y: CameraIdentity.height - 40)
     XCTAssertLessThan(pill.r, 120, "the pill darkens the bottom-left corner")
     let topRight = pixel(frame, x: CameraIdentity.width - 20, y: 20)
@@ -236,7 +233,6 @@ final class WatermarkTests: XCTestCase {
     XCTAssertGreaterThan(pixel(frame, x: 60, y: CameraIdentity.height - 40).r, 240)
   }
 
-  /// Each preset draws where its layout says and leaves the middle of the frame alone.
   func testEachPresetDrawsWhereItsLayoutSays() throws {
     let gray = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(
       to: CGRect(x: 0, y: 0, width: 1280, height: 720))
@@ -245,12 +241,10 @@ final class WatermarkTests: XCTestCase {
       let frame = try XCTUnwrap(Compositor().compose(gray, overlay: style))
       let middle = pixel(frame, x: CameraIdentity.width / 2, y: CameraIdentity.height / 2)
       XCTAssertEqual(Int(middle.r), 128, accuracy: 2, "\(style.layout) leaves the face alone")
-      // The plate's left padding, or the mark's ink, in memory rows (top to bottom).
       let layout = WatermarkLayout.make(style, frame: size)
       let probe =
         layout.plate.map { CGPoint(x: $0.minX + $0.height * 0.2, y: $0.midY) }
         ?? CGPoint(x: layout.logo.minX + 2, y: layout.logo.midY)
-      // How far a pixel is from the gray it was drawn over, summed over its channels.
       func change(_ x: Int) -> Int {
         let p = pixel(frame, x: x, y: CameraIdentity.height - Int(probe.y))
         return abs(Int(p.r) - 128) + abs(Int(p.g) - 128) + abs(Int(p.b) - 128)
@@ -273,7 +267,6 @@ final class WatermarkTests: XCTestCase {
     let size = CGSize(width: CameraIdentity.width, height: CameraIdentity.height)
     let logo = Watermark.idleLogoRect(frame: size)
     XCTAssertEqual(logo.midX, size.width / 2, accuracy: 0.5)
-    // Across the letters' middle (y up, so memory rows count from the top) there is white ink.
     let row = CameraIdentity.height - Int(logo.minY + logo.height * 0.4)
     let brightest =
       (Int(logo.minX)...Int(logo.maxX)).map { pixel(frame, x: $0, y: row).r }.max() ?? 0
@@ -292,8 +285,6 @@ final class WatermarkTests: XCTestCase {
 final class WatermarkMotionTests: XCTestCase {
   private let loop = WatermarkMotion.loop
 
-  /// Every moving part fits the loop a whole number of times: the dot breathes three times, the
-  /// glow twice, the Mark sweeps once.
   func testEveryPeriodFitsTheLoop() {
     XCTAssertEqual(loop, 112.0 / 24, accuracy: 1e-12)
     XCTAssertEqual(loop / WatermarkMotion.dotPeriod, 3, accuracy: 1e-12)
@@ -303,7 +294,6 @@ final class WatermarkMotionTests: XCTestCase {
   func testTheDotBreathesThreeTimesALoop() {
     XCTAssertEqual(
       WatermarkMotion.dotAlpha(at: 0), 1, accuracy: 1e-9, "the still frame shows it lit")
-    // Faintest halfway through each breath (about 0.78 s, 2.33 s, 3.89 s), lit again between them.
     for breath in 0..<3 {
       let start = Double(breath) * loop / 3
       XCTAssertEqual(WatermarkMotion.dotAlpha(at: start), 1, accuracy: 1e-9)
@@ -327,7 +317,6 @@ final class WatermarkMotionTests: XCTestCase {
         WatermarkMotion.markAccent(at: loop * 0.97, along: u), 0, accuracy: 1e-9, "own colour again"
       )
     }
-    // A quarter in, the front is mid-sweep: further along it hasn't arrived yet.
     let quarter = loop * 0.25
     XCTAssertGreaterThan(
       WatermarkMotion.markAccent(at: quarter, along: 0),
@@ -346,8 +335,6 @@ final class WatermarkMotionTests: XCTestCase {
       WatermarkMotion.imageAlpha(at: loop / 4), WatermarkMotion.imageMinAlpha, accuracy: 1e-9)
   }
 
-  /// Every moving part is periodic, so a loop played on repeat (or a camera running for hours)
-  /// never jumps: the end of one loop meets the start of the next.
   func testEveryLoopMeetsItsStart() {
     let parts: [(String, (Double) -> Double)] = [
       ("dot", WatermarkMotion.dotAlpha), ("glow", WatermarkMotion.glowStrength),
@@ -362,8 +349,6 @@ final class WatermarkMotionTests: XCTestCase {
     }
   }
 
-  /// Gentle, not strobing: from one 30 fps frame to the next nothing changes by more than a few
-  /// percent.
   func testNothingJumpsBetweenFrames() {
     let step = 1.0 / 30
     for i in 0..<Int(loop * 30) {
@@ -466,7 +451,6 @@ final class SinkGateTests: XCTestCase {
   }
 
   func testReadsAnotherProcessSigningIDFromTheKernel() throws {
-    // Finder is always running and Apple-signed; CMIO's own field would say "unknown".
     let running = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder")
     let finder = try XCTUnwrap(running.first ?? { throw XCTSkip("no Finder on this runner") }())
     XCTAssertEqual(SignedClient.signingID(pid: finder.processIdentifier), "com.apple.finder")
@@ -482,7 +466,6 @@ final class WatermarkBackgroundTests: XCTestCase {
     XCTAssertNil(WatermarkBackground.decode("blur"), "only an object is a background")
   }
 
-  /// Anarlog waits for `blur` or `image` before turning a meeting app's own effect off.
   func testReportsItsKindForTheAgentStatus() {
     XCTAssertEqual(WatermarkBackground.none.kind, "none")
     XCTAssertEqual(WatermarkBackground.blur.kind, "blur")
@@ -490,7 +473,6 @@ final class WatermarkBackgroundTests: XCTestCase {
     XCTAssertEqual(WatermarkBackground.decode(["kind": "image", "image": "custom"])?.kind, "image")
   }
 
-  /// A person who asked to hide their room never sees it come back over a bad value.
   func testABadImageStillHidesTheRoom() {
     XCTAssertEqual(WatermarkBackground.decode(["kind": "image", "image": "moon"]), .scene(.studio))
     XCTAssertEqual(
@@ -519,7 +501,6 @@ final class WatermarkBackgroundTests: XCTestCase {
       ]), .scene(.studio), "a scene chosen over a kept image draws the scene")
   }
 
-  /// Nobody in the frame: everything is the background, and the badge is drawn on top of it.
   func testTheSceneFillsTheRoomAndTheBadgeStaysOnTop() throws {
     let red = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(
       to: CGRect(x: 0, y: 0, width: 1280, height: 720))
@@ -529,7 +510,6 @@ final class WatermarkBackgroundTests: XCTestCase {
     let corner = pixel(scene, x: CameraIdentity.width - 20, y: 20)
     XCTAssertLessThan(
       Int(corner.r) - Int(corner.b), 40, "the red room is gone: Studio's grey is there")
-    // The pill's left padding and the dot, in memory rows (top to bottom).
     let layout = WatermarkLayout.make(
       .badge, frame: CGSize(width: CameraIdentity.width, height: CameraIdentity.height))
     let plate = try XCTUnwrap(layout.plate)
@@ -543,7 +523,6 @@ final class WatermarkBackgroundTests: XCTestCase {
   }
 
   func testBlurSoftensTheRoom() throws {
-    // A hard edge down the middle of an empty room.
     let half = CGRect(x: 0, y: 0, width: 640, height: 720)
     let room = CIImage(color: CIColor(red: 1, green: 1, blue: 1)).cropped(to: half)
       .composited(
@@ -607,8 +586,6 @@ final class AgentStateTests: XCTestCase {
         backgroundID: "b-7", cameraRequest: 3))
   }
 
-  /// Exactly what `plugins/camera-watermark` (`Helper::write_state`) writes: no style, so the
-  /// badge; a scene as `image`; the camera request in milliseconds.
   func testReadsWhatAnarlogWrites() throws {
     let json =
       ##"{"background":{"image":"dusk","kind":"image"},"background_id":"6f1c2c1e-6a0e-4c56-9f0e-3f7d2b1a9c00","camera_request":1763380000000,"enabled":true,"owner_pid":42,"recording":false}"##
@@ -619,8 +596,6 @@ final class AgentStateTests: XCTestCase {
         backgroundID: "6f1c2c1e-6a0e-4c56-9f0e-3f7d2b1a9c00", cameraRequest: 1_763_380_000_000))
   }
 
-  /// The badge never claims a recording that isn't happening: Anarlog must still be running, and
-  /// the camera on.
   func testRecordsOnlyWhileAnarlogLives() {
     let state = AgentState(enabled: true, recording: true, ownerPID: 42)
     XCTAssertTrue(state.records { $0 == 42 })
@@ -635,9 +610,6 @@ final class AgentStateTests: XCTestCase {
   }
 }
 
-/// The receipt Anarlog needs before it turns a meeting app's own effect off: frames that hide
-/// the room for the Background it asked for, sent by the extension, lately. The look the agent
-/// wants is not enough.
 final class ProtectedOutputTests: XCTestCase {
   private func output() -> ProtectedOutput { ProtectedOutput(firstSequence: 100) }
 
@@ -654,7 +626,6 @@ final class ProtectedOutputTests: XCTestCase {
 
   func testAFrameDrawnBeforeTheRequestDoesNotCount() {
     var output = output()
-    // The room, still queued when Anarlog asked for blur.
     output.enqueued(backgroundID: "none-1", hidesRoom: false)
     output.enqueued(backgroundID: "blur-2", hidesRoom: true)
     output.sent(100, at: 1)
@@ -667,8 +638,6 @@ final class ProtectedOutputTests: XCTestCase {
     var output = output()
     output.enqueued(backgroundID: "blur-1", hidesRoom: true)
     output.sent(100, at: 0)
-    // Blur again, but asked anew (the person went to none and back): the new request needs its
-    // own frame out.
     XCTAssertFalse(output.hidesRoom(for: "blur-3", now: 0.1))
     XCTAssertFalse(output.hidesRoom(for: "", now: 0.1), "a state that names no request")
   }
@@ -683,11 +652,9 @@ final class ProtectedOutputTests: XCTestCase {
   func testReportsItDidNotNumberAreIgnored() {
     var output = output()
     output.enqueued(backgroundID: "blur-1", hidesRoom: true)
-    // An extension that numbers frames itself, or reports a frame from before the sink restarted.
     output.sent(0, at: 0)
     output.sent(99, at: 0)
     XCTAssertFalse(output.hidesRoom(for: "blur-1", now: 0))
-    // Reports out of order can't bring back an older frame.
     output.enqueued(backgroundID: "blur-1", hidesRoom: true)
     output.sent(101, at: 0)
     output.sent(100, at: 0.01)
@@ -717,8 +684,6 @@ final class ProtectedOutputTests: XCTestCase {
   }
 }
 
-/// Anarlog Camera installs, registers and runs beside Char Camera: no name, ID, file or label
-/// collides with Char's.
 final class IdentityTests: XCTestCase {
   func testNothingCollidesWithCharCamera() {
     let ours = [

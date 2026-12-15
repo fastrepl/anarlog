@@ -239,12 +239,6 @@ pub async fn import_meetings(
             let mut tracked_speaker_only = load_tracked_speaker_only_humans(&services).await?;
             let mut statements = Vec::new();
             let mut ids = Vec::new();
-            // Speaker-only references (not listed in `session_participants`) reuse an active
-            // destination or batch contact by ID without overwriting it or raising a conflict when
-            // the contact was edited between exports. Untouched speaker-only rows inserted by an
-            // earlier import remain tracked so a later participant import can upgrade them when
-            // strictly newer, keep them when the participant export is older, or conflict when the
-            // revision order is ambiguous.
             let mut humans: std::collections::BTreeMap<String, ImportedHuman> =
                 std::collections::BTreeMap::new();
             for meeting in meetings {
@@ -708,8 +702,6 @@ fn tracked_speaker_only_statement(
     ))
 }
 
-/// The library imported rows join, chosen like shipping's `create_session`: the device's
-/// workspace, owned by the active library connection.
 struct Library {
     workspace: Value,
     owner: Value,
@@ -747,7 +739,6 @@ async fn insert_row(
         .ok_or_else(|| failure("Expected canonical row object"))?;
     if let Some(library) = library {
         let has = |name: &str| columns.iter().any(|column| column["name"] == name);
-        // Rows from another library or a generated import must publish with this one.
         for (column, value) in [
             ("workspace_id", &library.workspace),
             ("owner_user_id", &library.owner),
@@ -876,7 +867,6 @@ fn parse_cancellable(
             if let Some(attendees) = value["attendees"].as_array().or(value["participants"].as_array()) {
                 for person in attendees { meeting.participants.push(json!({"id":Uuid::new_v4().to_string(),"session_id":meeting.session["id"],"display_name":person["name"].as_str().or(person.as_str()).unwrap_or(""),"email":person["email"].as_str().unwrap_or(""),"source":"auto"})); }
             }
-            // Shipping's `parseJsonExport`: the meeting keeps its own dates.
             let date = |keys: &[&str]| keys.iter().find_map(|key| iso_date(&value[*key]));
             if let Some(started) = date(&["started_at","startedAt","start_time","startTime","meeting_date","meetingDate","recording_date","recordingDate","date","created_at","createdAt"]) {
                 meeting.session["created_at"] = json!(started);
@@ -955,7 +945,6 @@ fn from_markdown(title: &str, content: &str) -> Result<CanonicalMeeting> {
     })
 }
 
-/// Shipping's `toIsoDate`: epoch seconds or milliseconds, or a date string, as an ISO instant.
 fn iso_date(value: &Value) -> Option<String> {
     use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, TimeZone, Utc};
     let date = match value {
@@ -974,7 +963,6 @@ fn iso_date(value: &Value) -> Option<String> {
                 .map(|date| date.with_timezone(&Utc))
                 .ok()
                 .or_else(|| {
-                    // Like `Date`, a time without an offset is local and a bare date is UTC.
                     [
                         "%Y-%m-%dT%H:%M:%S%.f",
                         "%Y-%m-%d %H:%M:%S%.f",

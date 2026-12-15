@@ -1,7 +1,6 @@
 import AVFoundation
 import Foundation
 
-/// The track's file refused a write, as on a full disk. Unlike a bad buffer, it ends the recording.
 struct AudioWriteError: LocalizedError {
   let underlying: Error
   var errorDescription: String? {
@@ -9,18 +8,12 @@ struct AudioWriteError: LocalizedError {
   }
 }
 
-/// Serial-queue owned. Float CAF stores each source independently without a duration header limit.
 public final class AudioTrack {
   public static let sampleRate = 48_000.0
-  /// How far a device's clock may wander from the host clock before the track re-anchors to
-  /// host time. A device never runs at exactly its nominal rate; within this, samples are placed
-  /// by count, so none are dropped or doubled. Beyond it, as after a dropped IO cycle, the track
-  /// keeps silence for the gap or skips the overlap.
   static let clockTolerance = 0.005
   private let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
   private var file: AVAudioFile?
   private var converter: AVAudioConverter?
-  /// Where the current run's input ends on its own sample clock, anchored at the run's host time.
   private var inputEnd: Double?
   private var outputTime = 0.0
   private var origin = 0.0
@@ -45,7 +38,6 @@ public final class AudioTrack {
     origin = timeline.origin
     let ranges = try timeline.ranges(
       start: hostTime, frames: Int(input.frameLength), rate: input.format.sampleRate)
-    // Clip before resampling: paused sound must never enter the converter's filter history.
     for range in ranges {
       let start = hostTime + Double(range.lowerBound) / input.format.sampleRate
       let end = hostTime + Double(range.upperBound) / input.format.sampleRate
@@ -96,8 +88,6 @@ public final class AudioTrack {
   private func convert(
     _ converter: AVAudioConverter, input: @escaping AVAudioConverterInputBlock
   ) throws {
-    // A converter buffers across callbacks. Place its OUTPUT on a continuous clock,
-    // rather than incorrectly assigning every output chunk the latest input timestamp.
     for _ in 0..<64 {
       let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 4096)!
       var error: NSError?
@@ -149,7 +139,6 @@ public final class AudioTrack {
     inputEnd = nil
   }
 
-  /// Drops the conversion in progress after a failed append; the next buffer starts afresh.
   func reset() {
     converter = nil
     inputEnd = nil

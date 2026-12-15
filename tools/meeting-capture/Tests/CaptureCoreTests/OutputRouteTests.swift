@@ -12,14 +12,12 @@ final class OutputRouteTests: XCTestCase {
 
   func testBuiltInOutputIsHeadphonesOnlyOnTheHeadphoneJack() {
     let builtIn = kAudioDeviceTransportTypeBuiltIn
-    let speakers: UInt32 = 0x6973_706B  // 'ispk'
+    let speakers: UInt32 = 0x6973_706B
     XCTAssertFalse(
       route("MacBook Pro Speakers", builtIn, uid: "BuiltInSpeakerDevice", dataSource: speakers)
         .isHeadphones)
-    // Intel Macs switch the built-in output's data source when headphones are plugged in.
     XCTAssertTrue(
       route("Built-in Output", builtIn, dataSource: OutputRoute.headphoneDataSource).isHeadphones)
-    // Apple silicon gives the jack its own device; its UID still says so in a localized macOS.
     XCTAssertTrue(
       route("외장 헤드폰", builtIn, uid: "BuiltInHeadphoneOutputDevice").isHeadphones)
     XCTAssertTrue(route("External Headphones", builtIn).isHeadphones)
@@ -41,7 +39,6 @@ final class OutputRouteTests: XCTestCase {
         .isHeadphones)
   }
 
-  // A speaker taken for headphones would put the call's echo on the microphone.
   func testSpeakersStayOffTheHeadphoneRoute() {
     let bluetooth = kAudioDeviceTransportTypeBluetooth
     for name in [
@@ -71,12 +68,9 @@ final class OutputRouteTests: XCTestCase {
         on: route("MacBook Pro Speakers", kAudioDeviceTransportTypeBuiltIn)))
     XCTAssertTrue(
       microphoneUsesVoiceProcessing(on: route("LC27RG50", kAudioDeviceTransportTypeDisplayPort)))
-    // No default output, or one Core Audio can't describe: keep echo cancellation.
     XCTAssertTrue(microphoneUsesVoiceProcessing(on: nil))
   }
 
-  /// A trial mode holds on every route, so an output switch never flips it, and only `automatic`
-  /// follows the route.
   func testTrialProcessingModesIgnoreTheRoute() {
     let headphones = route("AirPods Pro", kAudioDeviceTransportTypeBluetooth)
     let speakers = route("MacBook Pro Speakers", kAudioDeviceTransportTypeBuiltIn)

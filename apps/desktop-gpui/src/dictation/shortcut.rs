@@ -1,8 +1,3 @@
-//! The dictation shortcut, as shipping's `plugins/shortcut` registers it: an accelerator such
-//! as `Control+Alt+Space` through the shared global-hotkey registration, or on macOS the Fn /
-//! Right Command keys through the native event tap (`crates/shortcut-macos`). Escape (and the
-//! shortcut's modifiers with Escape) cancel only while a dictation is active.
-
 use std::{
     cell::RefCell,
     rc::Rc,
@@ -31,38 +26,32 @@ pub enum ShortcutEvent {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConfigureOutcome {
-    /// Shortcut is active immediately (native backend or already confirmed by the Wayland portal).
     Ready {
         assigned: Option<String>,
         cancel_assigned: Option<String>,
     },
-    /// Wayland portal approval is pending for `request_id` expecting `binding_id`.
     Pending {
         request_id: u64,
         binding_id: Arc<str>,
     },
-    /// Wayland portal session is live, but `binding_id` has no assigned trigger.
-    Unbound { binding_id: Arc<str> },
-    /// User previously declined this binding set; do not auto-reprompt until retried or edited.
-    Declined { message: String },
+    Unbound {
+        binding_id: Arc<str>,
+    },
+    Declined {
+        message: String,
+    },
 }
 
-/// The OS side of the shortcut; tests use a recording fake.
 pub trait Shortcuts {
     fn configure(&mut self, shortcut: Option<&str>, force: bool) -> Result<ConfigureOutcome>;
     fn set_active(&mut self, active: bool) -> Result<()>;
-    /// Temporarily pauses dictation (e.g. during a meeting or shortcut capture).
-    /// Native backends unregister the hotkey; Wayland portal keeps approved bindings and
-    /// suppresses dictation events in the router.
     fn set_suspended(&mut self, suspended: bool) -> Result<()> {
         let _ = suspended;
         Ok(())
     }
-    /// Updates whether the Wayland portal currently has a confirmed dictation binding.
     fn set_portal_confirmed(&mut self, confirmed: bool) {
         let _ = confirmed;
     }
-    /// Updates whether the Wayland portal currently has a confirmed `dictation-cancel` binding.
     fn set_portal_cancel_confirmed(&mut self, confirmed: bool) {
         let _ = confirmed;
     }
@@ -84,7 +73,6 @@ fn failed(message: impl Into<String>) -> ServiceError {
     ServiceError::Failed(message.into().into())
 }
 
-/// Keys only the macOS event tap can observe.
 pub(crate) fn native_only(shortcut: &str) -> bool {
     cfg!(target_os = "macos") && matches!(shortcut, "Fn" | "RightCommand")
 }
@@ -105,7 +93,6 @@ fn parse(shortcut: &str) -> Result<HotKey> {
     Ok(key)
 }
 
-/// Shipping's `validate` command, without registering anything.
 pub fn validate(shortcut: &str) -> Result<()> {
     if native_only(shortcut) {
         return Ok(());
@@ -117,9 +104,6 @@ pub fn validate(shortcut: &str) -> Result<()> {
     Ok(())
 }
 
-/// Distinct Wayland portal shortcut ID scoped to the canonical requested trigger so editing the
-/// shortcut in settings asks Plasma to approve the new key instead of silently reusing an older
-/// saved trigger under a fixed ID.
 pub(crate) fn portal_dictation_id(shortcut: &str) -> Result<String> {
     let trigger = portal_trigger(parse(shortcut)?)?;
     Ok(format!(
@@ -128,7 +112,6 @@ pub(crate) fn portal_dictation_id(shortcut: &str) -> Result<String> {
     ))
 }
 
-/// Extracts the non-empty portal-assigned trigger description for `binding_id`, if any.
 pub(crate) fn assigned_trigger(shortcuts: &[BoundShortcut], binding_id: &str) -> Option<String> {
     shortcuts
         .iter()
@@ -138,7 +121,6 @@ pub(crate) fn assigned_trigger(shortcuts: &[BoundShortcut], binding_id: &str) ->
         .map(str::to_owned)
 }
 
-/// The global bindings while dictation is armed; cancel keys only while it is active.
 pub(crate) fn bindings(shortcut: Option<&str>, active: bool) -> Vec<Shortcut> {
     let binding = |id: &str, accelerator: String| Shortcut {
         id: id.into(),
@@ -159,8 +141,6 @@ pub(crate) fn bindings(shortcut: Option<&str>, active: bool) -> Vec<Shortcut> {
     bindings
 }
 
-/// Wayland's GlobalShortcuts portal binds cancel up front (`CTRL+ALT+Escape`, matching shipping)
-/// instead of re-prompting the compositor on every dictation press/release.
 pub(crate) fn portal_bindings(shortcut: Option<&str>) -> Result<Vec<Shortcut>> {
     let Some(shortcut) = shortcut.filter(|shortcut| !native_only(shortcut)) else {
         return Ok(Vec::new());
@@ -180,18 +160,11 @@ pub(crate) fn portal_bindings(shortcut: Option<&str>) -> Result<Vec<Shortcut>> {
     ])
 }
 
-/// Routes the shared global-hotkey handler's dictation events; `false` for other shortcuts.
-/// Repeated presses and releases are dropped, like shipping's `down.swap`.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn router(sender: UnboundedSender<ShortcutEvent>) -> impl Fn(&str, bool) -> bool + Send + Sync {
     router_with_gates(sender, None, None)
 }
 
-/// Like [`router`], optionally suppressing Wayland portal dictation and cancel events through
-/// shared gates. Only Wayland portal routes supply gates (storing the exact confirmed portal
-/// dictation ID so stale Plasma-saved triggers cannot fire, while keeping approved portal bindings
-/// registered across idle periods and temporary meeting disarms); native `global-hotkey` routes
-/// pass `None` and stay controlled purely by OS registration.
 pub fn router_with_gates(
     sender: UnboundedSender<ShortcutEvent>,
     armed_gate: Option<Arc<Mutex<Option<Arc<str>>>>>,
@@ -244,7 +217,6 @@ pub fn channel() -> (
     unbounded()
 }
 
-/// The application's native shortcut registration, handed to dictation once at startup.
 pub struct NativeHotkeys {
     pub hub: Rc<RefCell<crate::recording_shortcut::ShortcutHub<NativeShortcuts>>>,
     pub sender: UnboundedSender<ShortcutEvent>,
@@ -258,7 +230,6 @@ impl gpui::Global for NativeHotkeys {}
 
 pub struct NativePort {
     hub: Rc<RefCell<crate::recording_shortcut::ShortcutHub<NativeShortcuts>>>,
-    // Only the macOS modifier-key listener sends through it; elsewhere it keeps the channel open.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     sender: UnboundedSender<ShortcutEvent>,
     portal_mode: bool,
@@ -528,7 +499,6 @@ impl Shortcuts for NativePort {
     }
 }
 
-/// Used when the platform has no global shortcut registration (for example Wayland).
 pub struct UnavailableShortcuts;
 
 impl Shortcuts for UnavailableShortcuts {
@@ -643,20 +613,17 @@ mod tests {
         let cancel_active = Arc::new(AtomicBool::new(false));
         let route = router_with_gates(sender, Some(armed.clone()), Some(cancel_active.clone()));
 
-        // While disarmed (e.g. during a meeting), dictation events are suppressed.
         assert!(route(&first[0].id, true));
         assert!(route(&first[0].id, false));
         assert!(route(CANCEL_ID, true));
         assert!(events.try_recv().is_err());
 
-        // Re-arming for the edited ID delivers ONLY that confirmed ID and drops stale IDs.
         *armed.lock().unwrap() = Some(edited[0].id.clone());
         assert!(route(&first[0].id, true));
         assert!(events.try_recv().is_err());
         assert!(route(&edited[0].id, true));
         assert_eq!(events.try_recv().ok(), Some(ShortcutEvent::Pressed));
 
-        // Cancel stays gated until dictation is active.
         assert!(route(CANCEL_ID, true));
         assert!(events.try_recv().is_err());
         cancel_active.store(true, Ordering::SeqCst);

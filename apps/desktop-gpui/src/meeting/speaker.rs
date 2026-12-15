@@ -1,5 +1,3 @@
-//! Local user ("This is me") speaker identity and GPUI transcript rendering helper.
-
 use std::collections::{HashMap, HashSet};
 
 use anlg_transcript::{
@@ -47,13 +45,10 @@ impl SelfIdentity {
     }
 }
 
-/// How transcript and meeting screens name the local user: "<Name> (you)", or "You" while no
-/// name is known. Stored speaker labels and exports keep the bare name.
 pub fn self_display_label(name: Option<&str>, cx: &gpui::App) -> String {
     self_display_label_for(crate::i18n::current_locale(cx), name)
 }
 
-/// [`self_display_label`] in `locale`.
 pub fn self_display_label_for(locale: &str, name: Option<&str>) -> String {
     match name.map(str::trim).filter(|name| !name.is_empty()) {
         Some(name) => crate::i18n::tf_for(locale, "{name} (you)", &[("name", name)]),
@@ -61,7 +56,6 @@ pub fn self_display_label_for(locale: &str, name: Option<&str>) -> String {
     }
 }
 
-/// The stored transcript inferred that the microphone owner spoke this unassigned segment.
 pub fn owns_microphone(segment: &RenderedTranscriptSegment) -> bool {
     segment.provisional_speaker.as_ref().is_some_and(|speaker| {
         matches!(
@@ -100,12 +94,9 @@ pub fn parse_speaker_context(metadata_json: Option<&str>) -> Option<SpeakerConte
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum TranscriptSelfOverride {
-    /// Inherit the current profile/session `"This is me"` identity.
     #[default]
     Inherit,
-    /// Explicitly unnamed microphone speaker (`"You"`), overriding any local `"This is me"`.
     Anonymous,
-    /// Explicit per-transcript microphone speaker contact id.
     Human(String),
 }
 
@@ -235,10 +226,6 @@ pub async fn load_self_identity(services: &Services) -> Result<SelfIdentity> {
     load_human_identity(services, human_id).await
 }
 
-/// Resolves the microphone speaker identity for a single transcript row: if the transcript
-/// recorded a per-transcript `self_human_id` in `metadata_json` (for example from a canonical
-/// import), preserve that identity instead of substituting the local profile's global
-/// `"This is me"` setting.
 pub async fn load_transcript_self_identity(
     services: &Services,
     metadata_json: Option<&str>,
@@ -341,12 +328,7 @@ pub async fn remap_self_human_id_if_matches(
 #[derive(Clone, Debug)]
 pub struct RenderTranscriptEntry {
     pub input: RenderTranscriptInput,
-    /// Per-transcript microphone identity override (e.g., from a canonical import).
-    /// `Inherit` resolves using the session/profile default `self_human_id`; `Anonymous` keeps
-    /// the speaker unnamed (`"You"`) regardless of the local `"This is me"` setting.
     pub self_human_id: TranscriptSelfOverride,
-    /// Whether unassigned `DirectMic` turns in this transcript default to self when capture
-    /// `speaker_context` has no intervals (`false` for external subtitle/text imports).
     pub default_direct_mic_self: bool,
 }
 
@@ -363,8 +345,6 @@ fn renumber_unknown_speakers(segments: &mut [RenderedTranscriptSegment]) {
     }
 }
 
-/// A session participant as transcripts name them: the contact's name, else the name the
-/// participant row carries.
 pub fn render_participant(
     human_id: &str,
     name: Option<&str>,
@@ -382,9 +362,6 @@ pub fn render_participant(
     }
 }
 
-/// The note's one participant besides the local side: the "This is me" contact and anyone named
-/// on a microphone in the user's own recordings. Remote voices nobody assigned default to them;
-/// no other participant, several, one without a contact, or a nameless one name nobody.
 fn sole_remote_participant<'a>(
     participants: &[RenderTranscriptHuman],
     self_human_id: Option<&str>,
@@ -420,8 +397,6 @@ fn sole_remote_participant<'a>(
     })
 }
 
-/// Labels unassigned remote voices with `remote` without storing an assignment, so a speaker
-/// assigned by hand keeps their person and another participant removes the default.
 fn name_remote_voices<'a>(
     segments: impl IntoIterator<Item = &'a mut RenderedTranscriptSegment>,
     remote: &RenderTranscriptHuman,
@@ -444,9 +419,6 @@ fn name_remote_voices<'a>(
     labeled_any
 }
 
-/// Names unassigned remote voices in the user's own recordings, the segments whose words are in
-/// `own_words`, after the [`sole_remote_participant`]. Returns that participant and whether any
-/// voice took their name.
 fn name_sole_remote(
     segments: &mut [RenderedTranscriptSegment],
     participants: &[RenderTranscriptHuman],
@@ -578,8 +550,6 @@ fn render_group_segments(
     (segments, false)
 }
 
-/// Renders transcript segments across a session whose transcripts may carry distinct per-transcript
-/// microphone identities (for example, an imported recording followed by a resumed local recording).
 pub fn render_session_transcript_segments(
     entries: Vec<RenderTranscriptEntry>,
     speaker_context: Option<SpeakerContext>,
@@ -597,8 +567,6 @@ pub fn render_session_transcript_segments(
     .0
 }
 
-/// [`render_session_transcript_segments`], plus the participant that remote voices nobody
-/// assigned in the user's own recordings show as, so live turns can use the same name.
 pub fn render_session_transcript(
     entries: Vec<RenderTranscriptEntry>,
     speaker_context: Option<SpeakerContext>,
@@ -614,8 +582,6 @@ pub fn render_session_transcript(
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_owned);
-    // A shared microphone carries other people in the room, so the one other participant may
-    // not be the remote voice.
     let names_remote = !speaker_context.as_ref().is_some_and(|context| {
         context
             .intervals
@@ -633,8 +599,6 @@ pub fn render_session_transcript(
         .filter(|participant| !participant.human_id.is_empty())
         .map(|participant| participant.human_id.clone())
         .collect();
-    // Recorded here by the user: imports carry an explicit microphone identity even when it
-    // resolves to the same one.
     let own_words: HashSet<String> = entries
         .iter()
         .filter(|entry| {
@@ -705,8 +669,6 @@ pub fn render_session_transcript(
             if *effective == group {
                 group_transcripts.push(entry.input.clone());
             } else {
-                // Keep empty timestamp anchors so `base_started_at` and `transcript_starts`
-                // match the full session across groups.
                 group_transcripts.push(RenderTranscriptInput {
                     started_at: entry.input.started_at,
                     words: Vec::new(),
@@ -748,12 +710,6 @@ pub fn render_session_transcript(
     (combined, remote)
 }
 
-/// Renders transcript segments for desktop GPUI surfaces and exports.
-///
-/// Desktop recordings split the user's own microphone (`DirectMic`) from remote audio, so
-/// unassigned `DirectMic` turns default to the chosen "This is me" contact (or `"You"`)
-/// unless capture `speaker_context` explicitly marks a shared microphone or the transcript
-/// came from an external import.
 pub fn render_transcript_segments(
     request: RenderTranscriptRequest,
     default_direct_mic_self: bool,
@@ -1244,8 +1200,6 @@ mod tests {
             ]
         );
 
-        // Legacy synthetic (no chunk_start_ms) across mixed identities must also keep mic before
-        // remote in the legacy run instead of re-sorting by raw synthetic word timestamps.
         let legacy_imported = RenderTranscriptInput {
             started_at: Some(1_000),
             words: vec![
@@ -1397,8 +1351,6 @@ mod tests {
             },
         ];
 
-        // Imported transcript alone with active-call context must stay anonymous on unassigned
-        // words while preserving explicit assignments.
         let import_only = render_session_transcript_segments(
             vec![RenderTranscriptEntry {
                 input: RenderTranscriptInput {
@@ -1430,8 +1382,6 @@ mod tests {
             ["Speaker 1", "Bob Smith"]
         );
 
-        // Mixed session with both an external import and a local recording inside the same
-        // active-call interval must keep the import anonymous while naming the local recording.
         let mixed = render_session_transcript_segments(
             vec![
                 RenderTranscriptEntry {
@@ -1503,8 +1453,6 @@ mod tests {
             },
         ];
 
-        // External import: unassigned DirectMic stays anonymous, explicit assignment to unnamed
-        // profile contact renders "You" instead of raw UUID, while other unnamed contact does not.
         let imported = render_session_transcript_segments(
             vec![RenderTranscriptEntry {
                 input: RenderTranscriptInput {
@@ -1545,7 +1493,6 @@ mod tests {
             ["Speaker 1", "You", "h-other"]
         );
 
-        // Single-transcript helper preserves the same split between mic inference and explicit self.
         let single = render_transcript_segments(
             RenderTranscriptRequest {
                 speaker_context: Some(context),

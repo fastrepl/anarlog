@@ -1,6 +1,3 @@
-//! Editor and open-note SVGs, served to GPUI under `editor/<Name>.svg`. Hugeicons come from
-//! `export-icons.mjs`; `TaskCheck`, `TranscriptAudioIcon` and the `*Logo` marks are not.
-
 const ICONS: &[(&str, &[u8])] = &[
     (
         "AlertCircleIcon",
@@ -117,8 +114,6 @@ const ICONS: &[(&str, &[u8])] = &[
     ("RepeatIcon", include_bytes!("icons/RepeatIcon.svg")),
     ("TextFontIcon", include_bytes!("icons/TextFontIcon.svg")),
     ("TextSquareIcon", include_bytes!("icons/TextSquareIcon.svg")),
-    // App-link chip marks: shipping's own (`app-link-view.tsx`) and the lobehub mono icons it
-    // imports. Multicolor ones carry a 64px size so they rasterize sharply.
     ("AirtableLogo", include_bytes!("icons/AirtableLogo.svg")),
     ("AsanaLogo", include_bytes!("icons/AsanaLogo.svg")),
     ("AtlassianLogo", include_bytes!("icons/AtlassianLogo.svg")),

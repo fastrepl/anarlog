@@ -1,8 +1,3 @@
-//! Shipping's notification payloads, the Notifications settings policy
-//! (`shared/{notification-policy,completion-sound,app-attention}.ts`), the five-minute event
-//! reminders (`services/event-notification`) and where a notification's buttons lead
-//! (`services/event-listeners.tsx`).
-
 use std::{collections::HashMap, path::Path, time::Duration};
 
 use anlg_notification_interface::{
@@ -26,8 +21,6 @@ const REMINDER_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(5);
 const REMINDER_TTL: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 const BRIEF: Duration = Duration::from_secs(15);
 
-/// Reads the Notifications and Meetings settings, falling back to the schema defaults until
-/// the first snapshot arrives.
 #[derive(Clone, Copy)]
 pub struct Prefs<'a>(pub Option<&'a Snapshot>);
 
@@ -53,7 +46,6 @@ impl Prefs<'_> {
             .unwrap_or_default()
     }
 
-    /// `shouldShowNotification`: the kind is on and notifications are not disabled.
     pub fn allows(&self, key: &str) -> bool {
         !self.flag("notification_disabled") && self.flag(key)
     }
@@ -77,7 +69,6 @@ impl Prefs<'_> {
         self.list("ignored_platforms")
     }
 
-    /// The completion sound to play, if any (`playCompletionSound`).
     pub fn completion_sound(&self) -> Option<&'static str> {
         if self.flag("notification_disabled") || !self.flag("notification_completion_sound") {
             return None;
@@ -94,7 +85,6 @@ impl Prefs<'_> {
         )
     }
 
-    /// `requestAppAttention`'s settings: bounce on, and the app shown in the Dock.
     pub fn bounce(&self) -> bool {
         if self.flag("notification_disabled") || !self.flag("show_app_in_dock") {
             return false;
@@ -104,7 +94,6 @@ impl Prefs<'_> {
             .and_then(|snapshot| snapshot.get("notification_bounce"))
             .is_none_or(|setting| setting.source == "Default");
         if unset {
-            // The general setting honors existing per-event preferences.
             let legacy: Vec<bool> = [
                 "notification_bounce_summary",
                 "notification_bounce_transcript",
@@ -243,7 +232,6 @@ pub struct ReminderEvent {
     pub meeting_link: String,
 }
 
-/// Events already reminded about, so each start is announced once.
 #[derive(Default)]
 pub struct Reminders {
     notified: HashMap<String, DateTime<Utc>>,
@@ -313,14 +301,11 @@ impl Reminders {
     }
 }
 
-/// What a notification button does in the app.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Nothing,
     OpenSession(SessionId),
     TeamSettings,
-    /// The event's note (or a new note), listening when `listen` holds or, unless set, once
-    /// the event has started.
     Listen {
         event: Option<String>,
         triggers: Vec<String>,
@@ -331,9 +316,6 @@ pub enum Step {
     Ignore(Vec<String>),
 }
 
-/// Whether the main window comes forward first, and what follows (shipping's notification
-/// plugin handlers plus `useNotificationEvents`). Keys owned elsewhere still arrive here;
-/// their sources are `None`, so they only bring the window forward.
 pub fn respond(action: Action, context: &NotificationContext) -> (bool, Step) {
     let source = context.source.as_ref();
     let event_of = |index: usize| match source {

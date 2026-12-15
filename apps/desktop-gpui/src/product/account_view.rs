@@ -1,7 +1,3 @@
-//! The account-backed settings pages: `settings/general/account.tsx`, `billing.tsx`, and the
-//! signed-out and plan-gated states of `settings/team` and `settings/sync`. Signed in, those
-//! two are `cloud::teams_view` and `cloud::sync_view`.
-
 use std::sync::Arc;
 
 use chrono::{Local, TimeZone};
@@ -24,7 +20,6 @@ const UNCONFIGURED: &str =
 const PRO_MONTHLY: u32 = 14;
 const PRO_YEARLY: u32 = 140;
 
-/// Page-local state, reset when the settings pane is rebuilt.
 #[derive(Default)]
 pub struct AccountUi {
     pub signing_in: bool,
@@ -46,7 +41,6 @@ struct PlanTier {
     features: &'static [&'static str],
 }
 
-/// `PLAN_TIERS` from `@anlg/pricing`, with only the included features.
 const PLAN_TIERS: [PlanTier; 3] = [
     PlanTier {
         id: Tier::Free,
@@ -149,7 +143,6 @@ fn heading(text: crate::i18n::LocalizedText) -> Stateful<Div> {
         .child(text.text)
 }
 
-/// `rounded-pill px-3 py-1.5 text-xs` (or the `px-2 py-0.5 text-[10px]` chip).
 fn pill(
     id: impl Into<SharedString>,
     label: crate::i18n::LocalizedText,
@@ -214,7 +207,6 @@ fn status_chip(label: crate::i18n::LocalizedText, emphasis: bool, colors: &Theme
         .child(label.text)
 }
 
-/// `Button` with the destructive variant (`h-9 px-4`).
 fn destructive_button(
     id: &'static str,
     label: crate::i18n::LocalizedText,
@@ -245,7 +237,6 @@ fn destructive_button(
         })
 }
 
-/// The small outline `Button` (`size="sm"`: `h-7 px-2 text-xs`).
 fn small_outline(
     id: &'static str,
     icon: Option<&'static str>,
@@ -278,7 +269,6 @@ fn small_outline(
         .child(label.text)
 }
 
-/// `Container` from `account.tsx`: title and description with the action on the right.
 fn container(
     title: crate::i18n::LocalizedText,
     description: Option<AnyElement>,
@@ -331,7 +321,6 @@ fn section(
         })
 }
 
-/// `PlanGate`: visible at 60% opacity; pressing it shows the plan-required toast instead.
 pub fn plan_gate(
     allowed: bool,
     content: impl IntoElement,
@@ -352,7 +341,6 @@ pub fn plan_gate(
 }
 
 fn emerald(colors: &Theme) -> Hsla {
-    // `text-emerald-600` / `dark:text-emerald-400`; the design tokens have no green.
     if colors.background.l < 0.5 {
         rgb(0x34d399).into()
     } else {
@@ -369,7 +357,6 @@ impl ProductPane {
         }
     }
 
-    /// Runs an account mutation through the cloud service and reloads the account after it.
     fn account_action(
         &mut self,
         surface: Surface,
@@ -464,7 +451,6 @@ impl ProductPane {
         .detach();
     }
 
-    /// Opens an Anarlog web page (account, billing portal, checkout) in the browser.
     fn open_web(
         &mut self,
         path: &'static str,
@@ -523,7 +509,6 @@ impl ProductPane {
         })
     }
 
-    /// Pages whose shipping content depends on the Anarlog account.
     pub(super) fn account_page(&mut self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         let account = account::current(cx);
         let now = account::now();
@@ -612,7 +597,6 @@ impl ProductPane {
         })
     }
 
-    /// Account and billing's sign-in or signed-in account rows.
     fn account(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let error = self.error_notice(colors);
         let Some(user) = account.user.clone() else {
@@ -699,8 +683,6 @@ impl ProductPane {
                             .text_color(colors.primary_foreground)
                             .text_sm()
                             .font_weight(crate::ui::theme::MEDIUM)
-                            // `shadow-[0_4px_14px_rgba(87,83,78,0.4)]`; GPUI's blur
-                            // radius is the Gaussian sigma, half of CSS's blur.
                             .shadow(vec![gpui::BoxShadow {
                                 color: gpui::hsla(34. / 360., 0.05, 0.33, 0.4),
                                 offset: gpui::point(px(0.), px(4.)),
@@ -809,7 +791,6 @@ impl ProductPane {
             .children(error)
     }
 
-    /// Rows that open pages kept out of the settings sidebar.
     fn page_links(
         &self,
         heading: &'static str,
@@ -825,7 +806,6 @@ impl ProductPane {
             .child(section(crate::i18n::t_resolved(heading, cx), None, colors))
             .children(links.iter().map(|&(id, msgid)| {
                 let title = crate::i18n::t_resolved(msgid, cx);
-                // One language per name: a title translated while "Open" isn't reads as English.
                 let (name, name_locale) = if title.locale == open.locale {
                     (format!("{}, {}", title.text, open.text), open.locale)
                 } else {
@@ -857,7 +837,6 @@ impl ProductPane {
             }))
     }
 
-    /// `DestructiveConfirmationDialog` for signing out, drawn over the whole pane.
     pub(super) fn sign_out_dialog(&self, colors: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         if !self.account_ui.confirm_sign_out {
             return None;
@@ -1047,8 +1026,6 @@ impl ProductPane {
         )
     }
 
-    /// Account and billing's plan rows; signed out, only the plan comparison, under the sign-in
-    /// above it.
     fn billing(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         if !account.signed_in() {
             let plans_title = crate::i18n::t_resolved("Plans", cx);
@@ -1596,7 +1573,6 @@ impl ProductPane {
         }
     }
 
-    /// `PlanTierList`: the plans side by side with their status chips and actions.
     fn plan_tiers(
         &self,
         account: &Account,
@@ -1878,7 +1854,6 @@ impl ProductPane {
         .detach();
     }
 
-    /// `settings/referrals.tsx`.
     fn referrals(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let user = account.user.as_ref().map(|user| user.id.clone());
         if let Some(user) = &user
@@ -2277,7 +2252,6 @@ impl ProductPane {
     }
 }
 
-/// `SyncSettingsPreview`: the Sync page as a free account sees it behind the plan gate.
 fn sync_preview(colors: &Theme, cx: &gpui::App) -> Div {
     let cloud_sync = crate::i18n::t_resolved("Cloud sync", cx);
     let devices_title = crate::i18n::t_resolved("Devices", cx);

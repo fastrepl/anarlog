@@ -37,7 +37,6 @@ impl Insertion for NativeInsertion {
 }
 
 fn run<T>(operation: impl Future<Output = Result<T>>) -> Result<T> {
-    // Both calls are made on the dictation runtime's blocking workers.
     let runtime = tokio::runtime::Handle::try_current().map_err(failed)?;
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(3), operation)
@@ -65,7 +64,6 @@ async fn focused_field(connection: &AccessibilityConnection) -> Result<ObjectRef
         if !visited.insert(object.clone()) {
             continue;
         }
-        // A stalled background application should not consume the whole search deadline.
         match tokio::time::timeout(Duration::from_millis(250), inspect(&object, connection)).await {
             Ok(Ok(AccessibleNode::FocusedField)) => return Ok(object),
             Ok(Ok(AccessibleNode::Children(children))) => pending.extend(children),
@@ -133,8 +131,6 @@ async fn check_toolkit(target: &ObjectRef, connection: &AccessibilityConnection)
         .toolkit_name()
         .await
         .map_err(failed)?;
-    // Qt resizes InsertText's string to the length argument in UTF-16 units, while the AT-SPI
-    // spec and GTK count bytes, so non-ASCII dictation would gain stray characters.
     if toolkit.eq_ignore_ascii_case("Qt") {
         return Err(failed(
             "Dictation insertion is unavailable in Qt text fields.",
@@ -170,12 +166,10 @@ async fn insert(target: ObjectRef, text: &str) -> Result<()> {
         .map_err(failed)?
         .path(target.path.clone())
         .map_err(failed)?
-        // Some AT-SPI bridges support individual properties but not GetAll.
         .cache_properties(CacheProperties::No)
         .build()
         .await
         .map_err(failed)?;
-    // The AT-SPI 0.25 proxy generates GetNselections, but the bus spells it GetNSelections.
     let selections: i32 = text_proxy
         .inner()
         .call("GetNSelections", &())
@@ -197,7 +191,6 @@ async fn insert(target: ObjectRef, text: &str) -> Result<()> {
     {
         return Err(failed(FIELD_CHANGED));
     }
-    // Dictation replaces the selection, as typing would: delete it, then insert at its start.
     if start != end
         && !editable_text
             .delete_text(start, end)
@@ -208,7 +201,6 @@ async fn insert(target: ObjectRef, text: &str) -> Result<()> {
             "This app could not replace the selected text. Copy your last dictation from Settings > Dictation.",
         ));
     }
-    // AT-SPI takes the inserted string length in bytes and text offsets in characters.
     if !editable_text
         .insert_text(start, text, text.len() as i32)
         .await
@@ -218,7 +210,6 @@ async fn insert(target: ObjectRef, text: &str) -> Result<()> {
             "This app could not insert text. Copy your last dictation from Settings > Dictation.",
         ));
     }
-    // Length-limited fields report success but keep only the characters that fit.
     let inserted_length = text.chars().count() as i32;
     let updated_length = text_proxy.character_count().await.map_err(|_| {
         failed("Could not verify the inserted dictation. Review the field or copy the transcript from Settings > Dictation.")

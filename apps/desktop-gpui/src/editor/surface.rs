@@ -33,9 +33,7 @@ pub struct BlockStyle {
     guides: Vec<usize>,
     quotes: Vec<usize>,
     parent_is_item: bool,
-    /// Inside a done task item: shipping fades the whole item.
     done: bool,
-    /// A done task item's own paragraph: shipping also strikes it through.
     strike: bool,
 }
 
@@ -83,7 +81,6 @@ impl BlockStyle {
     }
 }
 
-/// Shipping cycles ordered markers by `ol` nesting: decimal, lower-alpha, lower-roman.
 fn ordered_marker(number: u64, depth: usize) -> String {
     match depth.saturating_sub(1) % 3 {
         1 => {
@@ -416,8 +413,6 @@ pub struct VisibleLayout {
 }
 
 impl VisibleLayout {
-    /// Exact visual-row hit-testing using `closest_index_for_x` clamped per visual row,
-    /// returning `(editor_position, wrap_end_affinity)`.
     pub fn position_with_affinity(&self, point: Point<Pixels>) -> (usize, bool) {
         let (byte, wrap_end) = self.byte_with_affinity_at_point(point);
         (self.block_start + self.row.position(byte), wrap_end)
@@ -581,8 +576,6 @@ impl VisibleLayout {
         self.byte_rects(start_byte..end_byte)
     }
 
-    /// Moves one visual row up or down within this laid-out row, returning `None` when
-    /// stepping past its top or bottom edge so the caller can step into the adjacent block.
     pub fn step_visual_row(
         &self,
         position: usize,
@@ -607,7 +600,6 @@ impl VisibleLayout {
             }
             line_start_byte += line.len() + 1;
         }
-        // Locate current visual row.
         let mut cur_line_idx = lines.len() - 1;
         let mut cur_line_start = 0usize;
         let mut scan = 0usize;
@@ -714,7 +706,6 @@ impl VisibleLayout {
     }
 }
 
-/// Where a row sits: in the document, in a table cell, or as a summary's title line.
 #[derive(Clone, Copy, PartialEq)]
 pub enum RowPlace {
     Body,
@@ -753,7 +744,6 @@ pub fn render_row(
         });
     }
     let rule = row.kind == "horizontalRule";
-    // Shipping's `note-title-editor > h1:first-child`: 1.5rem / 1.875rem with 1rem below.
     let font_size = if rule {
         1.
     } else if title {
@@ -772,7 +762,6 @@ pub fn render_row(
     let (row, chips) = super::app_link::reserve(row, &base, px(font_size), colors, window, cx);
     let mut runs = Vec::new();
     for span in &row.spans {
-        // A chip's reserved space keeps the plain font it was measured in.
         if !chips.is_empty() && span.node.kind() == "appLink" {
             runs.push(TextRun {
                 len: span.bytes.len(),
@@ -899,7 +888,6 @@ pub fn render_row(
         .relative()
         .w_full()
         .min_w_0()
-        // Comment anchors and find matches paint before text so they sit underneath it.
         .child(
             canvas(
                 move |_, _, _| (),
@@ -978,7 +966,6 @@ pub fn render_row(
     };
 
     let content = match row.kind.as_str() {
-        // Shipping's `pre` keeps its background at the text column without overflowing `.w_full()`.
         "codeBlock" => div()
             .id(("editor-code", row.id))
             .role(gpui::Role::Code)
@@ -1023,7 +1010,6 @@ pub fn render_row(
         .line_height(px(line_height))
         .map(|view| match row.kind.as_str() {
             "codeBlock" => view.my_2().pl(px(inset + indent)).pr(px(inset)),
-            // A 1px rule; the transparent glyph only keeps the atom selectable.
             "horizontalRule" => view.py(px(2.)).pl(px(inset + indent)).pr(px(inset)).child(
                 gpui::div()
                     .absolute()
@@ -1033,8 +1019,6 @@ pub fn render_row(
                     .h(px(1.))
                     .bg(colors.border),
             ),
-            // Padding, not margin: a list item's margin collapses out of its measured height.
-            // Measured against shipping: 1rem below plus the next heading's leading.
             _ if title => view
                 .pt(px(4.))
                 .pb(px(19.))
@@ -1128,7 +1112,6 @@ pub fn render_row(
                         }),
                 )
             } else if marker == "•" {
-                // Shipping's squircle -> hollow squircle -> small square by bullet depth, drawn square.
                 let variant = row.style.bullets.saturating_sub(1) % 3;
                 let size = font_size * if variant == 2 { 0.42 } else { 0.5 };
                 div.child(
@@ -1172,8 +1155,6 @@ pub fn render_row(
     outer.into_any_element()
 }
 
-/// Splits `TextRun`s overlapping `marked` so IME marked composition text renders with a
-/// solid underline while keeping all existing inline formatting intact.
 pub(crate) fn apply_marked_underline(
     runs: Vec<TextRun>,
     marked: Range<usize>,
@@ -1224,7 +1205,6 @@ pub(crate) fn apply_marked_underline(
     out
 }
 
-/// Shipping's anchored comment highlights (translucent amber fill, stronger when active).
 fn paint_comment_anchors(
     layout: &VisibleLayout,
     anchors: &[super::comment_anchors::ResolvedCommentAnchor],
@@ -1270,7 +1250,6 @@ fn paint_comment_anchors(
     }
 }
 
-/// Shipping's search match highlights for the matches on this row.
 fn paint_found(layout: &VisibleLayout, matches: &[Range<usize>], window: &mut Window) {
     let row_start = layout.block_start + layout.row.start;
     let row_end = layout.block_start + layout.row.position(layout.row.text.len());

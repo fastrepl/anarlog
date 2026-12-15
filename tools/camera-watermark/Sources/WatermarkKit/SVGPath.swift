@@ -1,8 +1,6 @@
 import CoreGraphics
 import Foundation
 
-/// Reads the SVG path data the Anarlog wordmark uses (`M L H V C Z`, absolute or relative) into a
-/// CGPath in the SVG's own coordinates, y pointing down.
 public enum SVGPath {
   public enum ParseError: Error, Equatable {
     case unsupportedCommand(Character)
@@ -30,7 +28,6 @@ public enum SVGPath {
         current = try point()
         start = current
         path.move(to: current)
-        // Pairs after a move are lines.
         command = relative ? "l" : "L"
       case "L":
         current = try point()
@@ -73,8 +70,6 @@ public enum SVGPath {
       { index += 1 }
     }
 
-    /// `.some(letter)` at a command, `.some(nil)` at a number that repeats the last command,
-    /// `nil` at the end.
     mutating func nextCommandOrNil() -> Character?? {
       skipSeparators()
       guard index < chars.count else { return nil }

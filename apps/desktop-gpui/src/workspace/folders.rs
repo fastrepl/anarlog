@@ -20,14 +20,10 @@ use crate::meeting::capture::CaptureService;
 pub const MAX_FOLDER_PATH_LENGTH: usize = 200;
 pub const MAX_FOLDER_SEGMENT_LENGTH: usize = 80;
 
-/// Normalizes a stored folder path without trimming segment whitespace or applying new-path
-/// length limits.
 pub fn normalize_stored_folder_path(path: &str) -> Option<String> {
     normalize_folder_path(path).ok()
 }
 
-/// Normalizes a folder path and enforces shipping's length bounds while preserving meaningful
-/// segment whitespace (e.g. a nested subfolder starting with a space).
 pub fn validate_folder_path(path: &str) -> Option<String> {
     let normalized = normalize_folder_path(path).ok()?;
     if normalized.chars().count() > MAX_FOLDER_PATH_LENGTH
@@ -40,8 +36,6 @@ pub fn validate_folder_path(path: &str) -> Option<String> {
     Some(normalized)
 }
 
-/// Literal containment without length-validating `folder_path`: a parent rename can make a stored
-/// descendant path longer than new paths may be, and it must still count as inside.
 pub fn is_in_folder(folder_path: &str, folder: &str) -> bool {
     folder_path == folder
         || folder_path
@@ -49,8 +43,6 @@ pub fn is_in_folder(folder_path: &str, folder: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/') || rest.starts_with('\\'))
 }
 
-/// Validates only the subfolder part below `root` so a note whose full path grew past the length
-/// limit after a parent rename still keeps its relative subfolder when shared.
 pub fn relative_folder_path(root: &str, child: &str) -> Result<String> {
     if child == root {
         return Ok(String::new());
@@ -117,8 +109,6 @@ pub(super) fn filesystem(vault: &Path) -> FsSyncCore {
     FsSyncCore::new(vault.to_path_buf())
 }
 
-/// Renames the folder row `base` to `path` on disk and in the catalog, moving nested
-/// folders, notes and materials.
 async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str) -> Result<()> {
     let path = normalize_folder_path(path.trim()).map_err(failure)?;
     if path.is_empty() {
@@ -126,7 +116,6 @@ async fn rename_row(executor: &DbExecutor, vault: &Path, base: Value, path: &str
     }
     let fs = filesystem(vault);
     let old = base["path"].as_str();
-    // Read before the files move: a failed read after the rename would skip its rollback.
     let rules = match old.filter(|old| *old != path) {
         Some(old) => series_rules(executor, old, Some(&path)).await?,
         None => None,
@@ -260,12 +249,9 @@ async fn remove(executor: &DbExecutor, vault: &Path, base: Value) -> Result<()> 
         rollback_moves(&fs, &moved)?;
         return Err(error);
     }
-    // Keep material files for recovery of the soft-deleted catalog rows.
     Ok(())
 }
 
-/// Keeps recurring-meeting filing rules on a renamed folder, or drops them with a deleted one,
-/// in the same transaction as the folder change.
 async fn series_rules(
     executor: &DbExecutor,
     from: &str,
@@ -355,8 +341,6 @@ pub(super) async fn move_notes(
     Ok(())
 }
 
-/// Every folder the library knows about: catalog rows, plus paths that only notes or
-/// materials still reference (shipping's `FOLDER_PATHS_SQL`). Only catalog rows have an id.
 pub const LIBRARY_SQL: &str = "SELECT id, path AS folder_path, icon_json FROM folders
         WHERE deleted_at IS NULL AND path != ''
     UNION ALL SELECT DISTINCT NULL, folder_path, NULL FROM sessions
@@ -365,8 +349,6 @@ pub const LIBRARY_SQL: &str = "SELECT id, path AS folder_path, icon_json FROM fo
         WHERE deleted_at IS NULL AND folder_path != ''
     LIMIT 5000";
 
-/// Uncapped catalog of every known folder path across folders, sessions, and materials for
-/// collision checks.
 pub const ALL_PATHS_SQL: &str = "SELECT path AS folder_path FROM folders
         WHERE deleted_at IS NULL AND path != ''
     UNION SELECT folder_path FROM sessions
@@ -376,11 +358,8 @@ pub const ALL_PATHS_SQL: &str = "SELECT path AS folder_path FROM folders
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Library {
-    /// Normalized paths and all their ancestors, in `localeCompare` order.
     pub paths: Vec<Arc<str>>,
     pub icons: std::collections::HashMap<Arc<str>, super::resource_list::Glyph>,
-    /// Catalog row ids by path, for `Route::Folder`; paths only notes or materials reference
-    /// have none.
     pub ids: std::collections::HashMap<Arc<str>, Arc<str>>,
 }
 
@@ -437,7 +416,6 @@ pub fn display_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// A folder in the sidebar's tree.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FolderNode {
     pub path: Arc<str>,
@@ -445,9 +423,6 @@ pub struct FolderNode {
     pub has_children: bool,
 }
 
-/// `paths` (with their ancestors, as `decode_library` lists them) as a tree: each folder
-/// followed by its subfolders, siblings in the folder list's order, without the subfolders of
-/// a `collapsed` folder.
 pub fn folder_tree(
     paths: &[Arc<str>],
     collapsed: &std::collections::HashSet<Arc<str>>,
@@ -489,7 +464,6 @@ pub fn folder_tree(
     nodes
 }
 
-/// Creates catalog rows for `path` and its ancestors when missing, then returns its row.
 async fn ensure(executor: &DbExecutor, path: &str) -> Result<Value> {
     let mut statements = Vec::new();
     let mut ancestor = String::new();
@@ -519,7 +493,6 @@ fn named(path: &str) -> Result<String> {
     Ok(path)
 }
 
-/// `createNamedFolder`: idempotent catalog rows plus the vault directory.
 pub fn create(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let path = named(&path)?;
@@ -531,8 +504,6 @@ pub fn create(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>
     })
 }
 
-/// Creates a folder at an already-validated path without trimming meaningful segment whitespace
-/// (used by shared-folder imports so catalog rows, disk paths, and session references stay exact).
 pub fn create_exact(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc<str>>> {
     runtime.submit(move |services| async move {
         let path = validate_folder_path(&path)
@@ -546,8 +517,6 @@ pub fn create_exact(runtime: &RuntimeHandle, path: Arc<str>) -> Result<Reply<Arc
     })
 }
 
-/// Refuses when a note in the folder or its nested folders is recording or still saving, since
-/// renaming or deleting the folder moves that note's files under the save.
 async fn refuse_recording(
     executor: &DbExecutor,
     path: &str,
@@ -574,7 +543,6 @@ async fn refuse_recording(
     Ok(())
 }
 
-/// Renames the folder at `old` to `new`, moving nested folders, notes and materials.
 pub fn rename(
     runtime: &RuntimeHandle,
     old: Arc<str>,
@@ -596,7 +564,6 @@ pub fn rename(
     })
 }
 
-/// Deletes the folder and its nested folders; their notes move to the library root.
 pub fn delete(
     runtime: &RuntimeHandle,
     path: Arc<str>,
@@ -632,8 +599,6 @@ pub fn update(runtime: &RuntimeHandle, path: Arc<str>, update: Update) -> Result
     })
 }
 
-/// Saves the instructions of catalog row `id` only while it is live, so text written for a folder
-/// that was since deleted or replaced at its path lands nowhere.
 pub fn save_instructions(
     runtime: &RuntimeHandle,
     id: Arc<str>,
@@ -713,7 +678,6 @@ mod tests {
                 .map(|node| format!("{}{}", "  ".repeat(node.depth), node.path))
                 .collect::<Vec<_>>()
         };
-        // The folder list's path order puts "work notes" between "work" and its subfolders.
         assert_eq!(
             tree(&[]),
             [

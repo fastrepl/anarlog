@@ -1,6 +1,3 @@
-//! Child processes. A Windows release build has no console, so a console program it starts
-//! without `CREATE_NO_WINDOW` opens a console window of its own.
-
 use std::ffi::OsStr;
 
 #[expect(
@@ -22,9 +19,6 @@ pub fn async_command(program: impl AsRef<OsStr>) -> tokio::process::Command {
     command(program).into()
 }
 
-/// Writes an executable script from a child process. A process another test spawns holds
-/// copies of this process's descriptors until it execs, so a script written here could still
-/// be open for writing when the test runs it, and running it would fail with ETXTBSY.
 #[cfg(all(test, unix))]
 pub fn write_test_script(path: &std::path::Path, contents: &str) {
     let written = command("/bin/sh")

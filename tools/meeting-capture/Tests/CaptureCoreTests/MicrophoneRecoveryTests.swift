@@ -3,30 +3,20 @@ import XCTest
 
 @testable import CaptureCore
 
-/// Device QA found a plain microphone that went silent, or recorded a new default input under the
-/// old name, with no configuration change from AVAudioEngine. It must rebuild on the Mac's
-/// current default input and say so; nothing ends the recording.
 @MainActor
 final class MicrophoneRecoveryTests: XCTestCase {
   final class FakeMicrophone {
     var defaultInput = InputDevice(
       id: 1, uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone")
     var route: OutputRoute?
-    /// Where AVAudioEngine left the input unit; nil while it follows the default input at once.
     var bound: InputBinding?
     var rate = 48_000.0
-    /// The input each graph opened on, oldest first.
     var opened: [InputDevice] = []
-    /// Where the unit was as each graph opened.
     var openedOn: [InputBinding] = []
-    /// The devices the helper bound the unit to itself.
     var binds: [AudioObjectID] = []
     var taps: [@Sendable (AVAudioPCMBuffer, Double) -> Void] = []
-    /// Graphs, by index into `opened`, that run but never deliver a buffer.
     var dead: Set<Int> = []
-    /// The replaced graph's tap calls back once more just after the next one starts.
     var lateCallbacks = false
-    /// Runs once, as the next graph starts.
     var onStart: (() -> Void)?
     var onBindingRead: (() -> Void)?
     var running = false
@@ -82,8 +72,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
         })
     }
 
-    /// One buffer of digital silence from the newest graph, as its running tap delivers in a
-    /// quiet room.
     func tick() {
       guard running, let tap = taps.last, !dead.contains(taps.count - 1) else { return }
       tap(silence(), captureHostTime())
@@ -172,15 +160,12 @@ final class MicrophoneRecoveryTests: XCTestCase {
     XCTAssertEqual(configured?.value("output"), speakers.name)
   }
 
-  /// As on device QA: AVAudioEngine reported built-in → USB, but not USB → built-in.
   func testAPlainMicrophoneFollowsANewDefaultInputTheEngineDoesNotReport() async throws {
     let fake = FakeMicrophone()
     let builtIn = fake.defaultInput
     let (microphone, output, feed) = try capture(fake)
     defer { feed.cancel() }
     try await microphone.start(deviceUID: builtIn.uid, output: output)
-    // The engine's report lands with the input's, and joins its one rebuild. It reports again as
-    // the rebuilt graph starts on the new input, which the graph outlasts.
     fake.defaultInput = usb
     fake.onStart = { fake.changed?(.configuration) }
     fake.changed?(.input)
@@ -212,9 +197,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
       [usb.uid, builtIn.uid])
   }
 
-  /// AVAudioEngine reports the moves it makes itself, such as binding the unit a graph just
-  /// opened. On device QA each one rebuilt a working graph: every plain start took a second
-  /// graph, and built-in → USB took three.
   func testASettlingGraphOutlastsAChangeThatKeepsItsInputAndRateButNotOneThatMovesIt()
     async throws
   {
@@ -223,12 +205,10 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let (microphone, output, feed) = try capture(fake)
     microphone.settleTime = .milliseconds(300)
     defer { feed.cancel() }
-    // Reported as the graph starts, which stays on its input at its rate.
     fake.onStart = { fake.changed?(.configuration) }
     try await microphone.start(deviceUID: builtIn.uid, output: output)
     XCTAssertEqual(fake.opened.count, 1)
 
-    // Reported as the engine moves the new graph's unit to another rate.
     fake.defaultInput = usb
     fake.onStart = {
       fake.rate = 16_000
@@ -237,7 +217,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
     fake.changed?(.input)
     try await until { self.recoveries() == 1 }
 
-    // Reported mid-window as the graph stops delivering: buffers before it don't count.
     fake.defaultInput = builtIn
     fake.onStart = {
       Task { @MainActor in
@@ -267,9 +246,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
       [nil, "The microphone delivered no audio"])
   }
 
-  /// On device QA an output change moved a 16 kHz USB microphone's unit onto a 48 kHz aggregate
-  /// with the new output. The tap stopped with no configuration change, and only the stall
-  /// watchdog rebuilt it, 2.3 s later.
   func testAPlainGraphTheEngineMovesToAnotherRateIsRebuiltWithoutWaitingForAStall() async throws {
     let fake = FakeMicrophone()
     fake.defaultInput = usb
@@ -282,7 +258,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
     fake.bound = InputBinding(device: 10, inputs: [usb.id], sampleRate: 48_000)
     try await until { self.recoveries() == 1 }
 
-    // Onto the next output's aggregate at the same rate: the graph keeps recording.
     fake.changed?(.output)
     fake.bound = InputBinding(device: 11, inputs: [usb.id], sampleRate: 48_000)
     try await Task.sleep(for: .milliseconds(600))
@@ -306,9 +281,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
     XCTAssertEqual(fake.binds, [])
   }
 
-  /// AVAudioEngine moves a plain graph's unit to a new default input by itself, tens of
-  /// milliseconds after the change. On device QA, binding it first lost that race: the journal
-  /// named the engine's aggregate, or the tap's format went stale and the rebuild failed.
   func testARebuildWaitsForTheEngineToMoveItsUnitButNotForever() async throws {
     let fake = FakeMicrophone()
     let builtIn = fake.defaultInput
@@ -324,7 +296,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
     fake.bound = aggregate
     try await until { self.recoveries() == 1 }
 
-    // The engine never moves it back to the built-in microphone: the rebuild binds it itself.
     fake.defaultInput = builtIn
     fake.changed?(.input)
     try await until { self.recoveries() == 2 }
@@ -339,8 +310,6 @@ final class MicrophoneRecoveryTests: XCTestCase {
       [builtIn.name, usb.name, builtIn.name])
   }
 
-  /// On device QA rebinding a unit already on AVAudioEngine's aggregate of the default input
-  /// made the engine report a change, and the journal sometimes named the aggregate itself.
   func testAUnitOnTheDefaultInputStaysWhereTheEngineBoundItAndIsNamedByThatInput() throws {
     let builtIn = InputDevice(
       id: 81, uid: "BuiltInMicrophoneDevice", name: "MacBook Pro Microphone")
@@ -353,20 +322,16 @@ final class MicrophoneRecoveryTests: XCTestCase {
         binding = moveTo ?? InputBinding(device: $0, inputs: [$0], sampleRate: 48_000)
       }
     }
-    // The engine's aggregate of the built-in microphone and speakers.
     XCTAssertEqual(try follow(), builtIn)
     XCTAssertEqual(binds, [])
 
-    // Left on a USB microphone's aggregate: bound to the built-in one.
     binding = InputBinding(device: 193, inputs: [113], sampleRate: 48_000)
     XCTAssertEqual(try follow(), builtIn)
-    // Bound while the engine moved it onto a new aggregate of the built-in microphone.
     binding = InputBinding(device: 193, inputs: [113], sampleRate: 48_000)
     moveTo = InputBinding(device: 199, inputs: [81], sampleRate: 48_000)
     XCTAssertEqual(try follow(), builtIn)
     XCTAssertEqual(binds, [81, 81])
 
-    // An aggregate of two inputs doesn't say which one a mono tap records, even after binding.
     binding = InputBinding(device: 206, inputs: [81, 74], sampleRate: 48_000)
     moveTo = binding
     XCTAssertThrowsError(try follow())
@@ -378,13 +343,10 @@ final class MicrophoneRecoveryTests: XCTestCase {
     let (microphone, output, feed) = try capture(fake)
     defer { feed.cancel() }
     try await microphone.start(deviceUID: "BuiltInMicrophoneDevice", output: output)
-    // Buffers of silence keep arriving: a quiet room, not a stall.
     try await Task.sleep(for: .milliseconds(1500))
     XCTAssertEqual(fake.opened.count, 1)
     XCTAssertFalse(try journal().contains { $0.event == "microphone-interrupted" })
 
-    // The tap stops with no notification, and the first rebuilt graph delivers nothing either.
-    // A late callback from the replaced tap doesn't make it count as delivering.
     fake.dead = [0, 1]
     fake.lateCallbacks = true
     try await until { self.recoveries() == 1 }

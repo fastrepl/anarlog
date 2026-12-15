@@ -1,7 +1,3 @@
-//! Shipping's folder picker (`session/components/folder-picker.tsx`): search, the folders with
-//! the current one checked, `Create "…"` and "See all folders". The note's ••• Move to submenu
-//! and the calendar event popover both show it.
-
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -20,8 +16,6 @@ use crate::ui::{
     theme::{Theme, radius, theme},
 };
 
-/// Folder paths the shipping picker offers: explicit folders plus folders that only exist on
-/// notes or attachments. `known` marks rows in `folders`.
 pub const FOLDER_QUERY: &str = "SELECT path, 1 AS known, icon_json FROM folders WHERE deleted_at IS NULL AND path <> ''
     UNION SELECT folder_path, 0, NULL FROM sessions WHERE deleted_at IS NULL AND folder_path <> ''
     UNION SELECT folder_path, 0, NULL FROM folder_attachments WHERE deleted_at IS NULL AND folder_path <> ''
@@ -35,8 +29,6 @@ pub struct FolderList {
 }
 
 impl FolderList {
-    /// Normalizes paths, adds their ancestors and sorts them like shipping's
-    /// `collectFolderPaths`. Rows are `(path, known, icon_json)`.
     pub fn new(rows: impl IntoIterator<Item = (String, bool, Option<String>)>) -> Self {
         let mut paths = HashSet::<Arc<str>>::new();
         let mut known = HashSet::new();
@@ -106,8 +98,6 @@ pub fn load(runtime: &RuntimeHandle) -> Result<desktop_runtime::Reply<Arc<Folder
     })
 }
 
-/// Files notes into `folder` ("" takes them out of their folder), creating its catalog row
-/// first when the picker offered it as new.
 pub async fn move_notes(
     runtime: &RuntimeHandle,
     ids: Arc<[SessionId]>,
@@ -125,11 +115,7 @@ pub async fn move_notes(
 }
 
 pub enum FolderPickerEvent {
-    /// `path` is "" when the current folder was chosen again, which takes the note out of it.
-    Choose {
-        path: Arc<str>,
-        create: bool,
-    },
+    Choose { path: Arc<str>, create: bool },
     SeeAll,
     Dismiss,
 }
@@ -163,7 +149,6 @@ impl FolderPicker {
                     this.choose(row, cx);
                 }
             } else {
-                // cmdk keeps the highlighted value while it stays visible, else the first.
                 cx.notify();
             }
         });
@@ -187,9 +172,7 @@ impl FolderPicker {
         }
     }
 
-    /// Resets the search for a note (or rule) whose folder is `current` and reloads folders.
     pub fn open(&mut self, current: Arc<str>, window: &mut Window, cx: &mut Context<Self>) {
-        // Shipping's list starts on its first row.
         self.highlighted = None;
         self.current = current;
         self.error = None;
@@ -217,7 +200,6 @@ impl FolderPicker {
         let name = anlg_fs_sync_core::normalize_folder_path(&typed).ok();
         let list = self.folders.clone().unwrap_or_default();
         let mut paths = list.paths.clone();
-        // Shipping lists a current folder that no longer exists anywhere else, too.
         if !self.current.is_empty() && !paths.contains(&self.current) {
             paths.push(self.current.clone());
             paths.sort_by_key(|path| path.to_lowercase());
@@ -286,7 +268,6 @@ impl FolderPicker {
         match event.keystroke.key.as_str() {
             "up" => self.step(false, cx),
             "down" => self.step(true, cx),
-            // Escape also reaches the owner, which may close more than the picker.
             "escape" => return cx.emit(FolderPickerEvent::Dismiss),
             _ => return,
         }
@@ -402,7 +383,6 @@ impl Render for FolderPicker {
                             .id("folder-picker-list")
                             .max_h(px(300.))
                             .overflow_y_scroll()
-                            // `CommandList` and `CommandGroup` each pad by 4px.
                             .p_2()
                             .when_some(self.error.clone(), |list, error| {
                                 list.child(

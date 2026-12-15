@@ -1,7 +1,3 @@
-//! Note lock (`lock/notes.ts`, `lock-note.tsx`, `LockedNoteGate`): locking and unlocking a note
-//! needs device authentication, and a locked note shows "Note is Locked" until the device owner
-//! authenticates again. The reveal lasts until the app locks.
-
 use desktop_runtime::{Result, ServiceError, SessionId, SessionSummary};
 use gpui::{App, Div, Hsla, Task, Window, div, prelude::*, px, svg};
 use serde_json::json;
@@ -15,7 +11,6 @@ use crate::{
     ui::theme::theme,
 };
 
-/// Replaces the open note while it is locked, or while lock state is still unknown.
 pub(super) fn gate(summary: Option<&SessionSummary>, window: &Window, cx: &App) -> Option<Div> {
     let summary = summary?;
     let colors = theme(window);
@@ -40,14 +35,10 @@ pub(super) fn gate(summary: Option<&SessionSummary>, window: &Window, cx: &App) 
     }
 }
 
-/// Clicking a locked note authenticates before it opens (the timeline's `revealLockedNote`).
-/// Other ways in show "Note is Locked" instead.
 pub(super) fn reveal_first(id: &SessionId, cx: &mut App) -> Option<Task<bool>> {
     (lock::note_locked(id, cx) == Some(false)).then(|| lock::reveal_note(id.clone(), cx))
 }
 
-/// Note windows have no lock screen, so a locked note authenticates before one opens; showing
-/// any locked note in Finder authenticates every time. `None` lets the request through.
 pub(super) fn guard(event: &OpenNote, cx: &mut App) -> Option<Task<bool>> {
     match event {
         OpenNote::Window(id) => reveal_first(id, cx),
@@ -60,7 +51,6 @@ pub(super) fn guard(event: &OpenNote, cx: &mut App) -> Option<Task<bool>> {
     }
 }
 
-/// The Lock / Unlock Note row: `(icon, label, disabled)`, offered only with device authentication.
 pub(super) fn menu_row(id: &SessionId, cx: &App) -> Option<(&'static str, &'static str, bool)> {
     if !lock::available(cx) {
         return None;
@@ -81,7 +71,6 @@ pub(super) fn menu_row(id: &SessionId, cx: &App) -> Option<(&'static str, &'stat
     })
 }
 
-/// `setSessionLocked`: authenticates, then stores the flag.
 pub(super) fn toggle(id: SessionId, cx: &mut App) -> Task<Result<bool>> {
     let locked = lock::note_locked(&id, cx).is_none();
     let Some(runtime) = lock::runtime(cx) else {
@@ -117,7 +106,6 @@ pub(super) fn toggle(id: SessionId, cx: &mut App) -> Task<Result<bool>> {
     })
 }
 
-/// Toggles from a menu, where a failure has nowhere else to go.
 pub(super) fn toggle_from_menu(id: SessionId, cx: &mut App) {
     let task = toggle(id, cx);
     cx.spawn(async move |_| {
@@ -128,7 +116,6 @@ pub(super) fn toggle_from_menu(id: SessionId, cx: &mut App) {
     .detach();
 }
 
-/// The timeline item's lock glyph: closed while locked, open once revealed.
 pub(super) fn glyph(id: &SessionId, color: Hsla, cx: &App) -> Option<gpui::Svg> {
     let revealed = lock::note_locked(id, cx)?;
     Some(

@@ -3,9 +3,6 @@ import MeetingAccessibility
 import XCTest
 
 final class TeamsAdapterTests: XCTestCase {
-  // Teams personal desktop (teams.live.com) observed Nov 2, 2026, with sanitized names.
-  // Work and school accounts load the same client from Microsoft's work hosts; no work-account
-  // call has been read live, so these reuse the personal call's controls.
   func snapshot(inCall: Bool = true, url: String = "https://teams.live.com/v2/")
     -> MeetingAXSnapshot
   {
@@ -64,7 +61,6 @@ final class TeamsAdapterTests: XCTestCase {
       XCTAssertEqual(meeting.platform, "teams")
       XCTAssertEqual(meeting.speakers, [])
       XCTAssertEqual(meeting.speakerStatus, "unavailable")
-      // A work account's chat, with the roster but no call controls, is no call.
       XCTAssertEqual(
         MeetingAXAdapter.project(
           bundleID: "com.microsoft.teams2", snapshot: snapshot(inCall: false, url: url)),
@@ -73,7 +69,6 @@ final class TeamsAdapterTests: XCTestCase {
   }
 
   func testPreJoinScreenWithMicrophoneToggleIsNotACall() {
-    // Before joining, the page offers its microphone and a way in, but no meeting toolbar or Leave.
     let preJoin = MeetingAXSnapshot(
       nodes: [
         .init(id: "page", role: "AXWebArea", url: "https://teams.microsoft.com/v2/"),

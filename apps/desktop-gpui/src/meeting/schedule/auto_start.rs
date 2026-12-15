@@ -1,7 +1,3 @@
-//! Shipping's "Start when meeting begins" (`stt/scheduled-auto-start.tsx`): a calendar meeting
-//! with a link starts recording when it begins, or within five minutes after (the app may have
-//! been asleep). Time is passed in, so every decision here runs on a fake clock in tests.
-
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -14,16 +10,12 @@ use serde_json::Value;
 use super::{apps::MicApp, attendance};
 
 pub const GRACE_MS: i64 = 5 * 60_000;
-/// A meeting app that held the microphone this long before a meeting is on an earlier call.
 const PREVIOUS_CALL_MIN_HOLD_MS: i64 = 10 * 60_000;
-/// People often join a few minutes before the start.
 const EARLY_JOIN_MS: i64 = 5 * 60_000;
 pub const RETRY: Duration = Duration::from_secs(15);
 pub const MIC_HOLD_POLL: Duration = Duration::from_secs(30);
 const MIC_HOLD_LOOKAHEAD_MS: i64 = PREVIOUS_CALL_MIN_HOLD_MS + 5 * 60_000;
 
-/// Calendar blocks without a meeting link ("Lunch", "Focus time") never start: auto-start
-/// watches every calendar. `ignored` mirrors shipping's ignored events and series.
 pub const MEETINGS_SQL: &str = "SELECT e.id, e.started_at, e.ended_at, e.meeting_link,
         e.tracking_id_event, e.recurrence_series_id, e.attendance_json,
         EXISTS(SELECT 1 FROM app_settings a,
@@ -73,7 +65,6 @@ impl Meeting {
         instant_ms(&self.ended_at)
     }
 
-    /// Due now: eligible attendance and started at most the grace period ago.
     pub fn due(&self, now_ms: i64) -> bool {
         attendance::decide(self.attendance_json.as_deref(), now_ms).eligible()
             && self
@@ -88,8 +79,6 @@ fn instant_ms(value: &str) -> Option<i64> {
         .map(|time| time.timestamp_millis())
 }
 
-/// Shipping's `selectDueMeetings`: back-to-back meetings overlap inside the grace window, and
-/// the one that just started is the one the user is walking into, so the newest start leads.
 pub fn select_due(meetings: &[Meeting], now_ms: i64, fired: &HashSet<Arc<str>>) -> Vec<Meeting> {
     let mut due: Vec<&Meeting> = meetings
         .iter()
@@ -99,11 +88,9 @@ pub fn select_due(meetings: &[Meeting], now_ms: i64, fired: &HashSet<Arc<str>>) 
     due.into_iter().cloned().collect()
 }
 
-/// What the live capture is doing, as far as starting another meeting is concerned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Live {
     Idle,
-    /// A start is in flight or the previous meeting is finalizing; try again shortly.
     Busy,
     Recording,
 }
@@ -118,23 +105,17 @@ pub enum Step {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Started,
-    /// Another recording took over or the event is ignored: never start this one.
     Ignored,
-    /// Transient (capture busy, auto-start switched off mid-start): retry on the next tick.
     Blocked,
-    /// The event changed under the start (declined, rescheduled): dormant until it changes.
     Ineligible,
 }
 
-/// The scheduler's memory across ticks, matching the refs in shipping's
-/// `ProScheduledMeetingAutoStart`.
 #[derive(Default)]
 pub struct Scheduler {
     meetings: Vec<Meeting>,
     fired: HashSet<Arc<str>>,
     revisions: HashMap<Arc<str>, u64>,
     ineligible: HashMap<Arc<str>, u64>,
-    /// First time each meeting app was seen on the microphone; any stop removes it.
     holds: HashMap<String, i64>,
     last_recording_ended: Option<i64>,
     starting: Option<(Arc<str>, u64)>,
@@ -145,7 +126,6 @@ impl Scheduler {
         self.starting.is_some()
     }
 
-    /// New calendar rows; a changed event gets a new revision and becomes eligible again.
     pub fn replace(&mut self, meetings: Vec<Meeting>) {
         let before: HashMap<&Arc<str>, &Meeting> = self
             .meetings
@@ -173,7 +153,6 @@ impl Scheduler {
         self.last_recording_ended = Some(now_ms);
     }
 
-    /// Whether the microphone needs watching: near or during a meeting, or while a hold lasts.
     pub fn watches_mic(&self, enabled: bool, now_ms: i64) -> bool {
         enabled
             && (!self.holds.is_empty()
@@ -193,7 +172,6 @@ impl Scheduler {
         self.holds.clear();
     }
 
-    /// Shipping's `trackMicHolds`.
     pub fn observe_mic(&mut self, apps: &[MicApp], now_ms: i64) {
         let on_mic: HashSet<&str> = apps
             .iter()
@@ -212,8 +190,6 @@ impl Scheduler {
         }
     }
 
-    /// Shipping's `isPreviousCallOnMic`: an app took the microphone during an earlier meeting
-    /// and has held it since, so starting now would file the rest of that call here.
     fn previous_call_on_mic(&self, meeting: &Meeting) -> bool {
         let Some(start) = meeting.start_ms() else {
             return false;
@@ -252,7 +228,6 @@ impl Scheduler {
             })
     }
 
-    /// Shipping's `tick`: what to do now.
     pub fn tick(&mut self, enabled: bool, live: Live, now_ms: i64) -> Step {
         if self.starting.is_some() {
             return Step::Idle;
@@ -265,7 +240,6 @@ impl Scheduler {
             .filter(|meeting| self.ineligible.get(&meeting.id) != self.revisions.get(&meeting.id))
             .collect();
         match live {
-            // An overlapping meeting must not start after the active recording ends.
             Live::Recording => {
                 self.fired
                     .extend(due.iter().map(|meeting| meeting.id.clone()));
@@ -286,7 +260,6 @@ impl Scheduler {
         Step::Start(next.clone())
     }
 
-    /// Records how a start ended and says when to tick again.
     pub fn finished(&mut self, outcome: Outcome, now_ms: i64) -> Step {
         let Some((id, revision)) = self.starting.take() else {
             return Step::Idle;
@@ -294,8 +267,6 @@ impl Scheduler {
         match outcome {
             Outcome::Blocked => Step::Wait(RETRY),
             Outcome::Ineligible => {
-                // A newer ineligible event must not hide an older overlapping one for the
-                // whole grace window, so the next meeting gets a chance right away.
                 let current = self.revisions.get(&id).copied().unwrap_or_default();
                 if current == revision {
                     self.ineligible.insert(id, current);
@@ -307,7 +278,6 @@ impl Scheduler {
                 Step::Wait(Duration::ZERO)
             }
             Outcome::Started => {
-                // Anything overlapping the started meeting is one the user walked out of.
                 let due = select_due(&self.meetings, now_ms, &self.fired);
                 self.fired.insert(id);
                 self.fired.extend(due.into_iter().map(|meeting| meeting.id));
@@ -321,7 +291,7 @@ impl Scheduler {
 mod tests {
     use super::*;
 
-    const T0: i64 = 1_763_373_600_000; // 2025-11-17T10:00:00Z
+    const T0: i64 = 1_763_373_600_000;
 
     fn iso(ms: i64) -> Arc<str> {
         DateTime::from_timestamp_millis(ms)
@@ -358,7 +328,6 @@ mod tests {
             meeting("earlier", T0 - 3 * MIN, T0 + 30 * MIN, T0),
             meeting("standup", T0 + 2 * MIN, T0 + 20 * MIN, T0 + 2 * MIN),
         ]);
-        // The earlier meeting is still inside its grace window.
         let Step::Start(first) = scheduler.tick(true, Live::Idle, T0) else {
             panic!("the due meeting should start");
         };
@@ -371,7 +340,6 @@ mod tests {
             scheduler.tick(true, Live::Recording, T0),
             Step::Wait(Duration::from_millis(2 * MIN as u64))
         );
-        // Recording when the next meeting begins claims it, so it never starts afterwards.
         assert_eq!(
             scheduler.tick(true, Live::Recording, T0 + 2 * MIN),
             Step::Idle

@@ -1,7 +1,3 @@
-//! Captured meeting chat and shared screens, stored as `session_documents` of kind
-//! `meeting_chat` and `meeting_screen` (shipping's `stt/meeting-chat-records.ts` and
-//! `stt/meeting-screen-records.ts`).
-
 use anlg_db_execute::TransactionStatement;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -49,7 +45,6 @@ pub struct ScreenRecord {
     pub captured_at: String,
 }
 
-/// Shipping's `formatMeetingPlatform`.
 pub fn platform_label(platform: &MeetingPlatform) -> &'static str {
     match platform {
         MeetingPlatform::Zoom => "Zoom",
@@ -62,7 +57,6 @@ pub fn platform_label(platform: &MeetingPlatform) -> &'static str {
     }
 }
 
-/// The camelCase name stored in records, e.g. `googleMeet`.
 pub fn platform_key(platform: &MeetingPlatform) -> String {
     serde_json::to_value(platform)
         .ok()
@@ -74,7 +68,6 @@ pub fn platform_from_key(key: &str) -> Option<MeetingPlatform> {
     serde_json::from_value(Value::String(key.into())).ok()
 }
 
-/// Shipping's 64-bit FNV pair over the source signature, as hex.
 pub fn source_hash(value: &str) -> String {
     let mut first: u64 = 0xcbf29ce484222325;
     let mut second: u64 = 0x84222325cbf29ce4;
@@ -85,7 +78,6 @@ pub fn source_hash(value: &str) -> String {
     format!("{first:016x}{second:016x}")
 }
 
-/// The chat inserts for newly seen messages; oversized messages are skipped.
 pub fn chat_statements(
     session: &str,
     entries: &[(MeetingCapturedChatMessage, String)],
@@ -183,7 +175,6 @@ pub fn screen_statement(
     }
 }
 
-/// Shipping's `parseMeetingChatRows`: unreadable rows are skipped, only http(s) links stay.
 pub fn parse_chat(rows: &[Value]) -> Vec<ChatRecord> {
     let start = rows.len().saturating_sub(MAX_CHAT_RECORDS);
     rows[start..]
@@ -230,7 +221,6 @@ pub fn parse_screens(rows: &[Value]) -> Vec<ScreenRecord> {
         .collect()
 }
 
-/// Shipping's `formatMeetingChatRecordsAsMarkdown`, the AI context's meeting chat.
 pub fn chat_markdown(records: &[ChatRecord]) -> String {
     let lines: Vec<String> = records
         .iter()

@@ -1,7 +1,3 @@
-//! Shipping's meeting imports (`imports/{providers,detection,queries}.ts`): the provider
-//! catalog, installed-app detection, and provider-scoped imports recorded in
-//! `migration_import_runs` so repeated syncs and files are recognized.
-
 use std::{io::Read, path::PathBuf, sync::Arc};
 
 use anlg_db_execute::TransactionStatement;
@@ -35,7 +31,6 @@ pub struct Provider {
 }
 
 impl Provider {
-    /// Imported through a connection rather than only from export files.
     pub fn connected(&self) -> bool {
         self.direct.is_some()
     }
@@ -85,7 +80,6 @@ const fn nango(
 
 const MCP: Option<Direct> = Some(Direct::McpOauth);
 
-/// `MEETING_IMPORT_PROVIDERS`.
 pub const PROVIDERS: &[Provider] = &[
     provider(
         "granola",
@@ -207,7 +201,6 @@ pub trait InstalledApps: Send + Sync {
     fn list(&self) -> Result<Vec<InstalledApp>>;
 }
 
-/// Replaces the system app list (tests and screenshots).
 #[derive(Clone)]
 pub struct InstalledAppsOverride(pub Arc<dyn InstalledApps>);
 
@@ -219,8 +212,6 @@ pub fn installed_apps(cx: &App) -> Arc<dyn InstalledApps> {
         .unwrap_or_else(|| Arc::new(SystemApps))
 }
 
-/// Application bundles in `/Applications` and `~/Applications`, named by their bundle
-/// directory; bundle identifiers are not read.
 pub struct SystemApps;
 
 impl InstalledApps for SystemApps {
@@ -269,8 +260,6 @@ fn normalize(value: &str) -> String {
         .join(" ")
 }
 
-/// `detectMeetingImportProviders` plus the screen's ordering: connected imports first, then
-/// file-only providers, each by name.
 pub fn detect(installed: &[InstalledApp]) -> Vec<&'static Provider> {
     let installed = installed
         .iter()
@@ -323,7 +312,6 @@ pub enum Mode {
     Export,
 }
 
-/// `useMeetingImportHistory`: the latest runs, newest first.
 pub async fn history(runtime: &RuntimeHandle) -> Result<Vec<ImportRun>> {
     let rows = runtime
         .read(CancellationToken::new(), |services| async move {
@@ -357,7 +345,6 @@ pub async fn history(runtime: &RuntimeHandle) -> Result<Vec<ImportRun>> {
         .collect())
 }
 
-/// `getImportedMeetingIds`: external IDs already imported from the provider.
 pub async fn known_ids(runtime: &RuntimeHandle, provider: &str) -> Result<Vec<String>> {
     let provider = provider.to_owned();
     let rows = runtime
@@ -379,7 +366,6 @@ pub async fn known_ids(runtime: &RuntimeHandle, provider: &str) -> Result<Vec<St
         .collect())
 }
 
-/// Reads export files with the same limits as the generic file import.
 pub fn read_files(paths: Vec<PathBuf>) -> Result<Vec<TextFile>> {
     if paths.is_empty() || paths.len() > 1000 {
         return Err(failure("Select between 1 and 1,000 files"));
@@ -408,9 +394,6 @@ pub fn read_files(paths: Vec<PathBuf>) -> Result<Vec<TextFile>> {
         .collect()
 }
 
-/// `runMeetingImport`: each file once per content hash, each meeting once per stable ID.
-/// Meetings that already exist count as unchanged for connections and as needing review for
-/// export files.
 pub async fn run(
     runtime: &RuntimeHandle,
     provider: &str,
@@ -585,7 +568,6 @@ async fn import_file(
     })
 }
 
-/// Gives a parsed meeting its stable session ID and provider identity.
 fn rebind(meeting: &mut data::CanonicalMeeting, id: &str, provider: &str, external: &str) {
     meeting.session["id"] = json!(id);
     meeting.session["external_provider"] = json!(provider);
@@ -603,7 +585,6 @@ fn rebind(meeting: &mut data::CanonicalMeeting, id: &str, provider: &str, extern
     }
 }
 
-/// Each JSON record's own identifier, in the order the generic parser reads records.
 fn external_ids(extension: &str, content: &str, count: usize) -> Vec<Option<String>> {
     const KEYS: &[&str] = &[
         "id",
@@ -774,7 +755,6 @@ mod tests {
             .await
             .unwrap();
             assert_eq!((first.imported, first.matched), (1, 0));
-            // The same file is recognized by its content; an edited one by its meeting ID.
             let same = run(
                 &runtime,
                 "fathom",

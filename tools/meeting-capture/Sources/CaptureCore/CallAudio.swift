@@ -2,35 +2,23 @@ import AVFoundation
 import CoreAudio
 import Foundation
 
-/// Whose sound the call track records.
 public enum CallAudioScope: Equatable, Sendable {
-  /// One app, its helper processes included: a browser plays a call from its audio service.
   case application(pid: Int32, bundleID: String)
-  /// Every app on this Mac except the recorder itself.
   case system
 }
 
-/// A Core Audio process object: a process that has opened audio, with its PID and bundle ID.
 struct AudioProcess: Equatable {
   let object: AudioObjectID
   let pid: Int32
   let bundleID: String
-  /// Whether it is playing sound now.
   var isPlaying = false
 }
 
-/// What one process tap mixes: these processes, or everything but them.
 struct TapPlan: Equatable {
   var excluding: Bool
   var processes: [AudioObjectID]
 }
 
-/// The processes a recording of `scope` taps or leaves out.
-///
-/// An app's sound is its own process tree: the app and every process it started. Chrome plays a
-/// Meet call from `com.google.Chrome.helper`, and Dia from `company.thebrowser.browser.helper`, so
-/// a helper's bundle ID needn't match the app's. A separate browser, or a second Chrome with its
-/// own profile, was started by launchd and stays out.
 func tapPlan(
   _ scope: CallAudioScope, processes: [AudioProcess], recorder: Int32 = getpid(),
   parent: (Int32) -> Int32? = parentProcessID
@@ -47,15 +35,12 @@ func tapPlan(
   }
 }
 
-/// Whether a tap of `plan` should be receiving sound: one of its processes is playing. A tap
-/// receives no buffers at all while its processes are silent.
 func expectsAudio(_ plan: TapPlan, processes: [AudioProcess]) -> Bool {
   processes.contains { process in
     process.isPlaying && plan.processes.contains(process.object) != plan.excluding
   }
 }
 
-/// A mono, private tap that leaves the tapped sound playing as before.
 func tapDescription(_ plan: TapPlan, uuid: UUID) -> CATapDescription {
   let description =
     plan.excluding
@@ -68,7 +53,6 @@ func tapDescription(_ plan: TapPlan, uuid: UUID) -> CATapDescription {
   return description
 }
 
-/// Whether `pid` was started by `ancestor`, directly or through its children.
 func descends(_ pid: Int32, from ancestor: Int32, parent: (Int32) -> Int32?) -> Bool {
   var current = parent(pid)
   for _ in 0..<32 {
@@ -79,7 +63,6 @@ func descends(_ pid: Int32, from ancestor: Int32, parent: (Int32) -> Int32?) -> 
   return false
 }
 
-/// A running process's parent, or nil once it has exited.
 func parentProcessID(_ pid: Int32) -> Int32? {
   var info = kinfo_proc()
   var size = MemoryLayout<kinfo_proc>.stride
@@ -88,24 +71,18 @@ func parentProcessID(_ pid: Int32) -> Int32? {
   return info.kp_eproc.e_ppid
 }
 
-/// One running tap. `close` never throws: a device mid-change can refuse any teardown call.
 struct CallAudioSession {
   var update: (TapPlan) -> Bool
   var close: () -> Void
 }
 
-/// The Core Audio calls behind the call track, replaceable in tests.
 struct CallAudioBackend {
   var processes: () -> [AudioProcess]
-  /// Opens a tap and its aggregate device. Buffers arrive with their host time in seconds;
-  /// `formatChanged` runs on the main actor when the tap's format changes under it.
   var open:
     (
       TapPlan, _ deliver: @escaping (AVAudioPCMBuffer, Double) -> Void,
       _ formatChanged: @escaping @MainActor () -> Void
     ) throws -> CallAudioSession
-  /// Calls back on the main actor when the default output or the process list changes.
-  /// Returns the call that stops watching.
   var watch: (@escaping @MainActor (CallAudioChange) -> Void) -> () -> Void
 }
 
@@ -117,9 +94,6 @@ enum CallAudioChange: String {
   case stalled = "stalled"
 }
 
-/// Records the call track through a Core Audio process tap. It never ends the recording: when
-/// the output device, its format or the tapped processes change, it rebuilds the tap, and the
-/// track keeps silence for the moments it had none.
 @MainActor
 final class CallAudio {
   private let scope: CallAudioScope
@@ -133,10 +107,7 @@ final class CallAudio {
   private var pending = false
   private var watchdog: Task<Void, Never>?
   private let heard = HeardClock()
-  /// The quiet time after which a tap that had sound, while its processes still play, counts as
-  /// stalled and is rebuilt.
   var stallSeconds = 3.0
-  /// The wait between attempts while no tap can be opened.
   var retryDelay: Duration = .seconds(1)
 
   init(scope: CallAudioScope, output: AudioOutput, backend: CallAudioBackend = .coreAudio) {
@@ -145,8 +116,6 @@ final class CallAudio {
     self.backend = backend
   }
 
-  /// Never throws or waits on the tap. One that can't open yet leaves the call track silent and
-  /// retries in the background, so the recording starts and Stop can still end it.
   func start() {
     unwatch = backend.watch { [weak self] change in self?.changed(change) }
     if !openTap() {
@@ -155,8 +124,6 @@ final class CallAudio {
     watchdog = Task { @MainActor [weak self] in
       while let self, !self.stopped {
         try? await Task.sleep(for: .milliseconds(500))
-        // Only a tap that delivered since it opened: one that never did is silent, not stalled,
-        // and rebuilding it again would change nothing.
         if let plan = self.plan, !self.rebuilding, let last = self.heard.last,
           captureHostTime() - last > self.stallSeconds,
           expectsAudio(plan, processes: self.backend.processes())
@@ -170,7 +137,6 @@ final class CallAudio {
   private func changed(_ change: CallAudioChange) {
     guard !stopped else { return }
     if change == .processes {
-      // A tap being rebuilt reads the process list afresh when it opens.
       guard let session, !rebuilding else { return }
       let next = tapPlan(scope, processes: backend.processes())
       guard next != plan else { return }
@@ -183,7 +149,6 @@ final class CallAudio {
     Task { await rebuild(reason: change) }
   }
 
-  /// Closes the current tap and opens a new one until it works or the recording stops.
   private func rebuild(reason: CallAudioChange?) async {
     guard !rebuilding else {
       pending = true
@@ -196,7 +161,6 @@ final class CallAudio {
     repeat {
       pending = false
       closeTap()
-      // Let a device that is switching settle before tapping it again.
       try? await Task.sleep(for: .milliseconds(250))
       while !stopped, !openTap(report: !reported) {
         reported = true
@@ -246,8 +210,6 @@ final class CallAudio {
   }
 }
 
-/// The host time of the tap's last buffer, nil until the open tap delivers one. Written on the
-/// tap's queue and read on the main actor.
 private final class HeardClock: @unchecked Sendable {
   private let lock = NSLock()
   private var time: Double?
@@ -270,8 +232,6 @@ private final class HeardClock: @unchecked Sendable {
     lock.unlock()
   }
 }
-
-// MARK: - Core Audio
 
 struct CoreAudioError: LocalizedError {
   let call: String
@@ -327,8 +287,6 @@ func audioProcesses() -> [AudioProcess] {
   }
 }
 
-/// A process tap inside a private aggregate device of its own. The aggregate holds only the tap,
-/// not the output device, so switching outputs never removes a device from under it.
 private func openProcessTap(
   _ plan: TapPlan, deliver: @escaping (AVAudioPCMBuffer, Double) -> Void,
   formatChanged: @escaping @MainActor () -> Void
@@ -341,7 +299,6 @@ private func openProcessTap(
   var aggregate = AudioObjectID(kAudioObjectUnknown)
   var procID: AudioDeviceIOProcID?
   let queue = DispatchQueue(label: "so.anarlog.meeting-capture.call-audio", qos: .userInitiated)
-  // A Bluetooth headset switching profiles keeps the same output but changes its rate.
   var formatAddress = propertyAddress(kAudioTapPropertyFormat)
   let formatListener: AudioObjectPropertyListenerBlock = { _, _ in
     Task { @MainActor in formatChanged() }
@@ -398,8 +355,6 @@ private func openProcessTap(
   }
   return CallAudioSession(
     update: { plan in
-      // Retarget the running tap in place, keeping its UUID, so a helper that starts playing
-      // later joins without a gap.
       var address = propertyAddress(kAudioTapPropertyDescription)
       var description = tapDescription(plan, uuid: uuid)
       return withUnsafeMutablePointer(to: &description) { pointer in
@@ -409,7 +364,6 @@ private func openProcessTap(
     }, close: close)
 }
 
-/// One mono copy of the tap's buffer. The IO buffer belongs to Core Audio and is reused.
 private func downmix(
   _ list: UnsafePointer<AudioBufferList>, channels: Int, interleaved: Bool, format: AVAudioFormat
 ) -> AVAudioPCMBuffer? {
@@ -442,9 +396,6 @@ private func downmix(
   return pcm
 }
 
-/// Listens for a new default output, for processes that start or stop using audio, and for
-/// coreaudiod restarting, which destroys every tap. Not the device list: creating the tap's own
-/// aggregate device changes it.
 private func watchCallAudio(_ changed: @escaping @MainActor (CallAudioChange) -> Void) -> () -> Void
 {
   let system = AudioObjectID(kAudioObjectSystemObject)

@@ -41,7 +41,6 @@ const SAFE_TAGS: &[&str] = &[
     "service.namespace",
 ];
 
-/// Tracing fields an error event may keep: counts only, never text.
 const SAFE_COUNT_FIELDS: &[&str] = &[
     "transcript.empty_on_speech_window_count",
     "transcript.failed_window_count",
@@ -49,12 +48,9 @@ const SAFE_COUNT_FIELDS: &[&str] = &[
     "transcript.window_count",
 ];
 
-/// The distinct id analytics sends as, as analytics last reported it.
 static DISTINCT_ID: RwLock<Option<String>> = RwLock::new(None);
 static RELEASE_HEALTH: Mutex<Option<ReleaseHealth>> = Mutex::new(None);
 
-/// The hub `start` bound the client to, which holds the release-health session, and the `did`
-/// of the session running there, if one is.
 struct ReleaseHealth {
     hub: Arc<Hub>,
     running: Option<Option<String>>,
@@ -124,9 +120,6 @@ fn start(
     guard
 }
 
-/// Holds back everything Sentry sends while crash reporting is off, release-health sessions
-/// included, which `before_send` never sees. Sentry sends an ended session's last update later,
-/// from its flusher, so an update whose `did` is no longer the reported id is dropped then.
 struct ConsentGate(Arc<dyn Transport>);
 
 impl Transport for ConsentGate {
@@ -158,8 +151,6 @@ impl Transport for ConsentGate {
     }
 }
 
-/// The distinct id a report made now carries: the one analytics sends as, only while crash
-/// reporting and usage data are both on.
 fn reported_distinct_id() -> Option<String> {
     let id = DISTINCT_ID
         .read()
@@ -168,7 +159,6 @@ fn reported_distinct_id() -> Option<String> {
     (super::crash_reporting_enabled() && super::telemetry_enabled()).then_some(id)
 }
 
-/// The PostHog distinct id is the only user field a report carries.
 fn posthog_user(distinct_id: String) -> User {
     User {
         id: Some(distinct_id),
@@ -176,16 +166,11 @@ fn posthog_user(distinct_id: String) -> User {
     }
 }
 
-/// Follows a sign-in, sign-out or account switch, so reports and sessions use the new id from now.
 pub(super) fn set_distinct_id(id: Option<String>) {
     *DISTINCT_ID.write().unwrap_or_else(PoisonError::into_inner) = id;
     refresh_session();
 }
 
-/// Keeps a release-health session running while crash reporting is on, whose `did` is the
-/// reported distinct id or unset. A session's `did` can't change, so a new id or consent ends it
-/// and starts another. Sentry starts it on the hub `start` used only: threads whose hub copied
-/// the scope earlier keep the ended session, so their errors stop counting toward release health.
 pub(super) fn refresh_session() {
     let mut release_health = RELEASE_HEALTH
         .lock()
@@ -207,9 +192,6 @@ pub(super) fn refresh_session() {
     *running = wanted;
 }
 
-/// Ends the session and sends what is queued, for quits that exit before `main` drops the guard.
-/// Returns within `timeout`: a stalled transport can block Sentry's flush for longer, so that runs
-/// on its own thread.
 pub(super) fn close(timeout: Duration) {
     let release_health = RELEASE_HEALTH
         .lock()
@@ -244,8 +226,6 @@ where
             return EventFilter::Ignore;
         }
         match *metadata.level() {
-            // sqlx logs every retry of a failed `after_connect` at ERROR; the CloudSync
-            // initializer reports its own failure once.
             tracing::Level::ERROR if !metadata.target().starts_with("sqlx_core::pool") => {
                 EventFilter::Event
             }
@@ -274,8 +254,6 @@ fn safe_identifier(value: &str) -> Option<&str> {
     .then_some(value)
 }
 
-/// Keeps demangled Rust names such as `<T as Trait>::poll` and `run::{{closure}}`, which carry no
-/// runtime data, but nothing that could hold a path.
 fn safe_frame_symbol(value: String) -> Option<String> {
     (!value.is_empty()
         && value.len() <= 512
@@ -285,11 +263,8 @@ fn safe_frame_symbol(value: String) -> Option<String> {
     .then_some(value)
 }
 
-/// The SDK names other exceptions after the first word of the error's `Debug` output, which can be
-/// its message, so only the names the SDK assigns itself are kept.
 const SDK_EXCEPTION_TYPES: &[&str] = &["panic", "tracing::error!"];
 
-/// The cause of a `tracing` error whose `error` field holds the error's text.
 fn tracing_error_code(event: &Event<'_>) -> Option<&'static str> {
     let Context::Other(fields) = event.contexts.get("Rust Tracing Fields")? else {
         return None;
@@ -422,15 +397,12 @@ fn sanitize_sentry_event_with_home(
 ) -> Event<'static> {
     let default_fingerprint = Event::default().fingerprint;
     let location = tracing_location_key(&event);
-    // Only `capture_operational_error` and `report_failure` name an operation; a tracing event
-    // is keyed by where it was emitted, never by its text.
     let operation = location
         .is_none()
         .then(|| event.tags.get("anarlog.operation"))
         .flatten()
         .and_then(|operation| safe_identifier(operation))
         .map(str::to_owned);
-    // A tracing event without a message gets its `error` field as the message instead.
     let field_code = tracing_error_code(&event)
         .or_else(|| {
             location
@@ -440,7 +412,6 @@ fn sanitize_sentry_event_with_home(
                 .map(super::reason::error_code_text)
         })
         .or_else(|| {
-            // The outermost error is last; a generic wrapper takes its source's cause.
             event
                 .exception
                 .iter()
@@ -651,8 +622,6 @@ pub(super) fn capture_operational_error(
     );
 }
 
-/// Captures a Sentry event for a failure that is also reported to PostHog and returns its id in
-/// Sentry's 32-hex form. Only identifier-like codes are sent, never error text.
 pub(super) fn report_failure(event: &str, failure_stage: &str, error_code: &str) -> Option<String> {
     if !super::crash_reporting_enabled() {
         return None;
@@ -1186,8 +1155,6 @@ pub(super) mod tests {
         );
     }
 
-    /// Runs `report` on a hub no other test thread can inherit, and returns what it sent after
-    /// sanitizing, so other tests' events can't reach these assertions.
     pub(crate) fn capture_sanitized(report: impl FnOnce()) -> Vec<Event<'static>> {
         let outbox = Arc::new(Outbox::default());
         let client = ::sentry::Client::from(ClientOptions {
@@ -1489,7 +1456,6 @@ pub(super) mod tests {
             self.0.lock().unwrap().len()
         }
 
-        /// Session updates sent from the `from`th envelope on, in order.
         fn sessions(&self, from: usize) -> Vec<SessionUpdate<'static>> {
             self.0.lock().unwrap()[from..]
                 .iter()

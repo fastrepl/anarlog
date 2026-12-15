@@ -1,11 +1,3 @@
-//! Deb updates that never leave the package half-installed, as shipping's
-//! `plugins/updater2/src/deb.rs` installs them.
-//!
-//! `dpkg -i` doesn't install missing dependencies: when the update depends on a package the
-//! machine lacks, dpkg has already replaced the app's files by the time it stops, and it
-//! leaves the package unconfigured. apt resolves dependencies before it changes anything, and
-//! changes nothing when it can't, so the installed app keeps working.
-
 use std::{
     ffi::OsStr,
     io::Write,
@@ -17,12 +9,8 @@ use desktop_runtime::{Result, ServiceError};
 
 use super::failure;
 
-// `--no-remove` aborts instead of removing another package. Recommended packages (GPUI's
-// Vulkan drivers; it renders with GL without them) stay out, so the update fetches no more
-// than it needs to run.
 const APT_INSTALL: [&str; 4] = ["install", "--yes", "--no-remove", "--no-install-recommends"];
 
-/// The arguments for `Programs::prompts`, in the same order.
 const PROMPT_ARGS: [&[&str]; 2] = [
     &[
         "--password",
@@ -32,13 +20,11 @@ const PROMPT_ARGS: [&[&str]; 2] = [
     &["--password", "Enter your password to install the update:"],
 ];
 
-/// The programs an install runs, so tests can run it against fakes.
 struct Programs<'a> {
     apt_get: &'a str,
     env: &'a str,
     pkexec: &'a str,
     sudo: &'a str,
-    /// zenity, then kdialog.
     prompts: [&'a str; 2],
 }
 
@@ -63,7 +49,6 @@ fn install_with(programs: &Programs, package: &Path) -> Result<()> {
         );
     }
 
-    // Unprivileged, so an update apt can't install is refused before any password prompt.
     let simulation =
         simulate_apt_install_with(OsStr::new(programs.apt_get), package).map_err(failure)?;
     if !simulation.status.success() {
@@ -93,11 +78,8 @@ fn apt_direct_command<'a>(apt_bin: &'a OsStr, package: &'a Path) -> Vec<&'a OsSt
     command.extend(APT_INSTALL.map(OsStr::new));
     command.extend(
         [
-            // Fail at once while unattended-upgrades holds the dpkg lock, as `dpkg -i` did: the
-            // caller checked for a recording just before, and a later pass retries.
             "-o",
             "DPkg::Lock::Timeout=0",
-            // Nobody can answer a config file prompt for an upgraded dependency.
             "-o",
             "Dpkg::Options::=--force-confdef",
             "-o",
@@ -137,9 +119,6 @@ fn run_pkexec(pkexec_bin: &OsStr, command: &[&OsStr]) -> Option<Result<()>> {
     match output.status.code() {
         Some(0) => Some(Ok(())),
         Some(126) => Some(Err(cancelled())),
-        // 127 signals polkit denial (e.g. policy rejects `/usr/bin/env`) or a missing agent. Do
-        // not invoke `apt-get` directly via `pkexec` because `pkexec` strips `DEBIAN_FRONTEND`;
-        // fall through to sudo instead.
         Some(127) => None,
         _ => Some(Err(failed(&output))),
     }
@@ -170,9 +149,6 @@ fn run_sudo_with_password(
     child.wait_with_output()
 }
 
-/// `tauri-plugin-updater`'s escalation order: pkexec, else sudo with a zenity or kdialog
-/// password, else non-interactive sudo. A dismissed prompt or a failed command ends here
-/// instead of running the install again the next way.
 fn run_as_root(
     programs: &Programs,
     command: &[&OsStr],
@@ -291,7 +267,6 @@ fn non_interactive_auth_unavailable() -> ServiceError {
     )
 }
 
-/// `Ok(None)` when neither prompt is installed.
 fn ask_password(programs: &Programs) -> Result<Option<String>> {
     for (program, args) in programs.prompts.into_iter().zip(PROMPT_ARGS) {
         let Ok(output) = crate::platform::process::command(program)
@@ -341,14 +316,10 @@ fn looks_like_stale_apt_index(text: &str) -> bool {
             .any(|token| token == "404")
 }
 
-/// Unlike the refusal, this can't promise the current version is kept: apt may have unpacked
-/// the package by the time it fails.
 fn install_failed(reason: &str) -> ServiceError {
     failure(format!("The update failed to install: {reason}"))
 }
 
-/// apt's own explanation, for the message the update UI shows: the unmet dependencies,
-/// else its last error (which sums up the ones before it), else the last line.
 fn reason(output: &Output) -> String {
     reason_from_text(&combined_output(output), &output.status)
 }
@@ -401,9 +372,6 @@ mod tests {
         path.into_os_string().into_string().unwrap()
     }
 
-    // A deb whose dependency apt can't install must be refused before anything asks for a
-    // password: `pkexec dpkg -i` would unpack it over the installed app and leave it
-    // unconfigured.
     #[test]
     fn deb_update_apt_cannot_satisfy_is_refused_before_any_password_prompt() {
         let dir = tempfile::tempdir().unwrap();

@@ -1,9 +1,6 @@
-/// What runs once the app has quit through the drain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Restart {
-    /// The app again, from the package it was launched from.
     App,
-    /// A downloaded NSIS update, which replaces the install and then relaunches the app.
     Installer(std::path::PathBuf),
 }
 
@@ -15,7 +12,6 @@ pub fn request_restart(restart: Restart) {
     *RESTART.lock().unwrap_or_else(|error| error.into_inner()) = Some(restart);
 }
 
-/// A relaunch or installer is already set to run once the app has quit.
 pub fn restart_requested() -> bool {
     RESTART
         .lock()
@@ -23,14 +19,10 @@ pub fn restart_requested() -> bool {
         .is_some()
 }
 
-/// What a restart relaunches and with which arguments, recorded at launch before an update
-/// can replace the executable.
 pub fn remember_launch(executable: Option<std::path::PathBuf>, arguments: Vec<std::ffi::OsString>) {
     let _ = LAUNCH.set((executable, arguments));
 }
 
-/// Matches `tauri-plugin-updater`'s `escape_nsis_current_exe_arg` so NSIS's `GetOptions` parser
-/// keeps values containing `/`, spaces, or tabs intact after `/ARGS`.
 #[cfg(any(windows, test))]
 fn escape_nsis_arg(arg: &std::ffi::OsStr) -> String {
     let arg = arg.to_string_lossy();
@@ -62,9 +54,6 @@ fn escape_nsis_arg(arg: &std::ffi::OsStr) -> String {
     escaped
 }
 
-/// Starts the requested restart, once. macOS runs it just before quitting, since quitting there
-/// ends the process; Linux and Windows run it after the run loop has returned and released the
-/// single-instance claim.
 pub fn run_requested_restart() -> std::io::Result<()> {
     let restart = RESTART
         .lock()
@@ -148,7 +137,6 @@ impl Frame {
     }
 }
 
-/// Frames and work areas use physical pixels; scales describe the saved and current display.
 pub fn restore(
     saved: Frame,
     old_scale: f32,
@@ -227,8 +215,6 @@ impl WindowIdentity {
         Ok(WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(minimum.0), px(minimum.1))),
-            // Linux asks for the desktop's own title bar and draws one only where the desktop
-            // declines (GNOME on Wayland).
             window_decorations: matches!(self, Self::Main).then_some(
                 if cfg!(target_os = "linux") {
                     WindowDecorations::Server
@@ -247,14 +233,11 @@ impl WindowIdentity {
                     title: (matches!(self, Self::Main) && cfg!(target_os = "linux"))
                         .then(|| "Anarlog".into()),
                     appears_transparent: cfg!(target_os = "macos"),
-                    // Matches the shipping window's traffic lights (Tauri offset 12, 25).
                     traffic_light_position: matches!(self, Self::Main | Self::Note(_))
                         .then(|| point(px(12.), px(16.))),
                 })
             },
             app_id: crate::platform::package::window_app_id(),
-            // Their headers sit in the macOS title bar, so the app moves the window from empty
-            // title-bar space (`title_area`) and AppKit leaves drags on text and controls alone.
             app_owns_titlebar_drag: cfg!(target_os = "macos")
                 && matches!(self, Self::Main | Self::Note(_)),
             ..Default::default()
@@ -262,26 +245,13 @@ impl WindowIdentity {
     }
 }
 
-/// Borderless `NSWindowStyleMaskNonactivatingPanel` (`1 << 7`), omitting `NSWindowStyleMaskTitled`
-/// and `FullSizeContentView` so macOS renders no titled chrome or window-level glass wrapper.
 #[cfg(target_os = "macos")]
 const FLOATING_PANEL_STYLE_MASK: usize = 1 << 7;
-/// `CanJoinAllSpaces | Stationary | FullScreenAuxiliary` (`FloatingBarManager.swift`).
 #[cfg(target_os = "macos")]
 const FLOATING_PANEL_COLLECTION_BEHAVIOR: usize = (1 << 0) | (1 << 4) | (1 << 8);
-/// `NSWindowSharingNone` (`0`). Legacy CoreGraphics window capture omits the panel; modern
-/// ScreenCaptureKit display capture on macOS 15.4+ can still include it.
 #[cfg(target_os = "macos")]
 const FLOATING_PANEL_SHARING_NONE: usize = 0;
 
-/// Removes native titled panel chrome, backdrop, and shadow on macOS (`FloatingBarManager.swift`)
-/// and excludes the window from Windows screen capture (`WDA_EXCLUDEFROMCAPTURE`), while
-/// preventing clicks or drags from taking focus from the active app
-/// (`NSWindowStyleMaskNonactivatingPanel` on macOS, `WS_EX_NOACTIVATE` + `MA_NOACTIVATE` on
-/// Windows).
-///
-/// On macOS, `NSWindowSharingNone` omits the panel from legacy CoreGraphics capture (such as
-/// `screencapture`), though ScreenCaptureKit on macOS 15.4+ does not guarantee exclusion.
 pub fn configure_floating_panel(window: &Window) {
     #[cfg(target_os = "macos")]
     macos::configure_floating_panel(window);
@@ -291,8 +261,6 @@ pub fn configure_floating_panel(window: &Window) {
     let _ = window;
 }
 
-/// Desired geometry and appearance for a floating panel's native Liquid Glass backdrop,
-/// in GPUI logical pixels relative to the panel's bottom-left corner.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatingGlassBackdrop {
     pub x: f32,
@@ -305,9 +273,6 @@ pub struct FloatingGlassBackdrop {
     pub interactive: bool,
 }
 
-/// Synchronizes a native macOS 26+ `NSGlassEffectView` Liquid Glass backdrop behind the window's
-/// GPUI view. Returns `true` when native Liquid Glass is active for this panel, or `false` on
-/// platforms or macOS versions that should fall back to GPUI's painted backdrop.
 pub fn sync_floating_glass_backdrop(
     window: &Window,
     backdrop: Option<FloatingGlassBackdrop>,
@@ -324,7 +289,6 @@ pub fn sync_floating_glass_backdrop(
     }
 }
 
-/// Action returned by the floating-drag controller on each Windows global pointer poll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FloatingDragPoll {
     Wait,
@@ -332,7 +296,6 @@ pub enum FloatingDragPoll {
     Stop,
 }
 
-/// Screen-coordinate anchor captured when a left-button press starts on a floating panel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatingDragAnchor {
     pointer_x: f64,
@@ -364,7 +327,6 @@ impl FloatingDragAnchor {
     }
 }
 
-/// Captures the global pointer and native window origin for dragging a borderless floating panel.
 pub fn floating_drag_anchor(window: &Window) -> Option<FloatingDragAnchor> {
     #[cfg(target_os = "macos")]
     {
@@ -385,9 +347,6 @@ pub fn floating_drag_anchor(window: &Window) -> Option<FloatingDragAnchor> {
     }
 }
 
-/// Repositions a floating panel relative to its drag anchor using current global pointer
-/// coordinates, matching shipping's `FloatingBarView` drag behavior without activating the app.
-/// Returns `false` on platforms that delegate dragging to `window.start_window_move()` (Wayland).
 pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App) -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -408,8 +367,6 @@ pub fn move_floating_panel(window: &Window, anchor: FloatingDragAnchor, cx: &App
     }
 }
 
-/// Polls global pointer state while dragging a `WS_EX_NOACTIVATE` floating panel on Windows so
-/// drags keep moving smoothly even after the cursor leaves the panel bounds.
 pub fn start_floating_drag_poll<F>(window: &Window, cx: &App, on_tick: F) -> Option<gpui::Task<()>>
 where
     F: FnMut(Option<(f64, f64)>) -> FloatingDragPoll + 'static,
@@ -425,16 +382,12 @@ where
     }
 }
 
-/// Hides only the main window like shipping's `AppWindow::Main.hide` (`orderOut:`), leaving
-/// note windows open; the next tray or Dock action brings it back.
 pub fn hide_main(window: &Window, cx: &App) -> Result<()> {
     if window.is_fullscreen() {
         window.toggle_fullscreen();
     }
     #[cfg(target_os = "macos")]
     {
-        // AppKit reports the resulting focus change synchronously, so order out after GPUI
-        // has released the window.
         let native = macos::ns_window(window)?;
         cx.foreground_executor()
             .spawn(async move { macos::order_out(&native) })
@@ -459,9 +412,6 @@ pub fn hide_main(window: &Window, cx: &App) -> Result<()> {
     }
 }
 
-/// Shows a main window `hide_main` hid, before GPUI activates it: GPUI's Windows activation
-/// restores minimized windows but does not show hidden ones, and its X11 activation only asks
-/// the window manager for focus.
 pub fn show_main(window: &Window, cx: &App) -> Result<()> {
     #[cfg(target_os = "windows")]
     {
@@ -479,9 +429,6 @@ pub fn show_main(window: &Window, cx: &App) -> Result<()> {
     }
 }
 
-/// Moves the window with the pointer from a mouse-down on a custom title bar or drag region.
-/// GPUI's pinned Windows backend leaves `start_window_move` empty, so Windows starts the
-/// system move loop itself.
 pub fn start_window_move(window: &Window) {
     #[cfg(target_os = "windows")]
     if let Err(error) = win32::start_window_move(window) {
@@ -495,8 +442,6 @@ pub fn start_window_move(window: &Window) {
     window.start_window_move();
 }
 
-/// A Windows release build has no console of its own, so a command-line flag's output goes to
-/// the console it was started from unless that output is already redirected.
 pub fn attach_parent_console() {
     #[cfg(target_os = "windows")]
     {
@@ -509,9 +454,6 @@ pub fn attach_parent_console() {
     }
 }
 
-/// On macOS the app draws in place of the title bar and owns its clicks. A double-click on empty
-/// space does what "Double-click a window's title bar to" says; returns whether it was one.
-/// Windows and Linux title rows handle their own.
 pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> bool {
     #[cfg(target_os = "macos")]
     if event.click_count == 2 {
@@ -522,14 +464,11 @@ pub fn title_bar_double_click(event: &gpui::MouseDownEvent, window: &Window) -> 
     false
 }
 
-/// The native mouse-down of a title-bar press, which the window move starts from.
 #[cfg(target_os = "macos")]
 type PressEvent = Option<objc2::rc::Retained<objc2::runtime::AnyObject>>;
 #[cfg(not(target_os = "macos"))]
 type PressEvent = ();
 
-/// The window whose macOS title-bar space the left button went down in, with that mouse-down.
-/// Its next move with that button held moves the window; any other press or release cancels it.
 #[derive(Default)]
 struct TitleBarPress(Option<(gpui::WindowId, PressEvent)>);
 
@@ -545,9 +484,6 @@ fn take_title_bar_press(cx: &mut App) -> Option<(gpui::WindowId, PressEvent)> {
     cx.global_mut::<TitleBarPress>().0.take()
 }
 
-/// Empty space in a row that stands in for the macOS title bar. The app owns title-bar dragging
-/// there (`app_owns_titlebar_drag`): a drag that starts here moves the window, a double-click
-/// does what "Double-click a window's title bar to" says, and a click still reaches what's below.
 pub fn title_area() -> gpui::Div {
     use gpui::prelude::*;
     gpui::div()
@@ -556,7 +492,6 @@ pub fn title_area() -> gpui::Div {
         .h_full()
         .on_mouse_down(gpui::MouseButton::Left, |event, window, cx| {
             if title_bar_double_click(event, window) {
-                // Once, however many title areas overlap here.
                 cx.stop_propagation();
             } else {
                 #[cfg(target_os = "macos")]
@@ -578,9 +513,6 @@ pub fn title_area() -> gpui::Div {
         })
 }
 
-/// Moves the window on the first held move after a press in its title-bar space, from where the
-/// press was, so the window keeps up with however far the pointer has gone by then, and drops
-/// the press on the window's next press or release.
 fn follow_title_bar_press(window: &mut Window) {
     let id = window.window_handle().window_id();
     window.on_mouse_event(|_: &gpui::MouseDownEvent, phase, _, cx| {
@@ -611,15 +543,10 @@ fn follow_title_bar_press(window: &mut Window) {
     });
 }
 
-/// `title_area` for a row that only needs it on macOS. None elsewhere, so the row keeps its
-/// layout there.
 pub fn title_bar_space() -> Option<gpui::Div> {
     cfg!(target_os = "macos").then(title_area)
 }
 
-/// Title-bar space along the top of a macOS pane whose content starts in the title bar with no
-/// header row of its own, at the title bar's height. Only for static content: a press here still
-/// reaches what's beneath, but a drag moves the window. None on other platforms.
 pub fn title_bar_strip(cx: &App) -> Option<gpui::Div> {
     use gpui::prelude::*;
     cfg!(target_os = "macos").then(|| {
@@ -632,8 +559,6 @@ pub fn title_bar_strip(cx: &App) -> Option<gpui::Div> {
     })
 }
 
-/// The macOS traffic lights' corner, which no row draws in, as title-bar space over everything
-/// else in the window. None on other platforms.
 pub fn window_controls_area(cx: &App) -> Option<gpui::Div> {
     use gpui::prelude::*;
     cfg!(target_os = "macos").then(|| {
@@ -642,13 +567,10 @@ pub fn window_controls_area(cx: &App) -> Option<gpui::Div> {
             .top_0()
             .left_0()
             .w(crate::zoom::window_controls_gutter(cx))
-            // The corner grows as the content zooms out, but the 48px headers that leave it
-            // empty (Settings, the custom sidebars) don't, and their content starts below them.
             .h(crate::zoom::title_bar_height(cx).min(px(48.)))
     })
 }
 
-/// GPUI's pinned Windows backend only maximizes; the titlebar must also restore.
 pub fn toggle_maximize(window: &Window) {
     #[cfg(target_os = "windows")]
     if let Err(error) = win32::toggle_maximize(window) {
@@ -695,7 +617,6 @@ mod linux {
         wrapper::ConnectionExt as _,
     };
 
-    /// ICCCM §4.1.3.1 `WM_STATE` value for a minimized/iconified window.
     const ICONIC_STATE: u32 = 3;
 
     thread_local! {
@@ -721,12 +642,9 @@ mod linux {
         })
     }
 
-    /// X11 `WindowKind::PopUp` windows set `override_redirect`, so window managers ignore
-    /// `_NET_WM_MOVERESIZE` from `window.start_window_move()`. Move them directly via X11.
     pub(super) fn floating_drag_anchor(window: &gpui::Window) -> Option<super::FloatingDragAnchor> {
         let handle = HasWindowHandle::window_handle(window).ok()?;
         let RawWindowHandle::Xcb(handle) = handle.as_raw() else {
-            // Wayland panels delegate dragging to `window.start_window_move()`.
             return None;
         };
         let x_window = handle.window.get();
@@ -788,7 +706,6 @@ mod linux {
                 .reply()
                 .map_err(|_| ())?;
             if !pointer.same_screen {
-                // Skip off-screen pointer samples without disconnecting or triggering WM move.
                 return Ok(None);
             }
             let (x, y) = anchor.next_origin(f64::from(pointer.root_x), f64::from(pointer.root_y));
@@ -814,12 +731,9 @@ mod linux {
         true
     }
 
-    /// What GPUI still has to do after the native visibility change.
     #[derive(Debug, PartialEq)]
     enum Followup {
         None,
-        /// Wayland cannot hide a toplevel. Minimizing is the closest match to shipping's hide,
-        /// and GPUI's activation asks the compositor to bring the window back.
         Minimize,
     }
 
@@ -836,7 +750,6 @@ mod linux {
         let handle = match handle {
             RawWindowHandle::Xcb(handle) => handle,
             RawWindowHandle::Wayland(_) if !visible => return Ok(Followup::Minimize),
-            // GPUI's activation shows these backends' windows.
             _ if visible => return Ok(Followup::None),
             _ => {
                 return Err(ServiceError::Unsupported(
@@ -847,7 +760,6 @@ mod linux {
         let failed = |error: &dyn std::fmt::Display| ServiceError::Failed(error.to_string().into());
         let (connection, screen_num) = x11rb::connect(None).map_err(|error| failed(&error))?;
         let x_window = handle.window.get();
-        // GPUI's X11 activate() only asks the WM for focus; it does not map a hidden window.
         if visible {
             connection
                 .map_window(x_window)
@@ -855,9 +767,6 @@ mod linux {
                 .check()
                 .map_err(|error| failed(&error))?;
         } else {
-            // ICCCM §4.1.4: withdrawing a top-level window requires UnmapWindow followed by a
-            // synthetic UnmapNotify sent to the root window so reparenting WMs transition the
-            // window cleanly to WithdrawnState instead of keeping an empty frame.
             connection
                 .unmap_window(x_window)
                 .map_err(|error| failed(&error))?
@@ -967,7 +876,6 @@ mod linux {
         if attrs.map_state != MapState::UNMAPPED {
             return false;
         }
-        // Distinguish withdrawn (hidden to tray) from minimized (`WM_STATE == IconicState`).
         let wm_state_atom = connection
             .intern_atom(true, b"WM_STATE")
             .ok()
@@ -1085,7 +993,6 @@ mod linux {
     }
 }
 
-/// The standard Close Window item (`performClose:`): runs the window's own close handler.
 pub fn perform_close(window: &Window, cx: &App) {
     #[cfg(target_os = "macos")]
     if let Ok(native) = macos::ns_window(window) {
@@ -1097,8 +1004,6 @@ pub fn perform_close(window: &Window, cx: &App) {
     let _ = (window, cx);
 }
 
-/// Changes a window's minimum content size after it opened, as shipping's zoom does
-/// (`setMinSize`); GPUI only sets it when the window opens.
 pub fn set_min_size(window: &Window, minimum: gpui::Size<Pixels>, native_scale: f32) -> Result<()> {
     #[cfg(target_os = "macos")]
     {
@@ -1186,7 +1091,6 @@ mod win32 {
         let Ok(native) = hwnd(window) else {
             return;
         };
-        // SAFETY: GPUI owns this open HWND on its UI thread.
         if let Err(error) = unsafe { SetWindowDisplayAffinity(native, WDA_EXCLUDEFROMCAPTURE) } {
             tracing::warn!(%error, "Could not exclude floating panel from screen capture");
         }
@@ -1196,8 +1100,6 @@ mod win32 {
         let Ok(native) = hwnd(window) else {
             return;
         };
-        // SAFETY: GPUI owns this live HWND on its UI thread. Preserve existing extended styles
-        // and install an idempotent subclass so clicks and drags do not steal focus.
         unsafe {
             let style = GetWindowLongPtrW(native, GWL_EXSTYLE);
             SetWindowLongPtrW(native, GWL_EXSTYLE, style | WS_EX_NOACTIVATE.0 as isize);
@@ -1222,12 +1124,9 @@ mod win32 {
         id: usize,
         _: usize,
     ) -> LRESULT {
-        // GPUI otherwise returns MA_ACTIVATE even on a WS_EX_NOACTIVATE window.
-        // MA_NOACTIVATE preserves the external app's focus while delivering pointer events.
         if message == WM_MOUSEACTIVATE {
             return LRESULT(MA_NOACTIVATE as isize);
         }
-        // SAFETY: comctl32 invokes this subclass proc on the window's UI thread.
         unsafe {
             if message == WM_NCDESTROY {
                 let _ = RemoveWindowSubclass(hwnd, Some(floating_noactivate_subclass_proc), id);
@@ -1240,7 +1139,6 @@ mod win32 {
         let native = hwnd(window).ok()?;
         let mut pointer = POINT::default();
         let mut rect = RECT::default();
-        // SAFETY: Read-only Win32 cursor and window rect queries on a live HWND.
         unsafe {
             GetCursorPos(&mut pointer).ok()?;
             GetWindowRect(native, &mut rect).ok()?;
@@ -1258,7 +1156,6 @@ mod win32 {
             return false;
         };
         let mut pointer = POINT::default();
-        // SAFETY: Read-only cursor query on the UI thread.
         if unsafe { GetCursorPos(&mut pointer) }.is_err() {
             return false;
         }
@@ -1266,8 +1163,6 @@ mod win32 {
         let (x, y) = (x.round() as i32, y.round() as i32);
         cx.foreground_executor()
             .spawn(async move {
-                // SAFETY: Deferring `SetWindowPos` avoids reentering GPUI's wndproc while `App`
-                // is borrowed, and `SWP_NOACTIVATE` keeps the floating panel from stealing focus.
                 if unsafe { IsWindow(Some(native)) }.as_bool() {
                     let _ = unsafe {
                         SetWindowPos(
@@ -1304,7 +1199,6 @@ mod win32 {
                     on_tick(None);
                     break;
                 }
-                // `GetAsyncKeyState` reads physical buttons, so honor Windows' button-swap setting.
                 let primary = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 {
                     VK_RBUTTON
                 } else {
@@ -1347,8 +1241,6 @@ mod win32 {
         let native = hwnd(window)?;
         cx.foreground_executor()
             .spawn(async move {
-                // SAFETY: Deferring `ShowWindow` avoids reentering GPUI's wndproc while the view
-                // is borrowed, and FIFO ordering keeps hide/show/activate strictly serialized.
                 if unsafe { IsWindow(Some(native)) }.as_bool() {
                     unsafe {
                         let _ = ShowWindow(native, SW_HIDE);
@@ -1363,8 +1255,6 @@ mod win32 {
         let native = hwnd(window)?;
         cx.foreground_executor()
             .spawn(async move {
-                // SAFETY: Runs synchronously on the UI thread ahead of GPUI's deferred
-                // `activate()` task, preventing `SetForegroundWindow` from racing `ShowWindowAsync`.
                 if unsafe { IsWindow(Some(native)) }.as_bool() {
                     let command = if unsafe { IsIconic(native) }.as_bool() {
                         SW_RESTORE
@@ -1384,7 +1274,6 @@ mod win32 {
         let Ok(native) = hwnd(window) else {
             return false;
         };
-        // SAFETY: Read-only Win32 visibility queries on a live HWND.
         unsafe { !IsWindowVisible(native).as_bool() && !IsIconic(native).as_bool() }
     }
 
@@ -1393,7 +1282,6 @@ mod win32 {
             return;
         }
         let enabled: BOOL = dark.into();
-        // SAFETY: `DWMWA_USE_IMMERSIVE_DARK_MODE` takes a `BOOL` on a live top-level HWND.
         if let Err(error) = unsafe {
             DwmSetWindowAttribute(
                 hwnd,
@@ -1415,8 +1303,6 @@ mod win32 {
                 native.0 as isize,
                 (f32::from(minimum.width), f32::from(minimum.height)),
             );
-        // SAFETY: `SetWindowSubclass` is idempotent for `(proc, MIN_SIZE_SUBCLASS_ID)` and does
-        // not disturb GPUI's `GWLP_USERDATA` slot.
         if !unsafe {
             SetWindowSubclass(
                 native,
@@ -1447,7 +1333,6 @@ mod win32 {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .remove(&(hwnd.0 as isize));
-            // SAFETY: Removes our own subclass before the HWND finishes tearing down.
             unsafe {
                 let _ = RemoveWindowSubclass(hwnd, Some(min_size_subclass_proc), uid_subclass);
             }
@@ -1479,7 +1364,6 @@ mod win32 {
                         - (client_rect.bottom - client_rect.top))
                         .max(0);
                 }
-                // SAFETY: Windows passes a valid `*mut MINMAXINFO` in `lparam` for WM_GETMINMAXINFO.
                 unsafe {
                     let info = &mut *(lparam.0 as *mut MINMAXINFO);
                     info.ptMinTrackSize.x = (min_w * scale).round() as i32 + border_w;
@@ -1493,8 +1377,6 @@ mod win32 {
 
     pub fn show(window: &Window, command: SHOW_WINDOW_CMD) -> Result<()> {
         let native = hwnd(window)?;
-        // SAFETY: GPUI owns this open HWND. Post the visibility change to avoid reentering
-        // its window callbacks while the application view is borrowed.
         if !unsafe { ShowWindowAsync(native, command) }.as_bool() {
             return Err(ServiceError::Failed(
                 "Could not change native window visibility".into(),
@@ -1505,9 +1387,6 @@ mod win32 {
 
     pub fn start_window_move(window: &Window) -> Result<()> {
         let native = hwnd(window)?;
-        // SAFETY: GPUI owns this open HWND. The mouse-down handler that called this still has the
-        // application view borrowed, so the move loop starts from a posted message after it
-        // returns. `SC_MOVE | HTCAPTION` moves with the held button, as dragging a caption does.
         unsafe {
             let _ = ReleaseCapture();
             PostMessageW(
@@ -1521,7 +1400,6 @@ mod win32 {
     }
 
     pub fn toggle_maximize(window: &Window) -> Result<()> {
-        // SAFETY: GPUI owns the open HWND; IsZoomed only reads its maximized state.
         let maximized = unsafe { IsZoomed(hwnd(window)?) }.as_bool();
         show(window, if maximized { SW_RESTORE } else { SW_MAXIMIZE })
     }
@@ -1599,11 +1477,8 @@ mod macos {
         }
     }
 
-    /// The left mouse-down AppKit is handling, if that is the event being handled.
     pub fn left_mouse_down() -> Option<Retained<AnyObject>> {
-        /// `NSEventTypeLeftMouseDown`.
         const LEFT_MOUSE_DOWN: usize = 1;
-        // SAFETY: `currentEvent` and `type` are plain getters, called on the main thread.
         unsafe {
             let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
             let event: *mut AnyObject = msg_send![app, currentEvent];
@@ -1613,14 +1488,10 @@ mod macos {
         }
     }
 
-    /// Starts moving the window from `press`, the mouse-down that began the drag, so the window
-    /// keeps the offset the pointer had then. GPUI starts from the event being handled, which
-    /// would leave the first move's distance behind. False when the window has no native one.
     pub fn drag_window_from(window: &gpui::Window, press: &AnyObject) -> bool {
         let Ok(native) = ns_window(window) else {
             return false;
         };
-        // SAFETY: `press` is a retained left mouse-down in this window, as the method expects.
         unsafe {
             let _: () = msg_send![&*native, performWindowDragWithEvent: press];
         }
@@ -1634,7 +1505,6 @@ mod macos {
             return Err(unavailable());
         };
         let view = handle.ns_view.as_ptr().cast::<AnyObject>();
-        // SAFETY: the view belongs to this open window; retaining keeps its NSWindow alive.
         unsafe {
             let native: *mut AnyObject = msg_send![view, window];
             Retained::retain(native).ok_or_else(unavailable)
@@ -1649,11 +1519,6 @@ mod macos {
     }
 
     pub(super) fn configure_native_floating_panel(panel: &AnyObject, order_front: bool) {
-        // SAFETY: AppKit runs panel updates on the main thread on a live NSWindow/NSPanel.
-        // Changing `styleMask` strips `NSWindowStyleMaskTitled` and `FullSizeContentView` (which
-        // cause macOS 26 Tahoe to paint a rounded window-level glass wrapper around the whole
-        // container, including the empty hover-handle reserve) and can reset window level and
-        // movability, so restore both before setting `NSWindowSharingNone` and ordering front.
         unsafe {
             let level: isize = msg_send![panel, level];
             let movable: Bool = msg_send![panel, isMovable];
@@ -1693,7 +1558,6 @@ mod macos {
             return false;
         };
         let native_view = handle.ns_view.as_ptr().cast::<AnyObject>();
-        // SAFETY: `native_view` is GPUI's live NSView on the main thread.
         unsafe {
             let superview: *mut AnyObject = msg_send![native_view, superview];
             if superview.is_null() {
@@ -1716,8 +1580,6 @@ mod macos {
         backdrop: Option<FloatingGlassBackdrop>,
         zoom: f32,
     ) -> bool {
-        // SAFETY: Caller supplies a live AppKit container view, its GPUI child view, and an
-        // `NSGlassEffectView`-compatible class on the main thread (or an ObjC test probe).
         unsafe {
             let target_id: *mut AnyObject = msg_send![
                 class!(NSString),
@@ -1852,8 +1714,6 @@ mod macos {
                 || !tint_matches
                 || !interactive_matches
             {
-                // Disable implicit CoreAnimation actions so the glass frame stays locked to
-                // GPUI's Metal draw on hover/expand transitions instead of lagging behind it.
                 let ca_tx = AnyClass::get(c"CATransaction");
                 if let Some(ca_tx) = ca_tx {
                     let _: () = msg_send![ca_tx, begin];
@@ -1905,26 +1765,20 @@ mod macos {
     }
 
     pub fn order_out(window: &AnyObject) {
-        // SAFETY: any NSWindow accepts orderOut: with a nil sender.
         unsafe {
             let _: () = msg_send![window, orderOut: std::ptr::null_mut::<AnyObject>()];
         }
     }
 
     pub fn perform_close(window: &AnyObject) {
-        // SAFETY: any NSWindow accepts performClose: with a nil sender.
         unsafe {
             let _: () = msg_send![window, performClose: std::ptr::null_mut::<AnyObject>()];
         }
     }
 }
 
-/// The main window's geometry for the browser hand-off (shipping's `windowSaveFrame`,
-/// `windowSetFrameAnimated` and `windowRestoreFrameAnimated`), in the platform's screen
-/// coordinates.
 pub trait FrameWindow {
     fn frame(&self) -> Result<Frame>;
-    /// The screen's usable area, without the menu bar and Dock.
     fn visible_frame(&self) -> Result<Frame>;
     fn is_maximized(&self) -> bool;
     fn set_maximized(&self, maximized: bool);
@@ -1940,7 +1794,6 @@ pub struct SavedFrame {
 
 const ANCHOR_MARGIN: f32 = 8.0;
 
-/// Saves the frame to restore; a maximized window is un-maximized first, as shipping does.
 pub fn save_frame(window: &dyn FrameWindow) -> Result<SavedFrame> {
     let maximized = window.is_maximized();
     if maximized {
@@ -1961,8 +1814,6 @@ pub fn save_frame(window: &dyn FrameWindow) -> Result<SavedFrame> {
     })
 }
 
-/// Animates the window to a `width`×`height` card in the screen's top-right corner, above
-/// other windows.
 pub fn show_top_right(window: &dyn FrameWindow, width: f32, height: f32) -> Result<()> {
     if window.is_maximized() {
         window.set_maximized(false);
@@ -1971,7 +1822,6 @@ pub fn show_top_right(window: &dyn FrameWindow, width: f32, height: f32) -> Resu
     let screen = window.visible_frame()?;
     window.set_frame_animated(Frame {
         x: screen.x + screen.width - width - ANCHOR_MARGIN,
-        // AppKit measures y from the bottom of the screen.
         y: if cfg!(target_os = "macos") {
             screen.y + screen.height - height - ANCHOR_MARGIN
         } else {
@@ -1983,8 +1833,6 @@ pub fn show_top_right(window: &dyn FrameWindow, width: f32, height: f32) -> Resu
     Ok(())
 }
 
-/// Animates back to the saved frame. Without one only the window level is reset, as in
-/// shipping.
 pub fn restore_frame(window: &dyn FrameWindow, saved: Option<SavedFrame>) {
     if let Some(saved) = saved {
         if window.is_maximized() {
@@ -1998,9 +1846,6 @@ pub fn restore_frame(window: &dyn FrameWindow, saved: Option<SavedFrame>) {
     window.set_always_on_top(false);
 }
 
-/// The window's native frame, retained so callers can drive it outside GPUI's window update:
-/// AppKit reports resizes synchronously, and GPUI drops them while the app is borrowed.
-/// Other platforms have no adapter, so the hand-off keeps the window as it is.
 pub fn frame_window(window: &Window) -> Option<Box<dyn FrameWindow>> {
     #[cfg(target_os = "macos")]
     {
@@ -2046,7 +1891,6 @@ pub(crate) mod appkit {
         pub(crate) size: CGSize,
     }
 
-    // SAFETY: these match CoreGraphics' 64-bit layouts and encodings.
     unsafe impl Encode for CGPoint {
         const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
     }
@@ -2078,7 +1922,6 @@ pub(crate) mod appkit {
             width: f32::from(minimum.width).into(),
             height: f32::from(minimum.height).into(),
         };
-        // SAFETY: any NSWindow accepts setContentMinSize: on the main thread, where GPUI runs.
         unsafe {
             let _: () = msg_send![window, setContentMinSize: size];
         }
@@ -2086,8 +1929,6 @@ pub(crate) mod appkit {
 
     pub fn floating_drag_anchor(window: &gpui::Window) -> Option<super::FloatingDragAnchor> {
         let panel = AppKitWindow::of(window)?;
-        // SAFETY: AppKit runs on the main thread; `mouseLocation` is a class method on `NSEvent`
-        // and `frame` is a plain getter on the retained `NSWindow`.
         unsafe {
             let pointer: CGPoint = msg_send![objc2::class!(NSEvent), mouseLocation];
             let frame: CGRect = msg_send![&*panel.0, frame];
@@ -2108,14 +1949,11 @@ pub(crate) mod appkit {
         let Some(panel) = AppKitWindow::of(window) else {
             return false;
         };
-        // SAFETY: `NSEvent.mouseLocation` reads global pointer coordinates on the main thread.
         let pointer: CGPoint = unsafe { msg_send![objc2::class!(NSEvent), mouseLocation] };
         let (x, y) = anchor.next_origin(pointer.x, pointer.y);
         let origin = CGPoint { x, y };
         cx.foreground_executor()
             .spawn(async move {
-                // SAFETY: Deferred until GPUI releases its `App` borrow because `setFrameOrigin:`
-                // notifies `windowDidMove:` synchronously on the main thread.
                 unsafe {
                     let _: () = msg_send![&*panel.0, setFrameOrigin: origin];
                 }
@@ -2134,7 +1972,6 @@ pub(crate) mod appkit {
                 return None;
             };
             let view = handle.ns_view.as_ptr().cast::<AnyObject>();
-            // SAFETY: the view belongs to this open window; retaining keeps its NSWindow alive.
             unsafe {
                 let ns_window: *mut AnyObject = msg_send![view, window];
                 Retained::retain(ns_window).map(Self)
@@ -2144,7 +1981,6 @@ pub(crate) mod appkit {
 
     impl FrameWindow for AppKitWindow {
         fn frame(&self) -> Result<super::Frame> {
-            // SAFETY: plain NSWindow getters on a retained window, on the main thread.
             unsafe {
                 let style: usize = msg_send![&*self.0, styleMask];
                 if style & FULL_SCREEN != 0 {
@@ -2158,7 +1994,6 @@ pub(crate) mod appkit {
         }
 
         fn visible_frame(&self) -> Result<super::Frame> {
-            // SAFETY: NSWindow/NSScreen getters on the main thread; nil screens are checked.
             unsafe {
                 let mut screen: *mut AnyObject = msg_send![&*self.0, screen];
                 if screen.is_null() {
@@ -2173,14 +2008,12 @@ pub(crate) mod appkit {
         }
 
         fn is_maximized(&self) -> bool {
-            // SAFETY: NSWindow getter on the main thread.
             let zoomed: Bool = unsafe { msg_send![&*self.0, isZoomed] };
             zoomed.as_bool()
         }
 
         fn set_maximized(&self, maximized: bool) {
             if self.is_maximized() != maximized {
-                // SAFETY: `zoom:` toggles the zoomed state and accepts a nil sender.
                 unsafe {
                     let _: () = msg_send![&*self.0, zoom: std::ptr::null::<AnyObject>()];
                 }
@@ -2198,8 +2031,6 @@ pub(crate) mod appkit {
                     height: f64::from(frame.height),
                 },
             };
-            // SAFETY: NSWindow setter on the main thread. Unlike user resizing, this frame
-            // change is not held to the window's minimum size, so the card can be narrower.
             unsafe {
                 let _: () =
                     msg_send![&*self.0, setFrame: rect, display: Bool::YES, animate: Bool::YES];
@@ -2208,7 +2039,6 @@ pub(crate) mod appkit {
 
         fn set_always_on_top(&self, on_top: bool) {
             let level = if on_top { FLOATING_LEVEL } else { NORMAL_LEVEL };
-            // SAFETY: NSWindow setter on the main thread.
             unsafe {
                 let _: () = msg_send![&*self.0, setLevel: level];
             }
@@ -2348,7 +2178,6 @@ mod tests {
         extern "C" fn set_style_mask(obj: *mut AnyObject, _: Sel, mask: usize) {
             let probe = unsafe { state(obj) };
             probe.style_mask = mask;
-            // Mirror AppKit resetting level and movability when styleMask changes.
             probe.level = 0;
             probe.movable = false;
         }
@@ -2524,7 +2353,6 @@ mod tests {
 
         use super::appkit::{CGPoint, CGRect, CGSize};
 
-        // Pure geometry fitting: zoom scaling, pre-resize clamping, and flipped coordinates.
         let compact = FloatingGlassBackdrop {
             x: 4.0,
             y: 4.0,
@@ -2914,7 +2742,6 @@ mod tests {
             obj
         };
 
-        // First sync inserts a single glass view below GPUI's native view.
         assert!(macos::sync_native_floating_glass_backdrop(
             &superview,
             &native_view,
@@ -2943,7 +2770,6 @@ mod tests {
             assert_eq!(gs.frame_writes, 1);
         }
 
-        // Identical steady-state sync reuses the view without duplicating or rewriting frame.
         assert!(macos::sync_native_floating_glass_backdrop(
             &superview,
             &native_view,
@@ -2954,7 +2780,6 @@ mod tests {
         assert_eq!(s_state.subviews.len(), 2);
         assert_eq!(unsafe { glass_state(glass_ptr).frame_writes }, 1);
 
-        // Hover + dark + tinted (dictation) updates the same subview in place.
         let hovered_dark = FloatingGlassBackdrop {
             height: 59.0,
             corner_radius: 16.0,
@@ -2980,7 +2805,6 @@ mod tests {
             assert_eq!(gs.frame_writes, 2);
         }
 
-        // Passing None hides the glass view; passing Some un-hides it.
         assert!(macos::sync_native_floating_glass_backdrop(
             &superview,
             &native_view,
@@ -2999,7 +2823,6 @@ mod tests {
         ));
         assert!(!unsafe { glass_state(glass_ptr).hidden });
 
-        // Clean up boxed probe state attached to the test ObjC instance.
         unsafe {
             let ptr = *(*glass_ptr)
                 .class()

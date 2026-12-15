@@ -1,7 +1,6 @@
 import MeetingAccessibility
 import XCTest
 
-/// What Char's Join meeting offer reads: in a call, not in one, or can't tell.
 final class CallStatusTests: XCTestCase {
   func meet(inCall: Bool, complete: Bool = true) -> MeetingAXSnapshot {
     var nodes: [MeetingAXNode] = [
@@ -30,7 +29,6 @@ final class CallStatusTests: XCTestCase {
   }
 
   func testAnIncompleteReadCannotSayNotInTheCall() {
-    // No Accessibility permission reads as an empty, incomplete snapshot.
     XCTAssertEqual(
       MeetingAXAdapter.callStatus(
         bundleID: "com.google.Chrome", snapshot: .init(nodes: [], complete: false)),
@@ -54,7 +52,6 @@ final class CallStatusTests: XCTestCase {
       .init(platform: "zoom", status: "in-call"))
   }
 
-  /// The recorder's start: the one app in a call, and that call's link from the read that chose it.
   func testTheRecordedCallsLinkComesFromTheOneConfirmedCall() {
     let zoomInCall = MeetingAXSnapshot(
       nodes: [
@@ -69,12 +66,10 @@ final class CallStatusTests: XCTestCase {
     ])
     XCTAssertEqual(chosen?.index, 1)
     XCTAssertEqual(chosen?.callURL, "https://meet.google.com/abc-defg-hij?authuser=0")
-    // Two apps in calls: the recorder takes the whole Mac, and no call is named.
     XCTAssertNil(
       MeetingAXAdapter.soleCall([
         ("com.google.Chrome", meet(inCall: true)), ("us.zoom.xos", zoomInCall),
       ]))
-    // Two Meet calls in one browser: it can't tell which one, so nothing is named.
     var two = meet(inCall: true).nodes
     two += [
       .init(id: "page2", role: "AXWebArea", url: "https://meet.google.com/xxx-yyyy-zzz"),

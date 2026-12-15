@@ -1,6 +1,3 @@
-//! Sharing folders and templates (`resource-sharing/client.ts`, `payloads.ts`): a copy of the
-//! item is published for a Team or individual guests, who can add their own copy.
-
 use std::sync::Arc;
 
 use desktop_runtime::{Result, ServiceError, Services};
@@ -54,11 +51,9 @@ pub struct Guest {
 
 #[derive(Clone, Debug)]
 pub enum ResourceCommand {
-    /// Publishes the current copy into a Team library, or for guests only.
     Publish {
         workspace: Option<Arc<str>>,
     },
-    /// Publishes, then grants one guest access.
     Invite {
         workspace: Option<Arc<str>>,
         email: String,
@@ -209,7 +204,6 @@ impl CloudServices {
             )
             .await?;
         lease.check()?;
-        // Keep only the server messages shipping turns into its Team upsell.
         if let Some(message) = response.body["message"].as_str().filter(|message| {
             !response.status.is_success() && UPSELLS.iter().any(|u| message.contains(u))
         }) {
@@ -228,7 +222,6 @@ const UPSELLS: [&str; 2] = [
     "workspace capability required",
 ];
 
-/// The Team-upsell errors shipping turns into its "needs Team access" panel.
 pub fn is_team_upsell(error: &ServiceError) -> bool {
     let message = error.to_string();
     UPSELLS.iter().any(|upsell| message.contains(upsell))
@@ -266,11 +259,7 @@ fn checked(payload: Value) -> Result<Value> {
     Ok(payload)
 }
 
-/// `sharedFolderPayload`: the folder's context and every note inside it, nested folders
-/// included, with each note's summary (or memo) as ProseMirror JSON.
 pub(super) async fn folder_payload(services: &Services, path: &str) -> Result<Value> {
-    // `path` is a stored lookup key that may exceed new-path length limits after a parent rename;
-    // enforce length limits only on the exported leaf name and relative subfolders below it.
     let path = crate::workspace::folders::normalize_stored_folder_path(path)
         .filter(|path| !path.is_empty())
         .ok_or_else(|| failure("This shared folder is invalid"))?;
@@ -333,7 +322,6 @@ pub(super) async fn folder_payload(services: &Services, path: &str) -> Result<Va
     }))
 }
 
-/// `sharedTemplatePayload`: the template's editable fields.
 pub(super) async fn template_payload(services: &Services, id: &str) -> Result<Value> {
     use sqlx::Row as _;
     let row = sqlx::query(
@@ -364,7 +352,6 @@ pub(super) async fn template_payload(services: &Services, id: &str) -> Result<Va
     }))
 }
 
-/// `sharedAutomationPayload`: the stored workflow as shipping shares it.
 pub(super) async fn automation_payload(services: &Services, id: &str) -> Result<Value> {
     let mut workflow = crate::workspace::automations::stored_workflow(&services.executor, id)
         .await?

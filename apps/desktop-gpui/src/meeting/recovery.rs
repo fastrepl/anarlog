@@ -35,8 +35,6 @@ static PENDING_DELETIONS: std::sync::Mutex<PendingDeletionState> =
         epoch: 0,
     });
 
-/// Guards a note whose deletion can still be undone so concurrent startup recovery defers
-/// orphan cleanup until Undo restores the note or deletion finalizes.
 pub(crate) struct PendingDeletionHold(String);
 
 impl PendingDeletionHold {
@@ -81,10 +79,7 @@ pub struct InterruptedCapture {
     pub session: SessionId,
     pub transcript: Arc<str>,
     pub title: Arc<str>,
-    /// Whether the capture keeps its recording; discarding a "Don't save" capture deletes it.
     pub retained: bool,
-    /// False once recovery failed in a way trying again can't fix: launches of this build leave
-    /// the recording as it is.
     pub retries_next_launch: bool,
     pub result: Result<()>,
 }
@@ -140,12 +135,8 @@ pub(super) struct CaptureTarget {
     pub(super) created_at: Option<String>,
     pub(super) owner_user_id: String,
     pub(super) retained: bool,
-    /// True when the recorder stamped this attempt's chunks with `started` verbatim, so
-    /// approximate legacy timestamp heuristics must never assign unrelated chunks to it.
     pub(super) exact_chunk_stamp: bool,
     pub(super) allow_legacy_pre_start: bool,
-    /// Where this attempt's audio starts in the archive when it recorded without transcription,
-    /// so its audio needs no provider.
     pub(super) audio_only: Option<u64>,
 }
 
@@ -165,11 +156,8 @@ struct ParsedMarker {
     inherited: Vec<CaptureTarget>,
     retained: bool,
     preserve_existing_archive: bool,
-    /// The archive holds audio recorded without transcription, by this or an earlier attempt.
     untranscribed: bool,
     earliest: i64,
-    /// The build whose recovery failed in a way trying again can't fix. That build leaves the
-    /// recording as it is; another one may have fixed the failure.
     failed_build: Option<String>,
 }
 
@@ -227,8 +215,6 @@ fn marker_timestamp(value: &serde_json::Value) -> Option<i64> {
 pub(super) fn parse_target(value: &serde_json::Value) -> Option<CaptureTarget> {
     let raw_transcript = value["transcriptId"].as_str().filter(|id| !id.is_empty())?;
     let started = marker_timestamp(&value["startedAt"])?;
-    // Older markers have no audioOnly; a present non-boolean can't say whether to transcribe,
-    // and audio-only chunks are released only against where the archive holds them.
     let audio_only = match value.get("audioOnly") {
         Some(audio_only) if audio_only.as_bool()? => Some(value["audioOffsetMs"].as_u64()?),
         Some(_) | None => None,
@@ -281,8 +267,6 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         .ok_or_else(|| failure("Invalid interrupted capture marker; original marker preserved."))?;
     let retained = marker["retainAudio"].as_bool().unwrap_or(true);
     let preserve_existing_archive = marker["preserveExistingArchive"].as_bool().unwrap_or(false);
-    // Older markers have no untranscribedAudio; a present non-boolean can't say whether to keep
-    // the audio.
     let untranscribed = match marker.get("untranscribedAudio") {
         Some(value) => value.as_bool().ok_or_else(|| {
             failure("Invalid untranscribed audio flag; original marker preserved.")
@@ -296,8 +280,6 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         .filter_map(parse_inherited_target)
         .filter(|capture| capture.transcript != primary.transcript)
         .collect();
-    // Shipping's markers can inherit earlier captures, whose chunks belong to their own
-    // transcripts; anything older is left over from finished captures.
     let earliest = inherited
         .iter()
         .map(CaptureTarget::earliest_chunk_ms)
@@ -525,8 +507,6 @@ fn resolve_started_at_target<'a>(
     primary: &'a CaptureTarget,
     inherited: &'a [CaptureTarget],
 ) -> Option<&'a CaptureTarget> {
-    // Prefer an exact start-time match first: current recorders stamp recovery chunks with the
-    // marker's exact `startedAt`, keeping attempt ownership intact across wall-clock skew.
     if capture_started == primary.started {
         return Some(primary);
     }
@@ -536,10 +516,6 @@ fn resolve_started_at_target<'a>(
     {
         return Some(target);
     }
-    // Only legacy targets (recorded without an exact `capture_started_at_ms` stamp) participate
-    // in approximate timestamp matching: pick the latest legacy attempt that started at or before
-    // the chunk, falling back to the earliest target whose legacy 5-second pre-start window covers
-    // the chunk (including an inherited legacy target promoted to primary by `discard`).
     inherited
         .iter()
         .chain(std::iter::once(primary))
@@ -576,7 +552,6 @@ fn protected_archive_sessions_from_rows(rows: &[serde_json::Value]) -> HashSet<S
             }
             Ok(_) => {}
             Err(_) => {
-                // Keep unreadable pending markers protected until the user resolves them.
                 if let Some(session_id) = row["id"]
                     .as_str()
                     .and_then(|id| id.strip_prefix("capture_lifecycle_pending:"))
@@ -666,9 +641,6 @@ pub async fn recover_startup(
             "Too many interrupted captures; recovery requires bounded pages.",
         ));
     }
-    // Pass durably retained (and unreadable) pending marker session IDs into the filesystem
-    // janitor so a stale `.delete-audio-on-stop` marker cannot unlink a retained archive even
-    // when an unrelated unreadable sibling folder blocks directory lookup.
     let protected_sessions = protected_archive_sessions_from_rows(&rows);
     let sessions = vault.join("sessions");
     tokio::task::spawn_blocking(move || {
@@ -687,9 +659,6 @@ pub async fn recover_startup(
     Ok(reports)
 }
 
-/// Resumes interrupted-capture recovery for one session after it becomes accessible (for example
-/// once a locked note is revealed). Returns `Ok(None)` if no marker exists, the note is still
-/// locked/orphaned, or another capture/upload/recovery activity already holds the session.
 pub async fn recover_session(
     runtime: &RuntimeHandle,
     vault: PathBuf,
@@ -906,8 +875,6 @@ async fn recover_marker_row(
         let recovery = Recovery::default();
         let earliest_ms = earliest.max(0) as u64;
         let mut failed_chunks = HashSet::new();
-        // Audio recorded without transcription needs no provider: its chunks go once the archive
-        // holding them is cataloged.
         let mut audio_only_chunks = Vec::new();
         let mut first_chunk_ms = BTreeMap::new();
         let mut deferred_error: Option<TranscriptionError> = None;
@@ -1031,8 +998,6 @@ async fn recover_marker_row(
             failed_kind = failed.kind;
             return Err(failed.error);
         }
-        // Drop unreadable partials belonging to already-deleted targets before deciding whether
-        // live recovery audio is still unresolved or ready for "Don't save" audio deletion.
         let mut unresolved = unreadable_partial(
             runtime,
             &session,
@@ -1046,14 +1011,9 @@ async fn recover_marker_row(
         let primary_deleted = deleted_targets.contains(&primary.transcript);
         if !unresolved {
             if primary_deleted {
-                // When the primary capture's transcript was deleted/replaced, ownership of the
-                // current primary recording is unknown (for example a replacement upload), so
-                // preserve it and only clean up recovery-owned artifacts.
                 let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
                 cleanup_recovery_artifacts(directory.clone(), false).await?;
             } else if !retain_archive {
-                // "Don't save" audio goes only once every chunk is transcribed.
-                // Invalidate any in-flight restore before unlinking local audio.
                 let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
                 let target_sha = super::upload::resolve_session_audio_eviction_sha(
                     runtime,
@@ -1102,14 +1062,9 @@ async fn recover_marker_row(
                     );
                 }
                 if untranscribed || !audio_only_chunks.is_empty() {
-                    // Until its archive is cataloged, the chunks are this audio's only copy.
                     match cataloged {
                         Ok(true) => {
                             let archived_ms = archived_ms(&directory).await?;
-                            // Startup turns an unfinished part into a chunk that can run past
-                            // what the archive saved. An attempt whose chunks the archive doesn't
-                            // all cover keeps every one, so a retry measures from the same first
-                            // chunk.
                             let uncovered: HashSet<u64> = audio_only_chunks
                                 .iter()
                                 .filter(|(offset, chunk)| {
@@ -1139,9 +1094,6 @@ async fn recover_marker_row(
                         }
                     }
                 }
-                // Settle any existing `processing` primary audio catalog row even when the local
-                // recording is absent or ignored, so completed transcript recovery never leaves a
-                // previously cataloged row stuck in `processing`.
                 super::upload::mark_session_audio_transcription_complete(runtime, session.clone())
                     .await?;
             }
@@ -1219,8 +1171,6 @@ async fn recover_marker_row(
     }))
 }
 
-/// Notes on the pending marker that this build's recovery failed in a way trying again can't fix,
-/// so its later launches leave the recording as it is instead of failing the same way again.
 async fn record_repair_failure(
     runtime: &RuntimeHandle,
     session: &SessionId,
@@ -1260,7 +1210,6 @@ async fn record_repair_failure(
     recorded.is_ok()
 }
 
-/// How much audio the session's archive holds, or None when it can't be read.
 async fn archived_ms(directory: &Path) -> Result<Option<u64>> {
     let directory = directory.to_path_buf();
     tokio::task::spawn_blocking(move || {
@@ -1274,8 +1223,6 @@ async fn archived_ms(directory: &Path) -> Result<Option<u64>> {
     .map_err(failure)
 }
 
-/// Catalogs a session's retained archive, flagged when it holds audio recorded without
-/// transcription. False when there is no valid archive.
 async fn catalog_retained_archive(
     runtime: &RuntimeHandle,
     vault: &Path,
@@ -1325,12 +1272,6 @@ async fn catalog_retained_archive(
     Ok(true)
 }
 
-/// Cleans up an orphaned recovery marker whose note or transcript was deleted/replaced.
-/// Callers must hold the per-session audio lock. Revalidates the pending-deletion hold epoch and
-/// SQLite deletion state under that lock so a concurrent Undo restore is never wiped.
-/// Because the marker does not record a primary recording version, current primary recordings
-/// (such as a newer uploaded audio file) are preserved; only recovery-owned artifacts and the
-/// stale marker row are removed.
 async fn discard_orphaned(
     runtime: &RuntimeHandle,
     vault: &Path,
@@ -1347,8 +1288,6 @@ async fn discard_orphaned(
     Ok(OrphanCleanupOutcome::Cleaned(reason))
 }
 
-/// Removes only recovery-owned artifacts and the matching pending marker row without touching
-/// primary recordings of unknown ownership or transcripts owned by another note.
 async fn discard_recovery_artifacts_and_marker(
     runtime: &RuntimeHandle,
     vault: &Path,
@@ -1478,9 +1417,6 @@ fn recovery_marker(
 fn discard_processing_audio_statement(
     session: &SessionId,
 ) -> anlg_db_execute::TransactionStatement {
-    // Move a cataloged retained recording out of `processing` without implying complete
-    // transcription so age-based retention can expire it after recovery is discarded. Audio
-    // recorded without transcription in the same archive still waits to be transcribed.
     statement(
         "UPDATE session_attachments \
          SET metadata_json = json_set( \
@@ -1523,8 +1459,6 @@ async fn replace_marker(
                 Some(1),
             )];
             if let Some(transcript) = discarded_transcript {
-                // The discarded attempt keeps its saved transcript; close it so later recovery
-                // does not leave it unfinished.
                 statements.push(statement(
                     "UPDATE transcripts SET ended_at_ms = COALESCE(ended_at_ms, CAST(unixepoch('now') * 1000 AS INTEGER)) WHERE id = ? AND session_id = ? AND deleted_at IS NULL",
                     vec![json!(transcript), json!(&session.0)],
@@ -1541,8 +1475,6 @@ async fn replace_marker(
         .await
 }
 
-/// Parses a recovery chunk (`.mp3`, 4 numeric fields) or partial (`.part`, 3 numeric fields)
-/// filename into `(capture_started_at, is_partial)`.
 pub(super) fn parse_chunk_name(name: &str) -> Option<(u64, bool)> {
     let (stem, expected_parts, is_part) = if let Some(stem) = name.strip_suffix(".mp3") {
         (stem, 4, false)
@@ -1572,8 +1504,6 @@ async fn discard_target_chunks(
     let inherited = inherited.to_vec();
     let target_transcript = target_transcript.clone();
     tokio::task::spawn_blocking(move || -> std::io::Result<()> {
-        // Scan the whole directory, not the recorder's bounded 128-chunk page: chunks owned by
-        // preserved attempts can fill that page and hide the discarded attempt's later chunks.
         let mut paths = Vec::new();
         match std::fs::read_dir(&recovery_dir) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1615,8 +1545,6 @@ async fn discard_target_chunks(
             }
         }
         if remove_stop_marker {
-            // A retained or promoted capture owns the shared archive now, so a discarded
-            // "Don't save" attempt must not make a later cleanup delete it.
             match std::fs::remove_file(stop_marker) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1715,8 +1643,6 @@ async fn discard_all_session_recovery_files(
             )
             .map(|_| ());
         }
-        // A retained capture keeps its recording; only its recovery chunks, partials, and any
-        // stale stop marker go.
         match std::fs::remove_dir_all(directory.join(RECOVERY_DIR)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(failure(error)),
@@ -1735,8 +1661,6 @@ async fn discard_all_session_recovery_files(
     Ok(())
 }
 
-/// Returns true when any recovery chunk or nonempty partial belonging to an inherited capture
-/// remains on disk, scanning the entire recovery directory without the 128-entry page limit.
 pub(super) async fn has_inherited_recovery_audio(
     directory: &Path,
     earliest: u64,
@@ -1791,8 +1715,6 @@ pub(super) async fn has_inherited_recovery_audio(
     .map_err(failure)
 }
 
-/// Gives up on an interrupted capture whose recovery can't succeed: its unrecovered chunks go
-/// (all audio for "Don't save"), and the marker is finalized so the note can record again.
 pub async fn discard(
     runtime: &RuntimeHandle,
     vault: &Path,
@@ -1816,9 +1738,6 @@ pub async fn discard(
             "This recording's recovery state changed; its audio was left untouched.",
         ));
     };
-    // A newer retry demotes an earlier pending attempt into `inheritedCaptures`, so match the
-    // requested transcript across both primary and inherited targets and reject stale actions
-    // that match neither.
     if marker.session.0.as_ref() != session.0.as_ref() {
         return Err(failure(
             "This recording's recovery state changed; its audio was left untouched.",
@@ -1844,14 +1763,10 @@ pub async fn discard(
                 .await;
             }
             let keep_archive = retained || marker.preserve_existing_archive;
-            // A kept archive of audio recorded without transcription stays flagged, so
-            // retention never expires it.
             if marker.untranscribed && keep_archive {
                 catalog_retained_archive(runtime, vault, &session, &directory, true).await?;
             }
             discard_all_session_recovery_files(runtime, &session, directory, keep_archive).await?;
-            // Only a discarded retained attempt may mark a `processing` primary attachment
-            // `discarded`; `preserve_existing_archive` alone can protect an untranscribed upload.
             return finalize_marker(
                 runtime,
                 session,
@@ -1883,16 +1798,10 @@ pub async fn discard(
             .await;
         }
         let mut remaining = marker.inherited.clone();
-        // Sort oldest first before popping so we always promote the newest remaining target,
-        // even if the stored marker was not sorted chronologically.
         remaining.sort_by_key(|target| target.started);
         let promoted = remaining.pop().expect("inherited is non-empty here");
         let remaining_retained =
             promoted.retained || remaining.iter().any(|target| target.retained);
-        // The shared archive holds every pending attempt's audio, so keep it whenever any of them
-        // — the discarded, promoted, or still-inherited attempts — was retained, or when the
-        // primary transcript was deleted/replaced or owned by another note so ownership of the
-        // current recording is unknown.
         let keep_archive =
             primary_unowned || retained || marker.preserve_existing_archive || remaining_retained;
         discard_target_chunks(
@@ -1966,8 +1875,6 @@ pub async fn discard(
         keep_archive,
     )
     .await?;
-    // If the discarded inherited attempt was the last unresolved audio and the primary retry
-    // already finished cleanly, finalize the pending marker now rather than leaving an empty one.
     if remaining.is_empty()
         && transcript_is_ended(runtime, &session, &marker.primary.transcript).await?
         && !has_any_recovery_audio(&directory).await?
@@ -2009,12 +1916,8 @@ pub async fn discard(
     .await
 }
 
-/// The recorder's chunk directory, where it leaves a partial chunk it can't decode in place.
 const RECOVERY_DIR: &str = "audio-recovery";
 
-/// Whether a nonempty partial chunk the recorder couldn't decode is still waiting; recovery
-/// can't transcribe it, so it isn't finished. Partial chunks belonging to already-deleted
-/// transcripts are dropped so they do not block mixed recovery.
 async fn unreadable_partial(
     runtime: &RuntimeHandle,
     session: &SessionId,
@@ -2114,7 +2017,6 @@ pub async fn release(directory: &Path, chunk: String) -> Result<()> {
         .map_err(failure)
 }
 
-/// Deletes "Don't save" audio once no chunk awaits transcription; false while one still does.
 pub async fn delete_transcribed(
     directory: PathBuf,
     expected_sha256: Option<String>,
@@ -2129,8 +2031,6 @@ pub async fn delete_transcribed(
     .map_err(failure)
 }
 
-/// Removes the recorder's `.delete-audio-on-stop` marker so startup cleanup leaves the shared
-/// archive alone. Returns true when the marker was present.
 pub async fn remove_delete_on_stop(directory: PathBuf) -> Result<bool> {
     tokio::task::spawn_blocking(move || {
         let marker = directory.join(DELETE_ON_STOP);
@@ -2221,7 +2121,6 @@ pub struct Recovery {
     pub cancellation: CancellationToken,
     generation: Arc<AtomicU64>,
     serial: Arc<Mutex<()>>,
-    /// Window coverage of every chunk this capture's repairs transcribed on device.
     coverage: Arc<std::sync::Mutex<CoverageCounts>>,
 }
 
@@ -2257,9 +2156,6 @@ impl Recovery {
         let _guard = self.serial.lock().await;
     }
 
-    /// The oldest page of recovery chunks strictly after `after` (a `(capture_started_at,
-    /// start_ms)` cursor). Advancing the cursor past examined entries keeps a full page of failed
-    /// chunks from blocking later ones.
     pub async fn chunks_after(
         directory: PathBuf,
         after: Option<(u64, u64)>,
@@ -2345,14 +2241,11 @@ impl Recovery {
                 });
             }
         }
-        // Text without word timings can't be placed in the transcript, so the chunk stays for a
-        // retry rather than being released as silence.
         if words.is_empty() && spoken {
             return Err(
                 failure("Recovery provider returned no words; chunk retained for retry.").into(),
             );
         }
-        // A chunk without speech has nothing to repair and is released, as 1.x did.
         if !words.is_empty() {
             self.check(generation)?;
             store
@@ -2366,7 +2259,6 @@ impl Recovery {
             .and_then(|path| path.parent())
             .ok_or_else(|| failure("Invalid recovery chunk path."))?;
         release(directory, chunk.id).await?;
-        // Counted once the chunk is released, so a retried chunk isn't counted twice.
         if let Some(coverage) = coverage {
             self.coverage
                 .lock()

@@ -359,9 +359,6 @@ impl CalendarService {
             .await
     }
 
-    /// Discovers calendars and refreshes enabled calendars across `accounts`, keeping healthy
-    /// accounts and calendars syncing when an individual read fails and preserving cached events
-    /// for failed reads.
     pub async fn sync_accounts(
         &self,
         runtime: &RuntimeHandle,
@@ -507,10 +504,6 @@ impl CalendarService {
             .await
     }
 
-    /// Marks `connection_id` as removed by a stale reconnect fallback so the next retirement
-    /// preserves its calendar selections and local IDs for a verified same-mailbox replacement.
-    /// Explicit server-side or web-portal disconnects never write this marker and therefore drop
-    /// recovery state when retired.
     pub async fn mark_reconnect_replacement(
         &self,
         runtime: &RuntimeHandle,
@@ -521,8 +514,6 @@ impl CalendarService {
         mark_reconnect_replacement(runtime, provider, account_id, connection_id).await
     }
 
-    /// Persists verified Anarlog account ownership and observed mailbox identity for active cloud
-    /// connections without retiring missing connections.
     pub async fn record_connection_owners(
         &self,
         runtime: &RuntimeHandle,
@@ -583,9 +574,6 @@ impl CalendarService {
             .await
     }
 
-    /// Retires missing connections per cloud provider and returns only connections for providers
-    /// whose retirement succeeded so discovery is deferred on transient DB errors (e.g. `Busy`)
-    /// while unaffected providers keep syncing.
     pub async fn retire_missing_and_filter_connections(
         &self,
         runtime: &RuntimeHandle,
@@ -615,11 +603,6 @@ impl CalendarService {
         Ok((ready, deferred))
     }
 
-    /// Reconciles local calendars for `provider` against an authenticated account's server
-    /// connection snapshot, retiring only missing connections verified as owned by that Anarlog
-    /// account. Calendar selections and IDs are persisted for recovery only when the connection
-    /// was explicitly marked for stale-reconnect replacement; web or server-side disconnects
-    /// retire without preserving recovery state.
     pub async fn retire_missing_connections(
         &self,
         runtime: &RuntimeHandle,
@@ -964,8 +947,6 @@ impl CalendarService {
                         && !retired_cal.id.is_empty()
                         && reused_retired_ids.insert(retired_cal.id.clone())
                     {
-                        // Re-attach the soft-deleted local calendar row in place so refreshed
-                        // events keep their local IDs and existing filed notes remain linked.
                         let reusable = services
                             .executor
                             .execute(
@@ -1051,7 +1032,6 @@ impl CalendarService {
         self.apply_selection(runtime, id, None, None, cancel).await
     }
 
-    /// Refetches the calendar's events in `range`, or a week back and a month ahead.
     pub async fn refresh(
         &self,
         runtime: &RuntimeHandle,
@@ -1117,8 +1097,6 @@ impl CalendarService {
         } else {
             Vec::new()
         };
-        // Shipping's `fetchIncomingEvents`: declined events are not kept, and the attendance
-        // observed now gates automatic recording.
         let observed = chrono::Utc::now();
         let events: Vec<_> = events
             .into_iter()

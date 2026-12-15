@@ -1,6 +1,3 @@
-//! Settings › Integrations, below Connected apps (shipping's `settings/developers`): Cloud API &
-//! Connectors, then CLI & MCP, agent skills and webhooks under a collapsed Advanced group.
-
 use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{Result, RuntimeHandle, ServiceError};
@@ -37,7 +34,6 @@ use crate::{
 
 const GUIDE_URL: &str = "https://docs.anarlog.so/agents/overview";
 
-/// The page's local services, installed once the native services start.
 #[derive(Clone)]
 pub struct Developers {
     pub runtime: RuntimeHandle,
@@ -102,7 +98,6 @@ pub struct DevelopersView {
     agents: Vec<SkillAgentStatus>,
     skill_menu: bool,
     adding_skill: bool,
-    /// The account the Cloud API state below belongs to.
     cloud_user: Option<Arc<str>>,
     settings: Load<bool>,
     settings_requested: bool,
@@ -178,7 +173,6 @@ impl DevelopersView {
         view
     }
 
-    /// Expands the Advanced group, as a settings search naming a row in it does.
     pub fn open_advanced(&mut self, cx: &mut Context<Self>) {
         if !self.advanced {
             self.advanced = true;
@@ -220,7 +214,6 @@ impl DevelopersView {
         cx.notify();
     }
 
-    /// Shipping's `toast.success` / `toast.error`.
     fn toast(&mut self, tone: Tone, message: impl Into<SharedString>, cx: &mut Context<Self>) {
         match tone {
             Tone::Success => toasts::success(message, cx),
@@ -418,7 +411,6 @@ impl DevelopersView {
         );
     }
 
-    /// Resets the Cloud API state for a new account and loads it once the account is Pro.
     fn sync_cloud(&mut self, cx: &mut Context<Self>) {
         let current = account::current(cx);
         let user = current.user.as_ref().map(|user| user.id.clone());
@@ -462,10 +454,8 @@ impl DevelopersView {
         self.await_sign_in(cloud.sign_in(), cx);
     }
 
-    /// Shows Opening… until the browser handoff starts, then lets Sign in be pressed again.
     fn await_sign_in(&mut self, started: BoxFuture<'static, Result<()>>, cx: &mut Context<Self>) {
         self.signing_in = true;
-        // Logged here so a failure still shows up after the page has closed.
         let work = Box::pin(async move {
             let result = started.await;
             if !matches!(result, Err(ServiceError::Cancelled | ServiceError::Closed)) {
@@ -746,7 +736,6 @@ fn code(text: impl Into<SharedString>, colors: &Theme, cx: &gpui::App) -> Div {
         .child(text.into())
 }
 
-/// A row with a title (and detail) on the left and its control on the right.
 fn row(left: impl IntoElement, right: impl IntoElement) -> Div {
     div()
         .flex()
@@ -1596,7 +1585,6 @@ impl DevelopersView {
     }
 }
 
-/// The `YYYY-MM-DD` prefix shipping shows for key timestamps.
 fn date(timestamp: &str) -> &str {
     timestamp.get(..10).unwrap_or(timestamp)
 }

@@ -1,6 +1,3 @@
-//! A local model server while a system proxy is configured. Its own binary, so the proxy can
-//! be set before any thread reads the environment.
-
 use std::time::Duration;
 
 use desktop_gpui::meeting::ai::{Message, Part, ProviderAdapter, ProviderEvent, Request, Role};
@@ -12,7 +9,6 @@ use tokio_util::sync::CancellationToken;
 
 #[test]
 fn local_model_requests_skip_a_system_proxy_that_cannot_reach_this_machine() {
-    // SAFETY: this is the binary's only test and runs before anything reads the variables.
     unsafe {
         std::env::set_var("HTTP_PROXY", "http://127.0.0.1:9");
         std::env::remove_var("NO_PROXY");

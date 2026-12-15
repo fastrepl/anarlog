@@ -1,6 +1,3 @@
-//! `settings/general/account-profile.tsx`: the personal contact card on the Account page.
-//! Edits save as you type, through the same upsert shipping's `savePersonalContact` uses.
-
 use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
@@ -15,7 +12,6 @@ use crate::ui::{
     theme::{radius, theme},
 };
 
-/// Shipping's `useOwnerUserId`: the local library's owner when nobody is signed in.
 const OWNER_SQL: &str = "SELECT user_id FROM (
     SELECT owner_user_id AS user_id, updated_at, 0 AS source_priority FROM sessions
       WHERE owner_user_id <> '' AND deleted_at IS NULL
@@ -58,7 +54,6 @@ pub struct ProfileCard {
     load: Load,
     save: Save,
     loading: bool,
-    /// An edit waits out the debounce before it is written.
     dirty: bool,
     pending: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -70,7 +65,6 @@ impl ProfileCard {
         !matches!(self.load, Load::Loading)
     }
 
-    /// `account` is the signed-in user's id; signed out, the card edits the library owner.
     pub fn new(
         runtime: RuntimeHandle,
         account: Option<(Arc<str>, Option<Arc<str>>)>,
@@ -215,7 +209,6 @@ impl ProfileCard {
             .unwrap_or_default()
     }
 
-    /// Coalesces keystrokes into one write; the latest values always win.
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         self.save = Save::Saving;
@@ -228,8 +221,6 @@ impl ProfileCard {
         }));
     }
 
-    /// Writes a debounced edit now, before the card goes away with its timer; the runtime
-    /// finishes accepted writes even after the card is dropped.
     pub fn flush(&mut self, cx: &mut Context<Self>) {
         if self.dirty {
             self.save_now(cx);
@@ -287,7 +278,6 @@ fn failure(error: impl std::fmt::Display) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
 
-/// `avatarInitials`: the first letter or digit of up to two words.
 fn initials(label: &str) -> String {
     label
         .split_whitespace()
@@ -331,7 +321,6 @@ impl Render for ProfileCard {
             }
             Load::Ready => {}
         }
-        // Shipping labels the avatar with the name, else the email, else the contact id.
         let label = [self.value("name", cx), self.value("email", cx)]
             .into_iter()
             .find(|value| !value.trim().is_empty())
@@ -352,7 +341,6 @@ impl Render for ProfileCard {
             div()
                 .w_full()
                 .when(!multiline, |view| view.h(px(36.)).items_center())
-                // `rows={3}`: three 20px lines inside `py-2`.
                 .when(multiline, |view| view.min_h(px(78.)).py_2().items_start())
                 .px_3()
                 .flex()
@@ -453,8 +441,6 @@ impl Render for ProfileCard {
                     .gap_4()
                     .child(
                         div().flex().items_center().gap_4().child(
-                            // The generated dithered avatar is not ported; this is its
-                            // initials layer on a neutral tile.
                             div()
                                 .size(px(64.))
                                 .flex()
@@ -548,7 +534,6 @@ mod tests {
                 .2
                 .update(cx, |input, cx| input.set_text("Ada".into(), cx));
             card.schedule_save(cx);
-            // What `ProductPane::can_close` does before settings close.
             card.flush(cx);
         });
         drop(card);

@@ -1,6 +1,3 @@
-//! Shipping's "Meeting info" panel (`outer-header/metadata/**`): the note date editor, or the
-//! calendar event's details with its Join link, and the participants with contact search.
-
 use std::sync::Arc;
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
@@ -34,7 +31,6 @@ use crate::{
     },
 };
 
-/// The panel content's width: shipping's `w-72` submenu less its chrome, borders and `p-4`.
 const CONTENT_WIDTH: f32 = 248.;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -44,7 +40,6 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// date-fns `MMM d, yyyy` plus shipping's `useTimeFormat`.
     fn format(&self, at: DateTime<Utc>, date: bool) -> String {
         let time = if self.use_24_hour_time {
             "%H:%M"
@@ -76,7 +71,6 @@ fn parse_time(value: &str) -> Option<DateTime<Utc>> {
         .ok()
 }
 
-/// Shipping's `formatEventDateTime`: the end drops its date on the same day.
 fn event_time(start: &str, end: &str, clock: Clock) -> String {
     let Some(start) = parse_time(start) else {
         return String::new();
@@ -91,8 +85,6 @@ fn event_time(start: &str, end: &str, clock: Clock) -> String {
     }
 }
 
-/// Reads the `datetime-local` value the editor shows (`yyyy-MM-ddTHH:mm`, a space also works)
-/// as a local time.
 fn parse_local(value: &str) -> Option<DateTime<Utc>> {
     let value = value.trim();
     let naive = ["%Y-%m-%dT%H:%M", "%Y-%m-%d %H:%M", "%Y-%m-%dT%H:%M:%S"]
@@ -104,7 +96,6 @@ fn parse_local(value: &str) -> Option<DateTime<Utc>> {
         .map(|local| local.with_timezone(&Utc))
 }
 
-/// The meeting link's host without `www.`.
 fn link_domain(link: &str) -> Option<String> {
     url::Url::parse(link)
         .ok()?
@@ -112,7 +103,6 @@ fn link_domain(link: &str) -> Option<String> {
         .map(|host| host.replacen("www.", "", 1))
 }
 
-/// The description split into text and URLs, trailing punctuation kept out of each link.
 fn description_parts(description: &str) -> Vec<(String, bool)> {
     let pattern = regex::Regex::new(r#"(?i)https?://[^\s<>"'`]+"#).expect("constant expression");
     let mut parts = Vec::new();
@@ -174,13 +164,11 @@ struct Participant {
     id: Arc<str>,
     human: Arc<str>,
     name: Arc<str>,
-    /// The contact's own name, without the import's display name.
     own_name: Arc<str>,
     is_me: bool,
 }
 
 impl Participant {
-    /// A nameless attendee has nothing to show, but the user's own row always does.
     fn shown(&self) -> bool {
         self.is_me || !self.name.is_empty()
     }
@@ -195,8 +183,6 @@ pub(super) struct Candidate {
     job_title: Arc<str>,
 }
 
-/// Shipping's dropdown: contacts not yet added whose name, email or phone contains the input,
-/// led by an `Add "…"` row unless a contact already has exactly that name.
 pub(super) fn options(input: &str, humans: &[Candidate], added: &[Arc<str>]) -> Vec<Candidate> {
     let search = input.to_lowercase();
     let mut matches: Vec<Candidate> = humans
@@ -232,7 +218,6 @@ pub(super) fn options(input: &str, humans: &[Candidate], added: &[Arc<str>]) -> 
 pub enum MeetingInfoEvent {
     OpenContact(Arc<str>),
     OpenTemplates,
-    /// The note's date was saved, which also moved its revision.
     DateChanged,
 }
 
@@ -247,7 +232,6 @@ pub struct MeetingInfo {
     session: SessionId,
     clock: Clock,
     created_at: Arc<str>,
-    /// Shown between saving a date and the watch catching up, so the old date never flashes.
     pending_created_at: Option<Arc<str>>,
     event: Option<Event>,
     series_id: Arc<str>,
@@ -258,9 +242,7 @@ pub struct MeetingInfo {
     picking_template: bool,
     saving_template: bool,
     participants: Vec<Participant>,
-    /// The "This is me" contact, shown as the first participant when the user attended.
     me: SelfIdentity,
-    /// The note's calendar event lists the user as an attendee.
     attended: bool,
     humans: Vec<Candidate>,
     input: Entity<TextInput>,
@@ -271,7 +253,6 @@ pub struct MeetingInfo {
     date: Option<(Entity<TextInput>, Subscription)>,
     date_error: Option<&'static str>,
     message: Option<String>,
-    /// The participant whose contact is being enhanced from the event.
     enhancing: Option<Arc<str>>,
     cancel: CancellationToken,
     _watch: Option<Task<()>>,
@@ -454,8 +435,6 @@ impl MeetingInfo {
             row["self_human_id"].as_str().map(str::to_owned),
             row["self_name"].as_str(),
         );
-        // The user is the "This is me" contact or the note's owner, by contact or by email, so
-        // the attendee check and the participant rows cannot disagree about who is the user.
         let ids: Vec<&str> = [self.me.human_id.as_deref(), row["owner_id"].as_str()]
             .into_iter()
             .flatten()
@@ -691,8 +670,6 @@ impl MeetingInfo {
                         this.message = Some(format!("Could not add participant: {error}"));
                     }
                 }
-                // Shipping keeps the pending chip until the watch lists the person, or drops it
-                // after a failure.
                 let added: Vec<Arc<str>> =
                     this.participants.iter().map(|p| p.human.clone()).collect();
                 this.pending.retain(|pending| {
@@ -709,7 +686,6 @@ impl MeetingInfo {
         cx.notify();
     }
 
-    /// Shipping's `useEventContactEnhancement` with its result toasts.
     fn enhance(&mut self, human: Arc<str>, cx: &mut Context<Self>) {
         if self.enhancing.is_some() {
             return;
@@ -1205,8 +1181,6 @@ impl MeetingInfo {
             .child(self.template_picker.clone())
     }
 
-    /// The user, first among the participants of an event they attended. Calendar imports keep
-    /// them out of the note's participants, so the chip has no row to remove.
     fn self_chip(
         &self,
         chip_bg: Hsla,
@@ -1257,7 +1231,6 @@ impl MeetingInfo {
         let typed = !self.input.read(cx).buffer.text.trim().is_empty();
         let selected = self.selected.min(options.len().saturating_sub(1));
         let chip_bg = colors.foreground.opacity(0.1);
-        // Shipping's `showEnhancementButtons`: the event has a title or description.
         let enhanceable = self.event.as_ref().is_some_and(|event| {
             !event.title.trim().is_empty() || !event.description.trim().is_empty()
         });
@@ -1436,7 +1409,6 @@ impl MeetingInfo {
             .into_any_element()
     }
 
-    /// Shipping's `EnhanceContactButton`: a sparkle, or a spinner while it runs.
     fn enhance_button(
         &self,
         participant: &Participant,
@@ -1742,7 +1714,6 @@ fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// Shipping's `addSessionParticipant`, creating the contact first for an `Add "…"` row.
 fn add_participant(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -1804,8 +1775,6 @@ fn add_participant(
     })
 }
 
-/// Shipping's chip removal: drops the person's speaker assignments in this note's
-/// transcripts, then removes (or, for calendar attendees, excludes) the participant.
 fn remove_participant(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -1853,7 +1822,6 @@ fn remove_participant(
     })
 }
 
-/// The speaker hints without `human`'s assignments, or `None` when nothing changes.
 fn without_assignments(hints: &str, human: &str) -> Option<String> {
     let hints: Vec<Value> = serde_json::from_str(hints).ok()?;
     let assigned = |hint: &Value| {
@@ -1908,7 +1876,6 @@ mod tests {
                 ("maya".into(), "Maya Chen".into())
             ]
         );
-        // An exact name match needs no `Add "…"` row.
         assert_eq!(names("mark", &[]), [("mark".into(), "Mark".into())]);
     }
 
@@ -1985,7 +1952,6 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            // Calendar attendees are excluded rather than deleted, so a sync cannot re-add them.
             let removed =
                 sql("SELECT source, deleted_at FROM session_participants WHERE id = 'p'").await;
             assert_eq!(removed[0]["source"], "excluded");
@@ -1998,8 +1964,6 @@ mod tests {
         });
     }
 
-    /// Calendar imports keep the user out of a note's participants, so Meeting info listed only
-    /// the other attendees of an event the user attended.
     #[test]
     fn meeting_info_shows_the_user_first_among_attendees_without_writing_a_participant() {
         use gpui::Role;
@@ -2093,7 +2057,6 @@ mod tests {
         );
         assert_eq!(participants(), before);
 
-        // Only the note's own event counts, not another event sharing its calendar tracking id.
         sql(
             r#"UPDATE sessions SET event_json = '{"title":"Pricing sync","tracking_id":"trk","calendar_id":"cal"}' WHERE id = 's'"#,
         );
@@ -2109,8 +2072,6 @@ mod tests {
         settle(&|view| !view.attended);
         assert_eq!(chips(), ["Maya Chen", "Remove Maya Chen"]);
 
-        // Without "This is me", the owner matched by email is the user, and their own removable
-        // row says so instead of a second chip.
         sql(
             r#"UPDATE events SET participants_json = '[{"name":"Maya Chen","email":"maya@northwind.example"},{"name":"Alex Rivera","email":" Alex@Lumen.example "}]' WHERE id = 'e'"#,
         );
@@ -2131,7 +2092,6 @@ mod tests {
             ]
         );
 
-        // A participant known only by the "This is me" contact's email is that contact too.
         sql("UPDATE sessions SET owner_user_id = '' WHERE id = 's'");
         sql(r#"INSERT INTO app_settings (id,value_json) VALUES ('self_human_id','"h-alex"')"#);
         sql(
@@ -2150,7 +2110,6 @@ mod tests {
             ]
         );
 
-        // A nameless self contact keeps its row, named for the user over a stale import name.
         sql("UPDATE session_participants SET human_id = 'h-alex', email = '' WHERE id = 'p-alex'");
         sql("UPDATE humans SET name = '' WHERE id = 'h-alex'");
         settle(&|view| {
@@ -2174,8 +2133,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Changing the note's date once left the header holding the session's old revision, so
-    /// the next rename's conditional update reported a conflict.
     #[gpui::test]
     fn a_rename_after_changing_the_date_is_saved(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -2228,8 +2185,6 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// Saving the date once took another window's rename into the note but left the title
-    /// input on the old title, which then blocked navigation and could be saved back over it.
     #[gpui::test]
     fn a_date_change_shows_a_rename_made_in_another_window(cx: &mut gpui::TestAppContext) {
         let (note, runtime, _directory, cx) = change_date_after_a_rename_elsewhere(None, cx);
@@ -2244,8 +2199,6 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// A title draft keeps the old base through the date change, but discarding it once
-    /// restored the old title instead of the rename the date change brought in.
     #[gpui::test]
     fn discarding_a_title_draft_after_a_date_change_shows_the_rename(
         cx: &mut gpui::TestAppContext,
@@ -2264,8 +2217,6 @@ mod tests {
         shut_down(&runtime, cx);
     }
 
-    /// Shows a note that another window renamed to "Renamed elsewhere", types `draft` into its
-    /// title, then saves a new date and runs until the note has read the session back.
     fn change_date_after_a_rename_elsewhere<'a>(
         draft: Option<&str>,
         cx: &'a mut gpui::TestAppContext,
@@ -2319,8 +2270,6 @@ mod tests {
         (note, runtime, directory, cx)
     }
 
-    /// Shuts the runtime down while GPUI's foreground tasks keep running, as blocking this thread
-    /// on the drain can deadlock when it waits on work those tasks finish.
     fn shut_down(runtime: &RuntimeHandle, cx: &mut gpui::VisualTestContext) {
         let (done, result) = std::sync::mpsc::channel();
         let runtime = runtime.clone();
@@ -2432,7 +2381,6 @@ mod tests {
         let after_clear = window.draw_tree();
         after_clear.find(Role::Button, "Default template: Default (Auto)");
 
-        // Drop the live watch so shutdown does not wait on it.
         window.update_view(|view, _, _| {
             view._watch = None;
             view.cancel.cancel();

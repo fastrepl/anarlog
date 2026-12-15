@@ -1,5 +1,3 @@
-//! Schedules pre-meeting brief preparation before upcoming calendar meetings start.
-
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -11,7 +9,6 @@ use serde_json::Value;
 
 const RETRY_COOLDOWN_MS: i64 = 60_000;
 
-/// Non-all-day calendar events with a start timestamp, attendees, and shipping's ignored flags.
 pub const UPCOMING_BRIEF_SQL: &str = "SELECT e.id, e.started_at, e.participants_json, e.attendance_json,
         EXISTS(SELECT 1 FROM app_settings a,
             json_each(CASE WHEN json_valid(a.value_json) AND json_type(a.value_json) = 'array' THEN a.value_json ELSE '[]' END) ignored
@@ -92,8 +89,6 @@ pub struct BriefScheduler {
 }
 
 impl BriefScheduler {
-    /// Replaces the tracked meetings, clearing unwritten skip/retry guards for any meeting whose
-    /// scheduled start time changed. Returns `true` when at least one meeting's start time moved.
     pub fn replace(&mut self, meetings: Vec<BriefMeeting>) -> bool {
         let previous_starts: HashMap<Arc<str>, Arc<str>> = self
             .meetings
@@ -166,16 +161,11 @@ impl BriefScheduler {
         }
     }
 
-    /// Clears only unwritten (skipped or cooled-down) in-memory attempts, e.g. after a CRM
-    /// integration reconnects, while keeping already-written meetings suppressed.
     pub fn reset_skipped_attempts(&mut self) {
         self.skipped.clear();
         self.retry_after.clear();
     }
 
-    /// Clears all in-memory completion and retry guards when brief settings or account/client
-    /// state change so events can be re-evaluated. Already-written notes stay deduplicated in
-    /// SQLite.
     pub fn reset_attempts(&mut self) {
         self.written.clear();
         self.skipped.clear();

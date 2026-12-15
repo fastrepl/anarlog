@@ -5,7 +5,6 @@ use serde_json::json;
 
 use super::mutations::{NOW, failure, statement, transaction};
 
-/// Deletion lives in `undo_delete`, which tombstones notes so they can be restored.
 #[derive(Clone)]
 pub enum NoteCommand {
     Move {

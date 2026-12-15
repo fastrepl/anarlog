@@ -1,8 +1,3 @@
-//! Native side effects of settings toggles, like shipping's `applySettingSideEffects` in
-//! `settings/queries.ts`: applied after each write and once at startup from stored values.
-//! The host installs [`NativeSettings`]; without it (tests, headless captures) nothing
-//! touches the system.
-
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
@@ -15,25 +10,18 @@ use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect {
-    /// `tauri-plugin-autostart` with a LaunchAgent.
     LaunchAtLogin(bool),
-    /// `windows::set_show_app_in_dock`: the macOS activation policy.
     ShowInDock(bool),
-    /// `tray::set_tray_icon_visible`.
     ShowTrayIcon(bool),
-    /// `icon::set_dock_icon`: one of shipping's bundled icons by resource name.
     DockIcon(&'static str),
 }
 
-/// `resolveAppIconName`'s choice for "default": the development icon for debug builds,
-/// like shipping's `.dev` identifier, else the production icon.
 pub const DEFAULT_ICON: &str = if cfg!(debug_assertions) {
     "dev"
 } else {
     "stable"
 };
 
-/// `resolveDockIconName`: the `app_icon` choice in its dark variant when the app is dark.
 pub fn dock_icon(icon: &str, theme: &str, system_dark: bool) -> Effect {
     let dark = theme == "dark" || (theme != "light" && system_dark);
     let icon = if icon == "default" {
@@ -58,7 +46,6 @@ pub fn dock_icon(icon: &str, theme: &str, system_dark: bool) -> Effect {
     })
 }
 
-/// Applies an effect through the installed adapter.
 pub fn apply_effect(effect: Effect, cx: &gpui::App) -> Result<()> {
     match cx.try_global::<Installed>() {
         Some(adapter) => adapter.0.apply(effect),
@@ -66,10 +53,8 @@ pub fn apply_effect(effect: Effect, cx: &gpui::App) -> Result<()> {
     }
 }
 
-/// Settings whose stored values are re-applied at startup.
 pub const KEYS: [&str; 3] = ["autostart", "show_app_in_dock", "show_tray_icon"];
 
-/// The side effect a stored value has on this platform, if any.
 pub fn effect(key: &str, value: &Value) -> Option<Effect> {
     let on = value.as_bool()?;
     match key {
@@ -89,7 +74,6 @@ pub struct Installed(pub Arc<dyn SystemSettings>);
 
 impl gpui::Global for Installed {}
 
-/// Applies `key`'s side effect through the installed adapter.
 pub fn apply(key: &str, value: &Value, cx: &gpui::App) -> Result<()> {
     match (effect(key, value), cx.try_global::<Installed>()) {
         (Some(effect), Some(adapter)) => adapter.0.apply(effect),
@@ -129,16 +113,12 @@ impl SystemSettings for NativeSettings {
     }
 }
 
-/// A per-user login entry: a LaunchAgent on macOS, an XDG autostart entry on Linux, and an
-/// `HKCU\...\Run` value on Windows. Named apart from the shipping app's entry so the preview
-/// never replaces it.
 pub struct LoginItem {
     pub name: String,
     pub program: PathBuf,
     pub args: Vec<String>,
     pub directory: PathBuf,
     pub channel: Option<Channel>,
-    /// Stable pre-pointer sandbox launch identity, or the channel root.
     pub profile: Option<PathBuf>,
 }
 
@@ -163,9 +143,6 @@ fn normalize_identity_path(path: &Path) -> PathBuf {
         return canonical;
     }
 
-    // Clean lexical `.` / `..` components, then canonicalize the deepest existing ancestor so
-    // symlinks in parent directories (e.g. `/var` -> `/private/var`) stay stable even if the
-    // sandbox directory was moved or does not exist yet.
     let mut cleaned = PathBuf::new();
     for component in absolute.components() {
         match component {
@@ -250,14 +227,10 @@ fn scoped_login_item_name(channel: Option<Channel>, profile: Option<&Path>) -> S
 }
 
 impl LoginItem {
-    /// Relaunches this executable with the arguments it was started with (its profile).
     pub fn current() -> Result<Self> {
         Self::build(crate::platform::package::channel(), None)
     }
 
-    /// Relaunches this executable with an entry scoped to the channel or stable launch profile
-    /// path so opening another profile never removes this profile's autostart registration and
-    /// moving sandbox storage keeps the same entry name.
     pub fn for_profile(channel: Option<Channel>, profile: &Path) -> Result<Self> {
         Self::build(channel, Some(profile))
     }
@@ -412,8 +385,6 @@ impl LoginItem {
     }
 }
 
-/// Removes the `\\?\` verbatim prefix produced by `Path::canonicalize` on Windows so Explorer's
-/// Run key launches the executable reliably.
 #[cfg(any(target_os = "windows", test))]
 fn strip_windows_verbatim_prefix(path: &std::path::Path) -> PathBuf {
     let raw = path.to_string_lossy();
@@ -426,7 +397,6 @@ fn strip_windows_verbatim_prefix(path: &std::path::Path) -> PathBuf {
     }
 }
 
-/// Formats a Windows `HKCU\...\Run` command line with quoted executable and escaped arguments.
 #[cfg(any(target_os = "windows", test))]
 fn windows_command(program: &std::path::Path, args: &[String]) -> String {
     let program = strip_windows_verbatim_prefix(program);
@@ -538,7 +508,6 @@ mod windows_autostart {
     const RUN_KEY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
     const STARTUP_APPROVED_KEY: &str =
         r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
-    // Matches `auto-launch` (tauri-plugin-autostart): clears a Task Manager disabled override.
     const STARTUP_ENABLED: [u8; 12] = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
     pub(super) fn set(
@@ -651,7 +620,6 @@ fn parse_desktop_exec(contents: &str) -> Option<(PathBuf, Vec<String>)> {
     }
     let exec_raw = exec_raw?;
 
-    // Pass 1: Desktop Entry string-value unescaping (`\\`, `\s`, `\n`, `\t`, `\r`).
     let mut unescaped = String::with_capacity(exec_raw.len());
     let mut chars = exec_raw.chars();
     while let Some(ch) = chars.next() {
@@ -673,7 +641,6 @@ fn parse_desktop_exec(contents: &str) -> Option<(PathBuf, Vec<String>)> {
         }
     }
 
-    // Pass 2: Desktop Entry `Exec` tokenization (double-quoted strings unescape `\\`, `\"`, `` \` ``, `\$`).
     let mut args = Vec::new();
     let mut current = String::new();
     let mut in_token = false;
@@ -711,7 +678,6 @@ fn parse_desktop_exec(contents: &str) -> Option<(PathBuf, Vec<String>)> {
     Some((program, iter.collect()))
 }
 
-/// Desktop Entry `Exec` quoting: arguments with reserved characters are double-quoted.
 fn desktop_quote(argument: &str) -> String {
     if !argument.is_empty()
         && argument
@@ -731,7 +697,6 @@ fn desktop_quote(argument: &str) -> String {
 #[cfg(target_os = "macos")]
 fn set_show_in_dock(show: bool) -> Result<()> {
     use objc2::{class, msg_send, runtime::AnyObject};
-    // NSApplicationActivationPolicyRegular and NSApplicationActivationPolicyAccessory.
     let policy: isize = if show { 0 } else { 1 };
     let applied = unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
@@ -750,8 +715,6 @@ fn set_show_in_dock(_: bool) -> Result<()> {
     Ok(())
 }
 
-/// The icon's `.icns`, from the shipping app's sources in debug builds (as the icon plugin
-/// does), else from the package's resources.
 fn icon_path(name: &str) -> Result<PathBuf> {
     let path = crate::platform::package::Resources::current()
         .ok_or_else(|| failure("No native resources directory"))?
@@ -894,8 +857,6 @@ mod tests {
         assert_ne!(name_a, name_stable);
         assert_ne!(name_stable, name_staging);
 
-        // Moving sandbox storage away (leaving only the original pre-pointer path) keeps the
-        // same scoped name rather than hashing the relocated storage root.
         std::fs::remove_dir_all(&profile_a).unwrap();
         assert_eq!(scoped_login_item_name(None, Some(&profile_a)), name_a);
     }
@@ -951,7 +912,6 @@ mod tests {
             profile: None,
         };
 
-        // Cross-platform command matching covers Windows, Linux, and macOS legacy entries.
         assert!(item_a.legacy_command_matches(&program, &legacy_a.args));
         assert!(!item_b.legacy_command_matches(&program, &legacy_a.args));
         assert!(!item_stable.legacy_command_matches(&program, &legacy_a.args));
@@ -959,7 +919,6 @@ mod tests {
         assert!(!item_staging.legacy_command_matches(&program, &[]));
         assert!(!item_a.legacy_command_matches(&program, &[]));
 
-        // Verify plist and desktop entry parsers round-trip special characters.
         let desktop = format!(
             "[Desktop Entry]\nType=Application\nName={LOGIN_ITEM_PREFIX}\nExec={} --profile {}\n",
             desktop_quote("/opt/A & B/anarlog"),
@@ -983,27 +942,22 @@ mod tests {
 
         #[cfg(not(target_os = "windows"))]
         {
-            // Seed legacy unscoped entry for profile A.
             legacy_a.set(true).unwrap();
             assert!(legacy_a.path().exists());
 
-            // Opening/toggling another profile or channel leaves profile A's legacy entry intact.
             item_b.set(false).unwrap();
             item_stable.set(false).unwrap();
             assert!(legacy_a.path().exists());
 
-            // Enabling profile A migrates the legacy entry to the scoped entry.
             item_a.set(true).unwrap();
             assert!(item_a.path().exists());
             assert!(!legacy_a.path().exists());
 
-            // Re-seed legacy entry and disable profile A -> removes both scoped and legacy.
             legacy_a.set(true).unwrap();
             item_a.set(false).unwrap();
             assert!(!item_a.path().exists());
             assert!(!legacy_a.path().exists());
 
-            // Seed legacy channel entry for Stable; Staging leaves it intact, Stable removes it.
             let legacy_stable = LoginItem {
                 name: LOGIN_ITEM_PREFIX.into(),
                 program: program.clone(),

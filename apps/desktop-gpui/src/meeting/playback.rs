@@ -50,7 +50,6 @@ pub enum Command {
     Open(PathBuf),
     Play,
     Pause,
-    /// Shipping's `stop`: back to the start, releasing the output device until the next play.
     Stop,
     Seek(Duration),
     Rate(f32),
@@ -74,7 +73,6 @@ pub struct Playback {
     state: Arc<Mutex<Snapshot>>,
 }
 
-/// Shipping's audio player state: `stopped` at the start or end, `paused` in between.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Playing,
@@ -109,8 +107,6 @@ impl Playback {
                 let mut device = None;
                 loop {
                     let command = receiver.recv_timeout(Duration::from_millis(100));
-                    // Opening only decodes; the output device connects on first play, so
-                    // viewing a note never holds an audio device.
                     let mut connect = |player: &mut Option<Player>| -> Result<()> {
                         if player.is_some() {
                             return Ok(());

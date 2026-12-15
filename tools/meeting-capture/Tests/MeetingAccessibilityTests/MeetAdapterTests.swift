@@ -3,7 +3,6 @@ import MeetingAccessibility
 import XCTest
 
 final class MeetAdapterTests: XCTestCase {
-  // Chrome/Meet's English accessibility structure observed Nov 2, 2026; names/URL sanitized.
   func snapshot(url: String = "https://meet.google.com/meet/abc-defg-hij", inCall: Bool = true)
     -> MeetingAXSnapshot
   {
@@ -37,8 +36,6 @@ final class MeetAdapterTests: XCTestCase {
     XCTAssertEqual(meeting.platform, "google-meet")
   }
 
-  // Meet in another Chromium browser records that browser's audio, not the whole Mac's.
-  // Untested live: only Chrome is installed on the Mac this was written on.
   func testRecognizesMeetInEveryChromiumBrowser() {
     for bundleID in [
       "com.google.Chrome", "com.brave.Browser", "com.microsoft.edgemac",

@@ -24,7 +24,6 @@ final class MicrophoneBufferTests: XCTestCase {
     let file = try AVAudioFile(forReading: directory.appendingPathComponent("microphone.caf"))
     try file.read(into: pcm, frameCount: 480)
     XCTAssertTrue((0..<480).allSatisfy { abs(pcm.floatChannelData![0][$0] - 0.25) < 0.00001 })
-    // Late tap callbacks after Stop cannot reopen or append to the completed recording.
     output.appendMicrophone(pcm, hostTime: output.origin)
     XCTAssertNil(output.error)
   }

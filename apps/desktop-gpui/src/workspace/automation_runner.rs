@@ -265,7 +265,6 @@ impl AutomationClient {
             .await
     }
 
-    /// `listConnections`: each integration's connection id and whether it needs a reconnect.
     pub async fn connections(&self) -> Result<Vec<Connection>> {
         let response = self
             .request(Method::GET, "/nango/connections", None)
@@ -284,7 +283,6 @@ impl AutomationClient {
             .collect())
     }
 
-    /// The choices of a step's target select: Slack channels, Linear teams or Notion pages.
     pub async fn targets(&self, kind: TargetList) -> Result<Vec<Choice>> {
         let choice = |row: &Value, name: &str| {
             Some(Choice {
@@ -375,13 +373,9 @@ pub struct Choice {
 pub enum TargetList {
     Slack,
     Linear(Arc<str>),
-    /// A connection and the submitted search, if any.
     Notion(Arc<str>, Option<Arc<str>>),
 }
 
-/// Runs one workflow for the note. Orchestration and destination requests run on the service
-/// executor and every read or write is its own short database job, so a slow integration never
-/// holds up note opens and saves. Quitting starts no further step; the run still records.
 pub fn run(
     runtime: &RuntimeHandle,
     workflow_id: Arc<str>,
@@ -509,7 +503,6 @@ pub fn run(
     })
 }
 
-/// Stores the workflow's last run, reserving the note against replay when `reserve` is set.
 fn record_run(
     runtime: &Services,
     id: Arc<str>,
@@ -643,8 +636,6 @@ async fn release_workflow_session(
 
 struct StepFailure {
     error: ServiceError,
-    /// True only when a step was definitively rejected or cancelled before any remote write
-    /// succeeded, so releasing the reservation cannot cause duplicate deliveries on retry.
     retryable_before_write: bool,
 }
 
@@ -805,9 +796,6 @@ async fn acquire_token_for_write(
     }
 }
 
-/// Runs one step. `reservation` marks a starter's note delivered; it runs after every check that
-/// can fail without reaching the destination, and releases if shutdown or token acquisition fails
-/// before the first destination request so an unsent run can retry.
 async fn execute_step(
     step: &Value,
     export: &MeetingExport,
@@ -1179,9 +1167,6 @@ async fn execute_step(
     })
 }
 
-/// Shipping's starter automations: one settings-backed step each, run before workflows.
-/// Markdown re-exports after every meeting; the others deliver once per note and are
-/// reserved before dispatch, like workflow steps.
 struct StarterRun {
     trigger: Trigger,
     kind: &'static str,
@@ -1240,7 +1225,6 @@ pub fn run_starters(
     session: SessionId,
     client: Option<AutomationClient>,
 ) -> Result<Reply<Vec<String>>> {
-    // Like `run`, destination requests stay off the database queue.
     runtime.service(move |database| async move {
         let rows = database
             .submit(|services| async move {
@@ -1268,7 +1252,6 @@ pub fn run_starters(
             processed,
         } in STARTERS
         {
-            // Quitting starts no further delivery; the note stays unreserved for them.
             if database.shutdown_requested.is_cancelled() {
                 break;
             }
@@ -1340,12 +1323,8 @@ pub struct BriefAutomationSchedule {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PreMeetingBriefRun {
-    /// A brief was generated and persisted into the note.
     Written,
-    /// No brief is needed for this meeting (already processed, note has content, no context,
-    /// or the meeting already started). The scheduler can mark the event done permanently.
     DoneNoOp,
-    /// Not due yet or cancelled; the scheduler should re-check later.
     RetryLater,
 }
 
@@ -1463,8 +1442,6 @@ async fn record_brief_outcome(
     detail: &str,
     reserve: bool,
 ) {
-    // Record each active configuration independently so one stale/conflicting record write
-    // never blocks recording the remaining configurations.
     for config in configs {
         match &config.workflow_id {
             None => {
@@ -1535,7 +1512,6 @@ fn combine_cancellation(
     (combined, Some(forwarder))
 }
 
-/// Runs pre-meeting brief automations for an existing session.
 pub fn run_pre_meeting_briefs(
     runtime: &RuntimeHandle,
     ai: Arc<crate::meeting::ai::AiServices>,
@@ -1590,9 +1566,6 @@ pub fn run_pre_meeting_briefs_with_options(
             return Ok(PreMeetingBriefRun::RetryLater);
         }
 
-        // Union CRM sources across all active brief configurations for this meeting so a
-        // longer-lead past-notes-only config never writes an unenriched brief that suppresses
-        // a shorter-lead CRM-enriched brief config.
         let crm_filter = CrmSourceFilter::merge(
             active
                 .iter()
@@ -1660,8 +1633,6 @@ pub fn run_pre_meeting_briefs_with_options(
     })
 }
 
-/// Runs pre-meeting brief automations for a scheduled calendar event without creating an
-/// orphan empty note when no usable context exists.
 pub fn run_pre_meeting_briefs_for_event(
     runtime: &RuntimeHandle,
     ai: Arc<crate::meeting::ai::AiServices>,
@@ -1708,8 +1679,6 @@ pub fn run_pre_meeting_briefs_for_event(
             return Ok(PreMeetingBriefRun::RetryLater);
         }
 
-        // Union CRM sources across all active brief configurations for this meeting so a
-        // longer-lead past-notes-only config never suppresses a shorter-lead CRM brief config.
         let crm_filter = CrmSourceFilter::merge(
             active
                 .iter()
@@ -1863,7 +1832,6 @@ fn format_crm_note_body(export: &MeetingExport, summary_markdown: &str) -> Strin
     sections.join("\n\n")
 }
 
-/// A starter setting; booleans and strings, with targets and lists as JSON strings.
 fn starter_setting(rows: &[Value], key: &str) -> Value {
     rows.iter()
         .find(|row| row["id"] == key)
@@ -1884,8 +1852,6 @@ fn delivered(processed: &Value, session: &SessionId) -> bool {
         .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(&session.0)))
 }
 
-/// Adds the note to a starter's delivered list, re-read in the same job so concurrent runs for
-/// other notes keep their entries.
 async fn reserve_starter(runtime: &Services, key: &'static str, session: SessionId) -> Result<()> {
     runtime
         .submit(move |services| async move {
@@ -1916,8 +1882,6 @@ async fn reserve_starter(runtime: &Services, key: &'static str, session: Session
         .await
 }
 
-/// Removes an unsent starter reservation so a note whose delivery was cancelled by shutdown
-/// before any destination request can retry after relaunch.
 async fn release_starter(runtime: &Services, key: &'static str, session: SessionId) -> Result<()> {
     runtime
         .submit(move |services| async move {
@@ -2004,20 +1968,16 @@ fn write_export(step: &Value, export: &MeetingExport) -> Result<String> {
     let short_id = include("include_id_suffix").then_some(short_id.as_str());
     let header = format!("# {title}\n\n- ID: `{id}`\n- Date:");
     let directory = PathBuf::from(directory);
-    // The starter and a workflow can export the same note at the same time.
     static EXPORTING: Mutex<()> = Mutex::new(());
     let _exporting = EXPORTING.lock().unwrap_or_else(PoisonError::into_inner);
     std::fs::create_dir_all(&directory).map_err(failure)?;
     let path = directory.join(markdown_file_name(stem, short_id));
-    // The exporter keeps no record of earlier paths, so this note's file under the old name is
-    // found by recomputing that name. IDs with separators can't form a single old file name.
     let legacy = short_id
         .is_none_or(|short_id| !short_id.contains(['/', '\\', ':']))
         .then(|| directory.join(legacy_markdown_file_name(stem, short_id)))
         .filter(|legacy| *legacy != path)
         .and_then(|legacy| Some((export_permissions(&legacy, id, &header)?, legacy)));
     let exists = if legacy.is_some() {
-        // Moving an old export never overwrites: the new name must be free.
         match std::fs::symlink_metadata(&path) {
             Ok(_) => {
                 return Err(failure(
@@ -2074,8 +2034,6 @@ fn is_export_of(content: &str, id: &str) -> bool {
             .is_some_and(|line| line.starts_with("- Date: "))
 }
 
-/// The permissions of `path` when it is a regular file, not a link, that starts with this note's
-/// export `header`, after the ownership comment 1.4.x put on automatic exports when present.
 fn export_permissions(path: &Path, id: &str, header: &str) -> Option<std::fs::Permissions> {
     if !std::fs::symlink_metadata(path).ok()?.is_file() {
         return None;
@@ -2094,8 +2052,6 @@ fn export_permissions(path: &Path, id: &str, header: &str) -> Option<std::fs::Pe
     Some(file.metadata().ok()?.permissions())
 }
 
-/// Removes this note's old export. It is moved aside before the final check, so a file a sync
-/// client put at the old name meanwhile goes back instead of being removed.
 fn remove_legacy_export(directory: &Path, legacy: &Path, id: &str, header: &str) -> Result<()> {
     let (_, claimed) = tempfile::Builder::new()
         .prefix(".anlg-export-")
@@ -2117,8 +2073,6 @@ fn remove_legacy_export(directory: &Path, legacy: &Path, id: &str, header: &str)
         .map_err(|error| failure(format!("Kept {} aside: {error}", claimed.display())))
 }
 
-/// Sanitizes before cutting at 180 bytes, like earlier versions, so a name differs from its
-/// legacy name only where `[ ] # ^` or the ID brackets were.
 fn markdown_file_name(stem: &str, short_id: Option<&str>) -> String {
     let mut safe = sanitize_file_name(stem, "Untitled meeting");
     while safe.len() > 180 {
@@ -2134,8 +2088,6 @@ fn markdown_file_name(stem: &str, short_id: Option<&str>) -> String {
     }
 }
 
-/// The name 2.0.10 and earlier gave the same export, which kept `[ ] # ^` and put the ID in
-/// brackets.
 fn legacy_markdown_file_name(stem: &str, short_id: Option<&str>) -> String {
     let mut safe = stem
         .chars()
@@ -2257,11 +2209,9 @@ mod tests {
     #[test]
     fn markdown_export_file_names_keep_obsidian_wikilinks_working() {
         let directory = tempfile::tempdir().unwrap();
-        // A control character just before the 180-byte cut is replaced before cutting, as before.
         let long = format!("{}\u{85}z", "a".repeat(178));
         let long_name = format!("{}_z.md", "a".repeat(178));
         for (title, options, expected) in [
-            // The starter passes no options, so every name used to end in " [0193a1b2]".
             (
                 "Weekly sync",
                 json!(null),
@@ -2302,7 +2252,6 @@ mod tests {
             let path = write_export(&step, &note(NOTE_ID, title)).unwrap();
             assert_eq!(Path::new(&path).file_name().unwrap(), expected, "{title}");
         }
-        // Imported notes can carry any ID.
         let step = json!({"type": "markdown_export", "directory": directory.path()});
         let path = write_export(&step, &note("ref#20/6-import", "Weekly sync")).unwrap();
         assert_eq!(
@@ -2349,7 +2298,6 @@ mod tests {
         std::fs::write(&legacy, &quoted).unwrap();
         write_export(&step, &export).unwrap();
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
-        // What a sync client puts at the old name before the final check goes back in place.
         let header = format!("# Weekly sync\n\n- ID: `{NOTE_ID}`\n- Date:");
         remove_legacy_export(directory.path(), &legacy, NOTE_ID, &header).unwrap();
         assert_eq!(std::fs::read_to_string(&legacy).unwrap(), quoted);
@@ -2366,7 +2314,6 @@ mod tests {
             assert!(legacy.symlink_metadata().unwrap().is_symlink());
         }
 
-        // 1.4.x marked its automatic exports; imported IDs and multi-line titles still match.
         let imported = note("ref#2026-import", "Weekly\nsync");
         let old = directory
             .path()
@@ -2391,7 +2338,6 @@ mod tests {
             "directory": directory.path(),
             "options": {"include_id_suffix": false},
         });
-        // With the old export and any file at the new name both present, neither is touched.
         let old = directory.path().join("2026-12-08 Plan #1.md");
         let new = directory.path().join("2026-12-08 Plan _1.md");
         let plan = note(NOTE_ID, "Plan #1");

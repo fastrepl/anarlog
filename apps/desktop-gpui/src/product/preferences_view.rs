@@ -77,9 +77,6 @@ pub(super) enum ShortcutCapture {
     Recording,
 }
 
-/// The curated settings pages backed by `app_settings`/`synced_preferences`.
-/// Controls write immediately, like shipping's `setSettingValues`; writes to one key are
-/// serialized so each compare-and-swap uses the revision the previous write produced.
 pub struct PreferencesView {
     pub(super) runtime: RuntimeHandle,
     pub(super) storage_locations: Option<super::services::StorageLocations>,
@@ -87,7 +84,6 @@ pub struct PreferencesView {
     snapshot: Option<Arc<Snapshot>>,
     desired: BTreeMap<String, Value>,
     saving: BTreeSet<String>,
-    /// Saves confirmed after the watch took the rows it is decoding, which those rows predate.
     confirmed: BTreeMap<String, Setting>,
     pub(super) menu: Option<&'static str>,
     pub(super) menu_search: Entity<TextInput>,
@@ -106,15 +102,12 @@ pub struct PreferencesView {
     pub(super) dictation_shortcut_focus: gpui::FocusHandle,
     pub(super) recording_shortcut_focus: gpui::FocusHandle,
     pub(super) dictation_try: Entity<TextInput>,
-    /// The transcript last copied from "Last dictation", for its Copied label.
     pub(super) dictation_copied: Option<SharedString>,
     pub(super) ticket: super::ticket::Ticket,
     camera_state: Option<CameraWatermarkState>,
-    /// Bumped by each camera state load, so a refresh from a superseded load is dropped.
     camera_load: u64,
     camera_adding: bool,
     camera_error: Option<String>,
-    /// Sections whose Advanced group is expanded.
     advanced: BTreeSet<&'static str>,
     _subscriptions: Vec<Subscription>,
 }
@@ -192,7 +185,6 @@ impl PreferencesView {
         if let Some(status) = crate::recording_shortcut::RecordingShortcutStatus::global(cx) {
             subscriptions.push(cx.observe(&status, |_, _, cx| cx.notify()));
         }
-        // Leaving settings while listening for a shortcut must not leave global shortcuts paused.
         cx.on_release(|this: &mut Self, cx| {
             if this.shortcut_capture.is_some() {
                 this.set_shortcut_capture(None, cx);
@@ -319,7 +311,6 @@ impl PreferencesView {
         self.snapshot.is_some()
     }
 
-    /// The value shown for `key`: an unconfirmed write, else the stored or default value.
     pub fn value(&self, key: &str) -> Value {
         self.desired
             .get(key)
@@ -355,7 +346,6 @@ impl PreferencesView {
             })
     }
 
-    /// Whether `managed_settings.json` on this device pins `key`.
     pub fn managed(&self, key: &str) -> bool {
         self.snapshot
             .as_ref()
@@ -363,7 +353,6 @@ impl PreferencesView {
             .is_some_and(|setting| setting.source == "Managed")
     }
 
-    /// The note a row shows when `key` is managed.
     pub(super) fn lock_note(
         &self,
         key: &str,
@@ -373,7 +362,6 @@ impl PreferencesView {
             .then(|| crate::i18n::t_resolved("Set by your IT administrator", cx))
     }
 
-    /// The page notice shown when any of `keys` is managed.
     pub(super) fn lock_banner(
         &self,
         keys: &[&str],
@@ -525,7 +513,6 @@ impl PreferencesView {
         .detach();
     }
 
-    /// Expands `section`'s Advanced group, as a settings search naming a row in it does.
     pub fn open_advanced(&mut self, section: &'static str, cx: &mut Context<Self>) {
         if self.advanced.insert(section) {
             cx.notify();
@@ -536,7 +523,6 @@ impl PreferencesView {
         self.advanced.contains(self.section)
     }
 
-    /// The toggle for the current section's collapsed Advanced group.
     pub(super) fn advanced_toggle(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let section = self.section;
         let label = crate::i18n::t_resolved("Advanced", cx);
@@ -581,7 +567,6 @@ impl PreferencesView {
         cx.notify();
     }
 
-    /// `applyAppIconPreference`: the Dock shows the chosen icon in the app's appearance.
     fn apply_dock_icon(&mut self, cx: &mut Context<Self>) {
         if !cfg!(target_os = "macos") {
             return;
@@ -596,7 +581,6 @@ impl PreferencesView {
         }
     }
 
-    /// `listMicrophoneDevices`, through the capture service when it is running.
     fn load_microphones(&mut self, cx: &mut Context<Self>) {
         let Some(request) = cx
             .try_global::<crate::meeting::MeetingServices>()
@@ -744,8 +728,6 @@ impl PreferencesView {
             .is_some_and(|state| matches!(state.availability, CameraAvailability::Available))
     }
 
-    /// Shipping's `CameraWatermarkSettings` (`apps/desktop/src/settings/general/camera-watermark.tsx`),
-    /// shown in Meetings' Advanced group when Anarlog Camera is bundled on macOS.
     pub(super) fn camera_section(
         &self,
         window: &mut Window,
@@ -976,7 +958,6 @@ impl PreferencesView {
         )
     }
 
-    /// `SettingsPrivacy`: changing the app lock needs device authentication first.
     pub(super) fn toggle_lock(&mut self, next: bool, cx: &mut Context<Self>) {
         use crate::platform::device_auth;
         self.lock_available = crate::application::lock::refresh_availability(cx);
@@ -992,7 +973,6 @@ impl PreferencesView {
                 this.authenticating = false;
                 if authenticated {
                     this.set("lock_app", Value::Bool(next), cx);
-                    // Shipping locks as soon as the lock is turned on.
                     if next {
                         crate::application::lock::turn_on(cx);
                     } else {
@@ -1020,8 +1000,6 @@ impl PreferencesView {
         }
     }
 
-    /// Global dictation and recording shortcuts pause while any shortcut recorder listens for a
-    /// new key combination.
     pub(super) fn set_shortcut_capture(
         &mut self,
         capture: Option<ShortcutCapture>,
@@ -1057,8 +1035,6 @@ impl PreferencesView {
         self.gated_switch_row(key, title, detail, true, enabled, colors, cx)
     }
 
-    /// A switch row whose value only shows as on when `allowed` (shipping renders Pro-only
-    /// switches as off for other plans).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn gated_switch_row(
         &self,
@@ -1090,7 +1066,6 @@ impl PreferencesView {
         .into_any_element()
     }
 
-    /// A switch row shown on while `key` is off, for a stored "disable" flag worded positively.
     pub(super) fn inverted_switch_row(
         &self,
         key: &'static str,
@@ -1118,8 +1093,6 @@ impl PreferencesView {
         .into_any_element()
     }
 
-    /// Closes menu `id` once its control is disabled, so the menu doesn't reopen on its own when
-    /// the control is enabled again.
     pub(super) fn close_disabled_menu(
         &self,
         id: &'static str,
@@ -1137,9 +1110,6 @@ impl PreferencesView {
         }
     }
 
-    /// A select, or with `searchable` a `SearchableSelect`. Searchable menus are `width` wide
-    /// (shipping's trigger width, or `w-72`); others fit their items and are at least as wide
-    /// as the trigger.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn dropdown_select(
         &self,
@@ -1382,7 +1352,6 @@ mod tests {
 
     use super::*;
 
-    /// Runs foreground work until `done`, letting replies from the runtime's threads land.
     fn settle(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
         for _ in 0..400 {
             cx.run_until_parked();
@@ -1572,7 +1541,6 @@ mod tests {
         });
         assert!(dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
         assert!(recording_status.read_with(cx, |status, _| status.capturing_shortcut));
-        // Dropped entities are released when the app next flushes its effects.
         cx.update(|_| drop(view));
         assert!(!dictation_status.read_with(cx, |status, _| status.capturing_shortcut));
         assert!(!recording_status.read_with(cx, |status, _| status.capturing_shortcut));
@@ -1597,7 +1565,6 @@ mod tests {
             assert_eq!(view.text("recording_shortcut"), "")
         });
 
-        // Rebind to a valid shortcut and persist.
         view.update(cx, |view, cx| {
             view.save_recording_shortcut("Control+Alt+KeyR".into(), cx)
         });
@@ -1609,7 +1576,6 @@ mod tests {
             assert_eq!(view.recording_shortcut_error, None);
         });
 
-        // Unmodified key is rejected without overwriting the saved shortcut.
         view.update(cx, |view, cx| {
             view.save_recording_shortcut("KeyR".into(), cx)
         });
@@ -1619,7 +1585,6 @@ mod tests {
             assert!(view.recording_shortcut_error.is_some());
         });
 
-        // Clearing resets to empty and clears the inline error.
         view.update(cx, |view, cx| view.clear_recording_shortcut(cx));
         settle(cx, |cx| {
             view.read_with(cx, |view, cx| !view.has_unsaved(cx))
@@ -1629,8 +1594,6 @@ mod tests {
             assert_eq!(view.recording_shortcut_error, None);
         });
 
-        // Stale dictation_enabled on a non-Pro account does not block choosing the same key,
-        // while an active Pro dictation binding rejects the conflict.
         view.update(cx, |view, cx| {
             view.set("dictation_enabled", Value::Bool(true), cx);
             view.set(
@@ -1746,7 +1709,6 @@ mod tests {
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
 
-        // Unavailable camera (no bundled helper) stays hidden.
         let unavailable = CameraWatermark::new(
             Some(directory.path().join("camera-unavailable.json")),
             None,
@@ -1767,7 +1729,6 @@ mod tests {
             assert!(!view.camera_section_visible());
         });
 
-        // Bundled helper on macOS becomes available and persists toggle + background changes.
         #[cfg(target_os = "macos")]
         {
             let prefs_path = directory.path().join("camera-available.json");

@@ -1,15 +1,7 @@
-//! What packaging decides about this binary: its version, the names the OS knows it by, the
-//! package type and where the package keeps its files.
-//!
-//! CD bundles the binary with Tauri's bundler and the shipping app's configuration
-//! (`packaging/bundle.py`), so each of these follows what the shipping Tauri app does.
-
 use std::path::{Path, PathBuf};
 
 use anlg_desktop_identity::Channel;
 
-/// `APP_VERSION`, which CD sets for packaged builds as it does for the shipping app and its CLI,
-/// else Cargo's. Cargo's stays fixed so `--locked` builds keep working.
 pub const VERSION: &str = version(option_env!("APP_VERSION"), env!("CARGO_PKG_VERSION"));
 
 const fn version(release: Option<&'static str>, cargo: &'static str) -> &'static str {
@@ -19,24 +11,16 @@ const fn version(release: Option<&'static str>, cargo: &'static str) -> &'static
     }
 }
 
-/// The channel CD compiled in, which names the package this binary ships in. It decides the
-/// package's names even for a `--profile` run, whose data alone is sandboxed.
 pub fn channel() -> Option<Channel> {
     crate::launch::COMPILED_CHANNEL.and_then(Channel::from_name)
 }
 
 const SANDBOX_ID: &str = "com.anarlog.gpui.sandbox";
 
-/// The names the OS knows this app by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppIds {
-    /// Windows' AppUserModelID. Tauri's NSIS installer gives the Start-menu shortcut the
-    /// channel's identifier, which taskbar grouping and toasts go by.
     pub app_user_model_id: &'static str,
-    /// The Linux window `app_id` and X11 `WM_CLASS`. The package's desktop entry names the
-    /// executable as `StartupWMClass`, which is also the class GTK gives shipping's windows.
     pub window_class: &'static str,
-    /// The app name notifications show.
     pub name: &'static str,
 }
 
@@ -61,12 +45,10 @@ impl AppIds {
     }
 }
 
-/// The `app_id` every window of this app opens with.
 pub fn window_app_id() -> Option<String> {
     Some(AppIds::current().window_class.into())
 }
 
-/// The tray's channel label, as shipping's `TrayVersion` derives it.
 pub fn tray_channel(channel: Option<Channel>) -> &'static str {
     match channel {
         Some(Channel::Stable) => "stable",
@@ -75,10 +57,6 @@ pub fn tray_channel(channel: Option<Channel>) -> &'static str {
     }
 }
 
-/// What this build reports to `packaging/bundle.py verify` (`--print-package`), run from the
-/// bundle: the channel and version it was built with, the package type the bundler patched in,
-/// and where it reads its files there. Checked against the real bundle, not a layout copied
-/// into a test.
 pub fn report() -> serde_json::Value {
     let exe = std::env::current_exe().ok();
     let resources = exe.as_deref().and_then(Resources::installed);
@@ -91,9 +69,6 @@ pub fn report() -> serde_json::Value {
     })
 }
 
-/// The package type. Tauri's bundler rewrites the end of this marker in the copy of the
-/// executable it puts in each Linux and Windows package, as it does for the shipping app's
-/// `tauri::utils::platform::bundle_type`; the updater reads it to tell a deb from an AppImage.
 #[used]
 static mut BUNDLE_TYPE: &str = "__TAURI_BUNDLE_TYPE_VAR_UNK";
 
@@ -110,8 +85,6 @@ pub enum BundleType {
 }
 
 pub fn bundle_type() -> Option<BundleType> {
-    // SAFETY: nothing writes the marker while the app runs. The volatile read keeps the compiler
-    // from folding in the unpatched value.
     let marker = unsafe { std::ptr::read_volatile(&raw const BUNDLE_TYPE) };
     bundle_type_of(marker, cfg!(target_os = "macos"))
 }
@@ -123,13 +96,10 @@ fn bundle_type_of(marker: &str, macos: bool) -> Option<BundleType> {
         Some("APP") => Some(BundleType::AppImage),
         Some("NSS") => Some(BundleType::Nsis),
         Some("MSI") => Some(BundleType::Msi),
-        // The bundler leaves macOS bundles unpatched.
         _ => macos.then_some(BundleType::App),
     }
 }
 
-/// What a relaunch starts, as Tauri's `current_binary` decides: the AppImage file rather than
-/// its mounted copy, else this executable's path at launch.
 pub fn launch_executable() -> std::io::Result<PathBuf> {
     if bundle_type() == Some(BundleType::AppImage)
         && let Some(appimage) = std::env::var_os("APPIMAGE")
@@ -156,20 +126,15 @@ impl Os {
     };
 }
 
-/// Where the package keeps this app's files: the bundle's resources (`bundle.resources`) and the
-/// executables shipped beside the app's own (`bundle.externalBin`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resources {
     dir: PathBuf,
     executables: PathBuf,
     os: Os,
-    /// The shipping app's source folder, whose icons are not renamed yet.
     sources: bool,
 }
 
 impl Resources {
-    /// `ANARLOG_NATIVE_RESOURCES` holds both kinds when set. Otherwise debug builds read the
-    /// shipping app's sources, and release builds read their package.
     pub fn current() -> Option<Self> {
         if let Some(dir) = std::env::var_os("ANARLOG_NATIVE_RESOURCES") {
             let dir = PathBuf::from(dir);
@@ -192,7 +157,6 @@ impl Resources {
         Self::installed(&exe)
     }
 
-    /// Where the package this executable runs from keeps its files.
     pub fn installed(exe: &Path) -> Option<Self> {
         Self::packaged(
             Os::CURRENT,
@@ -202,9 +166,6 @@ impl Resources {
         )
     }
 
-    /// Tauri's `resource_dir`: `Contents/Resources` on macOS, the executable's folder on Windows,
-    /// and on Linux `lib/<product>` beside the executable's `bin` (the deb's `/usr/lib/<product>`),
-    /// else the AppImage's, else `/usr/lib/<product>`. Executables sit beside the app's own.
     pub fn packaged(
         os: Os,
         exe: &Path,
@@ -215,8 +176,6 @@ impl Resources {
         let dir = match os {
             Os::MacOs => executables.parent()?.join("Resources"),
             Os::Windows => executables.clone(),
-            // Without a product, as in a build CD didn't channel, nothing names a package folder,
-            // so resources sit with the executables, as Tauri's are in a cargo target folder.
             Os::Linux => match product {
                 None => executables.clone(),
                 Some(product) => {
@@ -241,7 +200,6 @@ impl Resources {
         })
     }
 
-    /// An app icon by its name, such as `staging-dark`.
     pub fn icon(&self, name: &str) -> PathBuf {
         if self.sources {
             self.dir.join(name).join("AppIcon.icns")
@@ -254,7 +212,6 @@ impl Resources {
         self.dir.join("notification-icons")
     }
 
-    /// An executable shipped beside the app's own, such as `anarlog-cli`.
     pub fn executable(&self, name: &str) -> PathBuf {
         self.executables.join(if self.os == Os::Windows {
             format!("{name}.exe")
@@ -277,7 +234,6 @@ mod tests {
 
     #[test]
     fn the_bundlers_marker_is_in_the_binary_once_and_reads_as_its_package() {
-        // Built here so this test's own bytes don't add a second copy to the binary.
         let marker = format!("{BUNDLE_TYPE_PREFIX}UNK");
         let binary = std::fs::read(std::env::current_exe().unwrap()).unwrap();
         let copies = regex::bytes::Regex::new(&regex::escape(&marker))

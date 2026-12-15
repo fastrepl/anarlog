@@ -1,6 +1,3 @@
-//! Meeting surfaces' SVGs, served to GPUI under `meeting/<Name>.svg`. Hugeicons come from
-//! `export-icons.mjs`.
-
 const ICONS: &[(&str, &[u8])] = &[
     (
         "AlertCircleIcon",

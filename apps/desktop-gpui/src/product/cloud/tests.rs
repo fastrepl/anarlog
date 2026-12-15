@@ -66,7 +66,6 @@ async fn shared_note_links_refresh_the_cache_or_claim_an_anonymous_preview() {
         cached().receive().await.unwrap().as_deref(),
         Some("Shared:commenter")
     );
-    // Revoked access removes the cached copy, so the view says access is gone.
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/read_my_session_share_snapshot_v2"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
@@ -518,7 +517,6 @@ async fn failed_publication_retries_the_identical_mutation_then_publishes_later_
         .expect(1)
         .mount(&server)
         .await;
-    // An edit saved after the failure is published next, so the recap carries it.
     let edited = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Revised draft"}]}]});
     let session = scope.session_id.clone().unwrap();
     let body = edited.to_string();
@@ -736,8 +734,6 @@ async fn a_renewed_session_lasts_on_a_device_clock_that_runs_ahead_of_the_server
     .await
     .unwrap();
 
-    // The server's clock is two hours behind this device's, so its absolute expiry has passed
-    // here although the token is valid for an hour.
     Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
@@ -853,8 +849,6 @@ async fn concurrent_expired_leases_refresh_once_and_persist_rotation() {
     );
 }
 
-/// A secure store whose session writes fail while locked, and its reads too while unreadable, as
-/// a locked keychain's do.
 #[derive(Clone, Default)]
 struct LockedSession(
     MemoryStore,
@@ -931,7 +925,6 @@ async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_leas
     .await
     .unwrap();
 
-    // Supabase has rotated the token by the time the save fails, so the old one is spent.
     store.lock(true);
     assert_eq!(
         auth.lease(ACCOUNT, false)
@@ -951,7 +944,6 @@ async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_leas
         "renewed-token"
     );
     store.unreadable(false);
-    // A refresh while the store still holds the spent token sends the rotated one.
     assert_eq!(
         auth.lease(ACCOUNT, true)
             .await
@@ -977,7 +969,6 @@ async fn a_rotated_session_that_fails_to_save_is_kept_and_saved_on_the_next_leas
     );
 }
 
-/// Holds every session read until `release`, after telling `reading`.
 #[derive(Default)]
 struct HeldSessionRead {
     store: LockedSession,
@@ -999,8 +990,6 @@ impl SecureStore for HeldSessionRead {
         Box::pin(async move {
             reading.notify_one();
             release.notified().await;
-            // Pending across two more polls, so a job that already saw shutdown is abandoned
-            // before the read can finish, unless it is shielded.
             tokio::task::yield_now().await;
             tokio::task::yield_now().await;
             read.await
@@ -1130,14 +1119,12 @@ async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
     store.lock(true);
     auth.lease(ACCOUNT, false).await.unwrap();
 
-    // The store reads empty, as after a sign-out from the CLI or while a keyring can't be read.
     store.remove("test:session".into()).await.unwrap();
     store.lock(false);
     auth.lease(ACCOUNT, false).await.unwrap();
     auth.lease(ACCOUNT, true).await.unwrap();
     assert_eq!(stored_refresh().await, None);
 
-    // Once the keyring reads again it still holds the spent token, so the renewal is saved.
     store
         .write("test:session".into(), Zeroizing::new(spent))
         .await
@@ -1147,8 +1134,6 @@ async fn an_unsaved_renewal_is_saved_only_over_the_spent_session() {
     auth.lease(ACCOUNT, true).await.unwrap();
     assert_eq!(stored_refresh().await, Some(json!("r3")));
 
-    // A newer session of this account that another app saves, as when the CLI rotates the
-    // unsaved renewal, is taken up instead of refreshing the renewal again.
     store.lock(true);
     auth.lease(ACCOUNT, true).await.unwrap();
     let mut cli = session(now() + 3600, "cli-token");
@@ -1176,8 +1161,6 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use tokio::sync::Notify;
 
-    /// Like the shipping store's blocking save, a stalled save carries on after its caller is
-    /// dropped and lands once released.
     #[derive(Clone, Default)]
     struct StalledSession(
         MemoryStore,
@@ -1216,7 +1199,6 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
         }
     }
 
-    // The dropped save lands before the next lease, or only after a later renewal.
     for late in [false, true] {
         let server = MockServer::start().await;
         let store = Arc::new(StalledSession::default());
@@ -1263,7 +1245,6 @@ async fn a_lease_dropped_while_saving_its_renewal_keeps_the_renewal() {
         if !late {
             land().await;
         }
-        // Leases serve the renewal without waiting for a save still in flight.
         let lease = |force| {
             let auth = auth.clone();
             async move {
@@ -1318,7 +1299,6 @@ async fn a_stale_store_read_never_replaces_a_newer_session() {
             .with_priority(1)
             .mount(&server)
             .await;
-        // Supabase never accepts a refresh token it already rotated.
         refresh()
             .respond_with(ResponseTemplate::new(400).set_body_json(json!({
                 "code": 400,
@@ -1351,8 +1331,6 @@ async fn a_stale_store_read_never_replaces_a_newer_session() {
     };
     assert_eq!(lease(false).await, "renewed-token");
 
-    // The store hands back a session this app already renewed, as a stale copy another app
-    // saved or a leftover plaintext copy read while the keyring can't be.
     store
         .write("test:session".into(), Zeroizing::new(spent.clone()))
         .await
@@ -1360,7 +1338,6 @@ async fn a_stale_store_read_never_replaces_a_newer_session() {
     assert_eq!(lease(true).await, "second-token");
     assert_eq!(stored_refresh().await, json!("second-refresh"));
 
-    // The same holds while a later renewal is still unsaved.
     store.lock(true);
     assert_eq!(lease(true).await, "third-token");
     store
@@ -1384,7 +1361,6 @@ async fn a_renewal_that_keeps_its_refresh_token_stays_saved() {
         )
         .await
         .unwrap();
-    // Supabase renews the access token and hands back the same refresh token.
     Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
@@ -1402,7 +1378,6 @@ async fn a_renewal_that_keeps_its_refresh_token_stays_saved() {
     .unwrap();
     auth.lease(ACCOUNT, false).await.unwrap();
 
-    // The renewal was saved, so a lease that needs no refresh serves it without the store.
     store.held.store(true, std::sync::atomic::Ordering::SeqCst);
     tokio::select! {
         lease = auth.lease(ACCOUNT, false) => {
@@ -1441,8 +1416,6 @@ async fn an_unsaved_renewal_is_kept_over_another_apps_copy_of_it() {
     store.lock(true);
     auth.lease(ACCOUNT, false).await.unwrap();
 
-    // Another app saved its own copy of the renewal: the same refresh token, but another access
-    // token whose expiry need not be on this device's clock.
     let mut copy = session(now() + 3600, "copy-token");
     copy["refresh_token"] = json!("rotated-refresh");
     store
@@ -1461,8 +1434,6 @@ async fn an_unsaved_renewal_is_kept_over_another_apps_copy_of_it() {
     );
 }
 
-/// A secure store that can't remove the pending sign-in, and whose session reads find `stale`
-/// while it is set, as Linux's plaintext fallback does while the keyring can't be read.
 #[derive(Default)]
 struct StuckSignIn {
     store: LockedSession,
@@ -1538,12 +1509,10 @@ async fn a_sign_in_whose_cleanup_fails_is_never_overwritten_by_the_previous_rene
     )
     .await
     .unwrap();
-    // The renewal can't be saved, so the store keeps the spent session.
     store.store.lock(true);
     auth.lease(ACCOUNT, false).await.unwrap();
     store.store.lock(false);
 
-    // Signing in as another account saves its session, but the pending sign-in stays behind.
     let login = auth.begin_sign_in().await.unwrap();
     let state = login
         .query_pairs()
@@ -1579,8 +1548,6 @@ async fn a_sign_in_whose_cleanup_fails_is_never_overwritten_by_the_previous_rene
         .append_pair("state", &state);
     assert!(auth.deep_link(callback).await.is_err());
 
-    // A read that finds the spent session's leftover copy must not get the old renewal, or one
-    // renewed from it, saved over the new sign-in.
     *store.stale.lock().unwrap() = Some(spent);
     auth.lease(ACCOUNT, false).await.unwrap();
     let _ = auth.lease(ACCOUNT, true).await;
@@ -1616,7 +1583,6 @@ async fn a_refused_refresh_token_is_not_sent_again_after_a_new_sign_in() {
     .unwrap();
     assert!(auth.lease(ACCOUNT, false).await.is_err());
 
-    // Signing in to the same account again gives it a new refresh token.
     let login = auth.begin_sign_in().await.unwrap();
     let state = login
         .query_pairs()
@@ -1650,7 +1616,6 @@ async fn a_refused_refresh_token_is_not_sent_again_after_a_new_sign_in() {
         .append_pair("state", &state);
     auth.deep_link(callback).await.unwrap();
 
-    // Another app saves the refused session back before a forced lease reads the store.
     store
         .write("test:session".into(), Zeroizing::new(refused))
         .await
@@ -2055,7 +2020,6 @@ async fn transport_reports_http_status_instead_of_malformed_json_for_non_json_er
         );
     }
 
-    // Empty 204 and empty 200 success responses resolve cleanly to Value::Null.
     for (route, status) in [("/ok-204", 204u16), ("/ok-200-empty", 200)] {
         Mock::given(method("GET"))
             .and(path(route))
@@ -2070,7 +2034,6 @@ async fn transport_reports_http_status_instead_of_malformed_json_for_non_json_er
         assert_eq!(Transport::checked(response).unwrap(), Value::Null);
     }
 
-    // A 200 OK response with non-JSON HTML still reports a malformed cloud response.
     Mock::given(method("GET"))
         .and(path("/ok-200-html"))
         .respond_with(
@@ -2336,7 +2299,6 @@ async fn deleting_a_shared_note_revokes_its_share_and_clears_the_cache() {
             .unwrap()
             .receive()
     };
-    // A live note keeps its share.
     cloud
         .revoke_deleted_shares(vec![session.clone()])
         .unwrap()
@@ -2368,8 +2330,6 @@ async fn deleting_a_shared_note_revokes_its_share_and_clears_the_cache() {
     runtime.shutdown().await.unwrap();
 }
 
-/// Only the publishing device keeps a share's journal, so deleting the note on another device
-/// once left its share live.
 #[tokio::test]
 async fn deleting_a_note_shared_from_another_device_revokes_its_share() {
     let server = MockServer::start().await;
@@ -2398,7 +2358,6 @@ async fn deleting_a_note_shared_from_another_device_revokes_its_share() {
     let other_share = other.clone();
     runtime
         .service(move |services| async move {
-            // The share's cached copy, as opening its link here leaves it, beside another note's.
             for (share, session) in [(SHARE, id.0.as_ref()), (&*other_share, "another-note")] {
                 sqlx::query("INSERT INTO shared_session_cache (share_id, viewer_user_id, workspace_id, session_id, content_revision, access_version, published_at) VALUES (?, ?, ?, ?, 1, 1, '2026-01-01T00:00:00Z')")
                     .bind(share).bind(ACCOUNT).bind(ACCOUNT).bind(session)
@@ -2842,8 +2801,6 @@ async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
         .mount(&server)
         .await;
 
-    // While an onboarding auto-trial hold is active, publish_account's background path publishes
-    // the eligible account without calling /subscription/start-trial.
     {
         let _no_start = Mock::given(method("POST"))
             .and(path("/subscription/start-trial"))
@@ -2861,7 +2818,6 @@ async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
         drop(hold);
     }
 
-    // Mismatched expected account ID must cancel before hitting /subscription/start-trial.
     {
         let _no_start = Mock::given(method("POST"))
             .and(path("/subscription/start-trial"))
@@ -2923,8 +2879,6 @@ async fn onboarding_trial_check_start_and_work_email_switch_round_trip() {
         );
     }
 
-    // Exercise both normal sign-in (omits account=switch) and switch_to_work_email (signs out
-    // personal account and hands off browser sign-in with account=switch).
     let normal = cloud.core.auth.begin_sign_in().await.unwrap();
     assert!(normal.query_pairs().all(|(key, _)| key != "account"));
     Mock::given(method("POST"))
@@ -3035,7 +2989,6 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
     assert_eq!(share.general, GeneralAccess::Restricted);
     let entry = share.access[0].clone();
     assert_eq!(entry.kind, crate::product::sharing::EntryKind::Invitation);
-    // The share exists now, so later changes manage it without publishing again.
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/revoke_session_access_invitation"))
         .and(body_json(json!({"p_invitation_id":invitation})))
@@ -3048,7 +3001,6 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
         .await
         .unwrap()
         .unwrap();
-    // An edit made after sharing is published before the link is copied, once.
     let edited = json!({"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Revised decisions"}]}]});
     let session = scope.session_id.clone().unwrap();
     let body = edited.to_string();
@@ -3087,8 +3039,6 @@ async fn share_popover_publishes_later_edits_before_sharing_or_emailing_them() {
             .unwrap()
             .unwrap();
     }
-    // The recap email carries the published note as Markdown. It was sent once, so a failed
-    // read-back of the share afterwards doesn't report it as failed and invite a second send.
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_session_share_recap_recipients"))
         .and(body_json(
@@ -3156,7 +3106,6 @@ async fn recap_invites_only_recipients_the_api_wont_email_and_stops_if_an_invite
         )
         .mount(&server)
         .await;
-    // A grant, a pending invitation and a workspace admin who manages the share can be emailed.
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/list_session_share_access"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
@@ -3566,7 +3515,6 @@ async fn folder_shares_publish_the_folder_payload_then_grant_a_guest() {
         .await
         .unwrap();
     drop(grant);
-    // A guest who already has another item needs Team access; the dialog shows the upsell.
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/grant_shared_resource_access"))
         .respond_with(
@@ -3794,8 +3742,6 @@ async fn enterprise_capture_applies_acknowledges_and_queues_finished_meetings() 
         .await
         .unwrap();
     assert_eq!(title, "Board sync");
-    // The next poll resumes after the stored cursor; the meeting stays queued until its
-    // automations were started.
     Mock::given(method("GET"))
         .and(path(envelopes))
         .and(query_param("after", "1"))
@@ -3980,8 +3926,6 @@ async fn an_imported_delete_for_a_note_restored_by_undo_uploads_it_instead() {
         .await
         .unwrap();
     let id = note.summary.id.0.to_string();
-    // Shipping queued the delete, then Undo restored the note and its upload went through
-    // without clearing that delete; the revision it recorded is the live one.
     let mirror = WebviewStorage::at(directory.path().join(FILENAME));
     mirror
         .write([
@@ -4123,7 +4067,6 @@ async fn workspace_keys_are_granted_to_members_with_an_identity_without_waiting_
     runtime.shutdown().await.unwrap();
 }
 
-/// Requests to paths ending in `suffix`, oldest first.
 async fn received(server: &MockServer, suffix: &str) -> Vec<Value> {
     server
         .received_requests()
@@ -4165,7 +4108,6 @@ async fn pending_devices_are_offered_for_review_and_never_sealed_without_approva
     let reviewing = anlg_e2ee::DeviceEnrollmentApprover::generate()
         .unwrap()
         .public_key();
-    // The API lists pending requests only to clients that approve them explicitly.
     Mock::given(method("GET"))
         .and(path("/sync/devices"))
         .and(wiremock::matchers::header(
@@ -4274,7 +4216,6 @@ async fn approving_seals_with_the_sent_approver_key_to_the_listed_key_only_after
     assert!(approve(&id).await.is_err());
     list(&public_key, &commitment, Some(&first), None);
     assert!(code(&id).await.unwrap().is_none());
-    // Another key listed after the review started ends it, even with a matching reveal.
     let substitute = anlg_e2ee::DeviceEnrollmentKey::generate().unwrap();
     list(
         &substitute.public_key(),
@@ -4284,7 +4225,6 @@ async fn approving_seals_with_the_sent_approver_key_to_the_listed_key_only_after
     );
     assert_eq!(code(&id).await.unwrap_err().to_string(), REQUEST_CHANGED);
     assert!(approve(&id).await.is_err());
-    // A revealed nonce that doesn't open the commitment gets no code.
     list(&public_key, &commitment, None, None);
     cloud
         .sync(SyncCommand::ReviewDevice(id.clone()))
@@ -4337,9 +4277,6 @@ async fn approving_seals_with_the_sent_approver_key_to_the_listed_key_only_after
     runtime.shutdown().await.unwrap();
 }
 
-/// A device waiting for another device's approval. Registering answers with `response`,
-/// which starts as the pending request offered to `approver`; the first refresh registers.
-/// The waiting device's keychain, which refuses writes while `locked` is set.
 #[derive(Default)]
 struct Keychain {
     store: MemoryStore,
@@ -4503,7 +4440,6 @@ async fn waiting_device_reveals_its_nonce_for_one_approver_key_only() {
         Some(code.into())
     );
 
-    // A different approver key interrupts the request without another reveal.
     device.respond(|response| response["approverPublicKey"] = json!(approver()));
     device.cloud.poll_enrollment().await.unwrap();
     let state = device.state().await;
@@ -4512,7 +4448,6 @@ async fn waiting_device_reveals_its_nonce_for_one_approver_key_only() {
         (Some(SyncBlock::ApprovalInterrupted), None)
     );
     assert_eq!(received(&device.server, "/reveal").await.len(), 1);
-    // Nothing registers again until the user starts over.
     let registrations = received(&device.server, "/device-enrollments").await.len();
     assert!(device.cloud.refresh(false).await.is_err());
     assert_eq!(
@@ -4544,7 +4479,6 @@ async fn waiting_device_opens_the_recovery_key_only_after_the_user_confirms_the_
     assert!(!shown.confirmed);
     let recovery = device.seal(&approver.public_key(), &approver);
 
-    // The package arrived before the user confirmed the code, so it stays unopened.
     device.cloud.poll_enrollment().await.unwrap();
     assert_eq!(device.saved_recovery().await, None);
     assert!(received(&device.server, "/consume").await.is_empty());
@@ -4555,7 +4489,6 @@ async fn waiting_device_opens_the_recovery_key_only_after_the_user_confirms_the_
         .sync(SyncCommand::ConfirmCode(shown.code.to_string()))
         .await
         .unwrap();
-    // Opening it starts sync, which needs credentials this test doesn't serve.
     let _ = device.cloud.poll_enrollment().await;
     assert_eq!(device.saved_recovery().await, Some(recovery));
     assert_eq!(received(&device.server, "/consume").await.len(), 1);
@@ -4599,7 +4532,6 @@ async fn waiting_device_never_opens_a_package_that_arrives_after_cancel() {
         .await
         .unwrap();
     device.seal(&approver.public_key(), &approver);
-    // The check that brings the sealed package is still in flight when the user cancels.
     let (arrived, mut in_flight) = tokio::sync::mpsc::unbounded_channel();
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = std::sync::Mutex::new(held);
@@ -4770,7 +4702,6 @@ async fn approving_or_denying_a_request_that_changed_says_so() {
             .is_some()
     );
 
-    // The new device restarted its request after the code was shown.
     let refused = |command| async { cloud.sync(command).await.unwrap_err().to_string() };
     assert_eq!(
         refused(SyncCommand::ApproveDevice(id.clone())).await,
@@ -4815,7 +4746,6 @@ async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once
             .mount(&server)
             .await;
     }
-    // Sync was turned off before; turning it on without a recovery key asks for setup.
     cloud.sync(SyncCommand::SetEnabled(false)).await.unwrap();
     cloud.sync(SyncCommand::SetEnabled(true)).await.unwrap();
     assert_eq!(
@@ -4831,7 +4761,6 @@ async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once
         (Some(SyncBlock::ApprovalPending), false)
     );
     assert_eq!(received(&server, "/device-enrollments").await.len(), 1);
-    // A background refresh while sync is still off keeps the request waiting.
     cloud.refresh(false).await.unwrap();
     assert_eq!(
         cloud.sync_state().await.unwrap().block,
@@ -4860,7 +4789,6 @@ async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once
         response["status"] = json!("sealed");
         response["package"] = serde_json::to_value(package).unwrap();
     }
-    // Opening it starts sync, which needs credentials this test doesn't serve.
     let _ = cloud.poll_enrollment().await;
 
     let saved = store
@@ -4873,7 +4801,6 @@ async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once
         recovery.key_id()
     );
     assert!(cloud.sync_state().await.unwrap().enabled);
-    // A Cancel the Sync page sent before it saw the approval finish changes nothing.
     let before = cloud.sync_state().await.unwrap().block;
     cloud.sync(SyncCommand::CancelApproval).await.unwrap();
     assert_eq!(cloud.sync_state().await.unwrap().block, before);
@@ -4885,7 +4812,6 @@ async fn a_fresh_desktop_asks_another_device_for_approval_and_turns_sync_on_once
 async fn cancelling_during_a_background_refresh_keeps_the_device_from_asking_again() {
     use super::calls::{CloudCalls, SyncBlock, SyncCommand};
     let device = WaitingDevice::new(None).await;
-    // The next refresh is registering the request again when the user cancels.
     let (arrived, mut in_flight) = tokio::sync::mpsc::unbounded_channel();
     let (release, held) = std::sync::mpsc::channel::<()>();
     let held = std::sync::Mutex::new(held);
@@ -5011,7 +4937,6 @@ async fn sync_setup_claims_the_recovery_key_it_showed_and_enabling_without_one_a
     ready.receive().await.unwrap();
     let store = Arc::new(MemoryStore::default());
     let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
-    // Without a recovery key the switch opens setup instead of enabling or failing.
     assert!(
         cloud
             .sync(SyncCommand::SetEnabled(true))
@@ -5019,13 +4944,11 @@ async fn sync_setup_claims_the_recovery_key_it_showed_and_enabling_without_one_a
             .unwrap()
             .is_none()
     );
-    // Like shipping, the setting is on until turned off; the missing key asks for setup.
     let state = cloud.sync_state().await.unwrap();
     assert_eq!(
         (state.enabled, state.block),
         (true, Some(SyncBlock::SetupRequired))
     );
-    // Reopening setup shows the same unsaved key, and "I saved it" claims exactly that key.
     let shown = cloud
         .sync(SyncCommand::CreateRecoveryKey)
         .await
@@ -5077,7 +5000,6 @@ async fn sync_advertises_the_accepted_replica_and_stops_once_an_update_is_requir
         .write(slot("recovery"), recovery.expose_code())
         .await
         .unwrap();
-    // The SQLite Cloud retirement answers clients without `accepted_replica` with 426.
     Mock::given(method("POST"))
         .and(path("/sync/replica/credentials"))
         .and(|request: &wiremock::Request| {
@@ -5100,7 +5022,6 @@ async fn sync_advertises_the_accepted_replica_and_stops_once_an_update_is_requir
         cloud.sync_state().await.unwrap().block,
         Some(SyncBlock::UpdateRequired)
     );
-    // Retrying can't succeed until the app updates, so later refreshes don't ask again.
     cloud.refresh(false).await.unwrap();
     runtime.shutdown().await.unwrap();
 }
@@ -5185,7 +5106,6 @@ async fn periodic_refresh_reuses_fresh_credentials_without_restarting_sync() {
 
     cloud.refresh(false).await.unwrap();
     assert!(cloud.sync_state().await.unwrap().status.running);
-    // Repeated 60s refresh while auth lease and credentials are still fresh must not restart sync.
     cloud.refresh(false).await.unwrap();
     drop(initial_credentials);
 
@@ -5208,8 +5128,6 @@ async fn periodic_refresh_reuses_fresh_credentials_without_restarting_sync() {
     runtime.shutdown().await.unwrap();
 }
 
-/// Shipping's `cloud_sync_enabled` decides whether sync starts: on unless the user turned it
-/// off, which shipping saves as an `app_settings` row.
 #[tokio::test]
 async fn sync_starts_only_when_shippings_cloud_sync_setting_allows_it() {
     use super::calls::CloudCalls;
@@ -5256,8 +5174,6 @@ async fn sync_starts_only_when_shippings_cloud_sync_setting_allows_it() {
     runtime.shutdown().await.unwrap();
 }
 
-/// A sync switch that `managed_settings.json` pins reads as managed, so the Sync page can lock it
-/// and say who set it.
 #[tokio::test]
 async fn a_sync_switch_pinned_by_managed_settings_reads_as_managed() {
     use super::calls::CloudCalls;
@@ -5290,8 +5206,6 @@ async fn a_sync_switch_pinned_by_managed_settings_reads_as_managed() {
     runtime.shutdown().await.unwrap();
 }
 
-/// A sandbox saved its sync switch in its keychain before it followed `cloud_sync_enabled`,
-/// whose default is on; a pause saved there must not resume sync after the update.
 #[tokio::test]
 async fn a_sandbox_sync_pause_outlasts_the_new_default() {
     use super::calls::CloudCalls;
@@ -5325,8 +5239,6 @@ async fn a_sandbox_sync_pause_outlasts_the_new_default() {
     runtime.shutdown().await.unwrap();
 }
 
-/// A locked keychain can't say whether the sandbox paused sync, so sync waits for a refresh that
-/// can read it instead of following the new default.
 #[tokio::test]
 async fn a_sandbox_sync_switch_that_cant_be_read_keeps_sync_from_starting() {
     #[derive(Default)]
@@ -5380,8 +5292,6 @@ async fn a_sandbox_sync_switch_that_cant_be_read_keeps_sync_from_starting() {
     runtime.shutdown().await.unwrap();
 }
 
-/// A channel run reads shipping's keychain: the recovery key shipping saved is sent, so no
-/// setup or recovery-key prompt appears.
 #[tokio::test]
 async fn channel_runs_find_the_recovery_key_the_shipping_app_saved() {
     use super::calls::{CloudCalls, SyncBlock};
@@ -5424,7 +5334,6 @@ async fn channel_runs_find_the_recovery_key_the_shipping_app_saved() {
     )
     .await
     .unwrap();
-    // Any terminal answer will do; this request only exists once the key was found.
     let key_id = recovery.key_id();
     Mock::given(method("POST"))
         .and(path("/sync/replica/credentials"))
@@ -5462,8 +5371,6 @@ fn channel_config(server: &MockServer) -> CloudConfig {
     }
 }
 
-/// A channel run signs in through shipping's session store and keeps only shipping-named
-/// items, in shipping's service, in the keychain; it can't fall back to a keychain session.
 #[tokio::test]
 async fn channel_sign_in_keeps_the_session_in_shippings_store_and_no_sandbox_names() {
     let server = MockServer::start().await;
@@ -5583,7 +5490,6 @@ mod shipping_session {
         }
     }
 
-    /// Stands in for DPAPI.
     struct Protected;
 
     impl Vault for Protected {
@@ -5601,10 +5507,8 @@ mod shipping_session {
         }
     }
 
-    /// Opens one platform's session store over the same files and credentials.
     type Layout = Box<dyn Fn() -> SessionStore>;
 
-    /// Each platform's layout, holding `map` as the shipping app left it.
     fn layouts(root: &Path, map: &HashMap<String, String>) -> Vec<(&'static str, Layout)> {
         let paths = |name: &str| AuthPaths {
             current: root.join(name).join("local/com.hyprnote.stable/auth.json"),
@@ -5661,7 +5565,6 @@ mod shipping_session {
         .unwrap()
     }
 
-    /// supabase-js's `parsePersistedSession` in the shipping app.
     fn shipping_reads(value: &str) -> Value {
         let session: Value = serde_json::from_str(value).unwrap();
         for field in ["access_token", "refresh_token", "token_type"] {
@@ -5940,15 +5843,12 @@ async fn sync_stop_wipes_all_decrypted_workspace_keys_without_recaching() {
     assert!(cloud.workspace_key(ACCOUNT).is_some());
     assert!(cloud.workspace_key(SHARED_WS).is_some());
 
-    // Pausing for the same signed-in account clears the replica hook but retains DeleteOnly keys.
     cloud.sync(SyncCommand::SetEnabled(false)).await.unwrap();
     assert!(!cloud.e2ee_unlocked());
     assert!(!cloud.sync_state().await.unwrap().status.running);
     assert!(cloud.workspace_key(ACCOUNT).is_some());
     assert!(cloud.workspace_key(SHARED_WS).is_some());
 
-    // Re-enabling starts replication again, and full teardown via shutdown/stop must wipe ALL
-    // decrypted workspace keyrings without re-caching them for the previous active account.
     cloud.sync(SyncCommand::SetEnabled(true)).await.unwrap();
     assert!(cloud.e2ee_unlocked());
     assert!(cloud.sync_state().await.unwrap().status.running);
@@ -5965,8 +5865,6 @@ async fn sync_stop_wipes_all_decrypted_workspace_keys_without_recaching() {
         "shutdown/stop must leave zero decrypted shared workspace keys cached"
     );
 
-    // Restart sync, then sign out through Action::SignOut and verify the account's keys are gone
-    // even when queried directly with the signed-out account ID.
     cloud.refresh(false).await.unwrap();
     assert!(cloud.e2ee_unlocked());
     Mock::given(method("POST"))
@@ -6091,7 +5989,6 @@ async fn a_recovery_key_whose_claim_lost_its_response_survives_sign_out() {
         .unwrap()
         .unwrap();
     let key = anlg_e2ee::RecoveryKey::parse(&shown).unwrap();
-    // The server records the claim, but its response never reaches this device.
     Mock::given(method("PUT"))
         .and(path("/sync/e2ee/identity"))
         .respond_with(ResponseTemplate::new(502))
@@ -6117,7 +6014,6 @@ async fn a_recovery_key_whose_claim_lost_its_response_survives_sign_out() {
         .unwrap();
     cloud.shutdown().await.unwrap();
 
-    // Signed in again, setup shows the same key, and the server accepts it as the one it holds.
     let cloud = fixture_cloud(&runtime, &server, store.clone()).await;
     let again = cloud
         .sync(SyncCommand::CreateRecoveryKey)
@@ -6209,14 +6105,12 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
         .mount_as_scoped(&server)
         .await;
     assert!(cloud.refresh(false).await.is_err());
-    // While still on Account A, UpdateRequired suppresses retries.
     cloud.refresh(false).await.unwrap();
     assert_eq!(
         cloud.sync_state().await.unwrap().block,
         Some(SyncBlock::UpdateRequired)
     );
 
-    // Switch from Account A to Account B via switch_to_work_email + deep_link.
     Mock::given(method("POST"))
         .and(path("/auth/v1/logout"))
         .respond_with(ResponseTemplate::new(204))
@@ -6261,7 +6155,6 @@ async fn update_required_block_on_account_a_does_not_lock_out_account_b_after_ac
     let identity_b = cloud.handle_deep_link(callback).await.unwrap();
     assert_eq!(identity_b.account_id.as_deref(), Some(ACCOUNT_B));
 
-    // Account B starts clean with no leftover block from Account A and syncs normally.
     assert_eq!(cloud.sync_state().await.unwrap().block, None);
     mount_empty_witness(&server, ACCOUNT_B).await;
     let creds_b = replica_credentials_for(ACCOUNT_B, &recovery_b, None);
@@ -6321,9 +6214,6 @@ async fn shutdown_and_work_email_switch_serialize_with_in_flight_configure_witho
     mount_empty_witness(&server, ACCOUNT).await;
     let creds = replica_credentials_for(ACCOUNT, &recovery, None);
 
-    // Case 1: `configure()` already received HTTP 200 credentials (past `lease.check()`) and is
-    // paused at `synced_write_barrier` when `cloud.shutdown()` races with it. `shutdown()` must
-    // cancel `configure()` promptly without deadlocking or allowing zombie tasks / cached keys.
     {
         let (cred_hit_tx, cred_hit_rx) = oneshot::channel::<()>();
         let cred_hit_tx = Arc::new(std::sync::Mutex::new(Some(cred_hit_tx)));
@@ -6350,7 +6240,6 @@ async fn shutdown_and_work_email_switch_serialize_with_in_flight_configure_witho
             .await
             .expect("configure should reach credentials")
             .unwrap();
-        // Tokio's fair RwLock rejects new try_read() once configure() queues on write().
         tokio::time::timeout(Duration::from_secs(5), async {
             while barrier.try_read().is_ok() {
                 tokio::task::yield_now().await;
@@ -6378,8 +6267,6 @@ async fn shutdown_and_work_email_switch_serialize_with_in_flight_configure_witho
         assert!(cloud.workspace_key(ACCOUNT).is_none());
     }
 
-    // A fresh refresh started strictly AFTER `cloud.shutdown()` succeeds cleanly (supports
-    // recoverable pause_writers -> resume_writers flows).
     {
         let _mock_creds = Mock::given(method("POST"))
             .and(path("/sync/replica/credentials"))
@@ -6391,9 +6278,6 @@ async fn shutdown_and_work_email_switch_serialize_with_in_flight_configure_witho
         assert!(cloud.sync_state().await.unwrap().status.running);
     }
 
-    // Case 2: `switch_to_work_email()` racing with an in-flight `configure()` blocked on a slow
-    // credentials request must cancel `configure()`, serialize via `Core::mutations`, sign out,
-    // and leave zero zombie tasks or Account A keys.
     {
         let (cred_hit_tx, cred_hit_rx) = oneshot::channel::<()>();
         let cred_hit_tx = Arc::new(std::sync::Mutex::new(Some(cred_hit_tx)));
@@ -6503,9 +6387,6 @@ async fn ensure_attachment_cleanup_keys_serializes_against_sign_out_and_never_ca
         "is_active": true,
     }]);
 
-    // Hold `ensure_attachment_cleanup_keys` mid-RPC after reading Account A's recovery key, then
-    // run `switch_to_work_email()`. Neither the personal key nor the shared workspace key may be
-    // cached once sign-out completes.
     let (rpc_hit_tx, rpc_hit_rx) = oneshot::channel::<()>();
     let rpc_hit_tx = Arc::new(std::sync::Mutex::new(Some(rpc_hit_tx)));
     let _mock_grants = Mock::given(method("POST"))
@@ -6541,7 +6422,6 @@ async fn ensure_attachment_cleanup_keys_serializes_against_sign_out_and_never_ca
         .expect("cleanup key unlock should reach shared grant RPC")
         .unwrap();
 
-    // Sync settings commands must not return `Busy` while background cleanup is fetching grants.
     {
         use super::calls::{CloudCalls, SyncCommand};
 
@@ -6662,8 +6542,6 @@ async fn storage_pause_shutdown_completes_while_auto_publish_requests_host_flush
     let dispatcher_task = tokio::spawn({
         let pause_entered_tx = pause_entered_tx.clone();
         async move {
-            // Single-threaded host dispatcher like `application.rs:381-405`: processes one command
-            // at a time and awaits `cloud.shutdown()` inline during `Pause`.
             while let Some(command) = dispatcher_rx.recv().await {
                 match command {
                     DispatcherCommand::Flush(reply) => {
@@ -6731,7 +6609,6 @@ async fn storage_pause_shutdown_completes_while_auto_publish_requests_host_flush
         .await
         .unwrap();
 
-    // Cancelled auto-publish must not publish once `cloud.shutdown()` tears down.
     let _no_publish = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .respond_with(ResponseTemplate::new(200))
@@ -6745,8 +6622,6 @@ async fn storage_pause_shutdown_completes_while_auto_publish_requests_host_flush
         .expect("auto-publish should reach host flush_editor")
         .unwrap();
 
-    // Start storage pause on the single-threaded dispatcher, then release the publisher's flush
-    // request so it queues behind `Pause` while `Pause` awaits `cloud.shutdown()`.
     let (pause_reply_tx, pause_reply_rx) = oneshot::channel();
     dispatcher_tx
         .send(DispatcherCommand::Pause(cloud.clone(), pause_reply_tx))
@@ -6858,8 +6733,6 @@ async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
         .mount_as_scoped(&server)
         .await;
 
-    // Hold `Core::mutations` in CopyRecoveryKey so `refresh(false)` and `Action::SignOut` both
-    // queue behind it; `SignOut` calls `begin_teardown_request()` and cancels `refresh(false)`.
     let copy_task = tokio::spawn({
         let cloud = cloud.clone();
         async move {
@@ -6883,8 +6756,6 @@ async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
         .expect("CopyRecoveryKey should hold Core::mutations")
         .unwrap();
 
-    // Poll `refresh(false)` once so it captures its pre-teardown `SyncTicket` and queues on
-    // `Core::mutations` before `Action::SignOut` calls `begin_teardown_request()`.
     let mut refresh_fut = cloud.refresh(false);
     assert!(futures::poll!(&mut refresh_fut).is_pending());
     let refresh_task = tokio::spawn(refresh_fut);
@@ -6908,14 +6779,12 @@ async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
         }
     });
 
-    // Wait until `SignOut`'s `begin_teardown_request()` cancels the queued `refresh(false)`.
     let refresh_result = tokio::time::timeout(Duration::from_secs(5), refresh_task)
         .await
         .expect("SignOut should cancel queued refresh")
         .unwrap();
     assert!(matches!(refresh_result, Err(ServiceError::Cancelled)));
 
-    // Withdraw sign-out while it is still waiting on `Core::mutations`, then release the lock.
     sign_out_cancel.cancel();
     let sign_out_result = tokio::time::timeout(Duration::from_secs(2), sign_out_task)
         .await
@@ -6925,8 +6794,6 @@ async fn withdrawn_sign_out_restarts_sync_immediately_while_signed_in() {
     let _ = release_copy_tx.send(());
     copy_task.await.unwrap().unwrap();
 
-    // Sync must restart immediately while the user remains signed in (without waiting for the next
-    // periodic refresh).
     tokio::time::timeout(
         Duration::from_secs(5),
         crate::test_support::poll_until("sync to restart", async || {
@@ -7073,8 +6940,6 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
         .await
         .unwrap();
 
-    // Hold `Core::mutations` so auto-publish flushes at epoch 1, then waits on the lock while
-    // a new unsaved desktop edit advances the epoch to 2.
     let no_ack = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
         .respond_with(ResponseTemplate::new(200))
@@ -7095,8 +6960,6 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
         .expect("auto-publish should complete editor flush before waiting on Core::mutations")
         .unwrap();
     epoch.store(2, Ordering::SeqCst);
-    // Keep the newly started edit unflushable (as during IME composition or unsaved title) so the
-    // coalesced replacement flush also sees the edit is still in progress.
     flush_busy.store(true, Ordering::SeqCst);
     drop(mutations_guard);
 
@@ -7108,7 +6971,6 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
     drop(no_ack);
     drop(no_put);
 
-    // Local body and pending web_edit_base must remain intact (no remote import over unsaved edit).
     let sid = session_id.0.to_string();
     let (title, body, pending_base): (String, String, Option<i64>) = runtime
         .service(move |services| async move {
@@ -7143,7 +7005,6 @@ async fn auto_publish_reconciliation_defers_remote_import_when_editor_edits_arri
     assert_eq!(body, base_body.to_string());
     assert_eq!(pending_base, Some(1));
 
-    // When the editor remains unchanged across flush and lock acquisition, import still succeeds.
     flush_busy.store(false, Ordering::SeqCst);
     Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/acknowledge_session_share_web_edits"))
@@ -7282,7 +7143,6 @@ async fn publish_share_retry_flushes_editor_outside_mutations_before_follow_up_s
             let next_rev = base_rev + 1;
             sent.push((base_rev, body.clone()));
             if sent.len() == 1 {
-                // Simulate an unsaved desktop edit arriving while the retried pending PUT is in flight.
                 self.epoch.fetch_add(1, Ordering::SeqCst);
                 self.write_v2_on_next_flush.store(true, Ordering::SeqCst);
             }
@@ -7439,8 +7299,6 @@ async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_
     let directory = tempfile::tempdir().unwrap();
     let db_path = directory.path().join("auto-publish-pause-replay.sqlite");
 
-    // 1. Seed a shared summary with a newer local edit and queue a debounced auto-publish, then
-    //    interrupt it with `cloud.shutdown()` (as `pause_writers` does before an app update).
     let (runtime_1, ready) = RuntimeHandle::start(Profile {
         database: db_path.clone(),
     })
@@ -7509,8 +7367,6 @@ async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_
     drop(no_put_during_pause);
     runtime_1.shutdown().await.unwrap();
 
-    // 2. Simulate an app restart on the same SQLite database: `refresh(false)` must replay the
-    //    persisted auto-publish and publish the saved edit cleanly.
     let (runtime_2, ready) = RuntimeHandle::start(Profile {
         database: db_path.clone(),
     })
@@ -7560,8 +7416,6 @@ async fn storage_pause_shutdown_persists_queued_auto_publish_and_replays_safely_
     .await;
     drop(publish_v2);
 
-    // 3. Queue another edit, interrupt with `shutdown()`, and resume while the server already has
-    //    a newer web edit at rev 3: replay must record a conflict instead of overwriting rev 3.
     let body_v3_local = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Edited before second pause"}]}]});
     let body_v3_web = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Newer web edit rev 3"}]}]});
     let sid = session_id.0.to_string();
@@ -7727,7 +7581,6 @@ async fn shutdown_propagates_auto_publish_persistence_error_retains_entry_and_cl
         "preview attachment cleanup must still run when pending persistence fails"
     );
 
-    // Dropping the trigger and retrying shutdown must persist the entry retained in memory.
     let persisted_rows: i64 = runtime
         .service(|services| async move {
             let before: i64 = sqlx::query_scalar(
@@ -7786,8 +7639,6 @@ async fn shutdown_propagates_auto_publish_persistence_error_retains_entry_and_cl
         "failed auto-publish key must be retained in memory for retry"
     );
 
-    // Runtime quit hook (`register_shutdown`) must also propagate persistence failure while still
-    // running preview attachment cleanup independently.
     let preview_file_b = preview_root.join("lease-b/preview.png");
     std::fs::create_dir_all(preview_file_b.parent().unwrap()).unwrap();
     std::fs::write(&preview_file_b, b"png").unwrap();
@@ -7971,8 +7822,6 @@ async fn auto_publish_survives_memo_edits_and_coalesces_concurrent_summary_edit_
         .await
         .unwrap();
 
-    // 1. Typing in the memo during an auto-publish lock wait does not bump share-source
-    //    `EditorRevisions`, so the queued summary update publishes on the first attempt.
     let publish_v2 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .and(wiremock::matchers::body_partial_json(json!({
@@ -7992,7 +7841,6 @@ async fn auto_publish_survives_memo_edits_and_coalesces_concurrent_summary_edit_
         .await
         .expect("memo-typing test flush did not complete")
         .unwrap();
-    // Memo typing writes to the memo document without bumping `EditorRevisions`.
     assert_eq!(revisions.current(&session_id), 0);
     drop(mutations_guard);
 
@@ -8003,9 +7851,6 @@ async fn auto_publish_survives_memo_edits_and_coalesces_concurrent_summary_edit_
     drop(publish_v2);
     assert_eq!(flush_calls.load(Ordering::SeqCst), 1);
 
-    // 2. A concurrent summary/title edit advances `EditorRevisions` during the lock wait: the
-    //    stale v3 flush defers safely without publishing v3, coalesces a replacement attempt,
-    //    flushes v4, and publishes v4.
     let sid = session_id.0.to_string();
     let v3_str = body_v3.to_string();
     runtime
@@ -8055,8 +7900,6 @@ async fn auto_publish_survives_memo_edits_and_coalesces_concurrent_summary_edit_
     drop(publish_v4);
     assert_eq!(flush_calls.load(Ordering::SeqCst), 3);
 
-    // 3. When a newer save is already queued while a stale flush finishes, coalescing must not
-    //    overwrite the newer save's debounce deadline with an earlier retry.
     let body_v5 = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Summary v5"}]}]});
     let sid = session_id.0.to_string();
     let v5_str = body_v5.to_string();
@@ -8095,8 +7938,6 @@ async fn auto_publish_survives_memo_edits_and_coalesces_concurrent_summary_edit_
     cloud.schedule_managed_share_auto_publish(session_id.clone(), Duration::from_secs(60));
     drop(mutations_guard);
 
-    // Wait longer than `AUTO_PUBLISH_STALE_RETRY_DELAY` (250ms) to prove the 60s newer save was
-    // preserved rather than overwritten.
     tokio::time::sleep(Duration::from_millis(400)).await;
     drop(no_early_put);
     assert!(super::sharing::has_active_auto_publish(&cloud.core));
@@ -8155,7 +7996,6 @@ async fn invite_reads_summary_title_before_invitation_rpc_so_concurrent_edit_doe
     impl wiremock::Respond for InviteRpcResponder {
         fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
             let idx = self.calls.fetch_add(1, Ordering::SeqCst);
-            // Simulate a concurrent summary/title edit arriving while the invitation RPC is in flight.
             self.epoch.fetch_add(1, Ordering::SeqCst);
             ResponseTemplate::new(200).set_body_json(json!([{
                 "invitation_id": self.invitations[idx],
@@ -8219,8 +8059,6 @@ async fn invite_reads_summary_title_before_invitation_rpc_so_concurrent_edit_doe
         .await
         .unwrap();
 
-    // 1. If the editor epoch advances during the invitation RPC, the pre-read title is reused and
-    //    both invitation emails in a multi-recipient ShareCommand::Invite still deliver cleanly.
     let inv_1 = uuid::Uuid::new_v4().to_string();
     let inv_2 = uuid::Uuid::new_v4().to_string();
     let put_mock = Mock::given(method("PUT"))
@@ -8273,8 +8111,6 @@ async fn invite_reads_summary_title_before_invitation_rpc_so_concurrent_edit_doe
     drop(email_1);
     drop(email_2);
 
-    // 2. If the flush is already stale BEFORE the invitation RPC runs, `invite_to_share` fails
-    //    with Busy before creating any invitation on the server.
     let no_invite_rpc = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/create_session_access_invitation"))
         .respond_with(ResponseTemplate::new(200))
@@ -8361,7 +8197,6 @@ async fn create_share_reflushes_outside_locks_after_concurrent_edit_and_keeps_co
             Box::pin(async move {
                 if let Some((sid, share_id, next_body)) = pending_write {
                     let cloud = cloud.expect("cloud wired into host");
-                    // Reflush must run outside both `Core::mutations` and `share_reconciliation`.
                     let mutations_guard = cloud
                         .core
                         .mutations
@@ -8434,7 +8269,6 @@ async fn create_share_reflushes_outside_locks_after_concurrent_edit_and_keeps_co
 
     impl wiremock::Respond for EditDuringCreateResponder {
         fn respond(&self, _: &wiremock::Request) -> ResponseTemplate {
-            // Simulate a summary edit arriving while `create_session_share` is in flight.
             self.epoch.fetch_add(1, Ordering::SeqCst);
             *self.pending_flush_write.lock().unwrap() = Some((
                 self.session_id.clone(),
@@ -8488,8 +8322,6 @@ async fn create_share_reflushes_outside_locks_after_concurrent_edit_and_keeps_co
     let scope_1 = seed_summary(&runtime, body_v1.clone()).await;
     let session_1 = scope_1.session_id.clone().unwrap();
 
-    // 1. Editing the summary while `create_session_share` is in flight reflushes outside both
-    //    locks and completes the initial rev-1 publish with the edited body.
     let create_1 = Mock::given(method("POST"))
         .and(path("/rest/v1/rpc/create_session_share"))
         .respond_with(EditDuringCreateResponder {
@@ -8553,8 +8385,6 @@ async fn create_share_reflushes_outside_locks_after_concurrent_edit_and_keeps_co
         "durable continuation must clear once initial publish commits"
     );
 
-    // 2. If reflush after `create_session_share` hits lock contention, the rev-0 share retains a
-    //    durable and scheduled continuation so it publishes as soon as contention clears.
     const SHARE_2: &str = "4b7f82f4-51a4-4ec3-b4c4-73486f5e8c22";
     let note_2 = runtime
         .create_note("Second shared note".into())
@@ -8667,7 +8497,6 @@ async fn create_share_reflushes_outside_locks_after_concurrent_edit_and_keeps_co
         "contended create-share reflush must schedule follow-up publication"
     );
 
-    // Releasing lock contention lets the scheduled continuation finish publishing rev 1.
     let _ = release_lock_tx.send(());
     crate::test_support::poll_until("the scheduled continuation to publish rev 1", async || {
         let pending_rows: i64 = runtime
@@ -8757,8 +8586,6 @@ async fn publish_retry_reflush_lock_contention_preserves_committed_publish_witho
                 if call == 1
                     && let Some(cloud) = cloud
                 {
-                    // Take `Core::mutations` while `reflush_editor` is flushing outside the lock,
-                    // simulating a competing worker winning the FIFO mutex during reflush.
                     let (acquired_tx, acquired_rx) = oneshot::channel();
                     let release_rx = release_lock_rx.lock().await.take();
                     tokio::spawn(async move {
@@ -9047,7 +8874,6 @@ async fn refresh_skips_auto_publish_replay_when_teardown_invalidates_ticket_befo
         .await
         .unwrap();
 
-    // Invalidated ticket or mismatched account must not enqueue replay and must keep the persisted row.
     let no_put = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .respond_with(ResponseTemplate::new(200))
@@ -9067,7 +8893,6 @@ async fn refresh_skips_auto_publish_replay_when_teardown_invalidates_ticket_befo
     assert!(!super::sharing::has_active_auto_publish(&cloud.core));
     drop(no_put);
 
-    // Persisted row remains intact and replays cleanly on a later valid `refresh(false)`.
     let publish_v2 = Mock::given(method("PUT"))
         .and(path(format!("/sync/shares/{SHARE}/snapshot")))
         .and(wiremock::matchers::body_partial_json(json!({
@@ -9237,8 +9062,6 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
     })
     .await;
 
-    // Saturate the remaining runtime service slots + bounded channel so the immediate recovery
-    // admission inside withdrawn `SignOut` receives `ServiceError::Busy`.
     let release_fillers = desktop_runtime::CancellationToken::new();
     let mut filler_replies = Vec::new();
     loop {
@@ -9260,8 +9083,6 @@ async fn withdrawn_sign_out_retries_sync_recovery_after_transient_service_queue_
         .unwrap();
     assert!(matches!(sign_out_result, Err(ServiceError::Cancelled)));
 
-    // Free capacity and release `Core::mutations`; the bounded retry must admit recovery and
-    // restart CloudSync automatically.
     release_fillers.cancel();
     let _ = release_copy_tx.send(());
     copy_task.await.unwrap().unwrap();
@@ -9336,8 +9157,6 @@ async fn a_rejected_refresh_token_is_sent_again_only_after_the_retry_window_or_w
     }
     drop(gateway);
 
-    // Once the retry window passes, the same token is tried again. The renewed session expires
-    // within lease's refresh margin, so the next lease refreshes again.
     auth.expire_refresh_rejection().await;
     let recovered = refresh("fixture-refresh", renewed("rotated-refresh", now() + 60))
         .mount_as_scoped(&server)
@@ -9361,7 +9180,6 @@ async fn a_rejected_refresh_token_is_sent_again_only_after_the_retry_window_or_w
     );
     drop(rejected);
 
-    // A different token, as a new sign-in or the CLI stores it, is sent at once.
     let mut signed_in = session(now().saturating_sub(300), "expired-token");
     signed_in["refresh_token"] = json!("signed-in-refresh");
     store
@@ -9410,7 +9228,6 @@ async fn automation_client_leases_refreshed_tokens_for_same_account_and_stops_af
     assert!(client.connections().await.unwrap().is_empty());
     drop(first);
 
-    // Renew the token for the same account without changing account identity.
     let refresh = Mock::given(method("POST"))
         .and(path("/auth/v1/token"))
         .and(query_param("grant_type", "refresh_token"))
@@ -9513,7 +9330,6 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
     .await
     .unwrap();
 
-    // 1. Plain-text 403 `subscription_required` from auth middleware surfaces Pro requirement.
     let pro_mock = Mock::given(method("POST"))
         .and(path("/nango/session"))
         .respond_with(ResponseTemplate::new(403).set_body_string("subscription_required"))
@@ -9526,7 +9342,6 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
     assert_eq!(err.to_string(), crate::product::integrations::PRO_REQUIRED);
     drop(pro_mock);
 
-    // 2. Plain-text 401 `invalid_token` surfaces expired session instead of malformed JSON.
     let auth_mock = Mock::given(method("POST"))
         .and(path("/nango/session"))
         .respond_with(ResponseTemplate::new(401).set_body_string("invalid_token"))
@@ -9539,7 +9354,6 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
     assert_eq!(err.to_string(), "Your session has expired. Sign in again");
     drop(auth_mock);
 
-    // 3. Reconnect falling back to `mode: "connect"` omits the stale `connection_id` in the URL.
     let fallback_mock = Mock::given(method("POST"))
         .and(path("/nango/session"))
         .and(body_json(json!({
@@ -9581,7 +9395,6 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
     let state = pairs["state"].clone();
     drop(urls);
 
-    // The page's callback counts only once, and only with the state this app sent.
     let callback = |query: &str| match desktop_runtime::deeplink::DeepLink::parse(&format!(
         "anarlog://integration/callback?integration_id=hubspot&status=success{query}"
     ))
@@ -9601,7 +9414,6 @@ async fn open_integration_surfaces_plain_text_auth_and_pro_errors_and_handles_re
         "&state={state}"
     ))));
 
-    // 4. Calendar reconnect fallback persists a reconnect-replacement marker; in-place reconnect does not.
     let calendar_fallback_mock = Mock::given(method("POST"))
         .and(path("/nango/session"))
         .and(body_json(json!({

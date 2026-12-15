@@ -26,9 +26,6 @@ impl Format {
     }
 }
 
-/// Replaces the characters file systems reject and those that break Obsidian `[[wikilinks]]`
-/// with `_`, and drops the trailing spaces and dots Windows strips. Returns `fallback` when
-/// nothing is left.
 pub fn sanitize_file_name(name: &str, fallback: &str) -> String {
     let safe = name
         .chars()
@@ -115,7 +112,6 @@ pub fn content(
         let body = document["body"]
             .as_str()
             .ok_or_else(|| failure("Document lacks body"))?;
-        // Generated summaries can be stored as Markdown, which exports as written.
         let markdown = match document["body_format"].as_str() {
             Some("markdown") => body.trim().to_owned(),
             Some("prosemirror_json") => {

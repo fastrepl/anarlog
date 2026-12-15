@@ -1,7 +1,3 @@
-//! Shipping's app toasts: `@anlg/ui` `toast.*` as `AppToaster` shows them on desktop
-//! (compact, stacked bottom-right). Any view posts one with [`show`] or a shorthand such as
-//! [`error`]; the main window renders the stack.
-
 use std::{
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
@@ -18,7 +14,6 @@ use gpui::{
 use crate::ui::a11y::Accessible;
 use crate::ui::theme::{MEDIUM, radius, system_font, theme};
 
-/// `TOAST_DURATIONS` in `@anlg/ui` toast.tsx.
 const SUCCESS: Duration = Duration::from_millis(3_000);
 const INFO: Duration = Duration::from_millis(4_000);
 const WARNING: Duration = Duration::from_millis(6_000);
@@ -51,14 +46,12 @@ struct ToastAction {
 #[derive(Clone)]
 enum Press {
     Run(Handler),
-    /// A click turns the button into this countdown; its handler runs once it fills.
     Countdown(Countdown),
 }
 
 #[derive(Clone)]
 struct Countdown {
     duration: Duration,
-    /// The button's label and its language for the whole seconds left.
     label: Rc<dyn Fn(u64) -> (String, &'static str)>,
     handler: TimeoutHandler,
 }
@@ -116,7 +109,6 @@ impl Toast {
         Self::new(Tone::Error, message, Some(ERROR))
     }
 
-    /// `toast.loading`: its bar pulses while the work runs.
     pub fn loading(message: impl Into<SharedString>) -> Self {
         Self {
             loading: true,
@@ -124,7 +116,6 @@ impl Toast {
         }
     }
 
-    /// Posting a toast with a visible toast's id replaces it in place.
     pub fn id(mut self, id: impl Into<SharedString>) -> Self {
         self.id = id.into();
         self
@@ -140,7 +131,6 @@ impl Toast {
         self
     }
 
-    /// The primary button; clicking it runs `handler` and dismisses the toast.
     pub fn action(
         mut self,
         label: impl Into<SharedString>,
@@ -154,7 +144,6 @@ impl Toast {
         self
     }
 
-    /// The primary button tagged with its own resolved display language for screen readers.
     pub fn localized_action(
         mut self,
         label: crate::i18n::LocalizedText,
@@ -168,10 +157,6 @@ impl Toast {
         self
     }
 
-    /// A primary button that asks for a moment first: clicking it turns the button into a
-    /// gauge that fills over `duration`, labelled by `counting` with the whole seconds left,
-    /// then runs `handler` and dismisses the toast. Clicking the gauge again cancels it, as
-    /// does the toast leaving or hiding, and the toast doesn't time out while it runs.
     pub fn countdown_action(
         mut self,
         label: crate::i18n::LocalizedText,
@@ -191,7 +176,6 @@ impl Toast {
         self
     }
 
-    /// Like shipping, an error toast never stays longer than five seconds unless it is sticky.
     pub fn duration(mut self, duration: Duration) -> Self {
         self.duration = Some(if self.tone == Tone::Error {
             duration.min(ERROR)
@@ -201,39 +185,31 @@ impl Toast {
         self
     }
 
-    /// `duration: Infinity`: the toast stays until dismissed. Toasts time out by default; only
-    /// an error or a required action with no other surface in the app opts out.
     pub fn sticky(mut self) -> Self {
         self.duration = None;
         self
     }
 
-    /// Without it the toast has no Dismiss button (`closeButton: false`).
     pub fn dismissible(mut self, dismissible: bool) -> Self {
         self.dismissible = dismissible;
         self
     }
 
-    /// The Dismiss button's label, such as Later.
     pub fn dismiss_label(mut self, label: crate::i18n::LocalizedText) -> Self {
         self.dismiss_label = Some(label);
         self
     }
 
-    /// Keeps the toast up after its action runs (`action.dismissOnClick: false`), for a
-    /// condition that only clears on its own, such as an expired session.
     pub fn keep_on_action(mut self) -> Self {
         self.action_dismisses = false;
         self
     }
 
-    /// Runs when the user dismisses the toast with its Dismiss button.
     pub fn on_dismiss(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Rc::new(handler));
         self
     }
 
-    /// Runs when the toast's timer runs out, not when it is dismissed, replaced or acted on.
     pub fn on_timeout(mut self, handler: impl Fn(&mut App) + 'static) -> Self {
         self.on_timeout = Some(Rc::new(handler));
         self
@@ -246,12 +222,10 @@ impl Toast {
 
 struct Item {
     toast: Toast,
-    /// Time left while the timer is stopped, or the full duration before it starts.
     remaining: Option<Duration>,
     deadline: Option<Instant>,
     expanded: bool,
     leaving: Option<Instant>,
-    /// When a click started the action's countdown.
     counting: Option<Instant>,
 }
 
@@ -278,7 +252,6 @@ impl Item {
 pub struct Toasts {
     items: Vec<Item>,
     hovered: bool,
-    /// Behind the main window's startup, lock or hand-off screen.
     hidden: bool,
     ticker: Option<Task<()>>,
 }
@@ -287,14 +260,12 @@ struct ToastStore(Entity<Toasts>);
 
 impl Global for ToastStore {}
 
-/// Creates the app-wide stack; the main window renders the returned view.
 pub fn install(cx: &mut App) -> Entity<Toasts> {
     let toasts = stack(cx);
     cx.set_global(ToastStore(toasts.clone()));
     toasts
 }
 
-/// A stack of a view's own, for toasts that belong to a window other than the main one.
 pub fn stack(cx: &mut App) -> Entity<Toasts> {
     cx.new(|_| Toasts {
         items: Vec::new(),
@@ -331,7 +302,6 @@ pub fn dismiss(id: &str, cx: &mut App) {
     });
 }
 
-/// Shorthands key the toast by its text, so repeating a message replaces it.
 pub fn error(message: impl Into<SharedString>, cx: &mut App) {
     let message = message.into();
     show(Toast::error(message.clone()).id(message), cx);
@@ -363,7 +333,6 @@ impl Toasts {
             .find(|existing| existing.toast.id == item.toast.id)
         {
             Some(existing) => {
-                // A loading toast that only moved its progress keeps counting down.
                 if existing.toast.loading && item.toast.loading && existing.leaving.is_none() {
                     item.remaining = existing.remaining;
                     item.deadline = existing.deadline;
@@ -376,9 +345,6 @@ impl Toasts {
         self.run_timers(now);
     }
 
-    /// Runs every timer except while the pointer is over the stack or the stack is hidden, and
-    /// those already leaving or counting down. A countdown stops once a newer card covers its
-    /// card or pushes it past the visible ones: its gauge, the only way to cancel it, is gone.
     fn run_timers(&mut self, now: Instant) {
         let held = self.hovered || self.hidden;
         let start = self.items.len().saturating_sub(VISIBLE);
@@ -405,8 +371,6 @@ impl Toasts {
         self.run_timers(now);
     }
 
-    /// A hidden stack loses its hover listener without a leave event, so it starts unhovered,
-    /// and a countdown would run out unseen, so it stops.
     fn hide(&mut self, hidden: bool, now: Instant) {
         self.hidden = hidden;
         if hidden {
@@ -422,8 +386,6 @@ impl Toasts {
         }
     }
 
-    /// The main window hides the stack behind its startup, lock and hand-off screens, where no
-    /// toast should time out unseen.
     pub(crate) fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         if self.hidden != hidden {
             self.hide(hidden, Instant::now());
@@ -448,7 +410,6 @@ impl Toasts {
         }
     }
 
-    /// Starts a countdown on the toast's action, or cancels the one running.
     fn toggle_countdown(&mut self, id: &str, now: Instant) -> bool {
         let Some(item) = self.items.iter_mut().find(|item| {
             item.toast.id.as_ref() == id && item.leaving.is_none() && item.countdown().is_some()
@@ -463,8 +424,6 @@ impl Toasts {
         true
     }
 
-    /// Starts expired toasts and filled countdowns leaving and drops those whose exit finished.
-    /// Returns the expired toasts' timeout handlers and the filled countdowns' actions.
     fn expire(&mut self, now: Instant) -> Vec<TimeoutHandler> {
         let mut timed_out = Vec::new();
         for item in self.items.iter_mut().filter(|item| item.leaving.is_none()) {
@@ -485,7 +444,6 @@ impl Toasts {
         }
         self.items
             .retain(|item| item.leaving.is_none_or(|left| now < left + EXIT));
-        // The last card left without a leave event from under a resting pointer.
         if self.items.is_empty() {
             self.hovered = false;
         }
@@ -518,7 +476,6 @@ impl Toasts {
                 }) else {
                     break;
                 };
-                // Outside the store's update: handlers may post or dismiss toasts.
                 cx.update(|cx| {
                     for handler in timed_out {
                         handler(cx);
@@ -568,9 +525,6 @@ impl Toasts {
     }
 }
 
-/// Hides the app's stack at once, as the main window does behind its lock gate when it next
-/// draws. A window the lock hides may not draw again, and nothing may time out or count down
-/// behind the lock.
 pub(crate) fn hide_for_lock(cx: &mut App) {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return;
@@ -578,12 +532,10 @@ pub(crate) fn hide_for_lock(cx: &mut App) {
     store.update(cx, |toasts, cx| toasts.set_hidden(true, cx));
 }
 
-/// What's left of a showing toast's timer, held while the pointer rests on the stack.
 pub(crate) fn time_left(id: &str, cx: &App) -> Option<Duration> {
     cx.try_global::<ToastStore>()?.0.read(cx).time_left(id)
 }
 
-/// Whether the toast with this id is on screen and not leaving.
 pub(crate) fn is_showing(id: &str, cx: &App) -> bool {
     cx.try_global::<ToastStore>()
         .is_some_and(|store| store.0.read(cx).showing(id))
@@ -621,8 +573,6 @@ pub(crate) fn trigger_action(id: &str, window: &mut Window, cx: &mut App) -> boo
     true
 }
 
-/// The toast's kind, shown as the colour of its leading bar and its timer. Each keeps 3:1
-/// against the card in light and dark.
 fn tone_color(tone: Tone, colors: &crate::ui::theme::Theme) -> Hsla {
     match tone {
         Tone::Info => rgb(0x2b7fff).into(),
@@ -632,7 +582,6 @@ fn tone_color(tone: Tone, colors: &crate::ui::theme::Theme) -> Hsla {
     }
 }
 
-/// The primary button leaves its fill to the caller.
 fn button(
     id: SharedString,
     label: SharedString,
@@ -658,8 +607,6 @@ fn button(
     if primary {
         button.text_color(colors.background)
     } else {
-        // Muted foreground falls below 4.5:1 on the dark card; 60% foreground clears it in both
-        // themes.
         button
             .text_color(colors.foreground.opacity(0.6))
             .hover(|style| style.text_color(colors.foreground))
@@ -683,8 +630,6 @@ impl Toasts {
         let expanded = item.expanded && !behind;
         let remaining = item.remaining(now);
         let color = tone_color(toast.tone, &colors);
-        // The kind's colour as a bar beside the text, like Upcoming's events. A loading toast's
-        // bar pulses in length, so its colour keeps full contrast.
         let fill = div().w_full().h_full().rounded(radius::FULL).bg(color);
         let fill = if toast.loading {
             fill.with_animation(
@@ -715,7 +660,6 @@ impl Toasts {
                 }
             })
         };
-        // Handlers run outside this store's update: they may post or dismiss toasts.
         let store = cx.entity().downgrade();
         let run = move |id: SharedString, handler: Option<Handler>, close: bool| {
             let store = store.clone();
@@ -732,7 +676,6 @@ impl Toasts {
         let mut actions = Vec::new();
         if !behind {
             if let Some(action) = toast.action.clone() {
-                // A running countdown counts its seconds down in the button.
                 let counting = item
                     .counting
                     .zip(item.countdown())
@@ -752,11 +695,6 @@ impl Toasts {
                     ),
                     None => (action.label, action.locale),
                 };
-                // The dark theme's primary is the popover color, so a primary fill would vanish
-                // into the card. Like the meeting notification's action button, the fill drains
-                // as the timer runs and holds with it, and fills as a countdown runs; Reduce
-                // Motion keeps a countdown's button solid. Hover dims only the part still to
-                // run, so the label keeps its contrast over the part that ran out.
                 let left = match counting {
                     Some((_, filled)) => (!cx.reduce_motion()).then_some(filled),
                     None => remaining.zip(toast.duration).map(|(left, total)| {
@@ -811,7 +749,6 @@ impl Toasts {
         let width = (window.viewport_size().width - px(32.)).min(px(WIDTH));
         let card = div()
             .id(SharedString::from(format!("toast-{id}")))
-            // Sonner's toasts are live regions; errors interrupt.
             .a11y_status_language(
                 toast.message.clone(),
                 toast.tone == Tone::Error,
@@ -833,9 +770,6 @@ impl Toasts {
             .text_color(colors.popover_foreground)
             .shadow_md()
             .when(!behind, |card| card.on_click(toggle))
-            // A card stacked behind shows only its top edge, above the stack's occluded bounds.
-            // The edge keeps clicks from what lies beneath, and covers nothing the stack's hover
-            // needs.
             .when(behind, |card| {
                 card.child(
                     div()
@@ -943,7 +877,6 @@ impl Render for Toasts {
         let start = self.items.len().saturating_sub(VISIBLE);
         let count = self.items.len() - start;
         let stacked = count > 1 && !self.hovered;
-        // A collapsed stack shows only its front card's action and countdown.
         let shown = if stacked { self.items.len() - 1 } else { start };
         if self.items[shown..].iter().any(|item| {
             (item.deadline.is_some() || item.counting.is_some()) && item.toast.action.is_some()
@@ -970,7 +903,6 @@ impl Render for Toasts {
                         .flex_col()
                         .when(!stacked, |stack| stack.gap(px(8.)))
                         .occlude()
-                        // Typing doesn't release a resting pointer's hold on the timers.
                         .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             if this.hovered != *hovered {
@@ -1012,7 +944,6 @@ mod tests {
         toasts.insert(Toast::info("Loading").id("c").sticky(), start);
         toasts.insert(Toast::warning("Careful").id("d"), start);
 
-        // Errors are capped at five seconds; success lasts three.
         let leaving = |toasts: &Toasts, id: &str| {
             toasts
                 .items
@@ -1078,13 +1009,11 @@ mod tests {
             start,
         );
 
-        // Nothing times out while the pointer rests on the stack, from 1 s to 30 s.
         toasts.hover(true, at(1));
         toasts.insert(Toast::loading("Downloading (50%)").id("download"), at(2));
         toasts.expire(at(30));
         assert_eq!(showing(&toasts), ["info", "download", "opt-out"]);
 
-        // Then each runs out the 3 s it had left; new progress didn't restart the download's.
         toasts.hover(false, at(30));
         assert!(toasts.expire(at(32)).is_empty());
         assert_eq!(showing(&toasts), ["info", "download", "opt-out"]);
@@ -1099,7 +1028,6 @@ mod tests {
             "a sticky toast outlasts every timer"
         );
 
-        // Behind the lock screen nothing times out unseen.
         toasts.hide(true, at(33));
         toasts.insert(Toast::success("Saved").id("saved"), at(33));
         toasts.expire(at(60));
@@ -1108,8 +1036,6 @@ mod tests {
         toasts.expire(at(63));
         assert_eq!(showing(&toasts), ["opt-out"]);
 
-        // Dismissing the last card under the pointer runs no timeout handler and leaves no hold
-        // on the next toast.
         toasts.hover(true, at(63));
         assert!(toasts.dismiss("opt-out", at(63)));
         assert!(toasts.expire(at(64)).is_empty());
@@ -1122,7 +1048,6 @@ mod tests {
     fn a_countdown_action_acts_only_once_its_gauge_fills_after_a_click(
         cx: &mut gpui::TestAppContext,
     ) {
-        // The store takes each moment as an argument, so the test clock is only a fixed origin.
         let start = cx.executor().now();
         let at = |ms: u64| start + Duration::from_millis(ms);
         let restart = || {
@@ -1137,13 +1062,10 @@ mod tests {
         };
         let mut toasts = store();
 
-        // Without a click it only times out.
         toasts.insert(restart(), at(0));
         assert!(toasts.expire(at(10_000)).is_empty());
         assert!(!toasts.showing("update"));
 
-        // A click 2 s in holds the toast's timeout; the gauge fills 3 s later, past it, and
-        // its action runs once as the toast leaves.
         toasts.insert(restart(), at(10_000));
         assert!(toasts.toggle_countdown("update", at(12_000)));
         assert!(toasts.expire(at(14_900)).is_empty());
@@ -1152,7 +1074,6 @@ mod tests {
         assert!(!toasts.showing("update"));
         assert!(toasts.expire(at(16_000)).is_empty());
 
-        // Clicking the gauge again cancels it, and the timeout resumes with the 2 s it had.
         toasts.insert(restart(), at(20_000));
         toasts.toggle_countdown("update", at(22_000));
         assert!(toasts.toggle_countdown("update", at(24_000)));
@@ -1161,13 +1082,11 @@ mod tests {
         assert!(toasts.expire(at(26_000)).is_empty(), "it only times out");
         assert!(!toasts.showing("update"));
 
-        // Later, or the registry taking the toast down for a meeting, cancels it.
         toasts.insert(restart(), at(30_000));
         toasts.toggle_countdown("update", at(30_000));
         assert!(toasts.dismiss("update", at(31_000)));
         assert!(toasts.expire(at(40_000)).is_empty());
 
-        // So does the lock screen hiding the stack; the toast comes back offering Restart.
         toasts.insert(restart(), at(40_000));
         toasts.toggle_countdown("update", at(40_000));
         toasts.hide(true, at(41_000));
@@ -1200,7 +1119,6 @@ mod tests {
 
         cx.update(crate::application::lock::lock_app);
 
-        // Neither the countdown nor the toast's own timeout runs out behind the lock.
         let (acted, showing) = cx.update(|cx| {
             store.update(cx, |toasts, _| {
                 let acted = toasts.expire(start + Duration::from_secs(10)).len();
@@ -1237,12 +1155,10 @@ mod tests {
             (acted, toasts.showing("update"))
         };
 
-        // The expanded stack under the pointer keeps the gauge in view, so it still acts.
         assert_eq!(
             counting_under(Toast::info("Saved").id("saved"), None),
             (1, false)
         );
-        // Leaving it collapses the stack behind the newer card, and the countdown stops.
         assert_eq!(
             counting_under(Toast::info("Saved").id("saved"), Some(1_500)),
             (0, true)
@@ -1320,7 +1236,6 @@ mod tests {
             "activating Discard must run the discard handler"
         );
 
-        // Once the exit animation finishes, the toast disappears from the rendered tree.
         std::thread::sleep(EXIT + Duration::from_millis(50));
         window
             .platform

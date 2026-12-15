@@ -1,7 +1,3 @@
-//! Shipping's note share popover: `SessionShareButton` (`session-sharing/index.tsx`) with its
-//! draft panel, signed-out gate, Pro upsell and management panel, the invite form, general
-//! access select and copy-link split button.
-
 use std::{
     sync::{Arc, LazyLock},
     time::Duration,
@@ -124,26 +120,15 @@ pub struct SharePopover {
     mode: Mode,
     menu: Option<Menu>,
     pending: Option<Pending>,
-    /// The cloud read of this note's share is in flight.
     loading: bool,
     load_failed: bool,
     error: Option<SharedString>,
-    /// The access the user just picked, shown until the refreshed share confirms it.
     optimistic: Option<GeneralAccess>,
-    /// The recap selection last looked up; `None` asks again.
     recap_lookup: Option<Vec<String>>,
-    /// The part of a looked-up selection a recap reaches without an invitation. `None` until an
-    /// answer lands, or when the API doesn't say, so nobody is named as getting access.
     recap_recipients: Option<Arc<[String]>>,
-    /// The answer for `recap_lookup` has landed; Send waits for it so the line under the picker
-    /// names everyone Send invites.
     recap_answered: bool,
-    /// The lookup failed; Send waits until Try again gets an answer.
     recap_failed: bool,
-    /// Counts lookups and resets, so only the latest lookup's answer is kept.
     recap_generation: u64,
-    /// The stored `share_recap_footer` preference behind the footer switch, once read. Send
-    /// waits for it, so a recap never carries a footer the sender turned off.
     recap_footer: Option<Setting>,
     recap_footer_saving: bool,
     _recap_footer_watch: Task<()>,
@@ -240,8 +225,6 @@ impl SharePopover {
         this
     }
 
-    /// Reads the note's people and the account's shared workspaces from the library, then
-    /// the share itself from the cloud.
     fn load(&mut self, cx: &mut Context<Self>) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
@@ -402,7 +385,6 @@ impl SharePopover {
         .detach();
     }
 
-    /// People who already have access are not suggested again.
     fn exclude_invited(&mut self, cx: &App) {
         let owner = account::current(cx)
             .user
@@ -421,8 +403,6 @@ impl SharePopover {
         self.invite.excluded = excluded;
     }
 
-    /// Asks which of the recap's chips can already open the note. Only the latest lookup's
-    /// answer is kept.
     fn look_up_recap_recipients(&mut self, selected: Vec<String>, cx: &mut Context<Self>) {
         self.recap_lookup = Some(selected.clone());
         self.recap_answered = false;
@@ -467,8 +447,6 @@ impl SharePopover {
         .detach();
     }
 
-    /// Follows the stored recap footer preference, which another device can change. Like the
-    /// app lock's watch, any read error drops the subscription and a fresh one reads again.
     fn watch_recap_footer(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Task<()> {
         const RETRY: Duration = Duration::from_millis(500);
         const MAX_RETRY: Duration = Duration::from_secs(10);
@@ -478,8 +456,6 @@ impl SharePopover {
                 match async { settings::watch(&runtime)?.receive().await }.await {
                     Ok(mut watch) => {
                         loop {
-                            // Read the snapshot first, so the error behind its bump is already
-                            // queued, and never apply a failed read's rows.
                             let snapshot = watch.snapshots.borrow_and_update().clone();
                             if let Some(error) = watch
                                 .terminal_error()
@@ -538,7 +514,6 @@ impl SharePopover {
             let _ = this.update(cx, |this, cx| {
                 this.recap_footer_saving = false;
                 match saved {
-                    // A read the watch applied meanwhile holds this save or a newer change.
                     Ok(setting) if this.recap_footer.as_ref() == Some(&base) => {
                         this.recap_footer = Some(setting)
                     }
@@ -554,14 +529,12 @@ impl SharePopover {
         cx.notify();
     }
 
-    /// Drops the recap lookup and any answer still on its way, so the picker asks again.
     fn forget_recap_lookup(&mut self) {
         self.recap_lookup = None;
         self.recap_recipients = None;
         self.recap_generation += 1;
     }
 
-    /// The trigger the popover hangs from; clicks on it toggle instead of dismissing.
     pub fn set_trigger(&mut self, bounds: Bounds<Pixels>) {
         self.areas.trigger = Some(bounds);
     }
@@ -604,134 +577,131 @@ impl SharePopover {
         self.error = None;
         self.menu = None;
         let cancel = self.cancel.clone();
-        cx.spawn(async move |this, cx| {
-            match command.clone() {
-                PopoverShareCommand::ToggleAttachment {
-                    attachment_id,
-                    included,
-                } => {
-                    let result = cloud
-                        .toggle_shared_attachment(
-                            scope.clone(),
-                            attachment_id.to_string(),
-                            included,
-                            cancel.clone(),
-                        )
-                        .await;
-                    if cancel.is_cancelled() {
-                        return;
+        cx.spawn(async move |this, cx| match command.clone() {
+            PopoverShareCommand::ToggleAttachment {
+                attachment_id,
+                included,
+            } => {
+                let result = cloud
+                    .toggle_shared_attachment(
+                        scope.clone(),
+                        attachment_id.to_string(),
+                        included,
+                        cancel.clone(),
+                    )
+                    .await;
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let refreshed = if result.is_ok()
+                    || matches!(result, Err(desktop_runtime::ServiceError::Conflict))
+                {
+                    Some(cloud.share_overview(scope).await)
+                } else {
+                    None
+                };
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    this.pending = None;
+                    match result {
+                        Ok(published) => {
+                            let local_to_shared = match_shared_attachments_to_local(
+                                &this.local_attachments,
+                                &published,
+                            );
+                            if let Some(audio) = this
+                                .local_attachments
+                                .iter()
+                                .find(|att| att.source_type == "session_audio")
+                            {
+                                this.published_audio_id = local_to_shared
+                                    .get(&audio.id)
+                                    .map(|id| Arc::from(id.as_str()));
+                            } else if this
+                                .published_audio_id
+                                .as_deref()
+                                .is_some_and(|id| !published.iter().any(|att| att.id == id))
+                            {
+                                this.published_audio_id = None;
+                            }
+                            this.shared_attachments = published.into();
+                            if let Some(Ok(share)) = refreshed {
+                                remember(this.session.clone(), share, cx);
+                            }
+                            this.exclude_invited(cx);
+                        }
+                        Err(error) => {
+                            if matches!(error, desktop_runtime::ServiceError::Conflict)
+                                && let Some(Ok(share)) = refreshed
+                            {
+                                remember(this.session.clone(), share, cx);
+                            }
+                            this.error = Some(i18n::t_shared(failure_message(&command), cx));
+                        }
                     }
-                    let refreshed = if result.is_ok()
-                        || matches!(result, Err(desktop_runtime::ServiceError::Conflict))
-                    {
-                        Some(cloud.share_overview(scope).await)
-                    } else {
-                        None
-                    };
-                    if cancel.is_cancelled() {
-                        return;
-                    }
-                    let _ = this.update(cx, |this, cx| {
-                        this.pending = None;
-                        match result {
-                            Ok(published) => {
-                                let local_to_shared = match_shared_attachments_to_local(
-                                    &this.local_attachments,
-                                    &published,
+                    cx.notify();
+                });
+            }
+            PopoverShareCommand::Cloud(cloud_command) => {
+                let result = cloud.share_command(scope, cloud_command.clone()).await;
+                if cancel.is_cancelled() {
+                    return;
+                }
+                let _ = this.update(cx, |this, cx| {
+                    this.pending = None;
+                    this.optimistic = None;
+                    this.forget_recap_lookup();
+                    match result {
+                        Ok(refreshed) => {
+                            if let ShareCommand::Invite(emails) = &cloud_command {
+                                for email in emails {
+                                    this.invite.remove(email);
+                                }
+                                this.query.update(cx, |q, cx| q.set_text(String::new(), cx));
+                            }
+                            if let ShareCommand::EmailRecap {
+                                recipients: emails, ..
+                            } = &cloud_command
+                            {
+                                for email in emails {
+                                    this.email.remove(email);
+                                }
+                                this.email_query
+                                    .update(cx, |q, cx| q.set_text(String::new(), cx));
+                                let message = i18n::t_resolved(
+                                    if emails.len() > 1 {
+                                        "Meeting notes sent."
+                                    } else {
+                                        "Meeting note sent."
+                                    },
+                                    cx,
                                 );
-                                if let Some(audio) = this
-                                    .local_attachments
-                                    .iter()
-                                    .find(|att| att.source_type == "session_audio")
-                                {
-                                    this.published_audio_id = local_to_shared
-                                        .get(&audio.id)
-                                        .map(|id| Arc::from(id.as_str()));
-                                } else if this
-                                    .published_audio_id
-                                    .as_deref()
-                                    .is_some_and(|id| !published.iter().any(|att| att.id == id))
-                                {
-                                    this.published_audio_id = None;
-                                }
-                                this.shared_attachments = published.into();
-                                if let Some(Ok(share)) = refreshed {
-                                    remember(this.session.clone(), share, cx);
-                                }
-                                this.exclude_invited(cx);
+                                crate::application::toasts::show(
+                                    crate::application::toasts::Toast::success(message.text)
+                                        .locale(message.locale),
+                                    cx,
+                                );
                             }
-                            Err(error) => {
-                                if matches!(error, desktop_runtime::ServiceError::Conflict)
-                                    && let Some(Ok(share)) = refreshed
-                                {
-                                    remember(this.session.clone(), share, cx);
-                                }
-                                this.error = Some(i18n::t_shared(failure_message(&command), cx));
+                            if let ShareCommand::Remove(entry) = &cloud_command
+                                && let Some(email) = &entry.email
+                            {
+                                this.invite.restore(email);
                             }
+                            if let Ok(share) = refreshed {
+                                remember(this.session.clone(), share, cx);
+                            }
+                            this.exclude_invited(cx);
                         }
-                        cx.notify();
-                    });
-                }
-                PopoverShareCommand::Cloud(cloud_command) => {
-                    let result = cloud.share_command(scope, cloud_command.clone()).await;
-                    if cancel.is_cancelled() {
-                        return;
+                        Err(error) => {
+                            let message =
+                                recap_failure(&error).unwrap_or_else(|| failure_message(&command));
+                            this.error = Some(i18n::t_shared(message, cx))
+                        }
                     }
-                    let _ = this.update(cx, |this, cx| {
-                        this.pending = None;
-                        this.optimistic = None;
-                        this.forget_recap_lookup();
-                        match result {
-                            Ok(refreshed) => {
-                                if let ShareCommand::Invite(emails) = &cloud_command {
-                                    for email in emails {
-                                        this.invite.remove(email);
-                                    }
-                                    this.query.update(cx, |q, cx| q.set_text(String::new(), cx));
-                                }
-                                if let ShareCommand::EmailRecap {
-                                    recipients: emails, ..
-                                } = &cloud_command
-                                {
-                                    for email in emails {
-                                        this.email.remove(email);
-                                    }
-                                    this.email_query
-                                        .update(cx, |q, cx| q.set_text(String::new(), cx));
-                                    let message = i18n::t_resolved(
-                                        if emails.len() > 1 {
-                                            "Meeting notes sent."
-                                        } else {
-                                            "Meeting note sent."
-                                        },
-                                        cx,
-                                    );
-                                    crate::application::toasts::show(
-                                        crate::application::toasts::Toast::success(message.text)
-                                            .locale(message.locale),
-                                        cx,
-                                    );
-                                }
-                                if let ShareCommand::Remove(entry) = &cloud_command
-                                    && let Some(email) = &entry.email
-                                {
-                                    this.invite.restore(email);
-                                }
-                                // The command took effect; a failed read-back keeps the last known share.
-                                if let Ok(share) = refreshed {
-                                    remember(this.session.clone(), share, cx);
-                                }
-                                this.exclude_invited(cx);
-                            }
-                            Err(error) => {
-                                let message = recap_failure(&error)
-                                    .unwrap_or_else(|| failure_message(&command));
-                                this.error = Some(i18n::t_shared(message, cx))
-                            }
-                        }
-                        cx.notify();
-                    });
-                }
+                    cx.notify();
+                });
             }
         })
         .detach();
@@ -768,8 +738,6 @@ impl SharePopover {
         self.run(Pending::Invite, ShareCommand::Invite(emails), cx);
     }
 
-    /// Send with an address still in the field makes it a chip first, so the line under the
-    /// picker names it before anything is sent; typed text never leaves the device.
     fn submit_email(&mut self, cx: &mut Context<Self>) {
         let typed = self.email_query.read(cx).buffer.text.clone();
         if !self.email.can_submit(&typed) {
@@ -798,7 +766,6 @@ impl SharePopover {
     }
 }
 
-/// A recap failure that says what to do next, shown instead of the generic one.
 fn recap_failure(error: &ServiceError) -> Option<&'static str> {
     let ServiceError::Failed(message) = error else {
         return None;
@@ -900,7 +867,6 @@ impl Render for SharePopover {
     }
 }
 
-/// Records an element's bounds while it is laid out (place it as an absolute child).
 fn track(entity: Entity<SharePopover>, slot: fn(&mut Areas, Bounds<Pixels>)) -> impl IntoElement {
     canvas(
         move |bounds, _, cx| entity.update(cx, |this, _| slot(&mut this.areas, bounds)),
@@ -910,8 +876,6 @@ fn track(entity: Entity<SharePopover>, slot: fn(&mut Areas, Bounds<Pixels>)) -> 
     .inset_0()
 }
 
-/// Hangs `popover` under its trigger, right-aligned 8px below it (`align="end" sideOffset={8}`).
-/// Render it as the last child of the trigger, which must be `relative`.
 pub fn anchor(popover: Entity<SharePopover>) -> impl IntoElement {
     let trigger = popover.clone();
     div()
@@ -955,7 +919,6 @@ pub(super) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// `PopoverContent variant="app"` wrapping an `AppFloatingPanel`.
 pub(super) fn floating(width: f32, colors: Theme, window: &Window) -> (Div, Div) {
     let max = (f32::from(window.viewport_size().height) - 74.).min(530.);
     (
@@ -991,7 +954,6 @@ fn small_label(text: impl Into<SharedString>, colors: Theme) -> Div {
         .child(text.into())
 }
 
-/// A person row: avatar, name over a muted detail, then trailing content.
 fn person_row(
     id: impl Into<gpui::ElementId>,
     label: &str,
@@ -1047,7 +1009,6 @@ fn status(text: impl Into<SharedString>, colors: Theme) -> Div {
         .child(text.into())
 }
 
-/// A select's floating list (`SelectContent`): 18px corners, 4px padding.
 pub(super) fn select_list(width: f32, colors: Theme) -> Div {
     div()
         .min_w(px(width.max(128.)))
@@ -1062,7 +1023,6 @@ pub(super) fn select_list(width: f32, colors: Theme) -> Div {
         .shadow_md()
 }
 
-/// A `SelectItem`: 14px corners, the check at the right for the selected value.
 pub(super) fn select_item(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -1249,8 +1209,6 @@ impl SharePopover {
     ) -> impl IntoElement {
         let colors = theme(window);
         let (chrome, panel) = floating(380., colors, window);
-        // Draft: everything waits for the share read and needs Pro. Managed: invites and wider
-        // access also wait while the web and desktop copies conflict.
         let can_publish = match &share {
             Some(share) => paid && !share.conflict,
             None => !gated && !self.loading && paid,
@@ -1333,8 +1291,6 @@ impl SharePopover {
         chrome.child(
             panel
                 .child(if gated {
-                    // Shipping blurs the inert draft under the gate; native views cannot blur,
-                    // so it is faded instead.
                     content.opacity(0.4).into_any_element()
                 } else {
                     content.into_any_element()
@@ -1392,7 +1348,6 @@ impl SharePopover {
             )
     }
 
-    /// A failed read and its Try again button.
     fn retry_banner(
         &self,
         id: &'static str,
@@ -1640,7 +1595,6 @@ impl SharePopover {
                     .rounded(radius::FULL)
                     .border_1()
                     .border_color(colors.input)
-                    // GPUI paints shadows under the box, so it needs the panel's own fill.
                     .bg(colors.app_floating_panel)
                     .shadow_xs()
                     .text_xs()
@@ -1674,7 +1628,6 @@ impl SharePopover {
             )
     }
 
-    /// Contacts whose name or email contains the typed text, while it is not an address.
     fn suggestions(&self, invite: &Invite, typed: &str) -> Vec<Recipient> {
         let normalized = typed.trim().to_lowercase();
         if normalized.is_empty() || is_invite_email(&normalized) {
@@ -2113,8 +2066,6 @@ impl SharePopover {
         let recipients = self.email.recipients();
         let typed = self.email_query.read(cx).buffer.text.clone();
         let suggestions = self.suggestions(&self.email, &typed);
-        // Picks, removals, committed addresses and late-loading participants all change the chips,
-        // so the lookup follows them from here. Typed text stays on the device until it's a chip.
         let selected = self.email.emails("");
         if self.recap_lookup.as_ref() != Some(&selected) {
             self.look_up_recap_recipients(selected.clone(), cx);
@@ -2273,8 +2224,6 @@ impl SharePopover {
             (None, Some(share)) => share.general.clone(),
             (None, None) => default_general_access(&self.default_access, &workspaces),
         };
-        // The draft's select waits for the share read and Pro; a managed share's needs only
-        // its management data.
         let disabled = match share {
             Some(_) => false,
             None => gated || self.loading || !paid,
@@ -2357,7 +2306,6 @@ impl SharePopover {
                     .relative()
                     .flex_shrink_0()
                     .child(
-                        // Shipping draws this border as a squircle overlay, so it takes no space.
                         div()
                             .relative()
                             .h(px(28.))
@@ -2459,7 +2407,6 @@ impl SharePopover {
     ) -> Div {
         let pick = |target: GeneralAccess| {
             cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
-                // The draft keeps "Only people invited" as its starting point until an action.
                 if !managed && target == GeneralAccess::Restricted {
                     this.menu = None;
                     cx.notify();
@@ -2555,8 +2502,6 @@ impl SharePopover {
                     .border_color(colors.app_floating_border)
                     .bg(colors.app_floating_panel)
                     .text_color(colors.popover_foreground)
-                    // Slack recaps stay hidden until its connection, channels and send are
-                    // ported from shipping's delivery panel.
                     .child(
                         item(
                             "share-recap-email",
@@ -2576,7 +2521,6 @@ impl SharePopover {
 }
 
 impl SharePopover {
-    /// Shown while web and desktop edits conflict; inviting waits until one copy wins.
     fn conflict_banner(
         &self,
         paid: bool,
@@ -2770,8 +2714,6 @@ mod tests {
         }
     }
 
-    /// Answers a recap lookup, after a delay, with the asked addresses the share reaches now,
-    /// or fails while that is `None`.
     struct Reaches(Arc<Mutex<Option<Vec<&'static str>>>>);
 
     impl Respond for Reaches {
@@ -2811,7 +2753,6 @@ mod tests {
         panic!("share popover did not settle");
     }
 
-    /// Lets any request the last change started land.
     fn idle(cx: &mut gpui::VisualTestContext) {
         for _ in 0..40 {
             cx.run_until_parked();
@@ -2835,7 +2776,6 @@ mod tests {
     }
 
     impl Fixture {
-        /// The body of every recap lookup so far.
         fn lookups(&self) -> Vec<Value> {
             self.rt
                 .block_on(self.server.received_requests())
@@ -2852,8 +2792,6 @@ mod tests {
         }
     }
 
-    /// A signed-in Pro account's share popover, in Email mode, on a note shared with
-    /// `general` access, against a server whose recap lookup answers from `reaches`.
     fn open_email<'a>(
         cx: &'a mut gpui::TestAppContext,
         general: (&str, Option<&str>),
@@ -2992,7 +2930,6 @@ mod tests {
         )
     }
 
-    /// The picker has the answer for exactly these chips, so Send may go.
     fn answered(
         popover: &Entity<SharePopover>,
         cx: &mut gpui::VisualTestContext,
@@ -3012,7 +2949,6 @@ mod tests {
 
     #[gpui::test]
     fn recap_picker_asks_again_after_general_access_changes(cx: &mut gpui::TestAppContext) {
-        // Priya is a member of the workspace the note is shared with.
         let (mut fixture, popover, cx) = open_email(cx, ("workspace", Some(WORKSPACE)), &[PRIYA]);
         popover.update(cx, |p, cx| {
             p.email.commit(PRIYA);
@@ -3025,7 +2961,6 @@ mod tests {
             "a workspace member gets the recap without an invitation"
         );
 
-        // Restricting the note takes Priya's access away while she stays selected.
         *fixture.reaches.lock().unwrap() = Some(Vec::new());
         fixture.management = fixture
             .rt
@@ -3074,12 +3009,10 @@ mod tests {
             idle(cx);
         };
 
-        // A typed address, even a complete one, stays on the device.
         type_in(cx, "lee@contoso.e");
         type_in(cx, "lee@contoso.example");
         assert_eq!(fixture.lookups(), Vec::<Value>::new());
 
-        // Enter makes it a chip, which is looked up once.
         popover.update(cx, |p, cx| {
             p.email_query
                 .update(cx, |_, cx| cx.emit(InputEvent::Submitted))
@@ -3090,8 +3023,6 @@ mod tests {
             vec![json!({"p_share_id": SHARE, "p_emails": [LEE]})]
         );
 
-        // Send with an address still typed makes it a chip and waits for its lookup instead
-        // of sending.
         type_in(cx, SAM);
         popover.update(cx, |p, cx| p.submit_email(cx));
         assert!(
@@ -3114,7 +3045,6 @@ mod tests {
 
     #[gpui::test]
     fn recap_picker_ignores_an_answer_from_before_a_share_change(cx: &mut gpui::TestAppContext) {
-        // Priya is a member of the workspace the note is shared with.
         let (mut fixture, popover, cx) = open_email(cx, ("workspace", Some(WORKSPACE)), &[PRIYA]);
         popover.update(cx, |p, cx| {
             p.email.commit(PRIYA);
@@ -3122,7 +3052,6 @@ mod tests {
         });
         settle(cx, |_| fixture.lookups().len() == 1);
 
-        // The note is restricted while that lookup's answer is still on its way.
         *fixture.reaches.lock().unwrap() = Some(Vec::new());
         fixture.management = fixture
             .rt
@@ -3174,7 +3103,6 @@ mod tests {
             "the picker offers Try again"
         );
 
-        // Try again asks once more, and its answer names Lee.
         *fixture.reaches.lock().unwrap() = Some(Vec::new());
         popover.update(cx, |p, cx| {
             p.forget_recap_lookup();
@@ -3201,7 +3129,6 @@ mod tests {
         });
         settle(cx, |_| fixture.lookups().len() == 1);
 
-        // An account refresh reloads the popover while that lookup's answer is on its way.
         popover.update(cx, |p, cx| p.load(cx));
         settle(cx, |cx| answered(&popover, cx, &[LEE]));
         assert_eq!(
@@ -3226,7 +3153,6 @@ mod tests {
             "recaps carry the footer by default"
         );
 
-        // Send waits while a footer choice is still saving, so the email matches the switch.
         popover.update(cx, |p, cx| {
             p.email.commit(LEE);
             p.recap_footer_saving = true;
@@ -3273,8 +3199,6 @@ mod tests {
         );
     }
 
-    /// A footer watch whose first read failed let Send use the default and never read again, so
-    /// recaps carried the footer the account had turned off until that preference changed.
     #[gpui::test]
     fn recap_footer_choice_is_read_again_after_a_failed_read(cx: &mut gpui::TestAppContext) {
         let (_fixture, popover, cx) = open_email(cx, ("restricted", None), &[]);
@@ -3300,7 +3224,6 @@ mod tests {
             .unwrap()
         };
 
-        // The popover opens again while settings reads fail, and Send waits for the choice.
         alter("ALTER TABLE managed_app_settings RENAME TO managed_app_settings_hidden");
         let (reopened, cx) = cx.add_window_view(|window, cx| {
             SharePopover::new(SessionId("s-recap".into()), runtime.clone(), window, cx)
@@ -3319,7 +3242,6 @@ mod tests {
         );
         assert_eq!(footer(&reopened, cx), None);
 
-        // Reads recover with the preference unchanged, and later recaps leave the footer off.
         alter("ALTER TABLE managed_app_settings_hidden RENAME TO managed_app_settings");
         settle(cx, |cx| {
             cx.executor().advance_clock(Duration::from_secs(1));

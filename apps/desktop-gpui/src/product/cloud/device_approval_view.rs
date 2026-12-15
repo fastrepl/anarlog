@@ -1,8 +1,3 @@
-//! The prompt that asks before another device gets this account's recovery key. The user
-//! continues, checks that both devices show the same verification code, then approves or
-//! denies. The app raises it for new requests with [`ask`]; the Sync page opens it with
-//! [`review`].
-
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use chrono::Local;
@@ -32,13 +27,9 @@ const CODE_POLL: Duration = Duration::from_secs(2);
 
 enum Step {
     Ask,
-    /// Waiting for the new device to reveal its nonce.
     Waiting,
     Code(Zeroizing<String>),
-    Failed {
-        message: String,
-        deny: bool,
-    },
+    Failed { message: String, deny: bool },
 }
 
 struct Prompt {
@@ -53,8 +44,6 @@ struct Prompt {
 #[derive(Default)]
 pub struct DeviceApproval {
     prompt: Option<Prompt>,
-    /// Requests the user answered or put off in this session, by ID and commitment: a request
-    /// the new device restarted asks again.
     dismissed: HashSet<(Arc<str>, Arc<str>)>,
     use_24_hour_time: bool,
     timezone: Option<Tz>,
@@ -64,14 +53,12 @@ struct Store(Entity<DeviceApproval>);
 
 impl Global for Store {}
 
-/// Creates the app-wide prompt; the main window renders the returned view.
 pub fn install(cx: &mut App) -> Entity<DeviceApproval> {
     let view = cx.new(|_| DeviceApproval::default());
     cx.set_global(Store(view.clone()));
     view
 }
 
-/// Asks about the first request the user hasn't answered or put off in this session.
 pub fn ask(requests: Vec<DeviceRequest>, cx: &mut App) {
     update(cx, |this, cx| {
         if let Some(request) = requests.into_iter().find(|request| {
@@ -84,7 +71,6 @@ pub fn ask(requests: Vec<DeviceRequest>, cx: &mut App) {
     });
 }
 
-/// Opens the prompt for a request the user picked on the Sync page.
 pub fn review(request: DeviceRequest, cx: &mut App) {
     update(cx, |this, cx| this.open(request, cx));
 }
@@ -189,7 +175,6 @@ impl DeviceApproval {
         );
     }
 
-    /// Checks for the new device's code now, then every 2 seconds until it arrives.
     fn wait_for_code(&mut self, cx: &mut Context<Self>) {
         let Some(prompt) = &mut self.prompt else {
             return;
@@ -210,7 +195,6 @@ impl DeviceApproval {
                                 }
                                 false
                             }
-                            // Not revealed yet, or a failed check that the next one retries.
                             Ok(None) => true,
                             Err(error) => {
                                 this.fail(error);
@@ -253,8 +237,6 @@ impl DeviceApproval {
         );
     }
 
-    /// A request that changed under the prompt closes it, so the next listing can ask about the
-    /// new one; any other error stays on the prompt.
     fn refused(&mut self, error: ServiceError, cx: &mut Context<Self>) {
         if error.to_string() == REQUEST_CHANGED {
             self.close(cx);
@@ -269,7 +251,6 @@ fn device_name(request: &DeviceRequest) -> String {
     request.name.as_deref().unwrap_or("A new device").to_owned()
 }
 
-/// "John's iPhone (iOS) asked to sync at 12:03."
 fn asked(request: &DeviceRequest, use_24_hour_time: bool, timezone: Option<Tz>) -> String {
     let mut text = device_name(request);
     if let Some(platform) = request.platform {

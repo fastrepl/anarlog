@@ -1,7 +1,3 @@
-//! Shared chrome of the list sidebars (templates, folders, automations and contacts): shipping's
-//! `CustomSidebarHeader`, the sidebar search field, list rows, `TemplateIconGlyph` and the app
-//! floating menus.
-
 use std::sync::Arc;
 
 use desktop_runtime::{CancellationToken, RuntimeHandle};
@@ -22,7 +18,6 @@ use crate::ui::{
     theme::{Theme, is_dark, radius},
 };
 
-/// Follows a live query until `cancel`, handing each snapshot (or error) to `apply`.
 pub fn watch<T: 'static>(
     runtime: &RuntimeHandle,
     sql: &'static str,
@@ -71,7 +66,6 @@ pub fn watch<T: 'static>(
     .detach();
 }
 
-/// A stored template or folder icon (`TemplateIcon` in shipping).
 #[derive(Clone, Debug, PartialEq)]
 pub enum Glyph {
     Icon { key: Arc<str>, color: u32 },
@@ -93,7 +87,6 @@ impl Glyph {
         }
     }
 
-    /// `normalizeTemplateIcon`: unknown keys, bad colors and malformed JSON fall back.
     pub fn template(raw: &str) -> Self {
         serde_json::from_str::<Value>(raw)
             .ok()
@@ -101,8 +94,6 @@ impl Glyph {
             .unwrap_or_else(Self::template_default)
     }
 
-    /// `normalizeFolderIcon`: unwraps up to three JSON string layers; anything that is not an
-    /// explicit icon or emoji is the folder icon.
     pub fn folder(raw: &str) -> Self {
         let mut value = Value::String(raw.into());
         for _ in 0..3 {
@@ -156,7 +147,6 @@ impl Glyph {
         .to_string()
     }
 
-    /// `TemplateIconGlyph` at `size` (an icon's box, or an emoji's font size).
     pub fn render(&self, size: f32) -> AnyElement {
         match self {
             Self::Icon { key, color } => {
@@ -171,7 +161,6 @@ impl Glyph {
                     .text_color(rgb(*color))
                     .into_any_element()
             }
-            // Shipping sets emoji in `text-sm` inside the icon's `size-4` box.
             Self::Emoji(value) => div()
                 .size(px(size))
                 .flex_shrink_0()
@@ -194,8 +183,6 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// Shipping's `CustomSidebarHeader`: the back arrow where the main window's sidebar toggle sits,
-/// actions on the right, in line with the search field under them.
 pub fn sidebar_header(
     id: &'static str,
     colors: Theme,
@@ -204,8 +191,6 @@ pub fn sidebar_header(
     cx: &gpui::App,
 ) -> gpui::Div {
     let go_home = crate::i18n::t_resolved("Go home", cx);
-    // On macOS the row centres the arrow on the traffic lights at any zoom, like the main
-    // sidebar's top row; elsewhere nothing sits beside it, so it keeps that row's 100% height.
     let height = if cfg!(target_os = "macos") {
         crate::zoom::title_bar_height(cx)
     } else {
@@ -217,7 +202,6 @@ pub fn sidebar_header(
         .flex()
         .items_center()
         .pr_2()
-        // The sidebar starts after the workspace's 4px left padding.
         .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
         .child(
             div().flex_shrink_0().flex().items_center().child(
@@ -238,7 +222,6 @@ pub fn sidebar_header(
         )
 }
 
-/// `Button size="icon" variant="ghost"` with muted text that brightens on hover.
 pub fn ghost_icon_button(
     id: impl Into<SharedString>,
     icon_name: &'static str,
@@ -262,13 +245,10 @@ pub fn ghost_icon_button(
         )
 }
 
-/// An input for a list sidebar's fields, such as `search_field`'s, in the rows' text size.
 pub fn sidebar_input(placeholder: impl Into<String>, cx: &mut Context<TextInput>) -> TextInput {
     TextInput::new(placeholder, cx).inline().text_size(px(13.))
 }
 
-/// The sidebar search field: a field the height of a row, inset like the rows, with a magnifier,
-/// the input (`sidebar_input`) and a clear button.
 pub fn search_field(
     input: &gpui::Entity<TextInput>,
     focused: bool,
@@ -318,14 +298,10 @@ fn svg_search(colors: Theme) -> gpui::Svg {
     icon("Search01Icon", 16., colors.muted_foreground)
 }
 
-/// A list sidebar's rows, inset and spaced like the main sidebar's. It goes inside the scrolling
-/// list, so a long list scrolls instead of squeezing its rows.
 pub fn list_rows() -> gpui::Div {
     div().px_2().py_2().flex().flex_col().gap(px(2.))
 }
 
-/// A list sidebar's row, named `label` for assistive technology: the main sidebar's `nav_item`,
-/// grown to fit a `row_label` with a second line.
 pub fn list_row(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -338,7 +314,6 @@ pub fn list_row(
         .when(two_lines, |row| row.h_auto().py_1().rounded(radius::MD))
 }
 
-/// A list row's label, truncated, with its detail on a muted second line.
 pub fn row_label(
     title: impl Into<SharedString>,
     detail: Option<SharedString>,
@@ -360,7 +335,6 @@ pub fn row_label(
         })
 }
 
-/// A heading over a group of list rows, inset like their text.
 pub fn section_label(title: impl Into<SharedString>, colors: Theme) -> gpui::Div {
     div()
         .px_2()
@@ -373,7 +347,6 @@ pub fn section_label(title: impl Into<SharedString>, colors: Theme) -> gpui::Div
         .child(title.into())
 }
 
-/// The empty state of a sidebar list: a 32px muted icon over a short message.
 pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme) -> gpui::Div {
     div()
         .px_3()
@@ -393,7 +366,6 @@ pub fn empty_list(icon_name: &'static str, message: &'static str, colors: Theme)
         )
 }
 
-/// Shipping's `AppFloatingPanel` inside its chrome ring.
 pub fn floating_menu(width: f32, colors: Theme) -> gpui::Div {
     div()
         .w(px(width))
@@ -417,7 +389,6 @@ pub fn floating_menu_body(colors: Theme) -> gpui::Div {
         .flex_col()
 }
 
-/// A `DropdownMenuItem`; destructive items are red, disabled ones dimmed and inert.
 pub fn menu_item(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
@@ -451,7 +422,6 @@ pub fn menu_item(
         .child(label)
 }
 
-/// The right-click menu, in the style of the timeline's note menu.
 pub fn context_menu(colors: Theme) -> gpui::Div {
     div()
         .w(px(224.))
@@ -484,8 +454,6 @@ pub fn context_item(
 
 pub use crate::platform::context_menu::MenuItem;
 
-/// Opens `items` as the OS's own context menu at `position` where it has one, then calls
-/// `on_select` with the chosen row. Returns `false` where the view draws its menu instead.
 pub fn native_context_menu<T: 'static>(
     position: gpui::Point<gpui::Pixels>,
     items: &[MenuItem],
@@ -508,8 +476,6 @@ pub fn native_context_menu<T: 'static>(
     true
 }
 
-/// The drawn context menu where the OS has none of its own (`native_context_menu`), styled
-/// like the timeline's note menu.
 pub fn drawn_context_menu(
     id: &'static str,
     position: gpui::Point<gpui::Pixels>,
@@ -571,12 +537,10 @@ pub fn drawn_context_menu(
     .with_priority(1)
 }
 
-/// Closes whichever dropdown the view has open.
 pub trait MenuOwner {
     fn close_menu(&mut self);
 }
 
-/// A dropdown aligned under its trigger's right edge (`align="end"`).
 pub fn dropdown<T: MenuOwner + 'static>(
     corner: gpui::Anchor,
     menu: gpui::Div,
@@ -601,7 +565,6 @@ pub fn dropdown<T: MenuOwner + 'static>(
         .into_any_element()
 }
 
-/// A popover opening under its 28px trigger's left edge (`align="start" sideOffset={6}`).
 pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>) -> AnyElement {
     div()
         .absolute()
@@ -611,7 +574,6 @@ pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>)
             gpui::anchored().snap_to_window().child(
                 div()
                     .id("popover")
-                    // Radix popovers are `role="dialog"`; the content names itself.
                     .role(gpui::Role::Dialog)
                     .occlude()
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -625,7 +587,6 @@ pub fn popover<T: MenuOwner + 'static>(content: AnyElement, cx: &mut Context<T>)
         .into_any_element()
 }
 
-/// A window-wide dimmed backdrop centering `content`.
 pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
     gpui::deferred(
         gpui::anchored()
@@ -647,8 +608,6 @@ pub fn modal(window: &Window, content: AnyElement) -> AnyElement {
     .into_any_element()
 }
 
-/// Shipping's `GlassDialogContent`; native views cannot blur what is behind them. Callers
-/// name it with its title (`a11y_dialog`).
 pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
     div()
         .id("glass-dialog")
@@ -672,7 +631,6 @@ pub fn glass_dialog(colors: Theme) -> Stateful<gpui::Div> {
         .occlude()
 }
 
-/// The glass dialog's footer buttons: cancel, or a filled (destructive) confirm.
 pub fn dialog_button(
     id: &'static str,
     label: &'static str,
@@ -712,7 +670,6 @@ pub fn dialog_button(
     }
 }
 
-/// `ResourceShareButton`'s trigger.
 pub fn share_button(id: &'static str, colors: Theme, cx: &gpui::App) -> Stateful<gpui::Div> {
     let share = crate::i18n::t_resolved("Share", cx);
     div()
@@ -772,7 +729,6 @@ mod tests {
             Glyph::folder(r#"{"type":"other"}"#),
             Glyph::folder_default()
         );
-        // An explicit but invalid icon falls back like `normalizeTemplateIcon`.
         assert_eq!(
             Glyph::folder(r##"{"type":"icon","value":"nope","color":"#000000"}"##),
             Glyph::template_default()

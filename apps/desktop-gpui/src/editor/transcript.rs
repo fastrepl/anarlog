@@ -1,10 +1,3 @@
-//! The open note's Transcript view: shipping's `TranscriptContent` screens (listening,
-//! finalizing, batch, empty) and its segment list (speaker label in its segment color, then the
-//! words), rendered by the same `anlg_transcript` segmenter. While a meeting is live, stored
-//! segments merge with the live ones and partial words show faded and italic. Uploads and
-//! re-transcription run through `meeting::upload`; the view also owns the Transcript tab's
-//! right-click menu, Space playback and segment selection (⌘⇧↑/↓).
-
 mod speakers;
 
 use std::collections::{HashMap, HashSet};
@@ -58,21 +51,13 @@ pub struct TranscriptView {
     runtime: RuntimeHandle,
     session: SessionId,
     segments: Vec<RenderedTranscriptSegment>,
-    /// Each stored word's transcript, for edits and speaker assignment.
     word_transcripts: HashMap<String, Arc<str>>,
-    /// Each stored word's raw snapshot from the watch query, for stale-split validation.
     word_sources: HashMap<String, crate::meeting::store::SplitSourceWord>,
-    /// The newest `content_revision` observed per transcript from the watch query.
     transcript_revisions: HashMap<Arc<str>, i64>,
-    /// The newest transcript row for this session, used to target live journaled words
-    /// before they are folded into `transcripts.words_json`.
     latest_transcript: Option<Arc<str>>,
     self_identity: SelfIdentity,
-    /// The captures' microphone evidence, deciding whether live microphone voices are the user.
     speaker_context: Option<SpeakerContext>,
-    /// When the newest transcript, the one live words belong to, started (epoch ms).
     latest_started_at: i64,
-    /// The note's only participant besides the user, naming live remote voices.
     sole_remote: Option<RenderTranscriptHuman>,
     loaded: bool,
     audio: Option<PathBuf>,
@@ -81,49 +66,29 @@ pub struct TranscriptView {
     scroll: BottomAnchor,
     was_live: bool,
     user_scrolled_away: bool,
-    /// Shipping's transcript edit mode (the pencil on the Transcript tab).
     edit_mode: bool,
-    /// Held true while pausing writers or closing the note window.
     read_only: bool,
     editors: HashMap<String, SegmentEditor>,
-    /// Confirmed splits that own a segment's draft until the RPC finishes and the watch
-    /// snapshot reflects the committed revision.
     pending_splits: HashMap<String, SplitState>,
-    /// The word under the pointer, by row and word index.
     hovered: Option<(usize, usize)>,
-    /// Playback position in this session's audio, for the current-line highlight.
     playing_ms: Option<i64>,
     picker: Option<speakers::SpeakerPicker>,
-    /// Monotonic token per opened `SpeakerPicker` so an older assignment reply cannot clear
-    /// a newer picker or split preview.
     next_picker_id: u64,
-    /// The note's find query, its options and the current match.
     find: Option<(String, FindOptions, usize)>,
-    /// The current match's row and word, resolved once per frame.
     found_word: Option<(usize, usize)>,
     focus: FocusHandle,
     uploads: Entity<Uploads>,
-    /// The Transcript tab's right-click menu, at its window position.
     tab_menu: Option<Point<Pixels>>,
-    /// The right-click menu over the transcript's text, at its window position.
     text_menu: Option<Point<Pixels>>,
-    /// Shipping's segment multi-selection: selected row ids and the last one clicked.
     selected: HashSet<String>,
     anchor: Option<String>,
-    /// The rendered segment ids in order, for range selection.
     order: Vec<String>,
-    /// Cross-segment drag text selection in non-edit mode.
     text_selection: TextSelection,
-    /// Word ranges per painted segment key in non-edit mode, for hover and click-to-seek.
     word_layouts: HashMap<SharedString, SegmentWords>,
-    /// Seekable word captured on plain mouse-down; played on mouse-up only without drag.
     pending_seek: Option<(usize, usize, i64)>,
     #[cfg(test)]
     sought_ms: Vec<i64>,
-    /// The selection bar's Delete is saving; the bar's actions wait for it.
     deleting: bool,
-    /// The selection picker was open when its Change speaker button was pressed, so that
-    /// press closes it instead of reopening it.
     picker_toggle: bool,
     _playback: Option<Task<()>>,
     _watch: Task<()>,
@@ -132,31 +97,25 @@ pub struct TranscriptView {
 }
 
 pub enum TranscriptEvent {
-    /// The Transcript tab menu's "Resume listening".
     ResumeListening,
-    /// "Open Settings" where transcription needs setup or failed.
     OpenTranscriptionSettings,
 }
 
 impl EventEmitter<TranscriptEvent> for TranscriptView {}
 
 enum SplitState {
-    /// A confirmed split RPC is in flight and owns this segment's draft until its reply arrives.
     Saving {
         waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
     },
-    /// The split committed at `revision`; suppress recreating an editor for this segment ID
-    /// until the watch query delivers at least `revision`.
-    AwaitingRefresh { transcript: Arc<str>, revision: i64 },
+    AwaitingRefresh {
+        transcript: Arc<str>,
+        revision: i64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SourceConflict {
-    /// The segment ID still exists, but its stored words or speaker key changed concurrently
-    /// while this editor held an unsaved draft.
     Changed,
-    /// The segment ID disappeared (for example, split or reassigned in another view) while
-    /// this editor held an unsaved draft.
     Removed,
 }
 
@@ -175,37 +134,25 @@ enum EditorWatchState {
     Removed,
 }
 
-/// One segment's text while editing (shipping's `EditableSegmentText`).
 struct SegmentEditor {
     input: Entity<TextInput>,
-    /// The text last saved; a failed save leaves it behind, so the next blur retries.
     original: String,
-    /// In-flight text saves for this segment, in FIFO submission order.
     queued_saves: Vec<(u64, String)>,
-    /// Waiters resolved when the latest in-flight save completes.
     save_waiters: Vec<futures::channel::oneshot::Sender<desktop_runtime::Result<()>>>,
     transcript: Arc<str>,
     key: SegmentKey,
     label: SharedString,
     is_self: bool,
     word_ids: Vec<String>,
-    /// Transcript `content_revision` corresponding to `source_words`.
     source_revision: i64,
-    /// Raw word snapshots matching `original`, used to validate edits and split previews.
     source_words: Vec<crate::meeting::store::SplitSourceWord>,
-    /// Last known non-empty normalized text per word ID in this editor, so undoing a deletion
-    /// after autosave emptied a cue restores tokens to their original timed record.
     cue_texts: HashMap<String, String>,
-    /// Set when the underlying segment changed or disappeared while this editor held an
-    /// unsaved draft; blocks writes and splits until explicitly reconciled or discarded.
     source_conflict: Option<SourceConflict>,
-    /// Bumped per keystroke; a pause in typing saves, so closing the note keeps the edit.
     revision: u64,
     _subscriptions: [Subscription; 2],
 }
 
 impl SegmentEditor {
-    /// Text that differs from the last save, including a save still in flight.
     fn unsaved(&self, cx: &App) -> bool {
         !self.queued_saves.is_empty()
             || normalize(&self.input.read(cx).buffer.text) != self.original
@@ -304,8 +251,6 @@ fn editor_watch_state(
 
 impl TranscriptView {
     pub fn new(runtime: RuntimeHandle, session: SessionId, cx: &mut Context<Self>) -> Self {
-        // Humans named by speaker hints, session participants, and the local "This is me"
-        // contact label their segments, updating live when Contacts or settings change.
         let reply = runtime.watch_query(
             "SELECT 'transcript' AS row_kind, t.id, t.started_at_ms, t.created_at, t.content_revision, t.words_json, t.speaker_hints_json, t.source,
                t.metadata_json AS transcript_metadata_json,
@@ -461,8 +406,6 @@ impl TranscriptView {
         }
     }
 
-    /// The session's saved audio: it decides the empty screen's copy, makes words seekable
-    /// and follows playback for the current line.
     pub fn set_audio(&mut self, audio: Option<PathBuf>, cx: &mut Context<Self>) {
         if self.audio == audio {
             return;
@@ -511,8 +454,6 @@ impl TranscriptView {
                 .any(|state| matches!(state, SplitState::Saving { .. }))
     }
 
-    /// Surfaces any conflicted or unsaved transcript draft so a paused close or quit never leaves
-    /// the blocking draft hidden in read mode.
     pub fn reveal_conflicted_draft(&mut self, cx: &mut Context<Self>) -> bool {
         self.sync_editors(cx);
         if !self.has_blocking_drafts(cx) {
@@ -543,9 +484,6 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Cancels any unconfirmed split preview without changing speakers, starts saving unsaved
-    /// transcript text drafts, and returns futures covering both normal saves and in-flight
-    /// confirmed splits.
     pub fn flush(
         &mut self,
         read_only: bool,
@@ -612,8 +550,6 @@ impl TranscriptView {
         });
     }
 
-    /// Leaving edit mode saves every changed segment, as shipping's blur does. Edits that are
-    /// not saved yet keep their editors, so a failed save is still there to retry.
     pub fn set_edit_mode(&mut self, edit_mode: bool, cx: &mut Context<Self>) {
         if self.edit_mode == edit_mode {
             return;
@@ -682,7 +618,6 @@ impl TranscriptView {
             let id = id.clone();
             move |this, _, cx| this.commit(&id, cx)
         });
-        // Cmd/Ctrl-Enter finishes the segment, like shipping's editor.
         let submit = cx.subscribe_in(&input, window, {
             let id = id.clone();
             move |this, _, event, window, cx| match event {
@@ -749,7 +684,6 @@ impl TranscriptView {
         .detach();
     }
 
-    /// Saves a segment's edited text when it changed (shipping's blur handler).
     fn commit(&mut self, id: &str, cx: &mut Context<Self>) {
         let _ = self.commit_inner(id, false, cx);
     }
@@ -769,8 +703,6 @@ impl TranscriptView {
         if editor.word_ids.is_empty() {
             return None;
         }
-        // Text back at the last save still saves while a different save is in flight, which
-        // would otherwise overwrite it. The queue is FIFO, so the later save lands last.
         match editor.queued_saves.last() {
             Some((_, saving)) if *saving == text => {
                 return want_flush.then(|| {
@@ -867,7 +799,6 @@ impl TranscriptView {
                     let _ = waiter.send(waiter_result.clone());
                 }
                 match &result {
-                    // Out of edit mode, a saved editor has nothing left to keep.
                     Ok(_) if !this.edit_mode => {
                         this.editors.retain(|id, editor| {
                             editor.source_conflict.is_some()
@@ -938,8 +869,6 @@ impl TranscriptView {
         self.open_split_picker(target, window, cx);
     }
 
-    /// Explicitly rebases a conflicted draft onto the latest authoritative source words for `id`,
-    /// preserving the user's edited buffer text so subsequent saves or splits can proceed.
     fn reconcile_editor(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let is_live = self.live(cx).is_some();
         let Some(segment) = self.segments.iter().find(|segment| segment.id == id) else {
@@ -986,8 +915,6 @@ impl TranscriptView {
         true
     }
 
-    /// Discards a conflicted or detached draft: reloads authoritative text when the segment still
-    /// exists, or drops the orphaned recovery editor when its row was removed.
     fn discard_editor_draft(&mut self, id: &str, cx: &mut Context<Self>) {
         if self
             .picker
@@ -1155,7 +1082,6 @@ impl TranscriptView {
         });
     }
 
-    /// Shipping's `seekAndPlay` for a clicked word.
     fn seek(&mut self, start_ms: i64, cx: &mut Context<Self>) {
         #[cfg(test)]
         self.sought_ms.push(start_ms);
@@ -1164,7 +1090,6 @@ impl TranscriptView {
             return;
         };
         let playback = services.playback.clone();
-        // The player is shared: another window's note may have its own recording loaded.
         if playback.snapshot().path.as_ref() != Some(audio) {
             let _ = playback.send(Command::Open(audio.clone()));
         }
@@ -1179,7 +1104,6 @@ impl TranscriptView {
             .filter(LiveMeeting::live)
     }
 
-    /// Pins the bottom anchor once a session becomes live unless the reader has scrolled away.
     fn sync_live_anchor(&mut self, is_live: bool) {
         if is_live && !self.was_live && !self.user_scrolled_away {
             self.scroll.pin();
@@ -1188,7 +1112,6 @@ impl TranscriptView {
     }
 }
 
-/// Shipping's `useTranscriptScreen`.
 #[derive(Debug, PartialEq)]
 enum Screen {
     RunningBatch {
@@ -1201,7 +1124,6 @@ enum Screen {
     Batch {
         requested_live: bool,
     },
-    /// Recording without transcription until its setup is fixed.
     SetupRequired(crate::meeting::config::Setup),
     Empty {
         audio: bool,
@@ -1219,8 +1141,6 @@ fn screen(job: Option<&Job>, live: Option<&LiveMeeting>, has_words: bool, audio:
     }
     let visible = has_words || live.is_some_and(|live| !live.segments.is_empty());
     let active = live.is_some_and(|live| live.mode == SessionMode::Active);
-    // Finalizing a recording without transcription only saves its audio. Words the note already
-    // has stay in view; the recording's own notice says it has no transcript.
     if !visible
         && let Some(live) = live
         && live.mode != SessionMode::Inactive
@@ -1244,7 +1164,6 @@ fn screen(job: Option<&Job>, live: Option<&LiveMeeting>, has_words: bool, audio:
         };
     }
     if !visible {
-        // Like shipping's `TranscriptEmptyState`, a failed run's error stays on the empty screen.
         let error = match job {
             Some(Job::Failed(error)) => Some(error.clone()),
             _ => None,
@@ -1379,7 +1298,6 @@ fn segments(rows: &[Value]) -> Result<RenderedTranscripts, String> {
     })
 }
 
-/// Shipping's `normalizeEditableTranscriptText`.
 fn normalize(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -1394,9 +1312,6 @@ fn segment_editor_text(words: &[SegmentWord]) -> String {
     )
 }
 
-/// Resolves the target byte range in `text` to isolate into its own speaker block on `Enter` in
-/// write mode: a non-empty trimmed selection targets just that slice; a collapsed cursor (or
-/// whitespace-only selection) targets the remaining text after it.
 fn split_range(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
     let start = selection.start.min(text.len());
     let end = selection.end.min(text.len()).max(start);
@@ -1412,14 +1327,12 @@ fn split_range(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
     None
 }
 
-/// One rendered segment: who spoke, and their words.
 #[derive(Debug)]
 struct Row {
     id: String,
     transcript: Option<Arc<str>>,
     key: SegmentKey,
     label: SharedString,
-    /// The local user spoke it, so the screen shows [`speaker::self_display_label`] for `label`.
     is_self: bool,
     start_ms: i64,
     words: Vec<SegmentWord>,
@@ -1454,10 +1367,6 @@ fn row_transcript(
         .cloned()
 }
 
-/// Shipping's `mergeRenderedAndLiveSegments` then `mergeAdjacentSpeakerSegments`: stored words
-/// the live stream still carries come from the live side (inheriting persisted speaker
-/// assignments so live edits show immediately), and consecutive segments from one speaker within
-/// the same transcript join.
 #[allow(clippy::too_many_arguments)]
 fn merge(
     stored: &[RenderedTranscriptSegment],
@@ -1474,10 +1383,7 @@ fn merge(
         .iter()
         .flat_map(|segment| segment.words.iter().filter_map(|word| word.id.as_deref()))
         .collect();
-    // Words already stored keep the speaker the stored transcript resolved for them.
     let mut stored_word_speakers: HashMap<&str, (&SegmentKey, &str, bool, bool)> = HashMap::new();
-    // Rows the user spoke, named or inferred from the microphone, so no other voice takes their
-    // label even when no "This is me" contact marks them as self.
     let mut owner_rows: HashSet<String> = HashSet::new();
     for segment in stored {
         let is_self = is_self_segment(segment, self_identity);
@@ -1524,8 +1430,6 @@ fn merge(
             text: segment.text.clone(),
         });
     }
-    // A live microphone word is the user's only where the stored transcript would name them
-    // for that moment, so a later shared room microphone never inherits an earlier headset's.
     let microphone_owner = |start_ms: i64, end_ms: i64| {
         speaker_context.is_none_or(|context| {
             context.owner_microphone_at(
@@ -1717,9 +1621,6 @@ type RowText = (
     Vec<Range<usize>>,
 );
 
-/// A segment's words joined by spaces: partial words `opacity-60 italic`, the sentence being
-/// played on yellow (shipping's `data-line-current`), the hovered seekable word on the accent.
-/// Also returns each word's byte range, for clicks.
 fn row_text(
     row: &Row,
     current_ms: Option<i64>,
@@ -1772,7 +1673,6 @@ fn row_text(
             highlights.push((ranges[index].clone(), partial));
         }
     }
-    // The hovered word can outlive its row's words when a sync shortens the segment.
     if let Some(index) = hovered.filter(|index| row.words.get(*index).is_some_and(seekable)) {
         highlights.push((
             ranges[index].clone(),
@@ -1785,7 +1685,6 @@ fn row_text(
     (text, highlights, ranges)
 }
 
-/// Shipping's `groupWordsIntoLines`: sentences end at `.`, `?` or `!`.
 fn sentence_lines(words: &[SegmentWord]) -> Vec<Range<usize>> {
     let mut lines = Vec::new();
     let mut start = 0;
@@ -1801,13 +1700,10 @@ fn sentence_lines(words: &[SegmentWord]) -> Vec<Range<usize>> {
     lines
 }
 
-/// Shipping's `isTranscriptWordSeekable` rejects only synthetic text timing, which rendered
-/// segments do not carry; partial live words are never played back.
 fn seekable(word: &SegmentWord) -> bool {
     word.is_final
 }
 
-/// Shipping's `getSegmentColor`: golden-angle hues in OKLCH, remote speakers rotated 180°.
 fn segment_color(key: &SegmentKey, dark: bool) -> Hsla {
     let mut index = key.speaker_index.unwrap_or(0) as u32 as f64;
     if let Some(human) = &key.speaker_human_id {
@@ -1849,14 +1745,12 @@ fn oklch(lightness: f64, chroma: f64, hue: f64) -> Hsla {
     rgb((red << 16) | (green << 8) | blue).into()
 }
 
-/// Shipping's centered transcript status: icon, `text-base` title and muted description.
 fn status(
     colors: Theme,
     icon: gpui::AnyElement,
     title: &'static str,
     description: impl Into<SharedString>,
 ) -> gpui::Div {
-    // Shipping's transcript container adds `pt-2` above every screen.
     div()
         .size_full()
         .min_h(px(400.))
@@ -1900,7 +1794,6 @@ fn waveform(colors: Theme) -> gpui::AnyElement {
         .into_any_element()
 }
 
-/// Shipping's `LiveTranscriptInterruptedNotice`.
 fn paused_notice(colors: Theme, message: SharedString) -> impl IntoElement {
     div().w_full().flex().justify_center().child(
         div()
@@ -1914,7 +1807,6 @@ fn paused_notice(colors: Theme, message: SharedString) -> impl IntoElement {
     )
 }
 
-/// A small shadcn `Button` (`size="sm"`): primary, or outline with an optional icon.
 fn button(
     id: &'static str,
     colors: Theme,
@@ -1960,8 +1852,6 @@ fn button(
         .child(label)
 }
 
-/// Shipping's batching `TranscriptEmptyState`: spinner, phase, progress and, once audio is
-/// imported, Stop transcription.
 fn batching(
     colors: Theme,
     phase: Phase,
@@ -2022,8 +1912,6 @@ enum TabAction {
     DeleteRecording,
 }
 
-/// Shipping translates Copy and Re-transcribe in the Transcript tab menu; its other labels are
-/// English.
 fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i18n::LocalizedText {
     match action {
         TabAction::Copy | TabAction::Retranscribe => crate::i18n::t_resolved(label, cx),
@@ -2031,7 +1919,6 @@ fn tab_menu_label(action: TabAction, label: &'static str, cx: &App) -> crate::i1
     }
 }
 
-/// Shipping's `formatTranscriptExportSegments`.
 fn transcript_text(segments: &[RenderedTranscriptSegment]) -> String {
     segments
         .iter()
@@ -2040,8 +1927,6 @@ fn transcript_text(segments: &[RenderedTranscriptSegment]) -> String {
         .join("\n\n")
 }
 
-/// Shipping's segment selection click: with Shift, the range from the anchor joins the
-/// selection; otherwise the segment toggles.
 fn select(
     selected: &mut HashSet<String>,
     anchor: Option<&str>,
@@ -2059,8 +1944,6 @@ fn select(
     }
 }
 
-/// Shipping's ⌘⇧↑ / ⌘⇧↓: everything from the first segment to the anchor, or from the anchor
-/// to the last.
 fn extend(order: &[String], anchor: &str, up: bool) -> Option<HashSet<String>> {
     let index = order.iter().position(|id| id == anchor)?;
     let range = if up {
@@ -2071,9 +1954,6 @@ fn extend(order: &[String], anchor: &str, up: bool) -> Option<HashSet<String>> {
     Some(range.iter().cloned().collect())
 }
 
-/// Shipping's `getTranscriptMergeTarget`: two or more adjacent selected segments of one stored
-/// transcript and channel merge into the first, which needs a known speaker. Returns that
-/// segment and its transcript.
 fn merge_target<'a>(
     rows: &'a [Row],
     selected: &HashSet<String>,
@@ -2109,7 +1989,6 @@ fn merge_target<'a>(
         .then_some((first, target))
 }
 
-/// Shipping's `MultiSelectionBar` and its handlers.
 impl TranscriptView {
     fn clear_selection(&mut self) {
         self.selected.clear();
@@ -2142,7 +2021,6 @@ impl TranscriptView {
         self.merge_rows(live.as_ref())
     }
 
-    /// The speaker name the screen shows for `row`; the user's own turns read "<Name> (you)".
     fn row_label(&self, row: &Row, cx: &App) -> SharedString {
         if row.is_self {
             speaker::self_display_label(self.self_identity.name.as_deref(), cx).into()
@@ -2196,7 +2074,6 @@ impl TranscriptView {
         .detach();
     }
 
-    /// Shipping's `handleDeleteSelection`: the selected words lose their text.
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let rows = self.rows(cx);
         let selected: Vec<&Row> = rows
@@ -2241,7 +2118,6 @@ impl TranscriptView {
         .detach();
     }
 
-    /// Floats above the note's chat button, like shipping's session FAB selection slot.
     fn selection_bar(
         &self,
         rows: &[Row],
@@ -2417,8 +2293,6 @@ impl TranscriptView {
     }
 }
 
-/// Shipping's transcript search (`getTranscriptWordMatches`): each match belongs to a word,
-/// whose matching text shows on `bg-yellow-500` when current and `bg-yellow-200/50` otherwise.
 impl TranscriptView {
     pub fn find(&mut self, query: &str, options: FindOptions, cx: &mut Context<Self>) {
         let query = query.trim();
@@ -2444,7 +2318,6 @@ impl TranscriptView {
         }
     }
 
-    /// Each match's row and word, in transcript order.
     fn found(&self, cx: &App) -> Vec<(usize, usize)> {
         let Some((query, options, _)) = &self.find else {
             return Vec::new();
@@ -2588,7 +2461,6 @@ impl TranscriptView {
         }
     }
 
-    /// Lays the find highlights for row `index` over its other highlights.
     fn found_highlights(
         &self,
         index: usize,
@@ -2687,7 +2559,6 @@ impl Render for TranscriptView {
             Screen::Ready => {
                 let paused = live.as_ref().and_then(|live| live.paused.clone());
                 let mut rows = self.merge_rows(live.as_ref());
-                // Shipping edits and seeks only once the meeting is over.
                 let editing = self.edit_mode && live.is_none();
                 if editing {
                     let mut missing_active: Vec<Row> = self
@@ -2728,8 +2599,6 @@ impl Render for TranscriptView {
                     self.text_selection.prepare_render();
                 }
                 let selection_render = self.text_selection.render();
-                // Shipping's Space shortcut listens on the document: with nothing more specific
-                // focused, the transcript takes the keyboard.
                 if !editing
                     && self.picker.is_none()
                     && !self.focus.is_focused(window)
@@ -3046,7 +2915,6 @@ impl Render for TranscriptView {
                     Screen::Listening { finalizing } => if finalizing {
                         status(
                             colors,
-                            // Shipping's spinner is an inline-block, so the line adds its descent below.
                             div()
                                 .pb(px(6.5))
                                 .child(spinner(
@@ -3117,7 +2985,6 @@ impl Render for TranscriptView {
                         )
                         .into_any_element(),
                         crate::i18n::t("Recording without a transcript", cx),
-                        // Settings can't open while recording, so the fix waits for the note.
                         setup.saved_audio_message(cx),
                     )
                     .into_any_element(),
@@ -3256,8 +3123,6 @@ impl Render for TranscriptView {
 }
 
 impl TranscriptView {
-    /// Shipping's `SegmentHeader`: the select circle while editing, then the speaker label,
-    /// which opens the speaker picker.
     #[allow(clippy::too_many_arguments)]
     fn segment_header(
         &self,
@@ -3316,7 +3181,6 @@ impl TranscriptView {
             .child(
                 div()
                     .relative()
-                    // Shipping's selection ignores clicks on the speaker label and its picker.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
@@ -3350,8 +3214,6 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// Write-mode split preview: separates the text before, inside, and after the target split
-    /// range and anchors the speaker picker directly to the newly isolated block.
     fn split_preview(
         &self,
         index: usize,
@@ -3398,7 +3260,6 @@ impl TranscriptView {
             .into_any_element()
     }
 
-    /// The segment's words; with audio, each seeks playback on single click without drag.
     fn words(
         &mut self,
         index: usize,
@@ -3579,7 +3440,6 @@ impl TranscriptView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Clicks on segment editors and the speaker picker never reach here.
         self.focus.focus(window, cx);
         let modifiers = event.modifiers;
         let modified = modifiers.shift || modifiers.platform || modifiers.control;
@@ -3588,7 +3448,6 @@ impl TranscriptView {
                 self.clear_selection();
                 cx.notify();
             }
-            // Let plain clicks in reading mode bubble to start drag selection or word seek.
             return;
         }
         self.text_selection.clear();
@@ -3615,7 +3474,6 @@ impl TranscriptView {
             cx.notify();
             return;
         }
-        // Keys typed into a segment editor or the speaker search stay there.
         if !self.focus.is_focused(window) {
             return;
         }
@@ -3663,7 +3521,6 @@ impl TranscriptView {
         }
     }
 
-    /// Shipping's Space: pause while playing, otherwise play this note's recording.
     fn toggle_playback(&mut self, cx: &mut Context<Self>) {
         let (Some(audio), Some(services)) =
             (self.audio.clone(), cx.try_global::<MeetingServices>())
@@ -3686,7 +3543,6 @@ impl TranscriptView {
         });
     }
 
-    /// Opens shipping's Transcript tab context menu (`HeaderViewTranscriptActive`).
     pub fn open_tab_menu(
         &mut self,
         position: Point<Pixels>,
@@ -3718,8 +3574,6 @@ impl TranscriptView {
     }
 
     fn tab_menu_items(&self, cx: &App) -> Vec<(TabAction, &'static str, bool)> {
-        // Shipping offers listening and re-transcription only while the session is inactive
-        // (listening also while a batch runs).
         let capture_active = cx
             .try_global::<MeetingServices>()
             .is_some_and(|services| services.capture.is_active(&self.session));
@@ -3813,7 +3667,6 @@ impl TranscriptView {
         .into_any_element()
     }
 
-    /// Copy for a selection, and Select All: each row's element id and label.
     fn text_menu_rows(copy: bool, cx: &App) -> Vec<(&'static str, &'static str)> {
         copy.then(|| ("transcript-text-copy", crate::i18n::t("Copy", cx)))
             .into_iter()
@@ -3883,8 +3736,6 @@ impl TranscriptView {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
                         this.text_menu = None;
-                        // Like a native menu, a click outside only dismisses it, so the
-                        // selection is kept; a right-click still reopens it there.
                         if event.button == MouseButton::Left {
                             cx.stop_propagation();
                         }
@@ -3897,8 +3748,6 @@ impl TranscriptView {
         .into_any_element()
     }
 
-    /// Runs a row picked in the native tab menu only if the menu would still offer it: its rows
-    /// were fixed when it opened, and a capture or re-transcription may have started since.
     fn choose_tab_action(&mut self, action: TabAction, cx: &mut Context<Self>) {
         if self
             .tab_menu_items(cx)
@@ -3985,7 +3834,6 @@ impl TranscriptView {
         cx.notify();
     }
 
-    /// Shipping's scroll-to-top and scroll-to-bottom controls, shown once the transcript scrolls.
     fn scroll_controls(&self, colors: Theme, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let max = self.scroll.handle().max_offset().y;
         if max <= px(0.) {
@@ -4139,7 +3987,6 @@ mod tests {
             speaker_index: None,
             speaker_human_id: None,
         };
-        // chroma.oklch(0.55, 0.15, hue).hex() in shipping.
         assert_eq!(segment_color(&key, false), Hsla::from(rgb(0xb7445d)));
         let remote = SegmentKey {
             channel: ChannelProfile::RemoteParty,
@@ -4276,14 +4123,12 @@ mod tests {
             .iter()
             .find(|(_, style)| style.background_color.is_some_and(|color| color.a < 0.6))
             .map(|(range, _)| &text[range.clone()]);
-        // Shipping's line span holds the space before it too.
         assert_eq!(playing, Some(" Two three."));
         assert_eq!(
             highlights.len(),
             2,
             "the played sentence and the hovered word"
         );
-        // A hover left on a word that a sync removed once indexed past the words and panicked.
         let (_, highlights, _) = row_text(&row, None, Some(5), false, gpui::black());
         assert!(highlights.is_empty());
         assert_eq!(normalize("  Hi \n there "), "Hi there");
@@ -4343,8 +4188,6 @@ mod tests {
             }
         );
         assert_eq!(screen(None, None, true, false), Screen::Ready);
-        // A running upload or re-transcription replaces every other screen; a failure shows
-        // only while there are no words.
         let running = Job::Running {
             phase: Phase::Transcribing,
             percentage: 0.4,
@@ -4454,7 +4297,6 @@ mod tests {
         panic!("transcript did not settle");
     }
 
-    /// A transcript of "Hello there." in edit mode, and its segment's editor id.
     fn editing(
         cx: &mut gpui::TestAppContext,
     ) -> (
@@ -4503,12 +4345,9 @@ mod tests {
             .to_owned()
     }
 
-    /// A transcript edit was once marked saved before its save finished: after a failed
-    /// save, blurring retried nothing and leaving edit mode dropped the draft.
     #[gpui::test]
     fn a_failed_transcript_edit_is_kept_and_saved_on_the_next_blur(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, view, cx, id) = editing(cx);
-        // A locked note refuses the save.
         sql(&runtime, "UPDATE sessions SET locked = 1 WHERE id = 's'");
         view.update(cx, |view, cx| {
             let input = view.editors[&id].input.clone();
@@ -4522,7 +4361,6 @@ mod tests {
         });
         sql(&runtime, "UPDATE sessions SET locked = 0 WHERE id = 's'");
         view.update(cx, |view, cx| view.set_edit_mode(true, cx));
-        // Blur commits; repeated, it waits out any save still in flight from before.
         settle(cx, &|cx| {
             view.update(cx, |view, cx| view.commit(&id, cx));
             stored_words(&runtime).contains("world.")
@@ -4530,12 +4368,9 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Reverting a segment to its saved text while another edit was still saving skipped the
-    /// revert as unchanged, so the in-flight edit was stored.
     #[gpui::test]
     fn reverting_a_segment_during_a_save_stores_the_reverted_text(cx: &mut gpui::TestAppContext) {
         let (_directory, runtime, view, cx, id) = editing(cx);
-        // Holds the database queue so the edit's save stays in flight.
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let blocker = runtime
             .submit(move |_| async move {
@@ -4646,14 +4481,12 @@ mod tests {
             view.read_with(cx, |view, _| !view.segments.is_empty())
         });
 
-        // Inactive transcript opens at the top, not pinned to the bottom.
         view.read_with(cx, |view, _| {
             assert_eq!(view.scroll.handle().offset().y, px(0.));
             assert!(!view.scroll.is_pinned());
             assert!(view.scroll.handle().max_offset().y > px(150.));
         });
 
-        // Activating live capture pins to the bottom as live segments arrive.
         let mut meeting = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
         meeting.segments = Arc::from([live_segment("live-1", 70_000, "First live sentence.")]);
         live.update(cx, |state, cx| state.set(Some(meeting.clone()), cx));
@@ -4665,7 +4498,6 @@ mod tests {
 
         let center = view.read_with(cx, |view, _| view.scroll.handle().bounds().center());
 
-        // Even a 20px upward scroll (well below the old 120px gravity well) detaches immediately.
         cx.simulate_event(ScrollEvent {
             position: center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(20.))),
@@ -4679,7 +4511,6 @@ mod tests {
             view.scroll.handle().offset().y
         });
 
-        // Subsequent live segments must not drag the reader back to the bottom.
         meeting.segments = Arc::from([
             live_segment("live-1", 70_000, "First live sentence."),
             live_segment("live-2", 75_000, "Second live sentence arrives."),
@@ -4695,7 +4526,6 @@ mod tests {
             view.scroll.distance_from_bottom()
         });
 
-        // Scrolling back to the bottom re-pins and follows subsequent chunks.
         cx.simulate_event(ScrollEvent {
             position: center,
             delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), -remaining - px(40.))),
@@ -4726,8 +4556,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// A recording transcribed on this device instead of as chosen says why under its Batch, live
-    /// or paused status and under its live words; one transcribed as chosen shows no such line.
     #[gpui::test]
     fn a_recording_transcribed_on_this_device_says_why_in_its_transcript(
         cx: &mut gpui::TestAppContext,
@@ -4789,8 +4617,6 @@ mod tests {
             view.read_with(cx, |view, _| view.segments.is_empty() && !view.deleting)
         });
         assert_eq!(clear_item(cx), Some((TabAction::ClearTranscript, true)));
-        // A native menu keeps the rows it opened with: a Clear picked from it after the menu
-        // stopped offering Clear does nothing.
         view.update(cx, |view, cx| {
             view.choose_tab_action(TabAction::ClearTranscript, cx)
         });
@@ -4918,8 +4744,6 @@ mod tests {
         let general_rect =
             selectable_text::layout_byte_rects(&seg1.layout, 0..general_end, false)[0];
 
-        // Plain single-click on a word without drag seeks playback once the double-click window
-        // elapses and leaves no text selected.
         let click_pt = there_rect.center();
         cx.simulate_mouse_down(click_pt, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(click_pt, MouseButton::Left, gpui::Modifiers::none());
@@ -4938,8 +4762,6 @@ mod tests {
             Some("sentinel".into())
         );
 
-        // Full native double-click (`count 1` down+up then `count 2` down+up) on a seekable word
-        // selects the word without triggering playback seek.
         cx.simulate_event(MouseDownEvent {
             position: click_pt,
             modifiers: gpui::Modifiers::none(),
@@ -4981,7 +4803,6 @@ mod tests {
             assert_eq!(view.sought_ms, [200], "double-click must not seek audio");
         });
 
-        // Dragging across speaker segments copies joined text without triggering audio seek.
         let drag_start = gpui::point(there_rect.left() + px(1.), there_rect.center().y);
         let drag_end = gpui::point(general_rect.right() - px(1.), general_rect.center().y);
         cx.simulate_mouse_down(drag_start, MouseButton::Left, gpui::Modifiers::none());
@@ -4999,8 +4820,6 @@ mod tests {
             assert_eq!(view.sought_ms, [200], "drag must not seek audio");
         });
 
-        // Modifier clicks select whole segments for the action bar without seeking audio or
-        // retaining text selection.
         let mut secondary = gpui::Modifiers::none();
         if cfg!(target_os = "macos") {
             secondary.platform = true;
@@ -5033,8 +4852,6 @@ mod tests {
             Some("sentinel".into())
         );
 
-        // Escape clears segment selection; Cmd/Ctrl+A selects and copies all transcript text,
-        // and Escape clears text selection so Copy leaves the clipboard unchanged.
         cx.simulate_keystrokes("escape");
         view.read_with(cx, |view, _| assert!(view.selected.is_empty()));
 
@@ -5055,8 +4872,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Right-clicking the transcript's text opened no menu, so its text could only be copied or
-    /// selected with the keyboard.
     #[gpui::test]
     fn right_click_on_the_transcript_text_offers_copy_for_a_selection_and_select_all(
         cx: &mut gpui::TestAppContext,
@@ -5131,8 +4946,6 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("transcript-text-select-all").is_none());
 
-        // A click on the text outside the menu (which opens rightward from the pointer) only
-        // dismisses it, so the selection is still there to copy.
         right_click(cx);
         cx.simulate_click(
             gpui::point(hello.left() + px(1.), word.y),
@@ -5150,9 +4963,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: pressing Enter at the cursor in transcript write mode must open the
-    /// speaker picker and split a single-speaker segment (while ignoring Shift+Enter and active
-    /// IME composition, preserving unsaved edits on Escape, and keeping word timestamps intact).
     #[gpui::test]
     fn write_mode_enter_at_cursor_splits_single_speaker_segment_and_preserves_edits(
         cx: &mut gpui::TestAppContext,
@@ -5196,7 +5006,6 @@ mod tests {
         let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
 
-        // Focus editor and place cursor before "Second".
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.focus_handle(cx).focus(window, cx);
@@ -5206,7 +5015,6 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
-        // Active IME composition must not open the speaker picker on Enter.
         input.update(cx, |input, cx| {
             input.buffer.marked = Some(12..12);
             cx.notify();
@@ -5218,13 +5026,10 @@ mod tests {
             cx.notify();
         });
 
-        // Shift+Enter inserts a newline instead of opening the speaker picker.
         cx.simulate_keystrokes("shift-enter");
         assert!(view.read_with(cx, |view, _| view.picker.is_none()));
         assert!(input.read_with(cx, |input, _| input.buffer.text.contains('\n')));
 
-        // Edit text, position cursor at "Second", press Enter -> picker opens, Escape cancels
-        // without persisting or losing the edited text.
         input.update(cx, |input, cx| {
             input.set_text("Edited line. Second line.".into(), cx);
             input.buffer.move_to(13, false);
@@ -5256,7 +5061,6 @@ mod tests {
         );
         assert!(cx.update(|window, cx| input.focus_handle(cx).is_focused(window)));
 
-        // Re-open with Enter and confirm Bob -> splits into 2 speaker blocks with timestamps intact.
         cx.simulate_keystrokes("enter");
         cx.update(|window, cx| window.draw(cx).clear(cx));
         view.update(cx, |view, cx| {
@@ -5308,9 +5112,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: pressing Enter on a non-empty text selection in write mode isolates the
-    /// selected text into its own speaker block (3 blocks for middle selection, 2 for start/end),
-    /// while edge cursors avoid empty segments or stray newlines.
     #[gpui::test]
     fn write_mode_enter_on_selection_splits_into_speaker_blocks_and_handles_edge_cursors(
         cx: &mut gpui::TestAppContext,
@@ -5372,7 +5173,6 @@ mod tests {
             input
         };
 
-        // 1. Edge cursor at end of segment: Enter is a no-op with no newline or empty segment.
         let input = focus_editor_for(cx, "Alpha beta gamma delta epsilon");
         input.update(cx, |input, _| {
             let end = input.buffer.text.len();
@@ -5385,7 +5185,6 @@ mod tests {
             "Alpha beta gamma delta epsilon"
         );
 
-        // 2. Middle selection ("beta gamma delta") -> 3 blocks, creating a new speaker "Carol".
         let start = "Alpha ".len();
         let end = "Alpha beta gamma delta".len();
         input.update(cx, |input, _| {
@@ -5420,7 +5219,6 @@ mod tests {
             ]
         );
 
-        // 3. Leading selection ("beta" at start of Carol's block) -> splits into 2 blocks.
         let carol_input = focus_editor_for(cx, "beta gamma delta");
         carol_input.update(cx, |input, _| {
             input.buffer.move_to(0, false);
@@ -5447,7 +5245,6 @@ mod tests {
             ]
         );
 
-        // 4. Trailing selection ("delta" at end of Carol's block) -> splits into 2 blocks.
         let carol_tail_input = focus_editor_for(cx, "gamma delta");
         carol_tail_input.update(cx, |input, _| {
             let start = "gamma ".len();
@@ -5477,8 +5274,6 @@ mod tests {
             ]
         );
 
-        // 5. Edge cursor at start (offset 0) of "Alpha": reassigns the whole segment without
-        // creating any empty leading segment.
         let alpha_input = focus_editor_for(cx, "Alpha");
         alpha_input.update(cx, |input, _| input.buffer.move_to(0, false));
         cx.simulate_keystrokes("enter");
@@ -5515,9 +5310,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: after splitting inside the last word (where the leading segment keeps its
-    /// original `stable_segment_id`), the leading editor must refresh to the post-split text so
-    /// subsequent edits never re-save the split-off tail under the original speaker.
     #[gpui::test]
     fn mid_word_split_refreshes_surviving_leading_editor_buffer(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -5557,7 +5349,6 @@ mod tests {
         let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
 
-        // Split at `Hello wor|ld` and assign `ld` to Bob.
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.focus_handle(cx).focus(window, cx);
@@ -5579,7 +5370,6 @@ mod tests {
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
 
-        // The leading segment retains the same ID (`w0..w1`), and its editor must show `"Hello wor"`.
         let leading_input = view.read_with(cx, |view, cx| {
             assert_eq!(view.segments[0].id, id);
             let editor = view
@@ -5590,7 +5380,6 @@ mod tests {
             editor.input.clone()
         });
 
-        // Editing the refreshed leading editor must save `"Hi wor"` without restoring `"world"`.
         view.update(cx, |view, cx| {
             leading_input.update(cx, |input, cx| input.set_text("Hi wor".into(), cx));
             view.commit(&id, cx);
@@ -5610,9 +5399,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: once a split is confirmed, closing the picker or leaving Write mode must
-    /// not queue a stale unsplit draft save; clicking outside before confirmation still saves
-    /// normally, and a failed confirmed split retains the draft for retry.
     #[gpui::test]
     fn confirmed_split_owns_draft_across_dismiss_and_write_mode_exit_while_failure_keeps_draft_retryable(
         cx: &mut gpui::TestAppContext,
@@ -5654,7 +5440,6 @@ mod tests {
         let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
 
-        // 1. Outside click BEFORE confirmation saves the edited draft normally without splitting.
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.focus_handle(cx).focus(window, cx);
@@ -5675,8 +5460,6 @@ mod tests {
         });
         assert_eq!(view.read_with(cx, |view, _| view.segments.len()), 1);
 
-        // 2. Outside click AND leaving Write mode AFTER confirmation while the split is in flight
-        // must NOT queue a stale unsplit save that overwrites the split.
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let blocker = runtime
             .submit(move |_| async move {
@@ -5697,7 +5480,6 @@ mod tests {
         view.update_in(cx, |view, window, cx| {
             view.picker.as_mut().unwrap().selected = Some(speakers::Choice::Person("bob".into()));
             view.confirm_speaker(cx);
-            // Dismiss picker (outside click) and leave Write mode while split is still queued.
             view.dismiss_picker(false, window, cx);
             view.set_edit_mode(false, cx);
         });
@@ -5708,7 +5490,6 @@ mod tests {
                 view.pending_splits.is_empty() && view.segments.len() == 2
             })
         });
-        // Drain runtime queue completely to confirm no stale follow-up save ran after the split.
         futures::executor::block_on(runtime.flush().unwrap().receive()).unwrap();
         let persisted: Vec<crate::meeting::model::Word> =
             serde_json::from_str(&stored_words(&runtime)).unwrap();
@@ -5720,7 +5501,6 @@ mod tests {
             ["Hey", "wor", "ld"]
         );
 
-        // 3. A failed confirmed split whose picker was dismissed keeps the draft retryable.
         view.update(cx, |view, cx| view.set_edit_mode(true, cx));
         settle(cx, &|cx| {
             view.read_with(cx, |view, _| view.editors.contains_key(&id))
@@ -5762,10 +5542,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: closing a standalone `NoteWindow` while an unconfirmed split preview holds
-    /// pending transcript edits must cancel the preview, save the text draft without changing
-    /// speakers, and await completion; when a split is already confirmed in flight, flush must
-    /// await the split without overwriting it with the unsplit draft.
     #[gpui::test]
     fn note_window_flush_saves_unconfirmed_split_draft_and_awaits_confirmed_split(
         cx: &mut gpui::TestAppContext,
@@ -5840,8 +5616,6 @@ mod tests {
         let id = transcript.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
         let input = transcript.read_with(cx, |view, _| view.editors[&id].input.clone());
 
-        // 1. Edit text, press Enter to open unconfirmed split preview, then flush NoteWindow as
-        // Cmd+W close does: draft must save without changing speakers.
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.focus_handle(cx).focus(window, cx);
@@ -5876,8 +5650,6 @@ mod tests {
             "unconfirmed split must not assign a new speaker on close"
         );
 
-        // 2. Resume, edit text, confirm a mid-word split while blocked, and flush NoteWindow:
-        // flush must await the confirmed split without queueing a stale unsplit save.
         note_window.update(cx, |win, cx| win.resume(cx));
         let (release, held) = futures::channel::oneshot::channel::<()>();
         let blocker = runtime
@@ -5932,8 +5704,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: closing/flushing an edited unconfirmed split preview on multi-token cues
-    /// must preserve original cue boundaries rather than redistributing tokens one per record.
     #[gpui::test]
     fn note_window_flush_preserves_multi_token_cue_boundaries_for_edited_split_preview(
         cx: &mut gpui::TestAppContext,
@@ -6049,8 +5819,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: an earlier speaker-assignment save reply must not close a newer split
-    /// preview or a reopened picker for the same segment.
     #[gpui::test]
     fn earlier_speaker_assignment_reply_does_not_close_newer_split_preview_or_reopened_picker(
         cx: &mut gpui::TestAppContext,
@@ -6109,8 +5877,6 @@ mod tests {
             )
         });
 
-        // 1. Confirm Segment A's header assignment while blocked, dismiss it, and open a split
-        // preview on Segment B. When A's save completes, B's split preview must remain open.
         let (release_a, held_a) = futures::channel::oneshot::channel::<()>();
         let blocker_a = runtime
             .submit(move |_| async move {
@@ -6163,8 +5929,6 @@ mod tests {
             "segment B's unconfirmed split draft must not have been prematurely saved"
         );
 
-        // 2. Confirm Segment A's header assignment while blocked, dismiss it, and reopen Segment A's
-        // header picker (same segment ID, new picker instance). Completion must leave it open.
         let (seg_a2_id, seg_a2_targets) = view.read_with(cx, |view, cx| {
             let rows = view.rows(cx);
             let row_a = rows
@@ -6212,9 +5976,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: when two views open the same transcript, confirming a split in one view
-    /// invalidates an open split preview in the other view rather than applying stale text over
-    /// modified word records; pending local drafts are preserved for a fresh preview.
     #[gpui::test]
     fn concurrent_view_split_rejects_stale_preview_and_keeps_draft_until_fresh_preview(
         cx: &mut gpui::TestAppContext,
@@ -6281,8 +6042,6 @@ mod tests {
         });
         let id = view1.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
 
-        // 1. View 2 previews `Hello w|orld`, then View 1 confirms `Hello wor|ld` (Bob).
-        // Confirming View 2's stale preview must be rejected without saving `Hello w`, `orld`, `ld`.
         let input2 = view2.read_with(cx, |v, _| v.editors[&id].input.clone());
         input2.update(cx, |input, _| input.buffer.move_to("Hello w".len(), false));
         window2
@@ -6332,10 +6091,6 @@ mod tests {
             assert_eq!(view.editors[&id].input.read(cx).buffer.text, "Hello wor");
         });
 
-        // 2. View 2 edits `"Hello wor"` -> `"Hi wor"` (unsaved) and previews `Hi |wor`, while
-        // View 1 splits `Hello w|or` (Alice). View 2's stale preview must reject, close the stale
-        // preview, and preserve View 2's draft `"Hi wor"`; a fresh preview after adjusting the
-        // draft succeeds.
         view2.update(cx, |v, _| v.error = None);
         let input2 = view2.read_with(cx, |v, _| v.editors[&id].input.clone());
         input2.update(cx, |input, cx| {
@@ -6391,8 +6146,6 @@ mod tests {
             assert_eq!(editor.source_conflict, Some(SourceConflict::Changed));
         });
 
-        // Retrying without reconciling the draft must not attach the shortened source words
-        // or restore `"or"` back under Speaker 1.
         view2.update(cx, |v, _| v.error = None);
         window2
             .update(cx, |view, window, cx| {
@@ -6417,8 +6170,6 @@ mod tests {
             ["Hello", "w", "or", "ld"]
         );
 
-        // Adjusting the draft and explicitly reconciling rebases onto the updated source words,
-        // allowing a fresh split preview to succeed cleanly.
         let input2 = view2.read_with(cx, |v, _| v.editors[&id].input.clone());
         input2.update(cx, |input, cx| {
             input.set_text("Hi w".into(), cx);
@@ -6451,9 +6202,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: a dirty draft must stay bound to the source words it incorporated rather
-    /// than silently attaching newer concurrent edits from another view, while an unrelated
-    /// revision bump on another segment with unchanged source words still allows splitting.
     #[gpui::test]
     fn dirty_draft_blocks_split_after_concurrent_segment_edit_but_allows_unrelated_revision_bump(
         cx: &mut gpui::TestAppContext,
@@ -6522,9 +6270,6 @@ mod tests {
         let seg1_id = view1.read_with(cx, |v, _| v.segments[0].id.clone());
         let seg2_id = view1.read_with(cx, |v, _| v.segments[1].id.clone());
 
-        // 1. View B edits `Hello world` -> `Hello earth` (unsaved). View A saves `Greetings world`.
-        // View B must preserve `Hello earth`, refuse to split or save over `Greetings`, and keep
-        // `Greetings world` intact in SQLite.
         let b_seg1_input = view2.read_with(cx, |v, _| v.editors[&seg1_id].input.clone());
         b_seg1_input.update(cx, |input, cx| {
             input.set_text("Hello earth".into(), cx);
@@ -6565,9 +6310,6 @@ mod tests {
             ["Greetings", "world", "Later", " turn"]
         );
 
-        // 2. Unrelated revision bump: View B has dirty draft `Later next` on Segment 2 while
-        // View A saves an edit on Segment 1. Segment 2's source words are unchanged, so View B
-        // can still split `next` to Bob without false conflict.
         let b_seg2_input = view2.read_with(cx, |v, _| v.editors[&seg2_id].input.clone());
         b_seg2_input.update(cx, |input, cx| {
             input.set_text("Later next".into(), cx);
@@ -6616,10 +6358,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: when another view's split removes the row holding an unconfirmed split
-    /// preview and dirty draft, the invisible preview must be invalidated immediately while the
-    /// draft stays available for recovery and close/blur/autosave must never flush it against the
-    /// obsolete word IDs.
     #[gpui::test]
     fn removed_row_invalidates_unconfirmed_split_preview_and_blocks_obsolete_flush(
         cx: &mut gpui::TestAppContext,
@@ -6721,7 +6459,6 @@ mod tests {
         });
         let old_id = view_b.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
 
-        // View B edits `Hello world` -> `Hello earth` and opens a split preview.
         let b_input = view_b.read_with(cx, |v, _| v.editors[&old_id].input.clone());
         b_input.update(cx, |input, cx| {
             input.set_text("Hello earth".into(), cx);
@@ -6734,7 +6471,6 @@ mod tests {
             .unwrap();
         assert!(view_b.read_with(cx, |v, _| v.picker.is_some()));
 
-        // View A splits `Hell|o world` and assigns the tail to Bob, removing `old_id`.
         let a_input = view_a.read_with(cx, |v, _| v.editors[&old_id].input.clone());
         a_input.update(cx, |input, _| input.buffer.move_to("Hell".len(), false));
         window_a
@@ -6753,7 +6489,6 @@ mod tests {
             })
         });
 
-        // View B's unconfirmed preview must be invalidated while keeping the draft for recovery.
         view_b.read_with(cx, |v, cx| {
             assert!(
                 v.picker.is_none(),
@@ -6767,8 +6502,6 @@ mod tests {
             assert_eq!(editor.input.read(cx).buffer.text, "Hello earth");
         });
 
-        // Blur/commit, leaving edit mode, and NoteWindow::flush must not write against the
-        // obsolete word IDs, and flush must report Conflict so close pauses with draft retained.
         view_b.update(cx, |v, cx| {
             v.commit(&old_id, cx);
             v.set_edit_mode(false, cx);
@@ -6800,7 +6533,6 @@ mod tests {
             ]
         );
 
-        // Dismissing the recovery draft lets NoteWindow::flush succeed cleanly.
         note_window_b.update(cx, |win, cx| win.resume(cx));
         view_b.update(cx, |v, cx| v.discard_editor_draft(&old_id, cx));
         let clean_flush = note_window_b.update(cx, |win, cx| win.flush(true, cx));
@@ -6816,8 +6548,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: deleting a word, letting autosave empty its cue, and pressing Undo must
-    /// restore that word back into its original timed record instead of merging it into a neighbor.
     #[gpui::test]
     fn delete_autosave_and_undo_restores_word_to_original_timed_record(
         cx: &mut gpui::TestAppContext,
@@ -6855,7 +6585,6 @@ mod tests {
         let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
 
-        // Focus editor, select " world", and delete it through the input so undo history records it.
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.focus_handle(cx).focus(window, cx);
@@ -6871,7 +6600,6 @@ mod tests {
             "Hello"
         );
 
-        // Wait for 800 ms autosave to empty w1.
         cx.executor().advance_clock(Duration::from_millis(850));
         settle(cx, &|_| {
             let words: Vec<crate::meeting::model::Word> =
@@ -6879,7 +6607,6 @@ mod tests {
             words[0].text == "Hello" && words[1].text.is_empty()
         });
 
-        // Undo the deletion and wait for autosave again: "world" must return to w1 (1000..1200 ms).
         cx.simulate_keystrokes("secondary-z");
         assert_eq!(
             input.read_with(cx, |input, _| input.buffer.text.clone()),
@@ -6904,9 +6631,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: selecting a substring inside a speaker's word and confirming that same
-    /// speaker in the split picker must preserve the original word without inserting spaces,
-    /// while still saving any pending text edits.
     #[gpui::test]
     fn choosing_current_speaker_in_split_picker_preserves_word_and_saves_pending_edits(
         cx: &mut gpui::TestAppContext,
@@ -6951,7 +6675,6 @@ mod tests {
         let id = view.read_with(cx, |view, _| view.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
 
-        // 1. Select "or" inside Bob's "world" and choose Bob -> no fragmentation ("w or ld").
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.focus_handle(cx).focus(window, cx);
@@ -6986,8 +6709,6 @@ mod tests {
             assert_eq!(view.segments[0].text, "Hello world");
         });
 
-        // 2. Edit "Hello world" -> "Hi world", select "or", and choose Bob -> saves "Hi" without
-        // fragmenting "world".
         let input = view.read_with(cx, |view, _| view.editors[&id].input.clone());
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
@@ -7025,9 +6746,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: closing a standalone note window while a conflicted transcript draft is
-    /// hidden on another tab or in read mode must switch back to the Transcript tab and surface
-    /// the recovery UI instead of silently refusing to close.
     #[gpui::test]
     fn closing_note_window_from_other_tab_or_read_mode_reveals_conflicted_transcript_draft(
         cx: &mut gpui::TestAppContext,
@@ -7122,7 +6840,6 @@ mod tests {
         });
         let seg_id = view_b.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
 
-        // View B drafts a local edit, then view A concurrently commits a different edit.
         let b_input = view_b.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
         b_input.update(cx, |input, cx| input.set_text("Hello earth".into(), cx));
         let a_input = view_a.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
@@ -7136,7 +6853,6 @@ mod tests {
             })
         });
 
-        // Exit edit mode and switch to Memos so the conflicted transcript draft is hidden.
         view_b.update(cx, |v, cx| v.set_edit_mode(false, cx));
         note_window_b.update(cx, |win, cx| {
             win.note().update(cx, |note, cx| note.select_memos_tab(cx));
@@ -7147,8 +6863,6 @@ mod tests {
             }) && view_b.read_with(cx, |v, _| !v.edit_mode())
         });
 
-        // Attempting to close must pause, reveal the Transcript tab, and re-enter edit mode
-        // with the conflict bar visible.
         window_b
             .update(cx, |win, window, cx| win.close_for_test(window, cx))
             .unwrap();
@@ -7167,7 +6881,6 @@ mod tests {
             );
         }
 
-        // Even after leaving edit mode again, the conflict bar stays visible in read mode.
         view_b.update(cx, |v, cx| v.set_edit_mode(false, cx));
         {
             let mut visual = gpui::VisualTestContext::from_window(any_b, cx);
@@ -7183,7 +6896,6 @@ mod tests {
         }
         settle_both(cx, &|cx| view_b.read_with(cx, |v, _| v.editors.is_empty()));
 
-        // Now closing the window succeeds and removes it.
         window_b
             .update(cx, |win, window, cx| win.close_for_test(window, cx))
             .unwrap();
@@ -7192,9 +6904,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: once a view has saved at revision 1, a missing transcript row in the
-    /// watch snapshot means the transcript was deleted (not lagging at revision 0), whereas a
-    /// present transcript row at revision 0 is lagging and preserves the open split preview.
     #[gpui::test]
     fn deleted_transcript_after_revision_bump_invalidates_split_and_marks_removed(
         cx: &mut gpui::TestAppContext,
@@ -7229,7 +6938,6 @@ mod tests {
         let seg_id = view.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
 
-        // 1. Save an edit at revision 1 so `editor.source_revision == 1`.
         view.update(cx, |v, cx| {
             input.update(cx, |input, cx| input.set_text("Hello there".into(), cx));
             v.commit(&seg_id, cx);
@@ -7241,7 +6949,6 @@ mod tests {
             })
         });
 
-        // 2. Make another unsaved edit and open a split preview.
         input.update(cx, |input, cx| {
             input.set_text("Hello friend".into(), cx);
             input.buffer.move_to("Hello ".len(), false);
@@ -7251,8 +6958,6 @@ mod tests {
         });
         assert!(view.read_with(cx, |v, _| v.picker.is_some()));
 
-        // 3. A lagging watch snapshot (transcript present at revision 0 < source_revision 1) must
-        // keep the split preview and not mark the editor Removed.
         view.update(cx, |v, cx| {
             let saved_segments = std::mem::take(&mut v.segments);
             v.transcript_revisions.insert(Arc::from("t"), 0);
@@ -7267,9 +6972,6 @@ mod tests {
             v.sync_editors(cx);
         });
 
-        // 4. Clearing the transcript removes 't' from the watch snapshot; sync_editors must
-        // distinguish this deletion from revision 0, invalidate the split preview, and mark the
-        // unsaved draft as Removed.
         futures::executor::block_on(
             TranscriptStore(runtime.clone())
                 .clear(SessionId("s".into()))
@@ -7296,9 +6998,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: clearing a segment's text to empty, starting autosave, and typing new
-    /// text before the erase returns must not mark the editor as Removed when the watch snapshot
-    /// reflects the editor's own empty save; the newly typed text must save cleanly.
     #[gpui::test]
     fn retyping_before_own_empty_autosave_returns_saves_without_removed_conflict(
         cx: &mut gpui::TestAppContext,
@@ -7332,7 +7031,6 @@ mod tests {
         let seg_id = view.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
 
-        // Clear "Hello" -> "", start the empty save, then immediately type "Hi" before it returns.
         cx.update(|window, cx| {
             input.update(cx, |input, cx| {
                 input.focus_handle(cx).focus(window, cx);
@@ -7342,7 +7040,6 @@ mod tests {
         });
         cx.simulate_keystrokes("H i");
 
-        // Wait for the empty save to commit and its watch snapshot (with 0 segments) to arrive.
         settle(cx, &|cx| {
             view.read_with(cx, |v, _| {
                 v.segments.is_empty()
@@ -7353,7 +7050,6 @@ mod tests {
             })
         });
 
-        // The editor must NOT be marked Removed and must keep "Hi" ready to save.
         view.read_with(cx, |v, cx| {
             let editor = &v.editors[&seg_id];
             assert_eq!(editor.source_conflict, None);
@@ -7365,7 +7061,6 @@ mod tests {
             "own empty save must not show detached-draft conflict recovery"
         );
 
-        // Saving "Hi" (via the 800 ms autosave timer) must persist cleanly into SQLite.
         cx.executor().advance_clock(Duration::from_millis(850));
         settle(cx, &|cx| {
             view.read_with(cx, |v, _| {
@@ -7382,9 +7077,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: clearing the only transcript row while an unsaved draft exists must still
-    /// render detached-draft recovery on the empty transcript screen, keep the Transcript tab
-    /// reachable in NoteWindow, and allow dismissing the draft to unblock closing.
     #[gpui::test]
     fn clearing_only_transcript_row_renders_detached_draft_recovery_and_unblocks_close(
         cx: &mut gpui::TestAppContext,
@@ -7468,7 +7160,6 @@ mod tests {
         let seg_id = view.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
 
-        // Edit the only transcript row before its first autosave, then clear the transcript.
         input.update(cx, |input, cx| input.set_text("Hello earth".into(), cx));
         futures::executor::block_on(
             TranscriptStore(runtime.clone())
@@ -7486,8 +7177,6 @@ mod tests {
             })
         });
 
-        // Transcript tab stays visible even with no transcript/audio, and the empty screen renders
-        // the detached-draft recovery card with Copy and Dismiss controls.
         assert!(note_window.read_with(cx, |win, cx| {
             win.note().read(cx).is_transcript_tab_selected()
         }));
@@ -7505,7 +7194,6 @@ mod tests {
                 .debug_bounds("transcript-detached-dismiss-0")
                 .expect("Dismiss button must render on empty transcript recovery UI");
 
-            // Clicking Dismiss clears the detached draft and lets NoteWindow close cleanly.
             visual.simulate_click(dismiss_btn.center(), gpui::Modifiers::none());
         }
         settle_window(cx, &|cx| view.read_with(cx, |v, _| v.editors.is_empty()));
@@ -7519,10 +7207,6 @@ mod tests {
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Regression test: queuing `Hello earth today`, `Hello today`, `Hello earth today`, and
-    /// `Hi earth today` while prior save replies are still pending must advance the cue baseline
-    /// identically across actual writes and replay projections so the editor's own committed
-    /// state is never rejected as a conflict, while external edits still trigger a conflict.
     #[gpui::test]
     fn rapid_queued_saves_reusing_edited_cue_persist_without_false_conflict(
         cx: &mut gpui::TestAppContext,
@@ -7558,7 +7242,6 @@ mod tests {
         let seg_id = view.read_with(cx, |v, _| v.editors.keys().next().unwrap().clone());
         let input = view.read_with(cx, |v, _| v.editors[&seg_id].input.clone());
 
-        // Queue all four edits before any save reply is processed.
         view.update(cx, |v, cx| {
             for next in [
                 "Hello earth today",
@@ -7604,7 +7287,6 @@ mod tests {
             ],
         );
 
-        // An external write that does not match any local write must still surface a conflict.
         input.update(cx, |input, cx| input.set_text("Hey earth today".into(), cx));
         sql(
             &runtime,
@@ -7676,12 +7358,10 @@ mod tests {
         )
         .unwrap();
         wait_labels(cx, ["Jane Doe (you)", "Speaker 1"]);
-        // Only the screen marks the user; stored labels, which exports use, keep the bare name.
         view.read_with(cx, |view, _| {
             assert_eq!(view.segments[0].speaker_label, "Jane Doe");
         });
 
-        // Blank contact name falls back to "You" instead of rendering an empty label.
         futures::executor::block_on(
             ops::submit(
                 &runtime,
@@ -7697,7 +7377,6 @@ mod tests {
         .unwrap();
         wait_labels(cx, ["You", "Speaker 1"]);
 
-        // Restoring name updates live, then clearing "This is me" reverts to "You".
         futures::executor::block_on(
             ops::submit(
                 &runtime,
@@ -7713,8 +7392,6 @@ mod tests {
         .unwrap();
         wait_labels(cx, ["Jane Doe (you)", "Speaker 1"]);
 
-        // A microphone shared with the room may carry anyone, so its voices nobody assigned are
-        // not the user's, neither once stored nor while live.
         sql(
             &runtime,
             r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":5000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
@@ -7841,7 +7518,6 @@ mod tests {
             )
         };
 
-        // A headset that later hands over to a shared room microphone, and the reverse.
         for (first_shared, revision) in [(false, 1), (true, 3)] {
             sql(
                 &runtime,
@@ -7907,7 +7583,6 @@ mod tests {
             assert_eq!(live_labels, stored, "first interval shared: {first_shared}");
         }
 
-        // Without "This is me", a later shared microphone still never joins the headset's row.
         futures::executor::block_on(
             ops::submit(&runtime, Write::SetSelfHuman(None))
                 .unwrap()
@@ -8027,21 +7702,18 @@ mod tests {
 
         wait_labels(cx, ["You", "Ana Lima", "Ana Lima", "Ana Lima"]);
 
-        // A speaker assigned by hand keeps that person.
         sql(
             &runtime,
             r#"UPDATE transcripts SET speaker_hints_json = json_insert(speaker_hints_json, '$[#]', json('{"id":"w4:user_speaker_assignment","word_id":"w4","type":"user_speaker_assignment","value":"{\"human_id\":\"h-cy\",\"scope\":\"speaker\",\"channel\":1,\"speaker_index\":2}"}')), content_revision = content_revision + 1 WHERE id = 't'"#,
         );
         wait_labels(cx, ["You", "Ana Lima", "Ana Lima", "Cy Park"]);
 
-        // A second participant makes the remote voices ambiguous again.
         sql(
             &runtime,
             "INSERT INTO session_participants (id, session_id, human_id, display_name, source) VALUES ('p-ben', 's', 'h-ben', 'Ben Ortiz', 'manual')",
         );
         wait_labels(cx, ["You", "Speaker 1", "Speaker 2", "Cy Park"]);
 
-        // A participant removed from the note no longer counts.
         sql(
             &runtime,
             "UPDATE session_participants SET source = 'excluded' WHERE id = 'p-ben'",
@@ -8107,7 +7779,6 @@ mod tests {
 
         wait_labels(cx, &["Jane Doe", "Speaker 1"]);
 
-        // Resuming live capture labels the recipient's live mic turns as Bob, not Jane.
         let mut live_meeting = LiveMeeting::new(SessionId("s".into()), SessionMode::Active);
         live_meeting.segments = Arc::from([Arc::new(LiveTranscriptSegment {
             id: "live-bob".into(),
@@ -8138,7 +7809,6 @@ mod tests {
             assert_eq!(live_labels, ["Jane Doe", "Speaker 1", "Bob Smith"]);
         });
 
-        // A newly stored transcript on the same session resolves its own mic as Bob.
         sql(
             &runtime,
             r#"INSERT INTO transcripts (id, session_id, source, started_at_ms, ended_at_ms, words_json)
@@ -8146,7 +7816,6 @@ mod tests {
         );
         wait_labels(cx, &["Jane Doe", "Speaker 1", "Bob Smith"]);
 
-        // Merging Jane's imported contact into a local contact updates the rendered speaker live.
         futures::executor::block_on(
             ops::submit(
                 &runtime,

@@ -35,8 +35,6 @@ pub(super) async fn mentions(
     }).map_err(|error| error.to_string())?.receive().await.map_err(|error| error.to_string())
 }
 
-/// The stored revision of `document`. A memo not saved yet has no row of its own; another
-/// device may have created the session's memo meanwhile.
 pub(super) async fn stored(
     runtime: RuntimeHandle,
     document: DocumentSnapshot,
@@ -71,7 +69,6 @@ pub(super) async fn watch(
     mut sender: mpsc::Sender<Result<DocumentWatchEvent, String>>,
 ) {
     let result = async {
-        // By document id, so a summary editor follows its own document, not the session memo.
         let watch = runtime.watch_document_by_id(document)?.receive().await?;
         let mut watch = DocumentWatch(watch);
         loop {

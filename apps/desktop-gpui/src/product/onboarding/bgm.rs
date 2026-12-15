@@ -1,6 +1,3 @@
-//! The onboarding background music, as the sfx plugin plays `AppSounds::BGM`: looped at 0.2
-//! volume until onboarding ends; muting sets the volume to 0.
-
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 
 const VOLUME: f32 = 0.2;

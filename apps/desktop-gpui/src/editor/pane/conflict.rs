@@ -1,5 +1,3 @@
-//! The open note's conflict banner and version history act on the memo through these.
-
 use std::sync::Arc;
 
 use desktop_runtime::{DocumentSnapshot, ServiceError};
@@ -9,12 +7,10 @@ use super::{DocumentLifecycle, EditorPane, SyncState, normalize_stored_prosemirr
 use crate::editor::{document::Document, model::EditorModel};
 
 impl EditorPane {
-    /// A save that lost to another revision of the note, once that revision has loaded.
     pub fn save_conflict(&self) -> bool {
         self.conflict_external().is_some()
     }
 
-    /// The conflict banner's "Keep this version": saves the draft over the other revision.
     pub fn keep_draft(&mut self, cx: &mut Context<Self>) {
         let Some(external) = self.conflict_external().cloned() else {
             return;
@@ -48,8 +44,6 @@ impl EditorPane {
         cx.notify();
     }
 
-    /// The conflict banner's "Use the other version": the draft gives way to the other
-    /// revision, which is saved back as the note.
     pub fn use_external(&mut self, cx: &mut Context<Self>) {
         let (Some(model), Some(external)) = (&self.model, self.conflict_external().cloned()) else {
             return;
@@ -88,9 +82,6 @@ impl EditorPane {
         .detach();
     }
 
-    /// Version history's Restore and the banner's "Use the other version": the note becomes
-    /// `body` in one undoable edit, and the task ends once that edit is saved (shipping awaits
-    /// the write), so a conflict is only dismissed for content that is stored.
     pub fn restore(
         &mut self,
         body: Arc<str>,
@@ -276,7 +267,6 @@ mod tests {
             (true, "Mine one", "Theirs one"),
             (false, "Mine two", "Theirs two"),
         ] {
-            // An edit left to the debounced save, unlike Restore, which saves at once.
             editor.update(cx, |editor, cx| {
                 let model = editor.model.as_mut().unwrap();
                 let before = model.revision;
@@ -287,7 +277,6 @@ mod tests {
             wait(cx, "edit", |cx| {
                 editor.read_with(cx, |editor, _| editor.is_dirty())
             });
-            // Another writer replaces the note before the draft's debounced save runs.
             execute(
                 &runtime,
                 "UPDATE session_documents SET body = ?,
@@ -298,7 +287,6 @@ mod tests {
             wait(cx, "conflict", |cx| {
                 editor.read_with(cx, |editor, _| editor.save_conflict())
             });
-            // The note's conflict banner explains it; the editor adds no status of its own.
             editor.read_with(cx, |editor, _| assert_eq!(editor.message, ""));
             editor.update(cx, |editor, cx| {
                 if keep {
@@ -320,8 +308,6 @@ mod tests {
             });
         }
 
-        // A restore once reported success before its save, so the banner dismissed a conflict
-        // whose chosen version was never stored.
         execute(
             &runtime,
             "UPDATE session_documents SET body = ?,
@@ -574,7 +560,6 @@ mod tests {
         wait(cx, "load", |cx| {
             editor.read_with(cx, |editor, _| editor.model.is_some())
         });
-        // Blur editor (e.g. user moved focus to Chat) so clean remote updates apply directly.
         window
             .update(cx, |editor, window, cx| {
                 editor.init.return_focus.focus(window, cx);
@@ -582,7 +567,6 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
 
-        // Simulate Chat `edit_summary` updating the document in SQLite.
         execute(
             &runtime,
             "UPDATE session_documents SET body = ?,
@@ -682,7 +666,6 @@ mod tests {
                 .to_owned()
         };
 
-        // 1. Force a non-conflict SQLite save failure while an external revision also arrives.
         execute(
             &runtime,
             "CREATE TRIGGER fail_local_draft BEFORE UPDATE ON session_documents
@@ -709,7 +692,6 @@ mod tests {
             editor.read_with(cx, |editor, _| editor.shows_retry_save())
         });
 
-        // External revision arrives while in non-conflict SaveError.
         execute(
             &runtime,
             "UPDATE session_documents SET body = ?,
@@ -721,7 +703,6 @@ mod tests {
             editor.read_with(cx, |editor, _| editor.has_external())
         });
 
-        // Non-conflict SaveError + deferred external revision must NEVER masquerade as SaveConflict.
         editor.read_with(cx, |editor, _| {
             assert!(
                 !editor.save_conflict(),
@@ -732,8 +713,6 @@ mod tests {
             assert!(editor.is_dirty());
         });
 
-        // 2. Recovery path A: clear the transient fault and Retry -> transitions to genuine
-        // SaveConflict against the newer DB row, which keep_draft resolves without Busy or flash.
         execute(&runtime, "DROP TRIGGER fail_local_draft", vec![]);
         editor.update(cx, |editor, cx| editor.retry_save(cx));
         wait(cx, "genuine conflict after retry", |cx| {
@@ -753,7 +732,6 @@ mod tests {
                 })
         });
 
-        // 3. Recovery path B: merge_external directly from non-conflict SaveError succeeds cleanly.
         execute(
             &runtime,
             "CREATE TRIGGER fail_local_merge BEFORE UPDATE ON session_documents
@@ -857,7 +835,6 @@ mod tests {
             editor.read_with(cx, |editor, _| editor.model.is_some())
         });
 
-        // Trigger a genuine SaveConflict against R1.
         editor.update(cx, |editor, cx| {
             let model = editor.model.as_mut().unwrap();
             let before = model.revision;
@@ -876,8 +853,6 @@ mod tests {
             editor.read_with(cx, |editor, _| editor.save_conflict())
         });
 
-        // Write R2 to SQLite, then start use_external (capturing R1) and deliver R2 synchronously
-        // before R1's background parse callback runs.
         execute(
             &runtime,
             "UPDATE session_documents SET body = ?,
@@ -900,8 +875,6 @@ mod tests {
         });
         cx.run_until_parked();
 
-        // Stale R1 completion must be rejected: conflict with R2 remains intact and draft is not
-        // overwritten by R1.
         editor.read_with(cx, |editor, _| {
             assert!(editor.save_conflict(), "R2 conflict must remain active");
             let current = editor.document_body().unwrap();
@@ -909,7 +882,6 @@ mod tests {
             assert!(!current.contains("Remote R1"), "{current}");
         });
 
-        // Choosing "Use the other version" again now resolves cleanly to R2 without flashing retry.
         editor.update(cx, |editor, cx| editor.use_external(cx));
         wait(cx, "resolved to R2", |cx| {
             editor.read_with(cx, |editor, _| {
@@ -944,7 +916,6 @@ mod tests {
         .unwrap();
         block_on(ready.receive()).unwrap();
 
-        // Subcase A: watch delivers a newer revision R1 before initial load settles.
         execute(
             &runtime,
             "INSERT INTO sessions (id, title) VALUES ('s1', 'Early Revision')",
@@ -998,7 +969,6 @@ mod tests {
                 window,
                 cx,
             );
-            // Blur while still Loading (exact race where watch fires before journal starts).
             return_focus.focus(window, cx);
             pane.handle_watch_result(Ok(DocumentWatchEvent::Present(fresh)), window, cx);
             pane
@@ -1018,8 +988,6 @@ mod tests {
             assert!(!editor.has_external());
         });
 
-        // Subcase B: watch delivers remote deletion Ok(None) before initial load settles, beating
-        // any queued revision or watch error.
         execute(
             &runtime,
             "INSERT INTO sessions (id, title) VALUES ('s2', 'Deleted Before Load')",
@@ -1062,7 +1030,6 @@ mod tests {
                 window,
                 cx,
             );
-            // Deliver remote deletion and a subsequent watch error while lifecycle is still Loading.
             pane.handle_watch_result(
                 Ok(DocumentWatchEvent::Absent { observed_seq: None }),
                 window,
@@ -1083,9 +1050,6 @@ mod tests {
             );
         });
 
-        // Subcase C: watch delivers a newer revision R1 and then stops with an error while still
-        // Loading — R1 must still be reconciled after load without hiding the watch warning even
-        // while the editor remains focused, and then load cleanly once blurred.
         execute(
             &runtime,
             "INSERT INTO sessions (id, title) VALUES ('s3', 'Revision Then Watch Stop')",
@@ -1138,7 +1102,6 @@ mod tests {
                 window,
                 cx,
             );
-            // Keep the editor focused when both events arrive during Loading.
             pane.handle_watch_result(Ok(DocumentWatchEvent::Present(fresh_c)), window, cx);
             pane.handle_watch_result(Err("watch disconnected".into()), window, cx);
             pane
@@ -1267,7 +1230,6 @@ mod tests {
             editor.read_with(cx, |editor, _| editor.model.is_some())
         });
 
-        // Hold DB writes so R2 stays dirty while older and intermediate remote snapshots arrive.
         let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
         let gate = runtime
             .submit(move |_| async move {
@@ -1283,7 +1245,6 @@ mod tests {
             editor.edited(before, result, cx);
         });
 
-        // Snapshot older than R1 is rejected immediately.
         let mut r0 = r1.clone();
         r0.observed_seq = None;
         r0.updated_at = "2026-01-01T00:00:00.000Z".into();
@@ -1296,8 +1257,6 @@ mod tests {
             );
         });
 
-        // Snapshot newer than R1 but older than the upcoming R2 save is deferred while R2 is dirty,
-        // and must be discarded once Saved(R2) completes on a blurred pane.
         let mut r_mid = r1.clone();
         r_mid.observed_seq = None;
         r_mid.updated_at = "2026-01-01T00:00:02.000Z".into();
@@ -1307,7 +1266,6 @@ mod tests {
             assert!(editor.has_external());
         });
 
-        // Blur the pane so handle_save_event would auto-load any remaining deferred revision.
         window
             .update(cx, |editor, window, cx| {
                 editor.init.return_focus.focus(window, cx);
@@ -1338,7 +1296,6 @@ mod tests {
             assert!(editor.init.document.body.contains("Saved R2"));
         });
 
-        // Strictly newer deferred remote snapshot still loads cleanly once R3 finishes saving.
         let (gate2_tx, gate2_rx) = futures::channel::oneshot::channel::<()>();
         let gate2 = runtime
             .submit(move |_| async move {
@@ -1422,7 +1379,6 @@ mod tests {
         .unwrap()
         .note
         .unwrap();
-        // Capture a watch-style read taken before later commits (with the future 2099 timestamp).
         let stale_pre_save = block_on(
             runtime
                 .load_document(initial.id.clone(), None, CancellationToken::new())
@@ -1453,7 +1409,6 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
 
-        // Simulate CloudSync committing a newer row whose peer updated_at precedes the loaded row.
         execute(
             &runtime,
             "UPDATE session_documents
@@ -1478,7 +1433,6 @@ mod tests {
             );
         });
 
-        // A local edit now saves cleanly without conflicting against the synced base.
         editor.update(cx, |editor, cx| {
             let model = editor.model.as_mut().unwrap();
             let before = model.revision;
@@ -1492,8 +1446,6 @@ mod tests {
             editor.read_with(cx, |editor, _| !editor.is_dirty())
         });
 
-        // A delayed pre-save watch delivery polled before the save is rejected by observation
-        // order even though its wall-clock updated_at (2099) is greater than the local save.
         editor.update(cx, |editor, cx| {
             editor.remote_revision(stale_pre_save, cx);
         });
@@ -1565,7 +1517,6 @@ mod tests {
         wait(cx, "load", |cx| {
             editor.read_with(cx, |editor, _| editor.model.is_some())
         });
-        // Activate and draw once so GPUI registers `track_focus` and delivers real focus/blur hooks.
         {
             let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
             visual.update(|window, _| window.activate_window());
@@ -1583,8 +1534,6 @@ mod tests {
         r2.updated_at = "2099-01-01T00:00:02.000Z".into();
         r2.body = paragraph("Newer Remote R2").into();
 
-        // 1. Defer R1 while focused, blur to start R1 parse, deliver R2 while blurred, then
-        // focus and blur again before R2 finishes parsing: R2 must win, not R1.
         let draw = |cx: &mut TestAppContext| {
             let mut visual = gpui::VisualTestContext::from_window(window.into(), cx);
             visual.update(|window, cx| window.draw(cx).clear(cx));
@@ -1629,8 +1578,6 @@ mod tests {
             assert_eq!(editor.message, "");
         });
 
-        // 2. If focus returns while R3 is parsing, preserve R3 as deferred without applying while
-        // focused, then apply cleanly on the next blur.
         let mut r3 = r0;
         r3.observed_seq = None;
         r3.updated_at = "2099-01-01T00:00:03.000Z".into();
@@ -1745,7 +1692,6 @@ mod tests {
             .unwrap();
         draw(cx);
 
-        // Deliver B (same updated_at, newer observed_seq) while focused -> deferred.
         execute(
             &runtime,
             "UPDATE session_documents
@@ -1767,7 +1713,6 @@ mod tests {
         assert!(deferred_b.body.contains("Revision B"));
         assert!(deferred_b.observed_seq.unwrap() > initial_seq);
 
-        // Revert SQLite back to A with the exact same updated_at and body while still focused.
         execute(
             &runtime,
             "UPDATE session_documents
@@ -1782,7 +1727,6 @@ mod tests {
             })
         });
 
-        // Blurring must keep both the editor text and journal base at A (never applying B).
         window
             .update(cx, |editor, window, cx| {
                 editor.init.return_focus.focus(window, cx);
@@ -1813,7 +1757,6 @@ mod tests {
         let clean_flush = editor.update(cx, |editor, _| editor.flush());
         block_on(clean_flush).unwrap().unwrap();
 
-        // A follow-up local edit saves cleanly against SQLite holding A without conflict.
         editor.update(cx, |editor, cx| {
             let model = editor.model.as_mut().unwrap();
             let before = model.revision;
@@ -1893,13 +1836,8 @@ mod tests {
         wait(cx, "load", |cx| {
             editor.read_with(cx, |editor, _| editor.model.is_some())
         });
-        // Settle the initial watch delivery so our synthetic sequence numbers stay strictly above it.
         cx.run_until_parked();
 
-        // 1. Clean restore: a buffered Absent locks the pane, an older Present stays rejected,
-        // and a strictly newer restored Present unlocks it and allows saving again.
-        // Obtain real monotonic sequences from the runtime so subsequent real DB writes stay
-        // strictly ordered above these observations.
         let stale_present = block_on(
             runtime
                 .load_document(initial.id.clone(), None, CancellationToken::new())
@@ -1969,7 +1907,6 @@ mod tests {
             })
             .unwrap();
 
-        // Follow-up local edit saves cleanly; a delayed stale Absent after that save is ignored.
         editor.update(cx, |editor, cx| {
             let model = editor.model.as_mut().unwrap();
             let before = model.revision;
@@ -1998,9 +1935,6 @@ mod tests {
             })
             .unwrap();
 
-        // 2. Dirty-draft restore: tombstone while dirty causes save conflict + remote deletion;
-        // restoring with different remote content unlocks into SaveConflict without overwriting
-        // the unsaved local draft, and Keep this version persists the local draft.
         execute(
             &runtime,
             "UPDATE session_documents
@@ -2125,7 +2059,6 @@ mod tests {
         wait(cx, "load", |cx| {
             editor.read_with(cx, |editor, _| editor.model.is_some())
         });
-        // Blur so clean deferred revisions reconcile automatically once Saved(B) settles.
         window
             .update(cx, |editor, window, cx| {
                 editor.init.return_focus.focus(window, cx);
@@ -2133,8 +2066,6 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
 
-        // Edit locally to B and flush SaveJournal on its worker thread WITHOUT pumping the UI
-        // event loop, so journal.base has already moved to B while the pane still holds base A.
         editor.update(cx, |editor, cx| {
             let model = editor.model.as_mut().unwrap();
             let before = model.revision;
@@ -2156,8 +2087,6 @@ mod tests {
             assert!(editor.is_dirty());
         });
 
-        // Revert SQLite back to A (identical body + updated_at) and deliver that newer watch
-        // observation BEFORE SaveEvent::Saved(B) is processed by the pane.
         execute(
             &runtime,
             "UPDATE session_documents
@@ -2184,8 +2113,6 @@ mod tests {
             );
         });
 
-        // Pumping the UI now drains Saved(B), which must reconcile cleanly to the newer revert A
-        // instead of staying clean at B while SQLite holds A.
         wait(cx, "Saved(B) reconciles to newer revert A", |cx| {
             editor.read_with(cx, |editor, _| {
                 !editor.is_dirty()
@@ -2201,7 +2128,6 @@ mod tests {
             assert_eq!(editor.message, "");
         });
 
-        // A follow-up edit saves cleanly against SQLite holding A without conflict.
         editor.update(cx, |editor, cx| {
             let model = editor.model.as_mut().unwrap();
             let before = model.revision;
@@ -2274,7 +2200,6 @@ mod tests {
                 editor.read_with(cx, |editor, _| editor.model.is_some())
             });
 
-            // Start an attachment import under the unsaved document ID before conflict recovery.
             let old_epoch = editor.update(cx, |editor, _| {
                 let epoch = editor.attachment_epoch;
                 editor.begin_attachment_import(epoch);
@@ -2282,7 +2207,6 @@ mod tests {
                 epoch
             });
 
-            // A concurrent writer creates this session's memo under a different DocumentId.
             execute(
                 &runtime,
                 "INSERT INTO session_documents (id, session_id, kind, body_format, body)
@@ -2326,8 +2250,6 @@ mod tests {
                 })
             });
 
-            // Adopting the stored DocumentId must immediately clear old import ownership while
-            // still rejecting late callbacks for the old DocumentId.
             let stale_preview = crate::editor::AttachmentPreview {
                 id: "stale-att".into(),
                 name: "stale.png".into(),
@@ -2414,7 +2336,6 @@ mod tests {
         });
         cx.run_until_parked();
 
-        // Enter JournalStatus::Failed with revision 1.
         execute(
             &runtime,
             "CREATE TRIGGER fail_first_save BEFORE UPDATE ON session_documents
@@ -2440,7 +2361,6 @@ mod tests {
             editor.read_with(cx, |editor, _| editor.shows_retry_save())
         });
 
-        // Compose IME text into revision 2, lock, and unmark so publication stays pending.
         window
             .update(cx, |editor, window, cx| {
                 let end = editor.model.as_ref().unwrap().document.edge_caret(true);
@@ -2459,7 +2379,6 @@ mod tests {
             })
             .unwrap();
 
-        // Remote deletion keeps the unpublished IME edit pending while still refusing writes.
         execute(
             &runtime,
             "UPDATE session_documents
@@ -2485,8 +2404,6 @@ mod tests {
             "flush must keep refusing writes while remotely deleted"
         );
 
-        // Restoring the row leaves SaveError locked until the external read-only lock clears,
-        // then publishes the pending IME revision so retry persists the composed text.
         execute(&runtime, "DROP TRIGGER fail_first_save", vec![]);
         execute(
             &runtime,
@@ -2550,8 +2467,6 @@ mod tests {
         .unwrap();
         block_on(ready.receive()).unwrap();
 
-        // 1. Competing memo disappears before fetch_conflict: editor stays editable and retry_save
-        // creates and persists the draft.
         execute(
             &runtime,
             "INSERT INTO sessions (id, title) VALUES ('s1', 'Unsaved 1')",
@@ -2591,7 +2506,6 @@ mod tests {
             block_on(failed_flush_1).unwrap(),
             Err(ServiceError::Conflict)
         ));
-        // Delete the competing memo before the UI drains SaveEvent::Failed and runs fetch_conflict.
         execute(
             &runtime,
             "UPDATE session_documents
@@ -2639,8 +2553,6 @@ mod tests {
                 .unwrap()
         });
 
-        // 2. If another competing memo reappears before retry_save, the create-only guard still
-        // produces SaveConflict instead of overwriting it.
         execute(
             &runtime,
             "INSERT INTO sessions (id, title) VALUES ('s2', 'Unsaved 2')",
@@ -2778,8 +2690,6 @@ mod tests {
         });
         cx.run_until_parked();
 
-        // Keep queued revision 2 from auto-committing if debounce elapses before retry; allows
-        // both revision 1 ([Alpha 1, Beta, Gamma]) and the true merge ([Alpha, Beta remote, Gamma 2]).
         execute(
             &runtime,
             "CREATE TRIGGER block_unmerged_rev2 BEFORE UPDATE ON session_documents
@@ -2790,7 +2700,6 @@ mod tests {
             vec![],
         );
 
-        // Hold revision 1 in-flight on the runtime worker so journal.base is still [Alpha, Beta, Gamma].
         let (release, resume) = futures::channel::oneshot::channel::<()>();
         let gate = runtime
             .submit(move |_| async move {
@@ -2815,8 +2724,6 @@ mod tests {
             std::thread::yield_now();
         }
 
-        // Queue revision 2 ([Alpha 1, Beta, Gamma 2]) and attach a remote revision that reverts
-        // block 1 to Alpha while editing block 2 to Beta remote.
         let remote_body = three_paragraphs("Alpha", "Beta remote", "Gamma");
         let synthetic_remote = DocumentSnapshot {
             id: initial.id.clone(),
@@ -2834,11 +2741,9 @@ mod tests {
             editor.edited(before, result, cx);
             editor.remote_revision(synthetic_remote, cx);
             assert!(editor.shows_merge_external());
-            // Starts merge capturing ancestor [Alpha, Beta, Gamma] before rev 1 commits.
             editor.merge_external(cx);
         });
 
-        // Advance journal.base to [Alpha 1, Beta, Gamma] BEFORE apply_merge runs on the UI thread.
         release.send(()).unwrap();
         block_on(gate.receive()).unwrap();
         block_on(first_flush).unwrap().unwrap();
@@ -2848,7 +2753,6 @@ mod tests {
             assert!(!journal.is_saving());
         });
 
-        // Pumping the UI must reject the stale merge (StaleBase) and retain both drafts for retry.
         wait(cx, "stale merge rejected", |cx| {
             editor.read_with(cx, |editor, _| editor.message.contains("base changed"))
         });
@@ -2866,17 +2770,12 @@ mod tests {
             assert!(editor.is_dirty());
         });
 
-        // Let revision 2's debounced save hit the trigger before the remote revert lands. Landing
-        // after it, the save loses its CAS instead, and the save-conflict banner replaces merge.
         wait(cx, "revision 2 autosave is blocked", |cx| {
             editor.read_with(cx, |editor, _| {
                 editor.shows_retry_save() && editor.shows_merge_external()
             })
         });
 
-        // Persist the remote revert in SQLite, let watch deliver it, and retry merge_external:
-        // with the unchanged journal base [Alpha 1, Beta, Gamma], the retry succeeds and keeps
-        // the remote revert to Alpha ([Alpha, Beta remote, Gamma 2]).
         execute(
             &runtime,
             "UPDATE session_documents
