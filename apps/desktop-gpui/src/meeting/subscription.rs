@@ -1465,13 +1465,13 @@ pub async fn resolve_with_endpoints(
     }
     // The provider rotates the refresh token once it accepts the request, so a refresh runs to
     // its commit even when the caller (a summary, chat, or brief) is cancelled meanwhile.
-    tokio::spawn(refresh_stored_credential(
-        services.clone(),
-        provider.to_owned(),
-        endpoints.clone(),
-    ))
-    .await
-    .map_err(failure)?
+    let (refresh_services, provider, endpoints) =
+        (services.clone(), provider.to_owned(), endpoints.clone());
+    services
+        .runtime
+        .service(move |_| refresh_stored_credential(refresh_services, provider, endpoints))?
+        .receive()
+        .await
 }
 
 async fn refresh_stored_credential(
@@ -4192,6 +4192,105 @@ mod tests {
         assert_eq!(stored.access, "access-2");
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refresh_in_flight_at_quit_still_saves_the_rotated_credential() {
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    Box::pin(async move {
+                        secrets.lock().unwrap().insert((kind, provider), value);
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        let expired = serialize(&Credential {
+            kind: "oauth".into(),
+            refresh: "refresh-1".into(),
+            access: "access-1".into(),
+            expires: 1,
+            account_id: None,
+            reauth_required: None,
+        })
+        .unwrap();
+        secrets
+            .lock()
+            .unwrap()
+            .insert((ProviderKind::Llm, "claude".into()), expired.clone());
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(500))
+                    .set_body_json(json!({
+                        "access_token": "access-2",
+                        "refresh_token": "refresh-2",
+                        "expires_in": 28800
+                    })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let meeting_ai = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .unwrap();
+        meeting_ai.spawn({
+            let services = services.clone();
+            let endpoints = endpoints.clone();
+            async move { resolve_with_endpoints(&services, "claude", expired, &endpoints).await }
+        });
+        while server
+            .received_requests()
+            .await
+            .unwrap_or_default()
+            .is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        runtime.shutdown().await.unwrap();
+        meeting_ai.shutdown_background();
+
+        let stored = secrets
+            .lock()
+            .unwrap()
+            .get(&(ProviderKind::Llm, "claude".into()))
+            .and_then(|raw| parse(raw))
+            .unwrap();
+        assert_eq!(stored.refresh, "refresh-2");
+        assert_eq!(stored.access, "access-2");
     }
 
     #[tokio::test]
