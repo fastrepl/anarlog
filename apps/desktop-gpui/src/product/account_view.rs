@@ -1276,9 +1276,17 @@ impl ProductPane {
                 false,
                 colors,
             )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.select_page(super::navigation::page("team"), cx)),
-            )
+            .on_click({
+                let workspace = account
+                    .paid_workspace()
+                    .map(|workspace| workspace.id.clone());
+                cx.listener(move |this, _, _, cx| {
+                    this.select_page(super::navigation::page("team"), cx);
+                    if let (Some(id), Some(view)) = (workspace.clone(), &this.service) {
+                        view.update(cx, |view, cx| view.select_workspace(id, cx));
+                    }
+                })
+            })
             .into_any_element(),
             Some(Tier::Pro) if paid => pill(
                 "billing-manage",
