@@ -75,7 +75,9 @@ jobs:
           ANARLOG_CHANNEL: staging
           VITE_APP_URL: https://anarlog.so
           VITE_API_URL: https://api.anarlog.so
-        run: cargo build --locked --release --target "$TARGET" 2>&1 | tee "$RUNNER_TEMP/out/build.log" | grep -E "gpui_windows|fxc|shader|warning: gpui|error|Finished" || true; test -f "target/$TARGET/release/desktop-gpui.exe"
+        run: |
+          cargo build --locked --release --target "$TARGET" 2>&1 | tee "$RUNNER_TEMP/out/build.log" | grep -E "gpui_windows|fxc|shader|error|Finished" || true
+          test -f "target/$TARGET/release/desktop-gpui.exe"
       - shell: pwsh
         run: |
           & .diag/.github/diag/corners-windows/windows-shots.ps1 `
