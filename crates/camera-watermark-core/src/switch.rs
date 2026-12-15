@@ -1,3 +1,5 @@
+//! Behaviour ported from Char `char/apps/desktop/src/main/camera-watermark/auto-switch.ts`.
+
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};

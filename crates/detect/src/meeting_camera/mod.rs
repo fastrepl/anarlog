@@ -1,3 +1,6 @@
+//! Ported from Char `crates/desktop-agent-automation/src/meeting_camera`; see
+//! `tools/camera-watermark/PROVENANCE.md`.
+
 use std::time::Duration;
 
 pub use crate::meeting_automation::NativeMeetingApp;

@@ -1,3 +1,9 @@
+//! Provenance (LICENSING.md, third-party provenance): behavior and thresholds follow Char
+//! (github.com/fastrepl/char at d4608723d8ac328ab91091803a08c4585a0dc244,
+//! `char/apps/desktop/src/main/native-meeting/speaker-naming.ts` and `meeting-speakers.ts`;
+//! Fastrepl, Inc.; GPL-3.0), used only as a behavioral reference. This module was written for
+//! Anarlog's word and identity model; no Char source was copied.
+
 use std::collections::{BTreeMap, HashMap};
 
 use anlg_audio::meeting::{

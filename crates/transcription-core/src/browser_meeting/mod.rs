@@ -1,3 +1,6 @@
+//! Ported from Char's Meet attachment (`apps/desktop/src/main/online/browser-meeting.ts` and
+//! `apps/cli/src/next/browser-meeting.ts`); see `PROVENANCE.md`.
+
 mod call;
 mod cues;
 pub mod host;

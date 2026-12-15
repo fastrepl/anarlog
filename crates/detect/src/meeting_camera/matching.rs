@@ -1,3 +1,6 @@
+// Ported from Char crates/desktop-agent-automation/src/meeting_camera/matching.rs; see
+// tools/camera-watermark/PROVENANCE.md.
+
 use crate::meeting_automation::NativeMeetingApp;
 
 pub(crate) fn is_camera_picker(app: NativeMeetingApp, role: &str, labels: &[String]) -> bool {

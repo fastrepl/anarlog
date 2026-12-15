@@ -1,3 +1,6 @@
+// Ported from Char crates/desktop-agent-automation/src/meeting_camera/macos.rs; see
+// tools/camera-watermark/PROVENANCE.md.
+
 use std::{
     thread,
     time::{Duration, Instant},
