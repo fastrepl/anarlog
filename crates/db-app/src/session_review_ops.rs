@@ -42,7 +42,7 @@ pub async fn resolve_session_conflict(
 
 /// Keeps the note body as stored now in its version history, even inside a local editing
 /// session that already has a version, so replacing the whole body (a restore) can be taken
-/// back. A body that is already the newest version is not kept twice.
+/// back. A body that is already the newest version, in the same format, is not kept twice.
 pub async fn keep_session_document_version(
     conn: &mut SqliteConnection,
     document_id: &str,
@@ -56,8 +56,8 @@ pub async fn keep_session_document_version(
          FROM session_documents AS doc
          WHERE doc.id = ?1
            AND doc.body <> ''
-           AND doc.body IS NOT (
-             SELECT body FROM session_document_versions
+           AND (doc.body, doc.body_format) IS NOT (
+             SELECT body, body_format FROM session_document_versions
              WHERE document_id = ?1
              ORDER BY created_at DESC, id DESC
              LIMIT 1

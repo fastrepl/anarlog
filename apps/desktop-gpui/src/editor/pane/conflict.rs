@@ -105,6 +105,9 @@ impl EditorPane {
         let Some(model) = &self.model else {
             return Task::ready(Err("The note is still loading.".into()));
         };
+        if self.read_only || model.read_only {
+            return Task::ready(Err("Document is read-only".into()));
+        }
         if model.composing() {
             return Task::ready(Err("Finish composition before restoring.".into()));
         }
