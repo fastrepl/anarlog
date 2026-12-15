@@ -1,0 +1,108 @@
+# Diagnostic only (diag/recovery-hang-windows, ANAR-125): reproduces startup recovery of an
+# interrupted recording on Windows. Builds the desktop app in release for each ref, seeds a pending
+# capture marker with a 60 s stereo chunk, points transcription at a loopback endpoint that either
+# answers with unlabeled words (so on-device diarization runs) or never answers, then opens Settings,
+# kills and relaunches. Also times listener2-core's on-device diarization tests with DirectML.
+# No secrets, no signing; it uploads only screenshots, UI trees, folder listings and logs.
+name: diag_windows_recovery
+on:
+  push:
+    branches: [diag/recovery-hang-windows]
+    paths: [.github/workflows/diag_windows_recovery.yaml, .github/diag/recovery-windows/**]
+permissions:
+  contents: read
+env:
+  CONTROL_REF: b1fab836909b55b4b5067545138e369bc303015c
+jobs:
+  diarize:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CONTROL_REF }}
+          persist-credentials: false
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: windows
+      - run: cargo test --locked -p listener2-core --features directml --lib --no-run
+      - name: diarize with DirectML
+        run: |
+          start=$(date +%s)
+          timeout 1200 cargo test --locked -p listener2-core --features directml --lib batch::diarize -- --test-threads=1 --nocapture 2>&1 | tail -60
+          echo "exit ${PIPESTATUS[0]} after $(( $(date +%s) - start ))s"
+      - name: diarize on CPU
+        run: |
+          start=$(date +%s)
+          timeout 1200 cargo test --locked -p listener2-core --lib batch::diarize -- --test-threads=1 2>&1 | tail -30
+          echo "exit ${PIPESTATUS[0]} after $(( $(date +%s) - start ))s"
+  repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [control]
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      SIDE: ${{ matrix.side }}
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || matrix.side }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$SIDE ref '$REF' does not resolve to a commit"
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/out"
+          echo "$REF -> $sha" > "$RUNNER_TEMP/out/build.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: .github/diag/recovery-windows
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: windows
+      - working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          cargo fetch --locked
+      - working-directory: apps/desktop-gpui
+        env:
+          ANARLOG_CHANNEL: staging
+          VITE_APP_URL: https://anarlog.so
+          VITE_API_URL: https://api.anarlog.so
+        run: |
+          cargo build --locked --release --target "$TARGET" 2>&1 | tee "$RUNNER_TEMP/out/build.log" | grep -E "^error|Finished" || true
+          test -f "target/$TARGET/release/desktop-gpui.exe"
+      - shell: pwsh
+        run: |
+          $exe = "apps/desktop-gpui/target/$env:TARGET/release/desktop-gpui.exe"
+          $audio = "crates/data/src/english_1/audio.wav"
+          foreach ($mode in @('words', 'stall')) {
+            & .diag/.github/diag/recovery-windows/repro.ps1 -Exe $exe -Out "$env:RUNNER_TEMP/out/$mode" -Audio $audio -Mode $mode
+            $db = Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter 'app.db' -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($db) { Remove-Item -Recurse -Force $db.Directory.FullName -ErrorAction SilentlyContinue }
+          }
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-recovery-windows-${{ matrix.side }}
+          path: ${{ runner.temp }}/out
+          retention-days: 5
