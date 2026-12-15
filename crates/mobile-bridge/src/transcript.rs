@@ -16,6 +16,8 @@ struct Request {
     provider: String,
     started_at_ms: i64,
     owner_user_id: Option<String>,
+    #[serde(default)]
+    metadata_json: Option<String>,
     words_json: String,
     speaker_hints_json: String,
     pending_deltas_json: String,
@@ -77,11 +79,28 @@ pub fn render_stored_transcript(request_json: String) -> Result<String, BridgeEr
         self_human_id: request.owner_user_id.clone(),
         humans: request.humans.clone(),
     });
-    if !matches!(request.source.as_str(), "import" | "subtitle_import") {
+    let microphone_owner = match request
+        .metadata_json
+        .as_deref()
+        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .as_ref()
+        .and_then(|metadata| metadata.get("self_human_id"))
+    {
+        None => request.owner_user_id.clone(),
+        Some(serde_json::Value::String(id)) => request
+            .humans
+            .iter()
+            .find(|human| human.human_id == id.trim() && !human.name.trim().is_empty())
+            .map(|human| human.human_id.clone()),
+        Some(_) => None,
+    };
+    if request.source == "live_capture"
+        && let Some(owner) = microphone_owner.as_deref()
+    {
         label_separated_owner_microphone(
             &mut segments,
             context.as_ref(),
-            request.owner_user_id.as_deref(),
+            Some(owner),
             &request.humans,
         );
     }
@@ -201,6 +220,7 @@ mod tests {
             word("b", "Yes.", 1, 0, 100),
             word("c", "Great.", 0, 0, 200),
         ]);
+        request["source"] = json!("live_capture");
         request["owner_user_id"] = json!("owner");
         request["humans"] = json!([{"human_id": "guest", "name": "guest@example.com"}]);
         let speakers = |request: &Value| {
@@ -227,6 +247,33 @@ mod tests {
             speakers(&request),
             ["Alex Rivera", "guest@example.com", "Alex Rivera"]
         );
+    }
+
+    #[test]
+    fn imported_audio_and_transcripts_never_attribute_their_microphone_to_the_reader() {
+        let mut request = request(&[
+            word("a", "Welcome to the show.", 0, 0, 0),
+            word("b", "Thanks for having me.", 1, 0, 100),
+        ]);
+        request["owner_user_id"] = json!("owner");
+        request["humans"] = json!([{"human_id": "host", "name": "Jordan Park"}]);
+        let speakers = |request: &Value| {
+            render(request)
+                .iter()
+                .map(|s| s["speaker"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
+
+        request["source"] = json!("batch_transcription");
+        assert_eq!(speakers(&request), ["Speaker 1", "Speaker 2"]);
+
+        request["source"] = json!("live_capture");
+        request["metadata_json"] = json!(r#"{"self_human_id":""}"#);
+        assert_eq!(speakers(&request), ["Speaker 1", "Speaker 2"]);
+        request["metadata_json"] = json!(r#"{"self_human_id":"missing"}"#);
+        assert_eq!(speakers(&request), ["Speaker 1", "Speaker 2"]);
+        request["metadata_json"] = json!(r#"{"self_human_id":"host"}"#);
+        assert_eq!(speakers(&request), ["Jordan Park", "Speaker 1"]);
     }
 
     #[test]
