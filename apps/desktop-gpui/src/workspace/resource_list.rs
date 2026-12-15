@@ -1,5 +1,6 @@
-//! Shared chrome of the templates and folders routes: shipping's `CustomSidebarHeader`, the
-//! sidebar search field, list rows, `TemplateIconGlyph` and the app floating menus.
+//! Shared chrome of the list sidebars (templates, folders, automations and contacts): shipping's
+//! `CustomSidebarHeader`, the sidebar search field, list rows, `TemplateIconGlyph` and the app
+//! floating menus.
 
 use std::sync::Arc;
 
@@ -193,7 +194,8 @@ pub fn icon(name: &str, size: f32, color: Hsla) -> gpui::Svg {
         .text_color(color)
 }
 
-/// Shipping's `CustomSidebarHeader`: the back arrow in the chrome row, actions on the right.
+/// Shipping's `CustomSidebarHeader`: the back arrow where the main window's sidebar toggle sits,
+/// actions on the right, in line with the search field under them.
 pub fn sidebar_header(
     id: &'static str,
     colors: Theme,
@@ -203,13 +205,13 @@ pub fn sidebar_header(
 ) -> gpui::Div {
     let go_home = crate::i18n::t_resolved("Go home", cx);
     div()
-        .h(px(48.))
+        .h(crate::zoom::title_bar_height(cx))
         .flex_shrink_0()
         .flex()
-        .items_start()
-        .pr_1()
-        .pl(crate::zoom::window_controls_gutter(cx))
-        .pt(crate::zoom::window_controls_top(cx))
+        .items_center()
+        .pr_2()
+        // The sidebar starts after the workspace's 4px left padding.
+        .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
         .child(
             div().flex_shrink_0().flex().items_center().child(
                 ghost_icon_button(id, "ArrowLeft02Icon", colors)
@@ -253,7 +255,13 @@ pub fn ghost_icon_button(
         )
 }
 
-/// The sidebar search field: a 32px field with a magnifier, the input and a clear button.
+/// An input for a list sidebar's fields, such as `search_field`'s, in the rows' text size.
+pub fn sidebar_input(placeholder: impl Into<String>, cx: &mut Context<TextInput>) -> TextInput {
+    TextInput::new(placeholder, cx).inline().text_size(px(13.))
+}
+
+/// The sidebar search field: a field the height of a row, inset like the rows, with a magnifier,
+/// the input (`sidebar_input`) and a clear button.
 pub fn search_field(
     input: &gpui::Entity<TextInput>,
     focused: bool,
@@ -263,15 +271,15 @@ pub fn search_field(
     cx: &gpui::App,
 ) -> gpui::Div {
     let clear = crate::i18n::t_resolved("Clear search", cx);
-    div().pb_2().child(
+    div().px_2().child(
         div()
-            .h(px(32.))
+            .h(px(28.))
             .w_full()
             .flex_shrink_0()
             .flex()
             .items_center()
             .gap_2()
-            .px_3()
+            .px_2()
             .rounded(radius::FULL)
             .border_1()
             .border_color(colors.border)
@@ -281,7 +289,7 @@ pub fn search_field(
                 colors.accent.opacity(0.5)
             })
             .child(svg_search(colors))
-            .child(div().flex_1().min_w_0().text_sm().child(input.clone()))
+            .child(div().flex_1().min_w_0().child(input.clone()))
             .when(has_text, |view| {
                 view.child(
                     div()
@@ -303,39 +311,57 @@ fn svg_search(colors: Theme) -> gpui::Svg {
     icon("Search01Icon", 16., colors.muted_foreground)
 }
 
-/// A sidebar list row (`rounded-lg px-3 py-2 text-sm`), selected rows on the accent. Folder
-/// rows mute their text until selected or hovered.
+/// A list sidebar's rows, inset and spaced like the main sidebar's. It goes inside the scrolling
+/// list, so a long list scrolls instead of squeezing its rows.
+pub fn list_rows() -> gpui::Div {
+    div().px_2().py_2().flex().flex_col().gap(px(2.))
+}
+
+/// A list sidebar's row: the main sidebar's `nav_item`, grown to fit a `row_label` with a second
+/// line. Callers name it with `a11y_row`.
 pub fn list_row(
     id: impl Into<gpui::ElementId>,
     selected: bool,
-    muted: bool,
+    two_lines: bool,
     colors: Theme,
 ) -> Stateful<gpui::Div> {
-    // Callers name the row with `aria_label`.
+    super::nav_item(id, selected, colors)
+        .when(two_lines, |row| row.h_auto().py_1().rounded(radius::MD))
+}
+
+/// A list row's label, truncated, with its detail on a muted second line.
+pub fn row_label(
+    title: impl Into<SharedString>,
+    detail: Option<SharedString>,
+    colors: Theme,
+) -> gpui::Div {
     div()
-        .id(id)
-        .role(gpui::Role::Button)
-        .aria_selected(selected)
-        .w_full()
-        .px_3()
-        .py_2()
-        .rounded(radius::LG)
-        .text_sm()
-        .line_height(px(20.))
-        .cursor_pointer()
-        .map(|row| {
-            if selected {
-                row.bg(colors.accent)
-            } else if muted {
-                row.text_color(colors.muted_foreground).hover(|style| {
-                    style
-                        .bg(colors.accent.opacity(0.5))
-                        .text_color(colors.foreground)
-                })
-            } else {
-                row.hover(|style| style.bg(colors.accent.opacity(0.5)))
-            }
+        .flex_1()
+        .min_w_0()
+        .child(div().truncate().child(title.into()))
+        .when_some(detail, |label, detail| {
+            label.child(
+                div()
+                    .truncate()
+                    .text_xs()
+                    .line_height(px(16.))
+                    .text_color(colors.muted_foreground)
+                    .child(detail),
+            )
         })
+}
+
+/// A heading over a group of list rows, inset like their text.
+pub fn section_label(title: impl Into<SharedString>, colors: Theme) -> gpui::Div {
+    div()
+        .px_2()
+        .pt_1()
+        .pb_1()
+        .text_xs()
+        .line_height(px(16.))
+        .font_weight(crate::ui::theme::MEDIUM)
+        .text_color(colors.muted_foreground)
+        .child(title.into())
 }
 
 /// The empty state of a sidebar list: a 32px muted icon over a short message.

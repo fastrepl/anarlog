@@ -12,13 +12,10 @@ use crate::{
         account,
         cloud::resources::{ResourceKind, SharedResource},
     },
-    ui::{
-        input::TextInput,
-        theme::{radius, theme},
-    },
+    ui::{input::TextInput, theme::theme},
     workspace::{
         folders,
-        resource_list::{dialog_button, glass_dialog, modal},
+        resource_list::{dialog_button, glass_dialog, list_row, modal, row_label},
     },
 };
 
@@ -345,14 +342,16 @@ impl Render for SharedLibrary {
             ResourceKind::Automation => "sharing/ZapIcon.svg",
         };
         div()
-            .mt_3()
-            .pt_3()
+            .mt_2()
+            .pt_2()
             .border_t_1()
             .border_color(colors.border.opacity(0.6))
+            .flex()
+            .flex_col()
+            .gap(px(2.))
             .child(
                 div()
-                    .mb_1()
-                    .px_3()
+                    .px_2()
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -369,43 +368,19 @@ impl Render for SharedLibrary {
                     .clone()
                     .unwrap_or_else(|| resource.owner_email.clone());
                 let pick = resource.clone();
-                div()
-                    .id(SharedString::from(format!("shared-resource-{}", resource.share_id)))
-                    .w_full()
-                    .px_3()
-                    .py_2()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(radius::MD)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(colors.accent.opacity(0.5)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected = Some(pick.clone());
-                        this.error = None;
-                        cx.notify();
-                    }))
-                    .child(icon(glyph, 16., colors.muted_foreground))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_sm()
-                                    .line_height(px(20.))
-                                    .child(resource.title.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(11.))
-                                    .line_height(px(16.5))
-                                    .text_color(colors.muted_foreground)
-                                    .child(detail.to_string()),
-                            ),
-                    )
+                list_row(
+                    SharedString::from(format!("shared-resource-{}", resource.share_id)),
+                    false,
+                    true,
+                    colors,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.selected = Some(pick.clone());
+                    this.error = None;
+                    cx.notify();
+                }))
+                .child(icon(glyph, 16., colors.muted_foreground))
+                .child(row_label(resource.title.clone(), Some(detail.into()), colors))
             }))
             .when_some(self.selected.clone(), |view, resource| {
                 let importing = self.importing;

@@ -2228,7 +2228,7 @@ fn sharing(
     capture(cx, window, out, "shared-note-revoked");
     // The Research folder's Default access row and its share dialog, signed in.
     open(cx, window, Route::Folders);
-    click(cx, window, 100., 218.);
+    click(cx, window, 100., 186.);
     capture(cx, window, out, "folder-default-access");
     click(cx, window, 840., 24.);
     capture(cx, window, out, "folder-share-pro");
@@ -3252,22 +3252,22 @@ fn capture_onboarding(
     cx.update(|cx| cx.remove_global::<OnboardingPreview>());
 }
 
-/// Templates and folders, by window position: list rows are 36px tall from y=110.
+/// Templates and folders, by window position: list rows are 30px apart, centred from y=96.
 fn templates_and_folders(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
     out: &std::path::Path,
 ) {
     open(cx, window, Route::Templates);
-    click(cx, window, 100., 146.);
+    click(cx, window, 100., 126.);
     capture(cx, window, out, "templates-favorite");
-    click(cx, window, 100., 110.);
+    click(cx, window, 100., 96.);
     capture(cx, window, out, "templates-auto");
-    click(cx, window, 100., 254.);
-    click(cx, window, 154., 23.);
+    click(cx, window, 100., 216.);
+    click(cx, window, 150., 23.);
     capture(cx, window, out, "templates-sort");
-    click(cx, window, 154., 23.);
-    click(cx, window, 182., 23.);
+    click(cx, window, 150., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "templates-pro-required");
     // Pro comes from the app-wide account; reset it so later captures stay signed out.
     cx.update(|cx| {
@@ -3290,15 +3290,15 @@ fn templates_and_folders(
             cx,
         )
     });
-    click(cx, window, 100., 146.);
+    click(cx, window, 100., 126.);
     pointer(cx, window, 500., 200.);
     capture(cx, window, out, "templates-pro");
     cx.update(|cx| desktop_gpui::product::account::set(Default::default(), cx));
     open(cx, window, Route::Folders);
-    click(cx, window, 182., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "folders-new");
     click(cx, window, 10., 590.);
-    click(cx, window, 100., 218.);
+    click(cx, window, 100., 186.);
     capture(cx, window, out, "folders-research");
     click(cx, window, 231., 24.);
     capture(cx, window, out, "folders-picker");
@@ -3319,12 +3319,12 @@ fn automations(
     out: &std::path::Path,
 ) {
     for (name, y) in [
-        ("automations-drive", 134.),
-        ("automations-slack", 170.),
-        ("automations-markdown", 278.),
-        ("automations-workflow", 355.),
-        ("automations-archive", 409.),
-        ("automations-blank", 463.),
+        ("automations-drive", 122.),
+        ("automations-slack", 152.),
+        ("automations-markdown", 242.),
+        ("automations-workflow", 314.),
+        ("automations-archive", 360.),
+        ("automations-blank", 406.),
     ] {
         click(cx, window, 100., y);
         pointer(cx, window, 500., 590.);
@@ -3346,7 +3346,7 @@ fn automations(
         }
     }
     // The workflow's trigger select and actions menu, then a row's context menu.
-    click(cx, window, 100., 355.);
+    click(cx, window, 100., 314.);
     click(cx, window, 466., 266.);
     capture(cx, window, out, "automations-trigger-menu");
     click(cx, window, 466., 266.);
@@ -3358,7 +3358,7 @@ fn automations(
         window,
         [PlatformInput::MouseDown(MouseDownEvent {
             button: MouseButton::Right,
-            position: point(px(100.), px(409.)),
+            position: point(px(100.), px(360.)),
             modifiers: Modifiers::default(),
             click_count: 1,
             first_mouse: false,
@@ -3387,7 +3387,7 @@ fn automations(
             cx,
         )
     });
-    click(cx, window, 100., 355.);
+    click(cx, window, 100., 314.);
     click(cx, window, 840., 24.);
     pointer(cx, window, 500., 590.);
     capture(cx, window, out, "automations-pro-disabled");
@@ -3396,7 +3396,7 @@ fn automations(
     capture(cx, window, out, "automations-pro-enabled");
     cx.update(|cx| desktop_gpui::product::account::set(Default::default(), cx));
     // Last: opening the chat automation stores its workflow at the top of the list.
-    click(cx, window, 100., 517.);
+    click(cx, window, 100., 452.);
     pointer(cx, window, 500., 590.);
     capture(cx, window, out, "automations-chat");
 }
@@ -3431,7 +3431,7 @@ fn contacts(
     click(cx, window, 393., 293.);
     capture(cx, window, out, "contacts-company");
     click(cx, window, 700., 580.);
-    click(cx, window, 182., 23.);
+    click(cx, window, 178., 23.);
     capture(cx, window, out, "contacts-new-person");
     type_text(cx, window, &["escape"]);
     open(cx, window, Route::Human("h-maya".into()));
