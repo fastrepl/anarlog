@@ -1,0 +1,160 @@
+---
+meta_title: "Zoom RTMS and the End of Meeting Bots: What Happens to Your Data (2026)"
+display_title: "Zoom Is Retiring Meeting Bots. What Does RTMS Mean for Your Meeting Data?"
+meta_description: "Zoom RTMS is Zoom's bot-free pipeline for live meeting audio, video, and transcripts. Same data as a bot, no participant tile: ask where the stream ends."
+author:
+  - "John Jeong"
+featured: false
+category: "Comparisons"
+date: "2026-12-14"
+---
+
+**Zoom RTMS is Zoom's official path for AI notetakers: live audio, video, and transcripts stream to an app, and no bot sits on the participant list.** Gong, citing Zoom, says its Zoom recorder (the Gong bot) stops in mid-January 2027. Zoom's Meeting SDK pages already tell developers that bots and AI notetakers belong on RTMS, not the Meeting SDK. Zoom still publishes no dated "bots retire on this day" notice that we could find. Hiding the tile does not hide the data. The privacy question is where that stream terminates and who keeps a copy.
+
+This page is for IT, security, and DPO reviewers who have to decide what "Zoom is killing meeting bots" actually changes, and for people who typed "what is Zoom RTMS" after a vendor email. I work on [Anarlog](/), the open-source desktop notetaker Fastrepl ships, and I would rather a Zoom transcript stay on disk than ride a vendor WebSocket. Treat that preference as disclosed. Zoom developer docs, Gong's recorder-retirement article, Zoom's bot-to-RTMS blueprint, Fireflies' desktop capture guide, two Hacker News comments, CNBC's workplace-notetaker reporting, and the GDPR text on EUR-Lex were opened on 14 December 2026. This is not legal advice.
+
+Zoom product setup for notes inside a Zoom account is in [Best AI notetaker for Zoom](/blog/best-ai-notetaker-for-zoom/). Capture that never joins the roster is in [AI meeting notes without a bot](/blog/ai-meeting-notes-without-bot/) and [bot-free AI meeting assistants](/blog/bot-free-ai-meeting-assistants/). The longer vendor questionnaire is [AI notetaker security review](/blog/ai-notetaker-security-review/).
+
+## Is Zoom really retiring meeting bots?
+
+**Vendors that used Zoom recording bots are being pushed off them, but Zoom itself has not published a dated retirement notice that we could find.**
+
+[Gong's help article](https://help.gong.io/docs/move-to-native-zoom-recording-before-the-gong-recorder-retires) (published 19 November 2026, updated 2 December 2026) states it in the open: "Zoom is retiring third-party recording bots on its platform. As a result, Gong is retiring the Gong recorder (the Gong bot) for Zoom calls." Gong's dates:
+
+| When | What Gong publishes |
+| --- | --- |
+| December 31, 2026 | Deadline to move to native Zoom recording |
+| Mid-January 2027 (set by Zoom) | The Gong recorder stops recording Zoom calls |
+
+Gong says that mid-January timing came from Zoom. We searched for a standalone Zoom page that names the same cutover day and did not find one. Treat Gong as a vendor describing a Zoom-imposed switch, not as Zoom's own dated press note.
+
+The developer rules already point the same way. Zoom's [Meeting SDK usage policy](https://developers.zoom.us/docs/meeting-sdk/) says: "The Meeting SDK is designed for human use cases and does not support bots or AI notetakers. To build an AI notetaker application or access realtime media, use Zoom RTMS (Real-time media streams)." The [RTMS auth guide](https://developers.zoom.us/docs/meeting-sdk/auth/rtms/) tells apps that only need to receive media, "like an AI notetaker," to use RTMS instead of the Meeting SDK.
+
+Authorization got tighter before the Gong date. A [Zoom Developer Forum FAQ update](https://devforum.zoom.us/t/updates-to-meeting-sdk-authorization-faq/139269) (5 December 2025) says that beginning 2 March 2026, Meeting SDK apps joining meetings hosted by external accounts need an On Behalf Of (OBF) token. The bot cannot join until the authorizing user is in the meeting, and the session ends when that user leaves. For continuous recording, Zoom points at RTMS.
+
+Native Zoom recording, Gong's interim path, is not a silent drop-in. Gong says it needs Zoom cloud recording on and unlocked, automatic recording unlocked, end-to-end encryption turned off for those team members, and a Zoom license that includes cloud recording. Files land in the company's Zoom cloud first and consume Zoom storage. Gong can delete them from Zoom after retrieval; that delete is off by default. Recordings arrive 20 to 60 minutes after the call. Live listening, audio-only capture, and breakout-room recording are not available on that path.
+
+On X, [Nika Sakandelidze wrote](https://x.com/nikaskn/status/2129178727477019116) on 5 December 2026: "Reading about Zoom killing meeting bots ... Hit "RTMS" and had no idea what it meant." That search is the rest of this page.
+
+## What is Zoom RTMS?
+
+**RTMS is Zoom's data pipeline for live meeting audio, video, and transcripts, built so an app can collect media without a participant bot.**
+
+Zoom's [RTMS overview](https://developers.zoom.us/docs/rtms/) calls it "a data pipeline that gives your app access to live audio, video, and transcript data from Zoom meetings. Instead of having participant bots or automated clients in meetings, use RTMS apps to collect the media data from the meeting." Delivery is WebSocket by default. Protocol V2 can use SRT. The developer account needs credits through the Zoom Developer Pack.
+
+The [meetings page](https://developers.zoom.us/docs/rtms/meetings/) lists what the stream can carry: separated audio for individual and merged tracks, HD video up to 30 FPS, meeting metadata, participant join and leave events, and "Diarized transcripts that include not only what was said but who said it and when."
+
+Zoom's [Technical Library](https://library.zoom.com/zoom-workplace/zoom-meetings/securing-zoom-meetings-explainer/zoom-realtime-media-streams) dates the offering to 25 June 2025. RTMS is not Zoom's own recap product. It is the pipe other apps use to hear the room.
+
+## Does RTMS make an AI notetaker more private?
+
+**No. RTMS hides the bot tile and still delivers the same media to the app's server.**
+
+Zoom's developer blueprint [How to migrate a Zoom meeting bot to RTMS](https://developers.zoom.us/blueprints/migrate-bot-to-rtms/) (updated November 2026) leads with the tagline "No participant tile, no waiting room friction, same data." The body is just as direct: "RTMS replaces the bot's media capture. Your server receives audio, video, transcripts, and chat over a WebSocket, and nothing joins the meeting."
+
+"Same data" is the privacy sentence. The notetaker vendor still receives speech. The difference is the transport: a Zoom-mediated stream to the vendor, not a fake attendee in the gallery.
+
+Two more details from that blueprint change how a review should read:
+
+- **A managed RTMS layer is another processor.** Zoom writes: "Recall.ai is an RTMS Preferred Partner and offers managed RTMS infrastructure: it handles the WebSocket connections and media processing, and you receive structured data through its API. Attendee and MeetStream also provide RTMS support." If your notetaker sits on one of those, list that company in the processing chain. It is not "only Zoom and us."
+- **RTMS is not a Zoom recording.** Zoom writes: "RTMS does not record. It makes meeting media available to your application, so Zoom notifies participants that an app is accessing content instead of showing the recording indicator." People who watch for the red recording badge will miss this path.
+
+When a stream stops because it was revoked, Zoom's own data types are strict. The blueprint says stop reason 8 means the stream was revoked: "Delete all stored assets immediately." Zoom's [data type reference](https://developers.zoom.us/docs/rtms/data-types/) defines `STOP_BC_STREAM_REVOKED = 8` as "Stopped when stream is revoked and assets must be deleted immediately." Whether a vendor actually deletes is the vendor's implementation. Ask for the procedure, not the Zoom enum.
+
+The blueprint also notes that bots fail visibly and RTMS fails quietly. A bot that cannot get into the waiting room is a scene. A revoked WebSocket is a log line. Quiet failure is convenient for the app. It is a worse signal for everyone else in the call.
+
+## Who decides whether an RTMS app can listen to a meeting?
+
+**An admin enables the app, the app user picks which meetings it starts in, and the host allows it once or sets it to always allow.**
+
+That three-step split is Zoom's, from the same [migration blueprint](https://developers.zoom.us/blueprints/migrate-bot-to-rtms/): "The admin enables the app, the app user chooses which meetings it starts in, and the host allows it once or sets it to always allow."
+
+The [host and admin controls](https://developers.zoom.us/docs/rtms/meetings/ux-host-admin-tools-ctrls/) sit in account settings. An admin turns on "Share realtime meeting content with apps" under Account Settings, Zoom Apps, adds apps under "Apps that access content in meetings," sets auto-start (meetings the user owns; meetings the user attends, split into internally hosted and externally hosted), and picks permissions: "Always ask" or "Always allow." Hosts get the same idea under Host tools, "Share realtime meeting content with apps."
+
+Zoom's developer blog post [New RTMS permissions and controls for auto-start to boost app adoption](https://developers.zoom.us/blog/rtms-permissions-and-auto-start-controls/) (19 October 2026, describing the September release) is the adoption-side write-up of those controls. Standing permissions can differ for internal and external participants. With Always allow, Zoom's own sentence is: "A host no longer needs to be in the meeting, or watch for a prompt, for a participant's app to start." Apps of meeting owners can keep running after the owner leaves and transfers host.
+
+That default matters. One admin setting can approve an app for every host on the account. Always allow on externally hosted meetings is a different decision from Always ask on your own rooms. In a meeting another company hosts, [that company's host or admin decides](https://developers.zoom.us/blueprints/migrate-bot-to-rtms/). Your internal RTMS approval does not travel with you.
+
+## What will people in the meeting see?
+
+**They see a notice that meeting content is being sent to apps, not Zoom's recording indicator.**
+
+Zoom's [participant UX page](https://developers.zoom.us/docs/rtms/meetings/ux-participant/) gives the disclosure text: "The content of this meeting is being sent to one or more apps." Participants can View apps to see which app and who is using it, which the [blueprint](https://developers.zoom.us/blueprints/migrate-bot-to-rtms/) also describes. The [Technical Library page](https://library.zoom.com/zoom-workplace/zoom-meetings/securing-zoom-meetings-explainer/zoom-realtime-media-streams) adds that the app name shows in that participant's video tile.
+
+What they will not see is the recording indicator, because [RTMS does not record](https://developers.zoom.us/blueprints/migrate-bot-to-rtms/). The visible bot was a crude but widely understood signal. RTMS replaces it with in-meeting copy and a tile label that you have to look for. If your culture treated "no extra participant" as "nobody is capturing this," that heuristic is now wrong.
+
+## What happens to calls your clients host?
+
+**Native Zoom recording cannot capture a call on someone else's Zoom account, and an RTMS app on that call needs the host company's approval.**
+
+Gong is explicit: ["Native Zoom recording can't record a call hosted on someone else's Zoom account."](https://help.gong.io/docs/move-to-native-zoom-recording-before-the-gong-recorder-retires) After the Gong recorder switch-off, Gong says it will record those meetings with Zoom RTMS "once it's available." Gong does not give a date.
+
+RTMS does not magically follow your salesperson into a customer's Zoom. The [blueprint](https://developers.zoom.us/blueprints/migrate-bot-to-rtms/) puts the yes/no on that host or that admin. If the customer has not enabled the app, has Always ask and nobody clicks through, or has blocked content-sharing apps, your notetaker does not get the stream. That is the point of the host controls. It is also why a tool that only works when you host is a different product from a tool that works in any room you can hear.
+
+Desktop capture that never joins Zoom as a participant sits outside Zoom's bot rules and outside RTMS approvals, including on a call a client hosts. Consent law does not sit outside anything. Skipping a host prompt is not skipping notice. See [Is AI note-taking legal?](/blog/is-ai-notetaking-legal/).
+
+## What should IT and DPOs ask before approving an RTMS notetaker?
+
+**Ask where the stream terminates, who else touches it, how long copies last, and what happens when Zoom revokes the stream.**
+
+Walk the configuration, not the "no bot" slide. Pair this list with [AI notetaker security review](/blog/ai-notetaker-security-review/).
+
+1. **Stream endpoint and region.** RTMS is a WebSocket (or SRT on protocol V2) from Zoom to "your application." Where does that socket terminate? Which country? Which cloud account?
+2. **Sub-processors, including managed RTMS.** Zoom names [Recall.ai, Attendee, and MeetStream](https://developers.zoom.us/blueprints/migrate-bot-to-rtms/) as RTMS infrastructure options. If the vendor uses one, that company handles connections and media processing. Get the list in writing.
+3. **Retention.** How long do audio, video, transcripts, and chat stay after the meeting? Can IT lock that, or is it a user toggle?
+4. **Training.** Does the vendor train models on this meeting content? Separate the vendor's own training policy from any model API they call.
+5. **Deletion on revocation.** Zoom's stop reason 8 says [delete stored assets immediately](https://developers.zoom.us/docs/rtms/data-types/). Ask for the job, the SLA, and what "assets" includes (live buffer, object storage, search index, derived summaries).
+6. **Auto-start scope.** Meetings the user owns versus meetings the user attends. Internally hosted versus externally hosted. Confirm the admin screen, not the sales deck.
+7. **Always allow, especially for external meetings.** With Always allow, [a host does not need to be present or watch for a prompt](https://developers.zoom.us/blog/rtms-permissions-and-auto-start-controls/). Decide whether that is the default you want on customer calls.
+8. **DPA and transfers.** An RTMS notetaker that receives the stream [processes personal data for you (GDPR Article 28)](https://eur-lex.europa.eu/eli/reg/2016/679/oj). If the socket leaves the EEA, Chapter V transfer rules apply. Ask where it terminates and which sub-processors touch it. Not legal advice. EU architecture notes sit on [EU & GDPR](/eu/) and in [GDPR-compliant AI notetaker](/blog/gdpr-compliant-ai-notetaker/).
+9. **Participant notice.** The Zoom banner is ["The content of this meeting is being sent to one or more apps."](https://developers.zoom.us/docs/rtms/meetings/ux-participant/) Does your policy treat that as enough? Do you still require spoken notice?
+10. **Who can see the recording afterward.** RTMS itself does not record. The app might. Map share links, CRM sync, and "everyone in the workspace" defaults.
+
+## Does a bot-free notetaker solve the consent problem?
+
+**No. Taking the bot off the roster also takes away the most obvious signal that capture is happening, so consent stays the user's job.**
+
+A [Hacker News commenter](https://news.ycombinator.com/item?id=49247591) in August 2026 described a teammate who split Mac audio to record and summarize meetings because the meeting software "didn't allow for recordings without consent," "without any of us knowing," and wrote: "It's amazing how many people don't think that "AI Notetaker" is the same as "I secretly recorded this"." The comment is about a local capture path, not about Zoom RTMS. The useful part is the confusion: if nothing joins the call, people stop treating the session as a recording. RTMS is designed to look like that. Desktop capture is too.
+
+A later [Hacker News comment](https://news.ycombinator.com/item?id=50843629) (10 December 2026) warns readers to check recording-law fine print even in one-party US states. That is the right instinct. CNBC's [5 December 2026 piece on AI notetakers at work](https://www.cnbc.com/2026/12/05/ai-notetaker-workplace-legal-risks.html) notes that California is an all-party consent state for confidential conversations under Penal Code Section 632. Ryan Eddings of Hanson Bridgett is quoted: "The fact that one employee invites an AI notetaker into a meeting does not establish that everyone else has consented to being recorded." One person clicking Always allow is not everyone saying yes.
+
+Bot-free capture is also not unique to any one vendor. Fireflies documents [how to record meetings without a bot on the Fireflies desktop app](https://guide.fireflies.ai/articles/6666374717-how-to-record-meetings-without-a-bot-on-the-fireflies-desktop-app): it records using the computer's system audio without adding a bot. The interesting split is not "who has a desktop recorder." It is where the audio and the transcript go after the sound leaves the speakers.
+
+Anarlog has a **Post recording disclosure in meeting chat** toggle under Settings, Meetings. Today that line goes only to a native Slack Huddle on macOS. It does not post into Zoom chat, so it will not notify Zoom participants. The docs are blunt: ["Posting a disclosure does not by itself confirm consent."](https://docs.anarlog.so/automatic-capture) Treat the toggle as a notice aid, not a legal shield.
+
+## Where does Anarlog fit after the bots leave?
+
+**Anarlog captures on the computer already in the call, keeps notes and transcripts in local SQLite, and does not use Zoom RTMS in the default desktop product.**
+
+The [security page](/security/) states the capture rule: "Nothing in the default product joins a meeting as a participant." Microphone plus system audio on the machine you used to join. Zoom's bot policy and RTMS approval screens do not apply to that path, including when a client hosts. They are Zoom's access-control for Zoom-mediated streams. They are not a substitute for recording consent. Do not use local capture to dodge a host who refused an app.
+
+Notes and transcripts sit in local SQLite (for example `~/Library/Application Support/anarlog/app.db` on macOS). Recording audio is a file in the application data folder, not a blob in the database. Audio on disk can be dropped after listening ends, but Don't save still holds the file while transcription is unfinished; or it can be kept for a day, three days, a week, a month, or indefinitely. IT can pin that choice with `managed_settings.json` ([security](/security/)). Markdown is an export. The database is the store for the note and transcript.
+
+Speech-to-text is a separate choice from summaries:
+
+- On-device Soniqo on Apple Silicon only, covering 25 European languages per the [security page](/security/).
+- Bring-your-own-key providers you already contracted.
+- Optional Anarlog Cloud. The Fastrepl-run cloud path is US-sited today, without a certified European SKU.
+
+Meeting notes, speech captures, transcripts, and calendar connections are not training data for Fastrepl ([security](/security/)). If you send audio or text to Anarlog Cloud or to a key you brought, that provider's terms cover the hop.
+
+Enterprise is a different shape. The customer-hosted capture data plane includes a Zoom RTMS worker (`anarlog-enterprise-zoom-rtms-worker`) that runs in the customer's environment and needs a Zoom Developer Pack plus account-level app approval ([self-hosting docs](https://docs.anarlog.so/enterprise/self-hosting)). That worker is not the default desktop app.
+
+The community desktop client is MIT-licensed and readable on [GitHub](https://github.com/fastrepl/anarlog). Windows and Linux builds are beta; do not plan a fleet rollout on those as if they were the macOS client.
+
+If the requirement is "no extra Zoom participant, and the transcript is not a vendor workspace by default," that is the product. If the requirement is "Zoom-native recap inside an existing Zoom account," start with Zoom's own tools in the [Zoom notetaker guide](/blog/best-ai-notetaker-for-zoom/). If the requirement is "our RTMS app in every customer-hosted call," you need that customer's admin, not a quieter capture method.
+
+## Frequently asked questions
+
+**Is Zoom RTMS the same as Zoom cloud recording?** No. Zoom says RTMS does not record. Cloud recording is a Zoom file in Zoom storage. RTMS is a live pipe into an application.
+
+**Does the ordinary Anarlog desktop app need RTMS to note a Zoom call?** No. It listens on the computer. The enterprise RTMS worker is an optional, customer-hosted capture path with its own Zoom app approval.
+
+**If nobody sees a bot, is the meeting unrecorded?** No. RTMS tells people that content is being sent to apps, and desktop recorders may tell them nothing unless someone speaks up or posts a disclosure.
+
+<CtaCard
+  href="/download/"
+  title="Keep Zoom notes on the machine that joined the call"
+  description="Anarlog is MIT-licensed. It captures system audio locally and stores the meeting in SQLite on disk. On-device transcription is Apple Silicon only. Windows and Linux builds are beta."
+  cta="Download Anarlog"
+/>
