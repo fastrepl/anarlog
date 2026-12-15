@@ -128,8 +128,9 @@ instead of waiting out its timeout.
 OS-forced termination remains outside this guarantee; GPUI's generic shutdown
 callback has a 100 ms timeout.
 
-GPUI is pinned to an upstream `zed-industries/zed` revision without a fork or patch;
-crates.io `gpui` 0.2.2 predates upstream's accessibility integration. On Linux, GPUI needs
+GPUI is pinned to [Fastrepl's corner smoothing change](https://github.com/fastrepl/zed/commit/e92bc49be84336da75624032c8397f60c41bd2fd)
+on top of `zed-industries/zed` at `053d91c`. Keep all `gpui` and `gpui_platform` revisions
+in sync and check `rust-toolchain.toml` when updating them. On Linux, GPUI needs
 X11 or Wayland, xkbcommon, fontconfig, FreeType, and a Vulkan driver or, without one, EGL
 and OpenGL (the deb therefore only recommends the Vulkan packages).
 Build-only verification does not establish that a particular GPU/desktop works.

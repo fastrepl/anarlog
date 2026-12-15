@@ -15,6 +15,7 @@ pub mod radius {
     pub const XL: Pixels = px(12.);
     pub const FULL: Pixels = px(9999.);
     pub const FLOATING: Pixels = px(20.);
+    pub const SMOOTHING: f32 = 0.6;
 
     pub fn nested(outer: Pixels, inset: Pixels) -> Pixels {
         (outer - inset).max(SM)

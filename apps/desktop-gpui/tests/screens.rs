@@ -10,7 +10,7 @@ use desktop_gpui::{
         live::{CaptureMode, LiveMeeting, LiveState, SessionMode},
         upload::{Progress, Transcriber, TranscriberGlobal, Transcription, Warn},
     },
-    ui::theme::UiFonts,
+    ui::theme::{UiFonts, radius},
     workspace::{assets::Assets, navigation::Route},
     zoom::{self, Zoom},
 };
@@ -49,6 +49,7 @@ fn main() {
     );
     cx.allow_parking();
     cx.update(UiFonts::init);
+    cx.update(|cx| cx.set_corner_smoothing(radius::SMOOTHING));
     cx.update(|cx| cx.bind_keys(desktop_gpui::native_events::workspace_bindings(cx)));
     cx.update(|cx| {
         cx.set_global(Zoom::load(profile.path().join("zoom.json")));
