@@ -204,6 +204,10 @@ fn main() {
         header_tabs(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("sync-versions") {
+        sync_versions(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("star-prompt") {
         star_prompt(&mut cx, window, &out);
         return;
@@ -4139,6 +4143,76 @@ fn note_windows(
     settle(cx);
 }
 
+fn sync_versions(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        cloud::calls::{AccountCloud, SyncState, SyncStatus},
+    };
+    let fake = Arc::new(FakeCloud::default());
+    let now = chrono::Utc::now();
+    let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3,
+            "devices": [
+                {"deviceFingerprint": "fp-macbook-0001", "deviceName": "MacBook Pro", "lastSeenAt": ago(1)},
+                {"deviceFingerprint": "fp-mini-0002", "deviceName": "Mac mini", "lastSeenAt": ago(4)},
+            ],
+            "pendingDevices": []}),
+    );
+    *fake.sync.lock().unwrap() = SyncState {
+        enabled: true,
+        status: SyncStatus {
+            configured: true,
+            running: true,
+            last_sync_at_ms: Some((now.timestamp_millis() - 60_000) as u64),
+            ..SyncStatus::default()
+        },
+        fingerprint: "fp-macbook-0001".into(),
+        ..SyncState::default()
+    };
+    cx.update(|cx| {
+        cx.set_global(AccountCloud(fake.clone()));
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: Some("alex@example.com".into()),
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    subscription_status: Some("active".into()),
+                    current_period_end: Some(account::now() + 20 * 86_400),
+                    ..Claims::default()
+                }),
+                workspaces: Some(vec![].into()),
+                trial_eligible: false,
+                devices: None,
+            },
+            cx,
+        )
+    });
+    open(cx, window, Route::Session(SessionId("s-offsite".into())));
+    capture(cx, window, out, "sync-versions-notice");
+    click(cx, window, KEPT_VERSION_VIEW.0, KEPT_VERSION_VIEW.1);
+    capture(cx, window, out, "sync-versions-view");
+
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    capture(cx, window, out, "sync-versions-settings");
+    cx.update(|cx| {
+        cx.remove_global::<AccountCloud>();
+        account::set(Account::default(), cx);
+    });
+}
+
+const KEPT_VERSION_VIEW: Point = (238., 106.);
+
 fn shoot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: &std::path::Path, name: &str) {
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
@@ -4508,7 +4582,6 @@ fn teams_and_sync(
     *fake.sync.lock().unwrap() = SyncState {
         block: Some(SyncBlock::DeviceLimit),
         health: SyncHealth {
-            conflicted_notes: 2,
             pending_update: 1,
             too_large: 0,
         },

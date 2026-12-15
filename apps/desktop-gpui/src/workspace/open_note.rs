@@ -830,6 +830,7 @@ impl NoteView {
                     if this.session_id() == Some(session) && this.view != Some(NoteTab::Transcript)
                     {
                         this.view = None;
+                        this.close_kept_version(cx);
                         cx.notify();
                     }
                 }
@@ -2939,6 +2940,7 @@ impl NoteView {
     fn select_tab(&mut self, tab: NoteTab, cx: &mut Context<Self>) {
         if self.view.as_ref() != Some(&tab) {
             self.find.update(cx, |find, cx| find.close(cx));
+            self.close_kept_version(cx);
         }
         self.view = Some(tab);
         cx.notify();
@@ -2950,7 +2952,9 @@ impl NoteView {
             self.mode == SessionMode::Active,
             &self.tabs(),
         );
-        self.current.is_some() && self.find_target(&tab).is_some()
+        self.current.is_some()
+            && !(tab == NoteTab::Memos && self.is_viewing_kept_version())
+            && self.find_target(&tab).is_some()
     }
 
     /// Shipping's note search keys (`note-input/search/context.tsx`): ⌘F toggles the find bar
@@ -4494,7 +4498,13 @@ impl Render for NoteView {
             ),
             (body, _) => body,
         };
-        let target = ready.then(|| self.find_target(&current)).flatten();
+        let kept_version = (ready && current == NoteTab::Memos)
+            .then(|| self.kept_version_view(colors, cx))
+            .flatten();
+        let target = (ready && kept_version.is_none())
+            .then(|| self.find_target(&current))
+            .flatten();
+        let body = kept_version.or(body);
         let searchable = target.is_some();
         self.find.update(cx, |find, cx| {
             let replace = target.as_ref().is_some_and(|(_, replace)| *replace);
