@@ -390,7 +390,6 @@ impl TeamsView {
         }
     }
 
-    /// The workspace shown: the selected one, else the first, unless creating.
     pub fn select_workspace(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         if self.has_unsaved() {
             return;
@@ -401,6 +400,7 @@ impl TeamsView {
         cx.notify();
     }
 
+    /// The workspace shown: the selected one, else the first, unless creating.
     fn selected_workspace(&self) -> Option<MyWorkspace> {
         if self.creating {
             return None;
