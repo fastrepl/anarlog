@@ -126,10 +126,12 @@ impl SurfaceView {
         }
     }
 
-    /// Expands Integrations' Advanced group; other surfaces have none.
+    /// Expands Integrations' or Team's Advanced group; other surfaces have none.
     pub fn open_advanced(&mut self, cx: &mut Context<Self>) {
-        if let Mounted::Developers(view) = &self.mounted {
-            view.update(cx, |view, cx| view.open_advanced(cx));
+        match &self.mounted {
+            Mounted::Developers(view) => view.update(cx, |view, cx| view.open_advanced(cx)),
+            Mounted::Teams(view) => view.update(cx, |view, cx| view.open_advanced(cx)),
+            _ => {}
         }
     }
 

@@ -381,6 +381,7 @@ const ADVANCED: &[(&str, &[&str])] = &[
             "Anarlog Camera",
         ],
     ),
+    ("team", &["Join automatically with a work email"]),
     (
         "developers",
         &[

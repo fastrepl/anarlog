@@ -4265,9 +4265,10 @@ fn teams_and_sync(
     click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
     capture(cx, window, out, "settings-team-domain-verified");
 
-    // On Pro, automatic joining waits for the owner's email domain to be verified.
+    // On Pro, automatic joining sits under Advanced: off, then on with its domains in each state.
     let access = format!("get_workspace_access:{northwind}");
     let auto_join = format!("get_workspace_email_auto_join:{northwind}");
+    let domains = format!("list_workspace_domains:{northwind}");
     fake.set(
         &access,
         serde_json::json!([{"workspace_role": "owner", "workspace_tier": "team", "used_seats": 3, "seat_limit": 10,
@@ -4281,21 +4282,54 @@ fn teams_and_sync(
     };
     cx.update(|cx| account::set(account(pro(), tiers(WorkspaceTier::Team)), cx));
     fake.set(&verify, claim("unverified"));
-    for (name, enabled) in [("unverified", false), ("paused", true)] {
+    let advanced = |cx: &mut HeadlessAppContext| {
+        team(cx);
+        scroll_content(cx, window, -4000.);
+        click(cx, window, TEAMS_ADVANCED.0, TEAMS_ADVANCED.1);
+        scroll_content(cx, window, -4000.);
+    };
+    let domain = |name: &str, status: &str| serde_json::json!({"domain": name, "status": status});
+    for (name, enabled, listed) in [
+        ("off", false, vec![]),
+        (
+            "paused",
+            true,
+            vec![domain("northwind.example", "unverified")],
+        ),
+        (
+            "verified",
+            true,
+            vec![domain("northwind.example", "verified")],
+        ),
+        (
+            "two-domains",
+            true,
+            vec![
+                domain("northwind.example", "verified"),
+                domain("northwind.dev", "unverified"),
+            ],
+        ),
+    ] {
         fake.set(
             &auto_join,
             serde_json::json!([{"domain": "northwind.example", "enabled": enabled, "verified": false}]),
         );
-        team(cx);
+        fake.set(&domains, serde_json::Value::Array(listed));
+        advanced(cx);
         capture(cx, window, out, &format!("settings-team-auto-join-{name}"));
     }
+    fake.set(
+        &domains,
+        serde_json::json!([domain("northwind.example", "unverified")]),
+    );
+    advanced(cx);
     click(
         cx,
         window,
         TEAMS_AUTO_JOIN_VERIFY.0,
         TEAMS_AUTO_JOIN_VERIFY.1,
     );
-    scroll_content(cx, window, -280.);
+    scroll_content(cx, window, -4000.);
     capture(cx, window, out, "settings-team-auto-join-record");
     fake.set(
         &access,
@@ -4382,17 +4416,18 @@ type Point = (f32, f32);
 /// Teams interactions: capture name, content scroll, click, and an optional second click.
 const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("invite", 0., (826., 413.), None),
-    ("role-menu", 560., (725., 118.), None),
-    ("transfer", 560., (725., 118.), Some((725., 158.))),
-    ("member-menu", 560., (853., 118.), None),
-    ("remove", 560., (853., 118.), Some((773., 158.))),
-    ("cancel-invitation", 560., (853., 232.), Some((773., 304.))),
+    ("role-menu", 453., (725., 118.), None),
+    ("transfer", 453., (725., 118.), Some((725., 158.))),
+    ("member-menu", 453., (853., 118.), None),
+    ("remove", 453., (853., 118.), Some((773., 158.))),
+    ("cancel-invitation", 453., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
-/// The Verify domain button under automatic joining on an unverified domain.
-const TEAMS_AUTO_JOIN_VERIFY: Point = (281., 542.);
+/// From the bottom of the page: the Advanced toggle, then an unverified domain's Verify button.
+const TEAMS_ADVANCED: Point = (275., 478.);
+const TEAMS_AUTO_JOIN_VERIFY: Point = (756., 408.);
 /// Scroll, then the email domain field and its Verify domain button.
-const TEAMS_DOMAIN: (f32, Point, Point) = (1120., (387., 165.), (281., 205.));
+const TEAMS_DOMAIN: (f32, Point, Point) = (1013., (387., 165.), (281., 205.));
 /// Sync interactions from the synced page: capture name and click.
 const SYNC_CLICKS: [(&str, Point); 3] = [
     ("log", (550., 227.)),
