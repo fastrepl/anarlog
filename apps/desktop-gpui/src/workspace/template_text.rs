@@ -320,14 +320,58 @@ fn inline(line: &str) -> Vec<Value> {
             _ => None,
         });
     match marked {
-        Some(marked)
-            if marked.iter().all(|node| node["type"] == "text")
-                && inline_lines(&marked).join("\n") == line =>
-        {
-            marked
+        Some(marked) if marked.iter().all(|node| node["type"] == "text") => {
+            [highlighted(&marked), marked]
+                .into_iter()
+                .find(|inline| inline_lines(inline).join("\n") == line)
+                .unwrap_or_else(|| literal(line))
         }
         _ => literal(line),
     }
+}
+
+/// `==text==` outside code as the highlight the editor's input rule makes of it, since
+/// markdown has none.
+fn highlighted(inline: &[Value]) -> Vec<Value> {
+    let mut nodes = Vec::new();
+    for node in inline {
+        let code = has_mark(node, "code");
+        let piece = |text: &str, highlight: bool| {
+            let mut piece = node.clone();
+            piece["text"] = text.into();
+            if highlight {
+                let mut marks = piece["marks"].as_array().cloned().unwrap_or_default();
+                marks.push(json!({"type": "highlight"}));
+                piece["marks"] = marks.into();
+            }
+            piece
+        };
+        let mut rest = node["text"].as_str().unwrap_or_default();
+        while !code && let Some(open) = rest.find("==") {
+            let inner = &rest[open + 2..];
+            let Some(close) = inner.find("==").filter(|close| {
+                let text = &inner[..*close];
+                !text.is_empty() && !text.contains('=') && text.trim() == text
+            }) else {
+                break;
+            };
+            if open > 0 {
+                nodes.push(piece(&rest[..open], false));
+            }
+            nodes.push(piece(&inner[..close], true));
+            rest = &inner[close + 2..];
+        }
+        if !rest.is_empty() {
+            nodes.push(piece(rest, false));
+        }
+    }
+    nodes
+}
+
+fn has_mark(node: &Value, mark: &str) -> bool {
+    node["marks"]
+        .as_array()
+        .is_some_and(|marks| marks.iter().any(|candidate| candidate["type"] == mark))
 }
 
 /// Inline content as markdown lines; a hard break starts a line.
@@ -335,6 +379,7 @@ fn inline_lines(inline: &[Value]) -> Vec<String> {
     inline
         .split(|node| node["type"] == "hardBreak")
         .map(|segment| {
+            let segment = segment.iter().map(highlight_as_text).collect::<Vec<_>>();
             if segment.iter().all(|node| {
                 node["type"] == "text" && node["marks"].as_array().is_none_or(Vec::is_empty)
             }) {
@@ -355,6 +400,18 @@ fn inline_lines(inline: &[Value]) -> Vec<String> {
                 })
         })
         .collect()
+}
+
+/// A highlighted text as the `==text==` it was typed as, for the serializer drops the mark.
+fn highlight_as_text(node: &Value) -> Value {
+    let mut node = node.clone();
+    if has_mark(&node, "highlight") {
+        if let Some(marks) = node["marks"].as_array_mut() {
+            marks.retain(|mark| mark["type"] != "highlight");
+        }
+        node["text"] = format!("=={}==", node["text"].as_str().unwrap_or_default()).into();
+    }
+    node
 }
 
 #[cfg(test)]
@@ -381,6 +438,7 @@ mod tests {
             "**bold** *italic* `code` [link](https://example.com)\n__b__ _i_ \\*x\\* a * b ***",
             "Title\n=====\n| a | b |\n|---|---|\n<u>u</u> &amp; <https://example.com> ![i](x.png)",
             "trailing  \n\tTab\r\nCRLF\n    code\n#tag\n#\n####### seven\n#  two\n---\n***\n- ",
+            "{% if a == 1 %}x{% elif a==2 %}y ==b== `==c==` **==d==** ==== ===e=== ==f",
             "",
             "\n",
             " ",
@@ -399,5 +457,23 @@ mod tests {
         assert_eq!(blocks[1]["content"][0]["content"][1]["type"], "bulletList");
         assert_eq!(blocks[3]["content"][0]["marks"][0]["type"], "bold");
         assert_eq!(blocks[3]["content"][1]["text"], " keeps # (h1)");
+    }
+
+    /// Typing `==note==` highlights it, and markdown has no highlight: the prompt saved as
+    /// `note` and reopened plain.
+    #[test]
+    fn a_typed_highlight_saves_as_typed_and_reopens_highlighted() {
+        let mut editor =
+            crate::editor::model::EditorModel::new(document("Ask for ==note=").unwrap());
+        editor.type_text(16..16, "=").unwrap();
+        let typed = editor.document.root.value();
+        assert_eq!(
+            typed["content"][0]["content"][1]["marks"][0]["type"],
+            "highlight"
+        );
+
+        let saved = text(&typed);
+        assert_eq!(saved, "Ask for ==note==");
+        assert_eq!(value(&saved), typed);
     }
 }
