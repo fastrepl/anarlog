@@ -104,11 +104,18 @@ fn local_day(now_ms: i64) -> Option<NaiveDate> {
 }
 
 fn next_local_midnight(now_ms: i64) -> Option<i64> {
-    let day = local_day(now_ms)?.succ_opt()?;
+    next_midnight(&Local, now_ms)
+}
+
+fn next_midnight<Tz: TimeZone>(zone: &Tz, now_ms: i64) -> Option<i64> {
+    let day = zone
+        .timestamp_millis_opt(now_ms)
+        .single()?
+        .date_naive()
+        .succ_opt()?;
     (0..=2)
         .find_map(|hour| {
-            Local
-                .from_local_datetime(&day.and_hms_opt(hour, 0, 0)?)
+            zone.from_local_datetime(&day.and_hms_opt(hour, 0, 0)?)
                 .earliest()
         })
         .map(|time| time.timestamp_millis())
@@ -456,6 +463,21 @@ mod tests {
             false,
         )]);
         assert_eq!(scheduler.select_due(at, 60).len(), 1);
+    }
+
+    #[test]
+    fn the_daily_cap_ends_at_the_first_valid_hour_when_midnight_is_skipped() {
+        use chrono_tz::America::Havana;
+
+        let before_gap = Havana
+            .with_ymd_and_hms(2026, 3, 7, 12, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        let first_hour = Havana
+            .with_ymd_and_hms(2026, 3, 8, 1, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert_eq!(next_midnight(&Havana, before_gap), Some(first_hour));
     }
 
     #[test]
