@@ -186,6 +186,7 @@ pub const PAGES: &[Page] = &[
             "Microphone",
             "Live transcript preview",
             "Hands-free dictation",
+            "Speech-to-text",
             "Click here, then use your dictation shortcut.",
             "Last dictation",
         ],
@@ -662,6 +663,7 @@ mod tests {
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("data location"), ["privacy"]);
+        assert_eq!(found("speech-to-text"), ["dictation"]);
         assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
