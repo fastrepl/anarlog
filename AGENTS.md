@@ -90,7 +90,7 @@ Fix failures caused by the change before committing. If an existing unrelated fa
 ## Code Style
 
 - Avoid creating types/interfaces unless shared. Inline function props.
-- Do not write comments unless code is non-obvious. Comments should explain "why", not "what".
+- Do not add code comments; they go stale. Keep only comments a tool reads: lint, format and type-check directives (`eslint-disable`, `@ts-expect-error`, `noqa`, `shellcheck`), shebangs and parser directives (`# syntax=`, `swift-tools-version`), JSDoc types in `checkJs` files, Rust doc comments that become CLI, API or schema text (clap, utoipa, schemars, specta, uniffi, GPUI actions), `// SAFETY:` only where a lint requires it, license headers, the migration `-- breaking` marker, and the version note after a SHA-pinned action.
 - Use `cn` from `@anlg/utils` for conditional classNames. Always pass an array, split by logical grouping.
 - Use `motion/react` instead of `framer-motion`.
 - Prefer DOM order for local overlap and portals for cross-tree floating UI. Use `z-index` only inside a bounded stacking context with explicit sibling ordering; do not add arbitrary global or escalating values.
