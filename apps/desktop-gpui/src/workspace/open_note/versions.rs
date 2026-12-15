@@ -28,8 +28,9 @@ use crate::{
 };
 
 /// Every version sync kept for the note, dismissed and restored ones included so version
-/// history still lists them. Note documents use id == session_id, so both conflict kinds key
-/// off the session id. Open versions carry the note's current value to compare with.
+/// history still lists them. Titles key off the session and bodies off the note's memo, whose
+/// id is usually the session's but not for a note a legacy import brought in. Open versions
+/// carry the note's current value to compare with.
 const CONFLICTS_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_json,
     c.created_at, c.resolved_at, COALESCE(note.body_format, 'prosemirror_json') AS body_format,
     CASE WHEN c.resolved_at IS NULL THEN
@@ -40,9 +41,10 @@ const CONFLICTS_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_
   LEFT JOIN session_documents note
     ON note.id = c.row_id AND note.kind = 'note' AND note.deleted_at IS NULL
   LEFT JOIN sessions s ON s.id = c.row_id
-  WHERE c.row_id = ?
-    AND ((c.table_name = 'session_documents' AND c.field_name = 'body')
-      OR (c.table_name = 'sessions' AND c.field_name = 'title'))
+  WHERE (c.table_name = 'session_documents' AND c.field_name = 'body'
+      AND (c.row_id = ?1
+        OR c.row_id IN (SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note')))
+    OR (c.table_name = 'sessions' AND c.field_name = 'title' AND c.row_id = ?1)
   ORDER BY c.created_at DESC, c.id DESC";
 
 const VERSIONS_SQL: &str = "SELECT id, body, body_format, source, created_at
@@ -1621,7 +1623,8 @@ mod tests {
     }
 
     /// Sync keeps a copy whenever two devices write a field at once, even of the same text, so
-    /// the note once offered versions it already held.
+    /// the note once offered versions it already held. A legacy import keeps its memo's own id,
+    /// so the note's body versions are found and dismissed through the memo.
     #[test]
     fn the_notice_offers_only_versions_the_note_lacks() {
         block_on(async {
@@ -1654,7 +1657,7 @@ mod tests {
                         .map_err(failure)?;
                     sqlx::query(
                         "INSERT INTO session_documents (id, session_id, kind, body_format, body)
-                         VALUES ('s', 's', 'note', 'prosemirror_json', ?)",
+                         VALUES ('memo', 's', 'note', 'prosemirror_json', ?)",
                     )
                     .bind(&bodies[0])
                     .execute(pool)
@@ -1666,11 +1669,11 @@ mod tests {
                          VALUES
                            ('same-title', 'sessions', 's', 'title', '\"First\"',
                              '2023-11-14T22:10:00.000Z'),
-                           ('contained', 'session_documents', 's', 'body', json_quote(?1),
+                           ('contained', 'session_documents', 'memo', 'body', json_quote(?1),
                              '2023-11-14T22:11:00.000Z'),
-                           ('older', 'session_documents', 's', 'body', json_quote(?2),
+                           ('older', 'session_documents', 'memo', 'body', json_quote(?2),
                              '2023-11-14T22:12:00.000Z'),
-                           ('theirs', 'session_documents', 's', 'body', json_quote(?3),
+                           ('theirs', 'session_documents', 'memo', 'body', json_quote(?3),
                              '2023-11-14T22:13:00.000Z')",
                     )
                     .bind(&bodies[1])
@@ -1685,27 +1688,33 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            let rows = runtime
-                .submit(|services| async move {
-                    services
-                        .executor
-                        .execute(CONFLICTS_SQL.into(), vec![json!("s")])
-                        .await
-                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
-                })
+            let kept = async || {
+                let rows = runtime
+                    .submit(|services| async move {
+                        services
+                            .executor
+                            .execute(CONFLICTS_SQL.into(), vec![json!("s")])
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                let mut versions = Versions::default();
+                versions.conflicts = rows.iter().filter_map(conflict).collect();
+                versions
+                    .kept()
+                    .map(|conflict| conflict.id.to_string())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(kept().await, ["theirs", "older"]);
+            resolve_all(&runtime, SessionId("s".into()))
                 .unwrap()
                 .receive()
                 .await
                 .unwrap();
-            let mut versions = Versions::default();
-            versions.conflicts = rows.iter().filter_map(conflict).collect();
-            assert_eq!(
-                versions
-                    .kept()
-                    .map(|conflict| conflict.id.as_ref())
-                    .collect::<Vec<_>>(),
-                ["theirs", "older"]
-            );
+            assert!(kept().await.is_empty());
             runtime.shutdown().await.unwrap();
         });
     }
