@@ -858,14 +858,13 @@ fn windows_copy_replace_impl(
     } else {
         if let Some(backup_path) = moved_aside
             && std::fs::remove_file(&backup_path).is_err()
+            && let Ok(backup_hash) = file_sha256(&backup_path)
         {
-            if let Ok(backup_hash) = file_sha256(&backup_path) {
-                let old_prefix = format!(".{}.old", file_name.to_string_lossy());
-                let tracked_path =
-                    allocate_unique_sibling_path(install_path, &old_prefix, &backup_path)
-                        .unwrap_or(backup_path);
-                record_stale_managed_backup(install_path, &tracked_path, backup_hash);
-            }
+            let old_prefix = format!(".{}.old", file_name.to_string_lossy());
+            let tracked_path =
+                allocate_unique_sibling_path(install_path, &old_prefix, &backup_path)
+                    .unwrap_or(backup_path);
+            record_stale_managed_backup(install_path, &tracked_path, backup_hash);
         }
         cleanup_stale_managed_backups(install_path);
         Ok(None)
