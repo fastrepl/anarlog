@@ -459,15 +459,17 @@ impl DevelopersView {
             self.sign_in_failed(cx);
             return;
         };
+        self.await_sign_in(cloud.sign_in(), cx);
+    }
+
+    /// Shows Opening… until the browser handoff starts, then lets Sign in be pressed again.
+    fn await_sign_in(&mut self, started: BoxFuture<'static, Result<()>>, cx: &mut Context<Self>) {
         self.signing_in = true;
-        let started = cloud.sign_in();
         // Logged here so a failure still shows up after the page has closed.
         let work = Box::pin(async move {
             let result = started.await;
-            if let Err(error) = &result
-                && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
-            {
-                tracing::warn!(%error, "sign-in from Cloud API did not start");
+            if !matches!(result, Err(ServiceError::Cancelled | ServiceError::Closed)) {
+                crate::log_err!(&result);
             }
             result
         });
@@ -1638,6 +1640,34 @@ mod tests {
         });
         let view = cx.new(DevelopersView::new);
         view.update(cx, |view, cx| view.sign_in(cx));
+        cx.update(|cx| {
+            assert!(toasts::is_showing(SIGN_IN_FAILED, cx));
+            assert!(!view.read(cx).signing_in);
+        });
+    }
+
+    #[gpui::test]
+    fn a_sign_in_that_fails_to_start_says_so_and_can_be_retried(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            toasts::install(cx);
+        });
+        let view = cx.new(DevelopersView::new);
+        let (fail, failed) = futures::channel::oneshot::channel::<()>();
+        view.update(cx, |view, cx| {
+            view.await_sign_in(
+                Box::pin(async move {
+                    let _ = failed.await;
+                    Err(ServiceError::Failed("no browser".into()))
+                }),
+                cx,
+            )
+        });
+        cx.update(|cx| {
+            assert!(view.read(cx).signing_in);
+            assert!(!toasts::is_showing(SIGN_IN_FAILED, cx));
+        });
+        fail.send(()).unwrap();
+        cx.run_until_parked();
         cx.update(|cx| {
             assert!(toasts::is_showing(SIGN_IN_FAILED, cx));
             assert!(!view.read(cx).signing_in);
