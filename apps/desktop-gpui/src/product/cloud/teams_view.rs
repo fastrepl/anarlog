@@ -3181,7 +3181,7 @@ impl TeamsView {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         // Upcoming bot attendance needs an enterprise capture server, which the native app
-        // has no configuration for, so it never counts towards the Admin section.
+        // has no configuration for, so it never counts towards the Policies section.
         if !(caps.manage_policies || caps.custom_subdomain || caps.view_usage) {
             return None;
         }
