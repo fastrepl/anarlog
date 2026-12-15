@@ -2202,7 +2202,7 @@ impl PreferencesView {
             i18n::t_resolved("Speech-to-text", cx),
             Some(
                 i18n::t(
-                    "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts fall back to Pro cloud transcription.",
+                    "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts may fall back to Pro cloud transcription.",
                     cx,
                 )
                 .into(),
@@ -3004,7 +3004,6 @@ fn preview_sound(name: &str) {
     }
 }
 
-/// Shipping's `PlanGate`: content stays visible at 60% opacity and ignores input.
 fn dictation_model_label(provider: &str, model: &str) -> Option<String> {
     let model = super::provider_catalog::stt_model(provider, model);
     if provider.is_empty() || model.is_empty() {
@@ -3038,6 +3037,7 @@ fn dictation_status_label(
     }
 }
 
+/// Shipping's `PlanGate`: content stays visible at 60% opacity and ignores input.
 fn plan_gate(allowed: bool, content: Div, cx: &mut Context<PreferencesView>) -> Div {
     super::account_view::plan_gate(
         allowed,
