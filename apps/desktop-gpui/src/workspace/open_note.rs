@@ -815,6 +815,7 @@ impl NoteView {
             }),
             cx.observe_global::<MeetingServices>(|this, cx| this.load_audio(cx)),
             cx.observe_global::<NoteHolds>(|this, cx| this.hold_title(cx)),
+            cx.observe_global::<super::automation_runner::PreparingBrief>(|_, cx| cx.notify()),
             cx.observe_global::<account::Account>(|this, cx| this.load_active_share(cx)),
             cx.observe_global::<SharedNotesSynced>(|this, cx| this.load_active_share(cx)),
             cx.observe(&uploads, |this, _, cx| this.sync_batch(cx)),

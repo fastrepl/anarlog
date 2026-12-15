@@ -2291,6 +2291,10 @@ impl EditorPane {
             .map(|body| body.to_string())
     }
 
+    pub fn base_body(&self) -> &str {
+        &self.init.document.body
+    }
+
     pub fn saved_snapshot(&self) -> Option<(u64, DocumentSnapshot)> {
         self.journal.as_ref().and_then(SaveJournal::saved)
     }

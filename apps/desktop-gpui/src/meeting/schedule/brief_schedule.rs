@@ -222,7 +222,6 @@ impl BriefScheduler {
     pub fn reset_skipped_attempts(&mut self) {
         self.skipped.clear();
         self.retry_after.clear();
-        self.failures.clear();
     }
 
     /// Clears all in-memory completion and retry guards when brief settings or account/client
@@ -442,6 +441,8 @@ mod tests {
 
         scheduler.reset_skipped_attempts();
         assert_eq!(scheduler.select_due(at, 60).len(), 1);
+        scheduler.mark_outcome("due", BriefAttemptOutcome::Failed, at);
+        assert!(scheduler.select_due(at + RETRY_COOLDOWN_MS, 60).is_empty());
     }
 
     #[test]

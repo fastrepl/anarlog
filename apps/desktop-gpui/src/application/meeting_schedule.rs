@@ -152,6 +152,7 @@ pub(super) struct MeetingSchedule {
     brief_timer: Option<Task<()>>,
     brief_task: Option<Task<()>>,
     brief_cancel: Option<CancellationToken>,
+    brief_run_access: Option<automation_runner::BriefAccess>,
     brief_schedule: Option<automation_runner::BriefAutomationSchedule>,
     brief_running: bool,
 }
@@ -690,6 +691,17 @@ impl ApplicationView {
         if !self.schedule.flag("auto_stop_meetings", true) {
             self.auto_stop(Event::Disabled, cx);
         }
+        if let Some(running) = self.schedule.brief_run_access {
+            let now = self
+                .schedule
+                .brief_access(crate::product::account::is_pro(cx));
+            if (running.auto && !now.auto) || (running.automations && !now.automations) {
+                self.schedule.brief_epoch = self.schedule.brief_epoch.wrapping_add(1);
+                if let Some(cancel) = self.schedule.brief_cancel.take() {
+                    cancel.cancel();
+                }
+            }
+        }
         if self.schedule.started {
             self.schedule_tick(cx);
             self.brief_tick(cx);
@@ -703,6 +715,7 @@ impl ApplicationView {
         self.schedule.brief_task = None;
         self.schedule.brief_timer = None;
         self.schedule.brief_running = false;
+        self.schedule.brief_run_access = None;
         automation_runner::PreparingBrief::set(None, cx);
     }
 
@@ -786,6 +799,7 @@ impl ApplicationView {
                 self.schedule.brief_running = true;
                 self.schedule.brief_timer = None;
                 self.schedule.brief_cancel = Some(cancel.clone());
+                self.schedule.brief_run_access = Some(access);
                 let runtime = self.runtime.clone();
                 let viewer = self.viewer();
                 let minutes_until_start = meeting.minutes_until_start(now).unwrap_or(0);
@@ -813,6 +827,7 @@ impl ApplicationView {
                         this.schedule.brief_running = false;
                         this.schedule.brief_task = None;
                         this.schedule.brief_cancel = None;
+                        this.schedule.brief_run_access = None;
                         automation_runner::PreparingBrief::set(None, cx);
                         let now = now_ms();
                         let stale = this.schedule.brief_epoch != epoch;

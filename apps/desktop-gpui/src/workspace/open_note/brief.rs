@@ -145,7 +145,7 @@ impl Brief {
     fn upcoming(&self, now: DateTime<Utc>) -> bool {
         self.event
             .as_ref()
-            .is_none_or(|event| parse_instant(&event.started_at).is_some_and(|start| start > now))
+            .is_some_and(|event| parse_instant(&event.started_at).is_some_and(|start| start > now))
     }
 }
 
@@ -2415,9 +2415,12 @@ impl NoteView {
                 .brief
                 .as_ref()
                 .is_some_and(|brief| brief.upcoming(Utc::now()))
-            && self
-                .memo_editor()
-                .is_some_and(|editor| !editor.read(cx).is_dirty())
+            && self.memo_editor().is_some_and(|editor| {
+                let editor = editor.read(cx);
+                !editor.is_dirty()
+                    && self.details.memo_brief.as_deref()
+                        == Some(&*brief_marker(editor.base_body()))
+            })
     }
 
     /// Shipping's `useCreatePreMeetingBrief` `available`.
@@ -2572,20 +2575,21 @@ impl NoteView {
             BriefPhase::Generating(job) if &job.editor != editor => Some((
                 std::mem::replace(&mut job.editor, editor.clone()),
                 job.last_written_body.clone(),
+                job.restore_body.clone(),
             )),
             _ => None,
         };
-        if let Some((previous, preview)) = adopted {
+        if let Some((previous, preview, restore)) = adopted {
             if let Some(preview) = preview.as_deref() {
                 previous.update(cx, |editor, cx| {
-                    editor.clear_brief_preview(preview, EMPTY_MEMO_DOC, cx);
+                    editor.clear_brief_preview(preview, &restore, cx);
                 });
             }
             brief_editor(&previous, false, cx);
             brief_editor(editor, true, cx);
             if let Some(preview) = preview.as_deref() {
                 editor.update(cx, |editor, cx| {
-                    editor.set_brief_preview(None, preview, cx);
+                    editor.set_brief_preview(Some(&restore), preview, cx);
                 });
             }
         }
@@ -3965,6 +3969,18 @@ mod tests {
                 .unwrap_or_default()
                 .contains("Brief number 1")
         }));
+        assert_eq!(regenerate_row(cx), None);
+        let link_upcoming_event = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, _| {
+                let mut brief = (**note.brief.as_ref().unwrap()).clone();
+                let mut event = brief.fallback.clone();
+                event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+                brief.event = Some(event);
+                brief.event_id = Some("ev-upcoming".into());
+                note.brief = Some(Arc::new(brief));
+            })
+        };
+        link_upcoming_event(cx);
         assert_eq!(regenerate_row(cx), Some(false));
 
         note.update(cx, |note, cx| note.regenerate_brief(cx));
@@ -3979,6 +3995,9 @@ mod tests {
                 .unwrap_or_default()
                 .contains("Brief number 1")
         }));
+        let marked = note.read_with(cx, |note, _| {
+            (note.details.memo.clone(), note.details.memo_brief.clone())
+        });
 
         let edited = json!({
             "type": "doc",
@@ -3991,18 +4010,37 @@ mod tests {
             .unwrap();
         wait(cx, "the edit to save", &|cx| {
             note.read_with(cx, |note, _| !note.memo_holds_brief())
+                && memo.read_with(cx, |editor, _| {
+                    !editor.is_dirty() && editor.base_body().contains("My own agenda")
+                })
         });
+        link_upcoming_event(cx);
         assert_eq!(regenerate_row(cx), None);
+
+        note.update(cx, |note, _| {
+            (note.details.memo, note.details.memo_brief) = marked.clone();
+        });
+        assert_eq!(regenerate_row(cx), Some(true));
         note.update(cx, |note, cx| note.regenerate_brief(cx));
         cx.run_until_parked();
         assert_eq!(provider.0.load(Ordering::SeqCst), 2);
+        assert!(memo.read_with(cx, |editor, _| {
+            editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("My own agenda")
+        }));
 
+        note.update(cx, |note, cx| assert!(note.brief_available(cx)));
+        let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _observer = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&note, move |_, _| notified.set(notified.get() + 1))
+        });
+        cx.update(|_, cx| PreparingBrief::set(Some("ev-upcoming".into()), cx));
+        cx.run_until_parked();
+        assert!(notified.get() > 0);
         note.update(cx, |note, cx| {
-            let mut brief = (**note.brief.as_ref().unwrap()).clone();
-            brief.event_id = Some("ev-upcoming".into());
-            note.brief = Some(Arc::new(brief));
-            assert!(note.brief_available(cx));
-            PreparingBrief::set(Some("ev-upcoming".into()), cx);
             assert!(note.brief_preparing(cx));
             assert!(!note.brief_available(cx));
             PreparingBrief::set(None, cx);

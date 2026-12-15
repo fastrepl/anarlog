@@ -2657,7 +2657,22 @@ fn automatic_brief_writes_a_notes_only_marked_brief_unless_switched_off_or_intel
 
         execute(
             &runtime,
-            "DELETE FROM app_settings WHERE id = 'intelligence_disabled'",
+            "UPDATE app_settings SET id = 'auto_pre_meeting_brief', value_json = 'false'
+             WHERE id = 'intelligence_disabled'",
+            vec![],
+        )
+        .await;
+        let switched_off = run(auto).await.unwrap();
+        assert_eq!(
+            switched_off,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(notes().await.is_empty());
+
+        execute(
+            &runtime,
+            "DELETE FROM app_settings WHERE id = 'auto_pre_meeting_brief'",
             vec![],
         )
         .await;

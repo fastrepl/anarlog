@@ -1749,7 +1749,8 @@ pub fn run_pre_meeting_briefs_for_event(
                     .executor
                     .execute(
                         "SELECT id, value_json FROM app_settings
-                         WHERE id LIKE 'automation\\_%' ESCAPE '\\' OR id = 'intelligence_disabled'"
+                         WHERE id LIKE 'automation\\_%' ESCAPE '\\'
+                            OR id IN ('intelligence_disabled', 'auto_pre_meeting_brief')"
                             .into(),
                         vec![],
                     )
@@ -1766,7 +1767,7 @@ pub fn run_pre_meeting_briefs_for_event(
         } else {
             Vec::new()
         };
-        if access.auto {
+        if access.auto && starter_setting(&rows, "auto_pre_meeting_brief") != false {
             active.push(BriefConfigEntry::auto());
         }
         if active.is_empty() {
