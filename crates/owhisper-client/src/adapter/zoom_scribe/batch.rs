@@ -232,22 +232,16 @@ fn convert(response: FastResponse, params: &ListenParams) -> Result<Response, Er
         }));
     }
     if channels == 1 && !response.result.text_display.is_empty() {
-        if alternatives[0].words.is_empty() {
-            alternatives[0].words.push(Word {
-                word: response.result.text_display.clone(),
-                punctuated_word: Some(response.result.text_display.clone()),
-                start: 0.0,
-                end: response.duration_sec.unwrap_or_default(),
-                confidence: 1.0,
-                channel: if params.num_speakers != Some(1) {
-                    crate::adapter::MIXED_CAPTURE_CHANNEL
-                } else {
-                    0
-                },
-                speaker: None,
-            });
-        }
         alternatives[0].transcript = response.result.text_display;
+    } else if alternatives
+        .iter()
+        .all(|alternative| alternative.transcript.is_empty())
+        && !response.result.text_display.trim().is_empty()
+    {
+        return Err(Error::provider_failure(
+            "Zoom Scribe returned text without channel segments",
+            false,
+        ));
     }
     let mut result = Response {
         metadata: json!({

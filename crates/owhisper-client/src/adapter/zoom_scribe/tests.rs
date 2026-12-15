@@ -304,16 +304,9 @@ async fn zoom_scribe_fast_uploads_beyond_documented_limit_and_preserves_gateway_
             .transcribe_file(file.path())
             .await;
         if status == 200 {
-            let response = result.unwrap();
-            let alternative = &response.results.channels[0].alternatives[0];
-            assert_eq!(alternative.transcript, "Large recording.");
             assert_eq!(
-                alternative
-                    .words
-                    .iter()
-                    .map(|word| word.word.as_str())
-                    .collect::<Vec<_>>(),
-                ["Large recording."]
+                result.unwrap().results.channels[0].alternatives[0].transcript,
+                "Large recording."
             );
         } else {
             let crate::Error::UnexpectedStatus { status, body } = result.unwrap_err() else {
@@ -612,4 +605,31 @@ async fn zoom_scribe_fast_does_not_label_a_silent_chunk_as_synthetic_text() {
         .await
         .unwrap();
     assert_ne!(response.metadata["timing_source"], "synthetic_text");
+}
+
+#[tokio::test]
+async fn zoom_scribe_fast_does_not_report_unattributed_stereo_text_as_silence() {
+    use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "duration_sec": 12.5,
+            "result": {"text_display": "Fixture words.", "segments": []}
+        })))
+        .mount(&server)
+        .await;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), b"RIFF\0\0\0\0WAVE").unwrap();
+    let error = BatchClient::<ZoomScribeAdapter>::builder()
+        .api_base(server.uri())
+        .api_key("test-key")
+        .params(ListenParams {
+            channels: 2,
+            ..Default::default()
+        })
+        .build()
+        .transcribe_file(file.path())
+        .await
+        .unwrap_err();
+    assert!(matches!(error, crate::Error::ProviderFailure { .. }));
 }
