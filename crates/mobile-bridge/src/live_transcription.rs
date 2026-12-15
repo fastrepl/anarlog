@@ -61,8 +61,6 @@ pub async fn start_provider_live_transcription(
     if request.params.channels != 1 || request.params.sample_rate != 16_000 {
         return Err(ProviderTranscriptionError::InvalidSettings);
     }
-    // Match desktop's primary-language fallback for streaming providers that
-    // cannot recognize all selected languages together.
     if !adapter
         .is_supported_languages_live(&request.params.languages, request.params.model.as_deref())
     {
@@ -174,8 +172,6 @@ where
 {
     let stream = stream.peekable();
     tokio::pin!(stream);
-    // Initialize ws-client's stream drop guard even if JS cancels before our
-    // first poll. Peek retains any immediately available response.
     let _ = stream.as_mut().peek().now_or_never();
     let mut finalizing = false;
     let deadline = tokio::time::sleep(FINALIZE_TIMEOUT);
@@ -473,7 +469,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::result_large_err)] // tungstenite fixes the handshake callback error type.
+    #[allow(clippy::result_large_err)]
     async fn assemblyai_streams_pcm_and_delivers_last_turn_before_finish() {
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", server.local_addr().unwrap());

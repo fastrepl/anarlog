@@ -36,7 +36,6 @@ common_derives! {
     pub struct Participant {
         pub name: String,
         pub job_title: Option<String>,
-        /// The contact's organization, so the model knows which company each person is from.
         #[serde(default)]
         pub organization: Option<String>,
     }

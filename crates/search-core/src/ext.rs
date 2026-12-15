@@ -20,8 +20,6 @@ use crate::{
     SearchHit, SearchRequest, SearchResult, Snippet,
 };
 
-/// Returns `true` only for confirmed on-disk index corruption or schema mismatch, leaving
-/// transient lock, permission, and I/O errors to normal retry backoff.
 pub fn is_index_corruption(error: &crate::Error) -> bool {
     matches!(
         error,
@@ -37,9 +35,6 @@ pub fn is_index_corruption(error: &crate::Error) -> bool {
     )
 }
 
-/// Encodes each whitespace-delimited token as a quoted Tantivy literal term so punctuation
-/// (such as `.` or `:`) and boolean operators (`AND`, `OR`, `NOT`, `IN`, `TO`) match literally
-/// without retaining unquoted backslashes in n-gram terms.
 pub fn escape_literal_query(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 8);
     for (index, token) in input.split_whitespace().enumerate() {
@@ -117,7 +112,6 @@ pub fn parse_query_parts(query: &str) -> (Vec<&str>, Vec<&str>) {
     (phrases, regular_terms)
 }
 
-/// Truncates `text` to at most `max_bytes` bytes without splitting a UTF-8 code point.
 pub fn truncate_utf8_boundary(text: &str, max_bytes: usize) -> &str {
     if text.len() <= max_bytes {
         return text;
@@ -214,7 +208,6 @@ fn build_text_query(
     phrase_slop: u32,
     include_content: bool,
 ) -> crate::Result<Box<dyn Query>> {
-    // Title boost factor (3x) to match Orama's title:3, content:1 behavior
     const TITLE_BOOST: f32 = 3.0;
 
     if use_fuzzy {
@@ -953,7 +946,6 @@ mod tests {
         assert_eq!(result.hits[0].document.id, "s1");
         assert!(result.hits[0].content_snippet.is_some());
 
-        // Update replaces prior content for s1.
         state
             .update_document(
                 None,
@@ -986,7 +978,6 @@ mod tests {
         assert_eq!(updated.count, 1);
         assert_eq!(updated.hits[0].document.id, "s1");
 
-        // Batch upsert + removal.
         state
             .apply_document_batch(
                 None,
@@ -1060,8 +1051,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Fuzzy search with multi-byte UTF-8 before and inside quotes previously panicked in
-        // `parse_query_parts` by slicing `&str` with character indices instead of byte indices.
         let fuzzy_result = state
             .search(SearchRequest {
                 query: "회의 \"론칭 일정\" 카페".to_string(),
@@ -1163,7 +1152,6 @@ mod tests {
                 1_000 + i as i64,
             ));
         }
-        // Insert newest meetings last (higher doc addresses) including a timestamp tie.
         docs.push(sample_doc("newest-top", "Newest", "Notes", 9_000));
         for id in ["tie-d", "tie-b", "tie-c", "tie-a"] {
             docs.push(sample_doc(id, "Tied", "Notes", 8_000));
@@ -1234,7 +1222,6 @@ mod tests {
             assert_eq!(result.hits[0].document.id, expected_id, "query={query}");
         }
 
-        // Locked session titles still match dotted literal queries through the title-only branch.
         let locked = HashSet::from(["s3".to_string()]);
         let locked_dot = state
             .search_with_locked_sessions(
@@ -1275,7 +1262,6 @@ mod tests {
 
         let locked = HashSet::from(["s1".to_string()]);
 
-        // Body-only query suppresses s1 (even via content: field syntax) while keeping s2.
         for query in ["TopSecret", "content:TopSecret"] {
             let result = state
                 .search_with_locked_sessions(
@@ -1297,7 +1283,6 @@ mod tests {
             assert_eq!(result.hits[0].document.id, "s2");
         }
 
-        // Title match preserves s1, but clears stale content and content snippet.
         let title_hit = state
             .search_with_locked_sessions(
                 SearchRequest {

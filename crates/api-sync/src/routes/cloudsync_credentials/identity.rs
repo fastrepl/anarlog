@@ -213,8 +213,6 @@ pub(super) async fn claim_sync_device(
     account_user_id: &str,
     headers: &HeaderMap,
 ) -> Result<()> {
-    // Older desktop builds do not identify themselves; the limit only
-    // applies once the client sends its fingerprint.
     let Some(fingerprint) = headers
         .get(DEVICE_FINGERPRINT_HEADER)
         .and_then(|value| value.to_str().ok())

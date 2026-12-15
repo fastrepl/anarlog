@@ -140,8 +140,6 @@ private enum SpeechModelKind: String, CaseIterable {
 
     switch self {
     case .parakeetStreaming:
-      // speech-swift's streaming loader always contacts HuggingFace unless
-      // offlineMode is set; live start must keep working from the local cache.
       return .streaming(
         try await ParakeetStreamingASRModel.fromPretrained(
           modelId: repo,
@@ -599,8 +597,6 @@ private actor SoniqoBridge {
           )
         }
       }
-      // Files are enough for the settings download to succeed. Loading
-      // warms CoreML; a compile failure must not look like a download miss.
       return try await kind.load { fraction, status in
         Task {
           await SoniqoBridge.shared.updateDownloadProgress(

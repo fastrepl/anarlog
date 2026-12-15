@@ -40,8 +40,6 @@ pub struct RecoveryAudioChunk {
     pub end_ms: u64,
 }
 
-/// Encoding stays on the writer thread; encoded segments are handed to the
-/// persistence thread, which owns every audio file.
 struct Encoder {
     encoder: StereoStreamEncoder,
 }
@@ -123,10 +121,6 @@ enum PersistOp {
     Barrier(Sender<()>),
 }
 
-/// One audio file plus the bytes that are not durable yet. `unsynced` holds
-/// everything received since the last successful sync, `written` how much of it
-/// reached the file descriptor, and `dirty` that the file content cannot be
-/// trusted and has to be rewritten from memory before the next sync.
 struct TargetState {
     path: PathBuf,
     append: bool,
@@ -226,16 +220,12 @@ struct PendingChunk {
     ready: Option<PathBuf>,
 }
 
-/// Whether writes reach storage. Not consulted once `aborted` is set.
 #[derive(Clone, Copy)]
 enum Health {
     Healthy { last_write: Instant },
     Delayed { last_retry: Instant },
 }
 
-/// Owns every audio file. Keeps encoded bytes in memory while storage is
-/// unhealthy and writes them in order once it recovers, so a slow or full disk
-/// delays saving instead of losing audio.
 struct Persister {
     session_dir: PathBuf,
     config: PersistConfig,
@@ -359,8 +349,6 @@ impl Persister {
         state.unsynced.extend_from_slice(&bytes);
     }
 
-    /// Writes and publishes what it can, and returns whether everything
-    /// received so far is on disk.
     fn pump(&mut self, force: bool) -> bool {
         if self.aborted.get().is_some() {
             return false;
@@ -380,8 +368,6 @@ impl Persister {
         saved && self.persisted()
     }
 
-    /// The only place `health` changes. A full disk sets `aborted` instead and
-    /// releases the buffered audio, since nothing more can be saved.
     fn record(&mut self, write: std::io::Result<()>) {
         let now = Instant::now();
         let (health, event) = match (self.health, write) {
@@ -488,8 +474,6 @@ impl Persister {
         Ok(disk_space)
     }
 
-    /// The archive is durable before the chunk that covers the same audio, so a
-    /// published chunk never describes audio the archive is missing.
     fn publish_front(&mut self) -> std::io::Result<()> {
         self.sync_archive()?;
         let sync = self.config.sync;
@@ -591,11 +575,8 @@ impl ChunkedSink {
         let stop_marker = session_dir.join(DELETE_ON_STOP);
         if stop_marker.exists() {
             if preserve_existing_archive {
-                // An earlier retained recording owns the shared archive; clear any stale stop
-                // marker without unlinking the archive so startup cleanup cannot delete it.
                 std::fs::remove_file(&stop_marker)?;
             } else if retain_audio {
-                // Earlier zero-retention audio stays until its transcript is recovered.
                 if has_pending_recovery_audio(session_dir)? {
                     std::fs::remove_file(&stop_marker)?;
                 } else {
@@ -607,7 +588,6 @@ impl ChunkedSink {
             File::create(&stop_marker)?.sync_all()?;
         }
         let mut recovered_audio = false;
-        // Keep the existing interrupted-WAV recovery path for older recordings.
         if retain_audio
             && !session_dir.join("audio.mp3").exists()
             && (session_dir.join("audio.wav").exists() || session_dir.join("audio.ogg").exists())
@@ -669,8 +649,6 @@ impl ChunkedSink {
         Ok(())
     }
 
-    /// Encoded audio waits in memory until the persistence thread saves it.
-    /// Only a full buffer loses audio; flush tails at close are always kept.
     fn push(
         &self,
         target: Target,
@@ -723,7 +701,6 @@ impl ChunkedSink {
                 self.push(Target::Chunk, bytes, true)?;
             }
         }
-        // Frame-sized input and encoded output are the only in-memory audio.
         if let Some(archive) = &mut self.archive {
             let bytes = archive.encode(mic, speaker)?;
             self.push(Target::Archive, bytes, true)?;
@@ -747,9 +724,6 @@ impl ChunkedSink {
         Ok(())
     }
 
-    // A chunk is published (renamed from .part) only after it is durable. The
-    // persistence thread syncs and renames, so a slow disk never stalls
-    // encoding, and an unpublished .part is recovered at the next startup.
     fn close_chunk(&mut self) -> Result<(), ActorProcessingErr> {
         let Some(chunk) = self.chunk.take() else {
             return Ok(());
@@ -835,9 +809,6 @@ pub fn list_recovery_chunks(session_dir: &Path) -> std::io::Result<Vec<RecoveryA
     list_recovery_chunks_after(session_dir, None)
 }
 
-/// The oldest page of recovery chunks strictly after `after` (a `(capture_started_at, start_ms)`
-/// cursor), or the oldest page overall when `after` is `None`. Callers advance the cursor past
-/// entries they have examined so a full page of unreadable chunks cannot block later ones.
 pub fn list_recovery_chunks_after(
     session_dir: &Path,
     after: Option<(u64, u64)>,
@@ -878,13 +849,11 @@ pub fn list_recovery_chunks_after(
             end_ms,
             audio_start_ms,
         });
-        // Keep metadata memory bounded while scanning large recovery directories.
         if chunks.len() >= 256 {
             chunks.sort_unstable_by_key(|chunk| (chunk.capture_started_at, chunk.start_ms));
             chunks.truncate(128);
         }
     }
-    // A caller fetches only a bounded page of metadata, never the audio.
     chunks.sort_unstable_by_key(|chunk| (chunk.capture_started_at, chunk.start_ms));
     chunks.truncate(128);
     Ok(chunks)
@@ -931,15 +900,10 @@ pub fn delete_capture_audio(session_dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Deletes zero-retention audio only after every recovery chunk was acknowledged.
-/// Returns `false` while chunks still wait for transcription.
-/// Call only after the session's writer has stopped.
 pub fn delete_transcribed_capture_audio(session_dir: &Path) -> std::io::Result<bool> {
     delete_transcribed_capture_audio_with(session_dir, delete_capture_audio)
 }
 
-/// Variant of [`delete_transcribed_capture_audio`] that delegates the final unlink to `delete`
-/// once recovery chunks are confirmed empty.
 pub fn delete_transcribed_capture_audio_with(
     session_dir: &Path,
     delete: impl FnOnce(&Path) -> std::io::Result<()>,
@@ -952,7 +916,6 @@ pub fn delete_transcribed_capture_audio_with(
     Ok(true)
 }
 
-/// Published chunks or unfinished audio that could not be decoded yet.
 fn has_pending_recovery_audio(session_dir: &Path) -> std::io::Result<bool> {
     if !list_recovery_chunks(session_dir)?.is_empty() {
         return Ok(true);
@@ -986,8 +949,6 @@ fn partial_is_unreadable(path: &Path) -> bool {
     anlg_audio_utils::source_from_path(path).is_err()
 }
 
-// Call only before a writer starts or during application startup. Active .part
-// files must stay invisible to recovery workers until their writer closes them.
 fn recover_partial_chunks(session_dir: &Path) -> std::io::Result<()> {
     let dir = session_dir.join(RECOVERY_DIR);
     let entries = match std::fs::read_dir(&dir) {
@@ -1025,7 +986,6 @@ fn recover_partial_chunks(session_dir: &Path) -> std::io::Result<()> {
         };
         let rate = u32::from(source.sample_rate()) as u64;
         let channels = u16::from(source.channels()) as u64;
-        // Decode a stream to measure its playable tail without loading it into RAM.
         let end = audio_start.saturating_add(source.count() as u64 * 1000 / rate / channels);
         if end <= start {
             continue;
@@ -1042,9 +1002,6 @@ pub fn recover_interrupted_captures(sessions_dir: &Path) -> std::io::Result<()> 
     recover_interrupted_captures_protected(sessions_dir, &HashSet::new())
 }
 
-/// Like [`recover_interrupted_captures`], but never unlinks playback audio for session directories
-/// listed in `protected_sessions`: clears any stale `.delete-audio-on-stop` marker and recovers
-/// partial chunks instead.
 pub fn recover_interrupted_captures_protected(
     sessions_dir: &Path,
     protected_sessions: &HashSet<String>,
@@ -1137,9 +1094,7 @@ mod tests {
     static BARRIER_SYNCS: AtomicUsize = AtomicUsize::new(0);
     static OUTAGE: AtomicBool = AtomicBool::new(false);
     static FAILED_SYNCS: AtomicUsize = AtomicUsize::new(0);
-    /// Closed until a test opens it; `held_sync` waits on it.
     static SYNC_GATE: (Mutex<bool>, Condvar) = (Mutex::new(false), Condvar::new());
-    /// No loaded runner takes this long to write a chunk.
     const HELD_SYNC: Duration = Duration::from_secs(30);
 
     fn check_ok(_: &Path) -> std::io::Result<DiskSpace> {
@@ -1282,7 +1237,6 @@ mod tests {
         let mut sink = ChunkedSink::new(dir.path(), 123, 0, false, false, config).unwrap();
         let started = Instant::now();
         write_one_chunk(&mut sink);
-        // A writer that waited on the sync would sit out the whole hold.
         assert!(started.elapsed() < HELD_SYNC);
         assert!(list_recovery_chunks(dir.path()).unwrap().is_empty());
         sink.write(&[0.1; 160], &[0.1; 160]).unwrap();
@@ -1598,7 +1552,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let recovery = dir.path().join(RECOVERY_DIR);
         std::fs::create_dir_all(&recovery).unwrap();
-        // 130 chunks sharing one capture start, ordered by start_ms.
         for index in 0..130 {
             let start = index * 1_000;
             std::fs::write(

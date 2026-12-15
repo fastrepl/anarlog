@@ -33,8 +33,6 @@ impl OwnedSqliteConnection for PoolConnection<Sqlite> {
     }
 }
 
-/// Its in-flight `JoinHandle` retains the connection until nested SQLite
-/// registrations around the native call have been torn down.
 pub struct ReservedConnection<C: OwnedSqliteConnection> {
     state: ReservedState<C>,
 }
@@ -72,8 +70,6 @@ impl<C: OwnedSqliteConnection> OwnedSqliteConnection for TransactionOwner<C> {
 
 impl<C: OwnedSqliteConnection> Drop for TransactionOwner<C> {
     fn drop(&mut self) {
-        // The native worker retains this owner after caller cancellation. Queue
-        // rollback only once it has drained, before returning the connection.
         self.start_rollback();
     }
 }
@@ -113,8 +109,6 @@ impl<C: OwnedSqliteConnection> ReservedConnection<C> {
         Ok(())
     }
 
-    /// Waits for any native call a cancelled caller left running, then lends
-    /// the connection.
     pub async fn connection(&mut self) -> Result<&mut SqliteConnection, Error> {
         self.settle().await?;
         match &mut self.state {
@@ -123,8 +117,6 @@ impl<C: OwnedSqliteConnection> ReservedConnection<C> {
         }
     }
 
-    /// Returns the connection only when idle. An in-flight owner keeps and
-    /// later drops the connection itself.
     pub fn into_inner(self) -> Option<C> {
         match self.state {
             ReservedState::Idle(mut owner) => {
@@ -223,8 +215,6 @@ pub(crate) async fn execute_on_locked_handle<C: OwnedSqliteConnection>(
     }
 }
 
-/// Leaks the connection if the owner task is dropped at runtime shutdown,
-/// keeping SQLite's raw handle valid for any worker that still uses it.
 async fn run_owned<C: OwnedSqliteConnection>(
     connection: C,
     sql: &'static str,

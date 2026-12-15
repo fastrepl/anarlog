@@ -305,11 +305,6 @@ impl MockServerHandle {
     }
 }
 
-/// Starts a mock upstream server that replays recorded WebSocket messages.
-///
-/// Note: This server only accepts a single connection. After one client connects
-/// and the recording is replayed, the server will shut down. This is intentional
-/// for test isolation - each test should create its own mock server instance.
 pub async fn start_mock_server_with_config(
     recording: WsRecording,
     config: MockUpstreamConfig,

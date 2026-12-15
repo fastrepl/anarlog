@@ -11,7 +11,6 @@ pub fn os_version() -> String {
     format_os_version(distro.as_deref(), System::os_version().as_deref())
 }
 
-/// The first CPU's marketing name, such as `Apple M2 Pro`; empty when the OS doesn't report one.
 pub fn cpu_brand() -> String {
     let system =
         System::new_with_specifics(RefreshKind::nothing().with_cpu(CpuRefreshKind::nothing()));
@@ -22,7 +21,6 @@ pub fn cpu_brand() -> String {
         .unwrap_or_default()
 }
 
-/// Installed physical memory in bytes; 0 when the OS doesn't report it.
 pub fn total_memory_bytes() -> u64 {
     System::new_with_specifics(
         RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram()),
@@ -57,27 +55,20 @@ pub fn fingerprint() -> String {
     fingerprint_from(&machine_uid::get().unwrap_or_default())
 }
 
-/// The fingerprint of a machine UID: unpadded hex of its `DefaultHasher` hash.
 pub fn fingerprint_from(machine_uid: &str) -> String {
     let mut hasher = DefaultHasher::new();
     machine_uid.hash(&mut hasher);
     format!("{:x}", hasher.finish())
 }
 
-/// Records whether the user shares usage data. Until the app sets it, usage data counts as not
-/// shared, so requests made before consent loads still opt out.
 pub fn set_usage_data_shared(shared: bool) {
     USAGE_DATA_SHARED.store(shared, Ordering::SeqCst);
 }
 
-/// The header that asks Anarlog's API to record no analytics for a request, present while usage
-/// data is not shared. Send it only to Anarlog's own API and proxies.
 pub fn usage_data_header() -> Option<(&'static str, &'static str)> {
     (!USAGE_DATA_SHARED.load(Ordering::SeqCst)).then_some(("x-anarlog-usage-data", "off"))
 }
 
-/// Records the Anarlog API the app is configured to use, the only origin
-/// [`usage_data_headers`] sends the header to.
 pub fn set_first_party_api(api: &str) {
     let origin = url::Url::parse(api).ok().map(|url| url.origin());
     *FIRST_PARTY_API
@@ -85,9 +76,6 @@ pub fn set_first_party_api(api: &str) {
         .unwrap_or_else(PoisonError::into_inner) = origin;
 }
 
-/// The usage-data header for one outbound request, read when it is sent. `None` unless
-/// `destination` has the configured API's scheme, host and port (a WebSocket handshake counts as a
-/// request to the matching HTTP(S) origin); then the header while usage data is not shared.
 pub fn usage_data_headers(destination: &url::Url) -> Option<Vec<(String, String)>> {
     let first_party = FIRST_PARTY_API
         .read()

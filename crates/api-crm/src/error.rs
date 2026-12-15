@@ -49,10 +49,6 @@ fn contains_exact_token(haystack: &str, token: &str) -> bool {
     false
 }
 
-/// Detects provider auth failures including CRM-specific missing OAuth scope
-/// responses (such as HubSpot 403 `MISSING_SCOPES`, Salesforce `INSUFFICIENT_ACCESS`
-/// or `INVALID_SESSION_ID`, and Attio/Pipedrive missing-scope responses) while
-/// preserving non-auth 403s and transient failures.
 pub(crate) fn is_crm_auth_failure(message: &str) -> bool {
     if is_provider_auth_failure(message) {
         return true;

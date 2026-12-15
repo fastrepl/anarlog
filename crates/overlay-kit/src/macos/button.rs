@@ -12,7 +12,6 @@ use super::tracking::visible_hover_tracking_area;
 
 #[derive(Clone, Copy, Debug)]
 pub enum ButtonRadius {
-    /// Pill/circle radius derived from the view height.
     Capsule,
     Fixed(f64),
 }
@@ -167,8 +166,6 @@ impl OverlayButton {
     }
 }
 
-/// Builds a layer-backed overlay button with hover tracking and optional
-/// animated fill transitions.
 pub fn overlay_button(
     mtm: MainThreadMarker,
     frame: NSRect,
@@ -210,7 +207,6 @@ pub fn overlay_button(
         this.layout_content();
     }
 
-    // SAFETY: `OverlayButton` is an `NSView` subclass.
     unsafe { Retained::cast_unchecked(this) }
 }
 

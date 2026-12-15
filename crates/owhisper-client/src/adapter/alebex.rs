@@ -16,7 +16,6 @@ impl AlebexAdapter {
         languages: &[anlg_language::Language],
         _model: Option<&str>,
     ) -> LanguageSupport {
-        // Alebex's public model card currently benchmarks English only.
         if languages.iter().all(|lang| lang.iso639().code() == "en") {
             LanguageSupport::Supported {
                 quality: LanguageQuality::NoData,

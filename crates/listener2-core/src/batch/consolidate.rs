@@ -1,11 +1,3 @@
-//! Post-pass for hosted batch transcripts. Cloud providers label speakers but
-//! never see the session's participant count or voiceprints (Soniox and
-//! Deepgram have no speaker-count parameter, and biometrics stay on device),
-//! so a remote channel often comes back with more "speakers" than people.
-//! This embeds each provider speaker's clean speech with the same model the
-//! voiceprint store uses, merges labels that are one known voice or that
-//! exceed the expected count, and renumbers what is left.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -27,16 +19,11 @@ use crate::BatchRuntime;
 
 pub(super) const CONSOLIDATION_PROVIDER: &str = "wespeaker-local";
 
-/// A provider speaker on one transcript channel, ready to be compared.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct SpeakerProfile {
     pub(super) label: usize,
-    /// Unit-length mean of the speaker's span embeddings; `None` when the
-    /// provider gave it too little clean speech to embed.
     pub(super) centroid: Option<Vec<f32>>,
-    /// Total clean speech backing the centroid, so merges weight by evidence.
     pub(super) weight: f32,
-    /// Word start times, for folding unembeddable speakers into a neighbour.
     pub(super) word_starts: Vec<f64>,
 }
 
@@ -54,8 +41,6 @@ pub(super) async fn consolidate_hosted_speakers(
     listen_params: &owhisper_interface::ListenParams,
     output: &mut BatchRunOutput,
 ) {
-    // Channel-split uploads were already diarized on device, with the same
-    // voiceprints, by `apply_local_diarization`.
     if is_local_batch(params) || is_channel_split_response(&output.response) {
         return;
     }
@@ -80,8 +65,6 @@ pub(super) async fn consolidate_hosted_speakers(
         let cap = expected_speaker_cap(listen_params, shift);
         let over_cap = cap.is_some_and(|cap| labels.len() > cap);
         if !over_cap && !has_known {
-            // The provider already split the room mic correctly; only the
-            // channel needs to change so those people stop rendering as "You".
             settled_shared_mic |= shared_mic && labels.len() >= 2;
             continue;
         }
@@ -144,22 +127,17 @@ struct ChannelWork {
     index: usize,
     audio: ChannelAudio,
     cap: Option<usize>,
-    /// The direct mic of an in-person meeting.
     shared_mic: bool,
-    /// `(start, end, speaker)` per word, per alternative.
     words: Vec<Vec<(f64, f64, Option<usize>)>>,
 }
 
 struct ChannelRelabel {
     index: usize,
-    /// Old provider label → new label.
     mapping: Vec<(usize, usize)>,
     identified: usize,
     shared_mic: bool,
 }
 
-/// Moves the direct-mic words of an in-person meeting to the shared channel so
-/// each person on it renders as their own speaker.
 fn share_mic_channel(response: &mut batch::Response) {
     if let Some(channel) = response.results.channels.first_mut() {
         for word in channel
@@ -249,8 +227,6 @@ fn consolidate_channels(
 }
 
 fn span_words(words: &[Vec<(f64, f64, Option<usize>)>]) -> Vec<SpanWord> {
-    // Spans are selected on the first alternative; the others share its
-    // timing closely enough that its clean stretches serve every alternative.
     words
         .first()
         .into_iter()
@@ -338,18 +314,10 @@ fn embed_profiles(
 
 #[derive(Debug, PartialEq)]
 pub(super) struct ConsolidationPlan {
-    /// Old provider label → new label, renumbered by first appearance.
     pub(super) mapping: Vec<(usize, usize)>,
     pub(super) identified: usize,
 }
 
-/// Decides which provider labels are the same voice. Known participants come
-/// first: two labels that both match one voiceprint are one person. Then the
-/// count: while more labels remain than the session can hold, the two most
-/// similar are merged. Like the on-device diarizer, a participant count is
-/// treated as authoritative rather than as a soft hint. Only then do labels
-/// with no clean speech to embed follow whichever embedded speaker they sit
-/// closest to in time; within the count a brief talker keeps their own label.
 pub(super) fn consolidate_profiles(
     profiles: Vec<SpeakerProfile>,
     cap: Option<usize>,
@@ -405,7 +373,6 @@ struct Cluster {
     centroid: Option<Vec<f32>>,
     weight: f32,
     word_starts: Vec<f64>,
-    /// The participant this cluster's voiceprint uniquely matched, if any.
     known_id: Option<String>,
 }
 
@@ -501,8 +468,6 @@ fn merge_known_duplicates(clusters: &mut Vec<Cluster>, known: &[KnownSpeaker]) -
         .count()
 }
 
-/// A label with no embeddable speech is a blip: attach it to the embedded
-/// cluster whose words sit nearest to its own, by majority over its words.
 fn fold_unembedded(clusters: &mut Vec<Cluster>) {
     let has_anchor = clusters.iter().any(|cluster| cluster.centroid.is_some());
     if !has_anchor {
@@ -547,10 +512,6 @@ fn fold_unembedded(clusters: &mut Vec<Cluster>) {
     *clusters = anchors;
 }
 
-/// Only clusters with embedding evidence are merged; with none at all the
-/// provider's labels stand, however many there are. Two clusters that matched
-/// different known participants are never merged, even if that leaves the
-/// channel over the cap: the count was wrong, the voiceprints were not.
 fn merge_until_within_cap(clusters: &mut Vec<Cluster>, cap: usize) {
     while clusters.len() > cap.max(1) {
         let mut best: Option<(usize, usize, f32)> = None;
@@ -730,8 +691,6 @@ mod tests {
                 embedding: vec![0.0, 1.0, 0.0],
             },
         ];
-        // ada and bob are closer to each other than either is to the unknown
-        // label, yet the cap of one may only fold the unknown label in.
         let plan = consolidate_profiles(
             vec![
                 profile(0, Some(vec![0.9, 0.4, 0.0]), vec![0.0]),
@@ -852,7 +811,6 @@ mod tests {
         }
     }
 
-    /// Words at ~400 ms for every turn `label_for` accepts, on `channel`.
     fn words_for_turns(
         turns: &[Turn],
         channel: i32,
@@ -879,8 +837,6 @@ mod tests {
             .collect()
     }
 
-    /// The remote channel of a stereo capture: speaker1's turns spread over
-    /// `pieces` alternating provider labels, as if one voice were over-split.
     fn over_split_remote_channel(pieces: usize) -> batch::Channel {
         let turns = english_1_coalesced_turns();
         let mut remote_index = 0;
@@ -932,9 +888,6 @@ mod tests {
 
     #[tokio::test]
     async fn over_cap_merge_joins_the_same_voice_not_the_other_speaker() {
-        // A downmixed transcript of the stereo file: speaker0 split across
-        // labels 0 and 1, speaker1 on label 2. Two participants means one
-        // merge, and it has to be the two speaker0 labels.
         let file = stereo_fixture();
         let mut params = params(
             BatchProvider::Deepgram,
@@ -991,9 +944,6 @@ mod tests {
         assert_ne!(speaker0, speaker1);
     }
 
-    /// The mic channel of an in-person meeting as a hosted provider labels
-    /// it: speaker0's turns over `speaker0_labels` alternating labels, speaker1
-    /// on the next label.
     fn in_person_mic_channel(speaker0_labels: usize) -> batch::Channel {
         let turns = english_1_coalesced_turns();
         let mut speaker0_index = 0;
@@ -1067,8 +1017,6 @@ mod tests {
 
     #[tokio::test]
     async fn in_person_mic_already_within_count_is_shared_without_decoding() {
-        // Two labels for two people: nothing to merge, so the recording is
-        // never opened, but the words still have to leave the "You" channel.
         let params = params(
             BatchProvider::Deepgram,
             "https://api.deepgram.com/v1",
@@ -1102,8 +1050,6 @@ mod tests {
 
     #[tokio::test]
     async fn call_mic_labels_are_left_alone_even_when_over_split() {
-        // Far-end speech on the remote channel makes this a call; whatever the
-        // provider did to the mic channel, it stays the local user's.
         let params = params(
             BatchProvider::Deepgram,
             "https://api.deepgram.com/v1",

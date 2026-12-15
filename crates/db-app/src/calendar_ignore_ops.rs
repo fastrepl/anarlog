@@ -1,12 +1,9 @@
-//! Hidden calendar events and recurring series (`ignored_events`, `ignored_recurring_series`).
-
 use serde_json::value::RawValue;
 use sqlx::SqlitePool;
 
 const LEGACY_MAIN_VALUES_ID: &str = "legacy_main_values_document";
 const LEGACY_SETTINGS_ID: &str = "legacy_settings_document";
 
-/// The calendar items a user hid: single events by tracking id, or whole recurring series.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IgnoredCalendarItemKind {
     Events,
@@ -29,8 +26,6 @@ impl IgnoredCalendarItemKind {
     }
 }
 
-/// Adds or removes `item_id` from the kind's ignore list, promoting a legacy list on first
-/// write. `now` (a JS ISO timestamp) stamps the entry's `last_seen` and the row.
 pub async fn update_ignored_calendar_item(
     pool: &SqlitePool,
     kind: IgnoredCalendarItemKind,
@@ -187,7 +182,6 @@ mod tests {
     use serde_json::json;
 
     fn now() -> String {
-        // Unique per call, like the JS timestamps callers pass.
         static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         format!("2026-11-17T00:00:{:02}.{:03}Z", n / 1000 % 60, n % 1000)

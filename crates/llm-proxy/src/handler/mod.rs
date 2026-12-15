@@ -63,11 +63,8 @@ fn provider_endpoint(base_url: &str) -> (Option<String>, Option<u16>) {
     (host, port)
 }
 
-/// Bounds the provider cost lookup, which runs before a response ends.
 const COST_LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
 
-/// Records a finished generation against the caller's daily budget, then reports it to analytics
-/// in the background.
 async fn settle(
     state: &AppState,
     spender: Option<&MeteredCompletion>,
@@ -111,9 +108,6 @@ async fn settle(
     }
 }
 
-/// Admits a metered completion: it takes one of the caller's concurrent slots, then checks the
-/// shared daily budget. Ledger errors let the request through so a database outage does not take
-/// LLM features down with it.
 async fn admit(
     state: &AppState,
     account: &LlmAccount,
@@ -315,7 +309,6 @@ async fn completions_handler(
         None => None,
     };
 
-    // Detached from the client connection so a disconnect mid-generation is still metered.
     let completion =
         complete(state, spender, analytics_ctx, headers, request).bind_hub(sentry::Hub::current());
     tokio::spawn(completion)

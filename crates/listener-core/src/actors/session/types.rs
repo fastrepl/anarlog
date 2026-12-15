@@ -63,10 +63,6 @@ pub struct SessionConfigUpdate {
     pub speaker_assignments: Vec<IdentityAssignment>,
 }
 
-// The single requested-to-effective transcription mode policy: every capture
-// path (plugin capture, listener root, direct listener users) resolves
-// through this function, so provider/model/language/platform decisions cannot
-// diverge between layers.
 pub fn resolve_transcription_mode(
     requested: TranscriptionMode,
     base_url: &str,
@@ -178,8 +174,6 @@ pub struct SessionContext {
     pub app_dir: PathBuf,
     pub started_at_instant: Instant,
     pub started_at_system: SystemTime,
-    /// The live transcript outlives any one listener: a reconnecting listener resumes it so the
-    /// audio it replays cannot finalize words twice and segments continue across the gap.
     pub live_transcript: SharedLiveTranscript,
 }
 

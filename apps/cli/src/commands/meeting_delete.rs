@@ -7,7 +7,6 @@ fn invalid(reason: &'static str) -> Error {
     Error::operation("delete meeting", reason)
 }
 
-/// Call only while the desktop app is closed. The agent enforces this too.
 fn closed(base: &Path) -> Result<Vec<std::fs::File>> {
     let mut locks = Vec::new();
     for name in [
@@ -159,13 +158,10 @@ pub async fn run(args: &Args, id: &str, expected: &str, json: bool) -> Result<()
         }
         serde_json::from_str::<Vec<String>>(&paths).map_err(|_| invalid("invalid purge journal"))?
     } else {
-        // A separate read-only pool observes the committed snapshot while our
-        // IMMEDIATE transaction prevents all competing writers.
         let reader = db::open(args).await?;
         let exported =
             anlg_agent_access::get_local_meeting_export(reader.pool(), id.to_owned()).await?;
         reader.pool().close().await;
-        // Stdout ends with a newline; `--output` files do not. Accept either.
         let body = output::json("meetings.export", &exported, None)?;
         let digest = |text: &str| {
             Sha256::digest(text.as_bytes())
@@ -188,8 +184,6 @@ pub async fn run(args: &Args, id: &str, expected: &str, json: bool) -> Result<()
         {
             return Err(invalid("transcription is incomplete"));
         }
-        // Pending proposals are not part of the export, so purging would
-        // silently discard edits made after it.
         let pending_proposals: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM session_proposals WHERE session_id=? AND status='pending')",
         )
@@ -245,8 +239,6 @@ pub async fn run(args: &Args, id: &str, expected: &str, json: bool) -> Result<()
         .execute(&mut *connection)
         .await
         .map_err(|_| invalid("database cleanup awaits retry"))?;
-    // Keep the journal until every recording and derived search artifact has
-    // gone. Retrying the same snapshot resumes after an interrupted removal.
     for relative in paths {
         let target = contained(&base, &relative)?;
         match std::fs::remove_dir_all(&target) {
@@ -452,7 +444,6 @@ mod tests {
         sqlx::query("INSERT INTO local_meeting_purges VALUES('meeting-1',?,'[\"sessions/project/meeting-1\",\"sessions/old/meeting-1\",\"search_index\"]')").bind(&hash).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
         db.pool().close().await;
-        // A journal is replayed by the exact original snapshot only.
         assert!(run(&args, "meeting-1", &incomplete, true).await.is_err());
         run(&args, "meeting-1", &hash, true).await.unwrap();
         assert!(!dir.path().join("sessions/project/meeting-1").exists());

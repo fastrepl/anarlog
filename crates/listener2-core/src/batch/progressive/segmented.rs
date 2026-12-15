@@ -9,8 +9,6 @@ use owhisper_interface::batch_stream::BatchStreamEvent;
 
 use super::super::upload::{SegmentedUpload, audio_duration, segment_plan, split_batch_upload};
 
-/// The stream loop fails a segment that goes quiet for 30s, so keep the boundary
-/// between segments visible while the next request is still uploading.
 const SEGMENT_OPEN_KEEPALIVE: Duration = Duration::from_secs(10);
 
 pub(super) struct SegmentedPlan {
@@ -19,8 +17,6 @@ pub(super) struct SegmentedPlan {
     total_duration: Option<Duration>,
 }
 
-/// `None` when the recording fits OpenAI's per-request limits and can be streamed
-/// as a single upload.
 pub(super) async fn plan_openai_segments(
     file_path: &str,
     provider: &str,
@@ -42,10 +38,6 @@ pub(super) async fn plan_openai_segments(
     }))
 }
 
-/// Streams each segment in turn as one logical stream: per-segment timestamps are
-/// shifted onto the recording's timeline, progress is rescaled across all
-/// segments, and the per-segment results are held back so the stream still ends
-/// with exactly one result covering the whole recording.
 pub(super) async fn open_segmented_stream(
     plan: SegmentedPlan,
     base_url: String,
@@ -141,8 +133,6 @@ pub(super) async fn open_segmented_stream(
                 }
             }
 
-            // Leaving without a completion event lets the stream loop report the
-            // missing result rather than silently returning a partial transcript.
             if !completed {
                 tracing::warn!(segment = index, "segmented batch stream ended without a result");
                 return;

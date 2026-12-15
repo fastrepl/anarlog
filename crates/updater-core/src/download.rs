@@ -7,8 +7,6 @@ use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 use crate::{Error, ResolvedRelease, Result, UpdateChecker, verify_signature};
 
 impl UpdateChecker {
-    /// Saves partial bytes across process exits and only publishes a verified installer.
-    /// The caller must serialize downloads and cleanup for this destination.
     pub async fn download_to_path(
         &self,
         release: &ResolvedRelease,
@@ -21,15 +19,12 @@ impl UpdateChecker {
             tokio::fs::create_dir_all(parent).await?;
         }
 
-        // A version can be republished with different bytes. Truncate before updating
-        // the identity so a process exit cannot associate old bytes with a new signature.
         if tokio::fs::read_to_string(&identity).await.ok().as_deref()
             != Some(release.signature.as_str())
         {
             tokio::fs::File::create(&partial).await?;
             tokio::fs::write(&identity, &release.signature).await?;
         }
-        // Windows refuses set_len on append-only handles, so seek to the end instead.
         let mut file = tokio::fs::OpenOptions::new()
             .create(true)
             .write(true)
@@ -66,7 +61,6 @@ impl UpdateChecker {
             }
             let response = request.send().await?;
             if response.status() == StatusCode::RANGE_NOT_SATISFIABLE && offset > 0 {
-                // The app may have quit after the last write but before verification.
                 if verify_file(&partial, release, &self.config.pubkey)
                     .await
                     .is_ok()
@@ -125,7 +119,6 @@ impl UpdateChecker {
             }
             expected_total = total;
 
-            // A full-response fallback can replay bytes already counted in this attempt.
             on_chunk(offset.saturating_sub(reported), total);
             reported = reported.max(offset);
             let mut stream = response.bytes_stream();
@@ -138,7 +131,6 @@ impl UpdateChecker {
                     return Err(Error::InvalidDownloadResponse);
                 }
                 file.write_all(&chunk).await?;
-                // Tokio writes can outlive write_all; report only bytes visible to a new process.
                 file.flush().await?;
                 offset = next_offset;
                 on_chunk(offset.saturating_sub(reported), total);

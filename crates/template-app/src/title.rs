@@ -11,7 +11,6 @@ common_derives! {
 
 common_derives! {
     #[derive(askama::Template)]
-    // Escaped so note text can't close the <note> fence.
     #[template(path = "title.user.md.jinja", escape = "html")]
     pub struct TitleUser {
         pub enhanced_note: String,

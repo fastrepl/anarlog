@@ -27,7 +27,6 @@ fn locale_matching_widens_only_for_bare_language_tags() {
 
 #[test]
 fn session_locale_requires_a_system_settings_language() {
-    // Off macOS there are no preferred locales, so nothing resolves.
     if !cfg!(target_os = "macos") {
         let korean: anlg_language::Language = "ko".parse().unwrap();
         assert_eq!(resolve_session_locale(&[korean]), None);
@@ -38,7 +37,6 @@ fn session_locale_requires_a_system_settings_language() {
         return;
     };
 
-    // A language the user has not added never resolves, whatever Apple supports.
     let unsupported: anlg_language::Language = "hi".parse().unwrap();
     assert_eq!(resolve_session_locale(&[unsupported]), None);
 
@@ -50,7 +48,6 @@ fn session_locale_requires_a_system_settings_language() {
             Some(first.as_str())
         );
 
-        // No requested language falls back to the primary System Settings language.
         assert_eq!(resolve_session_locale(&[]).as_deref(), Some(first.as_str()));
         assert_eq!(settings_locale().unwrap(), *first);
     }

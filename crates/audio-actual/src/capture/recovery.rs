@@ -62,7 +62,6 @@ pub(super) async fn run_channel(
         let excluded2 = excluded.clone();
         let (opened_tx, mut opening) = tokio::sync::oneshot::channel();
         let cancel_for_open = cancel.clone();
-        // Native calls can outlive cancellation; keep them off Tokio's shutdown path.
         let spawned = std::thread::Builder::new()
             .name("audio-capture-startup".into())
             .spawn(move || {
@@ -97,8 +96,6 @@ pub(super) async fn run_channel(
             _ = tokio::time::sleep(FRAME_TIMEOUT) => {
                 if tx.send(ChannelItem::Failed(channel, initialization_error(channel, "audio startup timed out".into()))).await.is_err() { return; }
                 startup_reported = true;
-                // A native driver call cannot be cancelled. Keep this attempt owned until it
-                // returns so a timeout or manual retry cannot pile up more calls.
                 tokio::select! {
                     _ = cancel.cancelled() => return,
                     result = opening => { drop(result); }
@@ -374,7 +371,6 @@ mod tests {
         );
         cancel.cancel();
         task.await.unwrap();
-        // Start a new capture before the old native callback returns.
         let open: OpenChannel = Arc::new(|_, _| {
             Ok(OpenedChannel {
                 stream: Box::pin(stream::iter([Ok(vec![0.5; 32])]).chain(stream::pending())),
@@ -423,7 +419,6 @@ mod tests {
             _ => panic!("next recording must retain healthy system audio"),
         }
         release_tx.send(()).unwrap();
-        // The callback remains protected even after its session is cancelled.
         tokio::time::timeout(Duration::from_secs(1), async {
             while MIC_OPENING.load(Ordering::Acquire) {
                 tokio::task::yield_now().await;

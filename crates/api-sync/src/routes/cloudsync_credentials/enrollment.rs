@@ -20,8 +20,6 @@ use crate::{
 const MAX_DEVICE_NAME_BYTES: usize = 128;
 const MAX_ENROLLMENT_CIPHERTEXT_BYTES: usize = 2_048;
 const DEVICE_PLATFORMS: [&str; 5] = ["macos", "windows", "linux", "ios", "android"];
-/// Clients that ask the user to approve each new device, with a verification code, send this
-/// header when listing devices. Only they see pending requests.
 pub(in crate::routes) const DEVICE_APPROVAL_HEADER: &str = "x-anarlog-device-approval";
 const EXPLICIT_DEVICE_APPROVAL: &str = "explicit-v1";
 
@@ -577,7 +575,6 @@ async fn seal_enrollment(
     .await
 }
 
-/// Calls an enrollment RPC that answers `success`, `conflict` or `unavailable`.
 async fn enrollment_result_rpc(
     state: &ReplicaState,
     function: &str,

@@ -6,10 +6,6 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{MainThreadMarker, NSRect};
 
-/// Window-level policy applied to an overlay panel.
-///
-/// Defaults match the small floating chrome (status-window level with a drop
-/// shadow); full-screen overlays that don't want a shadow can override it.
 #[derive(Debug, Clone, Copy)]
 pub struct OverlayPanelConfig {
     pub level: NSWindowLevel,
@@ -73,16 +69,12 @@ pub fn configure_overlay_panel(panel: &NSPanel, config: OverlayPanelConfig) {
     );
 }
 
-/// Desired ordering of an overlay panel relative to the window list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OverlayPanelPresentation {
     Visible,
     Hidden,
 }
 
-/// Order the panel in or out without activating the host application, making
-/// the panel key, or resetting its content. Idempotent for repeated calls and
-/// valid for both keyable and nonactivating panels.
 pub fn reconcile_panel_presentation(panel: &NSPanel, presentation: OverlayPanelPresentation) {
     let window: &NSWindow = panel.as_ref();
     match presentation {

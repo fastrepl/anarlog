@@ -18,8 +18,6 @@ pub fn local_model_from_request(base_url: &str, model: &str) -> Option<AppleSpee
     is_local_base_url(base_url).then_some(model)
 }
 
-/// Apple's Speech framework exposes a single on-device transcriber whose behavior is
-/// selected by locale rather than by model, so this carries one variant.
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, Eq, Hash, PartialEq)]
 pub enum AppleSpeechModel {
     #[serde(rename = "apple-speech")]
@@ -49,7 +47,6 @@ impl AppleSpeechModel {
         "Realtime transcription built into macOS 26."
     }
 
-    /// Assets are installed and shared by macOS, so nothing is downloaded from our infra.
     pub const fn size_bytes(self) -> u64 {
         0
     }
@@ -70,8 +67,6 @@ impl AppleSpeechModel {
         self
     }
 
-    /// "Supported" means transcribable right now: Apple Speech has the language *and*
-    /// the user added it in System Settings, which is what makes it installable.
     pub fn supports_language(self, language: &anlg_language::Language) -> bool {
         let requested = language.bcp47_code();
         let Ok(preferred) = preferred_locales() else {
@@ -83,8 +78,6 @@ impl AppleSpeechModel {
             .any(|locale| locale_matches(locale, &requested))
     }
 
-    /// Whether Apple Speech can transcribe the language at all, ignoring System Settings.
-    /// Distinguishes "add it in System Settings" from "pick another model".
     pub fn can_transcribe_language(self, language: &anlg_language::Language) -> bool {
         let requested = language.bcp47_code();
         let Ok(supported) = supported_locales() else {
@@ -103,7 +96,6 @@ impl AppleSpeechModel {
     }
 }
 
-/// `en-US` should satisfy a request for `en`, and an exact tag should match itself.
 fn locale_matches(supported: &str, requested: &str) -> bool {
     if supported.eq_ignore_ascii_case(requested) {
         return true;
@@ -304,9 +296,6 @@ pub fn supported_locales() -> Result<Vec<String>> {
     platform::supported_locales()
 }
 
-/// Locales the user has explicitly added in System Settings that Apple Speech can also
-/// transcribe. Installs are constrained to this set, so adding a language in System
-/// Settings is what makes it available to the app.
 pub fn preferred_locales() -> Result<Vec<String>> {
     if !cfg!(target_os = "macos") {
         return Err(Error::UnsupportedPlatform);
@@ -315,14 +304,10 @@ pub fn preferred_locales() -> Result<Vec<String>> {
     platform::preferred_locales()
 }
 
-/// Resolves the locale a session should run in: the first requested language the user
-/// has also added in System Settings. `None` means the language is unavailable until
-/// they add it there.
 pub fn resolve_session_locale(languages: &[anlg_language::Language]) -> Option<String> {
     session_locale(&preferred_locales().ok()?, languages)
 }
 
-/// `resolve_session_locale` against an explicit System Settings language list.
 pub fn session_locale(
     preferred: &[String],
     languages: &[anlg_language::Language],
@@ -340,9 +325,6 @@ pub fn session_locale(
     })
 }
 
-/// Locale the Settings download row installs: the user's primary System Settings
-/// language that Apple Speech can transcribe. Hardcoding `en-US` leaves the
-/// installer queued forever when that language is not in System Settings.
 pub fn settings_locale() -> Result<String> {
     if !cfg!(target_os = "macos") {
         return Err(Error::UnsupportedPlatform);
@@ -385,8 +367,6 @@ pub fn is_model_downloading(locale: &str) -> Result<bool> {
     Ok(model_download_state(locale)?.status == "downloading")
 }
 
-/// Transcribes raw 16kHz mono samples, used by the batch path after it splits a
-/// recording into per-source channels.
 pub fn transcribe_samples(samples: &[f32], locale: &str) -> Result<FileTranscript> {
     ensure_available()?;
     platform::transcribe_samples(samples, locale)

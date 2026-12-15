@@ -44,7 +44,6 @@ async fn encrypted_replica_delivery_refreshes_open_notes_without_losing_speakers
             .unwrap()
             .into(),
     )]);
-    // First deliver only the parent: opening a meeting must tolerate a missing document.
     async fn deliver(
         source: &sqlx::SqlitePool,
         target: &sqlx::SqlitePool,

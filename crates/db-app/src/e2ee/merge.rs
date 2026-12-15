@@ -9,10 +9,6 @@ pub(super) struct MergedField {
     pub had_conflicts: bool,
 }
 
-/// Three-way merge for a field that holds a TipTap document as JSON text.
-/// The base is the last version this device synced, which is what the other
-/// side also started from. Returns `None` when the field is not a document or
-/// the base is unavailable, in which case whole-value ordering applies.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn merge_concurrent_field(
     keyring: &WorkspaceKeyring,

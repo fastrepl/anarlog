@@ -48,10 +48,6 @@ impl CloudsyncInterruptHandle {
             return false;
         }
 
-        // SAFETY: callers retain the pinned SQLx connection until registration
-        // cleanup, and this mutex serializes interruption with that cleanup.
-        // Calls made before the statement starts are no-ops, so callers retry.
-        // Avoid redundant interrupts once SQLite reports one is in effect.
         unsafe {
             if libsqlite3_sys::sqlite3_is_interrupted(connection) == 0 {
                 libsqlite3_sys::sqlite3_interrupt(connection);

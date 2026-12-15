@@ -55,9 +55,7 @@ pub async fn create_session(
     let user_id = auth.claims.sub;
 
     match body.mode {
-        SessionMode::Connect => {
-            // Always create a new connection
-        }
+        SessionMode::Connect => {}
         SessionMode::Reconnect => {
             let connection_id = body.connection_id.as_deref().ok_or_else(|| {
                 crate::error::NangoError::BadRequest(

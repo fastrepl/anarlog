@@ -25,8 +25,6 @@ use super::{BUFFER_SIZE, CHUNK_SIZE};
 
 const DEFAULT_SAMPLE_RATE: u32 = 44_100;
 const ENDPOINT_POLL_INTERVAL: Duration = Duration::from_secs(2);
-// A meeting app can start rendering to a non-default endpoint after capture began. Requiring two
-// consecutive polls keeps a one-off system sound from bouncing the stream.
 const ENDPOINT_SWITCH_CONFIRMATIONS: u8 = 2;
 
 pub struct SpeakerInput;
@@ -137,8 +135,6 @@ struct LoopbackCapture {
     device_name: Option<String>,
 }
 
-// Tracks which render endpoint `open_render_device` would pick and reports a switch once the pick
-// has stayed away from the captured endpoint for `ENDPOINT_SWITCH_CONFIRMATIONS` polls.
 struct EndpointFollower {
     current: String,
     pending: Option<(String, u8)>,
@@ -208,8 +204,6 @@ fn capture_audio_loop(
         }
     };
 
-    // Every endpoint is opened at DEFAULT_SAMPLE_RATE with WASAPI autoconvert, so the published
-    // rate never changes across endpoint switches.
     current_sample_rate.store(capture.format.sample_rate, Ordering::Release);
     tracing::info!(
         anarlog.audio.sample_rate_hz = capture.format.sample_rate,
@@ -405,9 +399,6 @@ fn open_render_device(enumerator: &DeviceEnumerator) -> Result<Device> {
     Ok(render_device_in_use(enumerator, &default).unwrap_or(default))
 }
 
-// Meeting apps often play through an endpoint that is not the system default. When another process
-// is actively rendering somewhere, follow it; the default wins ties so unrelated playback on a
-// secondary device does not pull us away from a meeting on the default one.
 fn render_device_in_use(enumerator: &DeviceEnumerator, default: &Device) -> Option<Device> {
     if has_foreign_active_session(default) {
         return None;

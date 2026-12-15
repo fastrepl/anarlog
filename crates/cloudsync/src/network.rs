@@ -78,8 +78,6 @@ impl<'de> Deserialize<'de> for NetworkStatus {
             }
         };
         Ok(Self {
-            // Confirmed progress is a conservative lower bound for optimistic
-            // progress; some status responses omit the optimistic checkpoint.
             last_optimistic_version,
             last_confirmed_version,
             gaps,
@@ -174,7 +172,6 @@ where
     Ok(serde_json::from_str(&response)?)
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-init
 pub async fn network_init<'e, E>(executor: E, connection_string: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -187,7 +184,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-set-apikey
 pub async fn network_set_apikey<'e, E>(executor: E, api_key: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -200,7 +196,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-set-token
 pub async fn network_set_token<'e, E>(executor: E, token: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -213,7 +208,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-cleanup
 pub async fn network_cleanup<'e, E>(executor: E) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -225,7 +219,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-has-unsent-changes
 pub async fn network_has_unsent_changes<'e, E>(executor: E) -> Result<bool, Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -262,9 +255,6 @@ pub async fn pending_payload_batch(
     Ok(batch)
 }
 
-// The send bound is a count of distinct local db_versions, not an absolute
-// version: find how many local versions fall inside (since, until] and the
-// largest one, matching upstream's '%_cloudsync' table discovery.
 async fn local_send_window(
     connection: &mut SqliteConnection,
     since: i64,
@@ -308,8 +298,6 @@ async fn select_pending_payload_batch(
     let (Some(first_version), Some(mut until)) = (first_version, batch.watermark_db_version) else {
         return Ok(batch);
     };
-    // A transport batch must include every change at its final database version.
-    // Shrink the version window, never truncate a chunk stream or skip its tail.
     while until > first_version {
         until = first_version + (until - first_version) / 2;
         let (mut prefix, _) =
@@ -320,8 +308,6 @@ async fn select_pending_payload_batch(
             return Ok(prefix);
         }
     }
-    // One database version cannot be split. Let it exceed the row target only
-    // when its complete chunk stream still fits both hard resource limits.
     let (mut first, _) = scan_pending_payload_batch(
         connection,
         max_chunks,
@@ -331,7 +317,6 @@ async fn select_pending_payload_batch(
     )
     .await?;
     if first.fits && first.complete && first.chunks > 0 {
-        // Every chunk carries the watermark for the entire scan, even if we stop early.
         first.remaining = first.watermark_db_version < batch.watermark_db_version;
         return Ok(first);
     }
@@ -458,8 +443,6 @@ pub async fn reconcile_confirmed_pending_payload(
     let Some(watermark_db_version) = batch.watermark_db_version else {
         return Ok(false);
     };
-    // A lost acknowledgement can be followed by new local edits before retry.
-    // Reconcile only the confirmed prefix; leave the newer tail pending.
     let confirmed_db_version = watermark_db_version
         .min(status.last_optimistic_version)
         .min(status.last_confirmed_version);
@@ -513,7 +496,6 @@ pub async fn reconcile_confirmed_pending_payload(
     Ok(true)
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-send-changes
 pub async fn network_send_changes<'e, E>(executor: E) -> Result<NetworkResult, Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -525,8 +507,6 @@ where
     Ok(serde_json::from_str(&response)?)
 }
 
-/// The argument bounds the send to that many distinct local db_versions after
-/// the send checkpoint, not to an absolute db_version.
 pub async fn network_send_changes_bounded<'e, E>(
     executor: E,
     max_db_versions: i64,
@@ -613,7 +593,6 @@ pub async fn network_receive_changes_on_connection<C: OwnedSqliteConnection>(
     Ok(serde_json::from_str(&response)?)
 }
 
-/// Deprecated alias for [`network_receive_changes`].
 pub async fn network_check_changes<'e, E>(
     executor: E,
     max_chunks: Option<i64>,
@@ -624,7 +603,6 @@ where
     network_receive_changes(executor, max_chunks).await
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-reset-sync-version
 pub async fn network_reset_sync_version<'e, E>(executor: E) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -640,8 +618,6 @@ pub async fn network_reset_receive_version(connection: &mut SqliteConnection) ->
     let mut transaction = connection.begin().await?;
     let before = read_network_cursors(&mut transaction).await?;
 
-    // sqlite-sync's public reset zeros all four cursors, so a receive-only
-    // full resync must set the two durable check cursors directly.
     sqlx::query(
         "SELECT
             cloudsync_set('check_dbversion', '0'),
@@ -694,7 +670,6 @@ async fn read_network_cursors(
     .await?)
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-logout
 pub async fn network_logout<'e, E>(executor: E) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -714,7 +689,6 @@ pub async fn network_logout_on_connection<C: OwnedSqliteConnection>(
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-network-sync
 pub async fn network_sync<'e, E>(
     executor: E,
     wait_ms: Option<i64>,

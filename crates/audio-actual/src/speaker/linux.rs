@@ -75,7 +75,6 @@ fn update_pipewire_initialization(
         }
         pw::stream::StreamState::Error(error) => {
             if let Some(init_tx) = init_tx.take() {
-                // Initialization failures can recover through the PulseAudio fallback.
                 tracing::warn!(error = %error, "pipewire_stream_init_failed");
                 let _ = init_tx.send(Err(anyhow::anyhow!(
                     "PipeWire stream entered an error state: {error}"
@@ -271,10 +270,6 @@ fn pipewire_capture_loop(
     shutdown_rx: pw::channel::Receiver<()>,
     init_tx: std::sync::mpsc::Sender<Result<()>>,
 ) -> Result<()> {
-    // `init_tx` moves into the listener's user data partway through setup, so any
-    // failure would otherwise just drop the sender and reach the parent as a bare
-    // "stopped during initialization". This clone carries the real error instead.
-    // After a successful init the receiver is gone and the send is a no-op.
     let setup_err_tx = init_tx.clone();
 
     let result = pipewire_capture_setup(
@@ -463,9 +458,6 @@ fn pipewire_capture_setup(
 }
 
 fn ensure_pipewire_initialized() {
-    // Permission probes and capture restarts create a second main loop in the
-    // same process. pw_deinit() is not safely reversible, so init once and leave
-    // the library loaded.
     static INIT: Once = Once::new();
     INIT.call_once(pw::init);
 }
@@ -663,8 +655,6 @@ struct SinkTarget {
     monitor: String,
 }
 
-// PipeWire systems serve this API through pipewire-pulse, so one introspection path covers both
-// backends.
 fn with_pulse_context<T>(
     name: &str,
     query: impl FnOnce(&mut Mainloop, &PaContext) -> T,
@@ -740,7 +730,6 @@ fn query_sink_targets(mainloop: &mut Mainloop, context: &PaContext) -> Vec<SinkT
     collect_list(&rx)
 }
 
-// Sink indices that some other process is actively playing into.
 fn query_sinks_in_use(mainloop: &mut Mainloop, context: &PaContext) -> Vec<u32> {
     use std::sync::mpsc;
 
@@ -768,9 +757,6 @@ fn query_sinks_in_use(mainloop: &mut Mainloop, context: &PaContext) -> Vec<u32> 
     collect_list(&rx)
 }
 
-// Meeting apps often play through a sink that is not the default. Follow whichever sink another
-// process is rendering to; the default wins ties so unrelated playback elsewhere does not pull us
-// away from a meeting on the default sink.
 fn sink_in_use(mainloop: &mut Mainloop, context: &PaContext) -> Option<SinkTarget> {
     let sinks = query_sink_targets(mainloop, context);
     let in_use = query_sinks_in_use(mainloop, context);
@@ -808,7 +794,6 @@ fn pick_sink_in_use(
     Some(sink)
 }
 
-// `None` leaves PipeWire on the default sink.
 fn resolve_sink_name() -> Option<String> {
     with_pulse_context("anarlog-speaker-list", |mainloop, context| {
         sink_in_use(mainloop, context).map(|sink| sink.name)

@@ -187,7 +187,6 @@ async fn encodes_base64_calendar_ids_and_follows_graph_entra_next_link_variants(
     let query = "startDateTime=2026-10-01T00%3A00%3A00%2B00%3A00&endDateTime=2026-11-01T00%3A00%3A00%2B00%3A00";
     let first_path = format!("/me/calendars/{encoded_id}/calendarView?{query}");
 
-    // Each pair is (raw `@odata.nextLink` suffix from Graph, normalized path sent to HttpClient).
     let next_variants = [
         (
             format!("/me/calendars/{encoded_id}/calendarView?$skip=10"),
@@ -258,7 +257,6 @@ async fn encodes_base64_calendar_ids_and_follows_graph_entra_next_link_variants(
         ["ev-0", "ev-1", "ev-2", "ev-3", "ev-4", "ev-5", "ev-6"]
     );
 
-    // `create_event` also percent-encodes the calendar ID path segment.
     let create_client = OutlookCalendarClient::new(FixtureHttp {
         pages: HashMap::from([(
             format!("/me/calendars/{encoded_id}/events"),
@@ -274,7 +272,6 @@ async fn encodes_base64_calendar_ids_and_follows_graph_entra_next_link_variants(
         .unwrap();
     assert_eq!(created.id, "created-1");
 
-    // `list_calendars` follows Entra `/users/{id}/calendars` and `/users('{id}')/calendars`.
     let cal_client = OutlookCalendarClient::new(FixtureHttp {
         pages: HashMap::from([
             (
@@ -312,29 +309,23 @@ async fn rejects_next_links_targeting_other_calendars_resources_or_traversal() {
     let first_path = format!("/me/calendars/{encoded_id}/calendarView?{query}");
 
     for invalid in [
-        // Wrong calendar ID (slash or OData key syntax)
         "https://graph.microsoft.com/v1.0/me/calendars/other-cal/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/me/calendars('other-cal')/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/users('user-1')/calendars('other-cal')/calendarView?$skip=10",
-        // Case mismatch in base64 calendar ID
         "https://graph.microsoft.com/v1.0/me/calendars('aamk%2B123%2F456%3D')/calendarView?$skip=10",
-        // Wrong collection endpoint
         "https://graph.microsoft.com/v1.0/me/calendars/AAMk%2B123%2F456%3D/events?$skip=10",
         "https://graph.microsoft.com/v1.0/users('user-1')/messages?$skip=10",
-        // Traversal / malformed user or path segments
         "https://graph.microsoft.com/v1.0/users/../me/calendars/AAMk%2B123%2F456%3D/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/users('..')/calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/users('a%2Fb')/calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/users('')/calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/me/calendars('AAMk%2B123%2F456%3D')/calendarView/?$skip=10",
         "https://graph.microsoft.com/v1.0/me/calendars('AAMk%2B123%2F456%3D')\\calendarView?$skip=10",
-        // Empty path segments outside quoted calendar keys
         "https://graph.microsoft.com/v1.0//me/calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/me//calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/me/calendars('AAMk%2B123%2F456%3D')//calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/users/user-1//calendars('AAMk%2B123%2F456%3D')/calendarView?$skip=10",
         "https://graph.microsoft.com/v1.0/me/calendars//AAMk%2B123%2F456%3D/calendarView?$skip=10",
-        // Non-ASCII boundary probe in OData key parser
         "https://graph.microsoft.com/v1.0/me/calendars(é)/calendarView?$skip=10",
     ] {
         let client = OutlookCalendarClient::new(FixtureHttp {

@@ -391,9 +391,6 @@ impl Provider {
         }
     }
 
-    /// API base on the provider's EU infrastructure, for providers the hosted EU deployment
-    /// may route to. Deepgram keeps EU requests in the EU only together with
-    /// `mip_opt_out=true`, which its adapters always send.
     pub fn eu_api_base(&self) -> Option<&'static str> {
         match self {
             Self::Soniox => Some("https://api.eu.soniox.com"),

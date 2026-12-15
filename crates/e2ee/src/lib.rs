@@ -114,7 +114,6 @@ impl DeviceEnrollmentKey {
         URL_SAFE_NO_PAD.encode(x25519_dalek::PublicKey::from(&secret).as_bytes())
     }
 
-    /// A token that lets only this key's holder fetch or advance its enrollment request.
     pub fn pickup_token(&self) -> String {
         let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(&self.0)
             .expect("HMAC-SHA256 accepts 32-byte keys");
@@ -122,15 +121,11 @@ impl DeviceEnrollmentKey {
         URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes())
     }
 
-    /// Commits this device's public key to `nonce` before any approver nonce exists.
     pub fn commitment(&self, nonce: &DeviceEnrollmentNonce) -> String {
         let public_key = x25519_dalek::PublicKey::from(&x25519_dalek::StaticSecret::from(self.0));
         URL_SAFE_NO_PAD.encode(enrollment_commitment(public_key.as_bytes(), &nonce.0))
     }
 
-    /// Opens a recovery key sealed by the approver whose public key went into the verification
-    /// code the user confirmed on this device. A package sealed by any other key fails, even if
-    /// it decrypts.
     pub fn open_approved_recovery_key(
         &self,
         account_user_id: &str,
@@ -180,9 +175,6 @@ pub struct DeviceEnrollmentPackage {
     pub ciphertext: String,
 }
 
-/// The approving device's key for one enrollment request. Its public half is the approver's
-/// contribution to the verification code, and only this key seals the recovery key for that
-/// request, so the new device can tell the package came from the device the user approved.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DeviceEnrollmentApprover([u8; 32]);
 
@@ -298,7 +290,6 @@ fn enrollment_aad(account_user_id: &str, request_id: &str) -> Vec<u8> {
     .join(&0)
 }
 
-/// One side's random contribution to a device enrollment verification code.
 #[derive(Zeroize, ZeroizeOnDrop)]
 pub struct DeviceEnrollmentNonce([u8; 32]);
 
@@ -318,16 +309,6 @@ impl DeviceEnrollmentNonce {
     }
 }
 
-/// The six-digit code both devices show for an enrollment request.
-///
-/// The requesting device commits to its public key and a nonce when it registers. The approving
-/// device sends a fresh public key only after that commitment is fixed, and the requesting device
-/// reveals its nonce only after it has the approver's key. Neither side's randomness is known
-/// when the other's is chosen, so whoever relays the messages gets one guess per attempt the user
-/// sees, instead of searching offline for a key whose code matches. The code covers both public
-/// keys: the approver checks it before sealing to the requester's key, and the requester checks it
-/// before accepting a package sealed by the approver's key. Fails when the revealed nonce does not
-/// open the commitment.
 pub fn device_enrollment_code(
     account_user_id: &str,
     request_id: &str,
@@ -441,11 +422,6 @@ impl Clone for WorkspaceKey {
 }
 
 impl WorkspaceKey {
-    /// Mints a random shared-workspace key.
-    ///
-    /// Unlike [`RecoveryKey::workspace_key`], this is tied to no member, so it
-    /// can be handed to several of them and rotated without anyone's recovery
-    /// key changing.
     pub fn generate() -> Result<Self> {
         let mut bytes = [0_u8; 32];
         getrandom::fill(&mut bytes).map_err(|_| Error::RandomnessUnavailable)?;
@@ -523,9 +499,6 @@ impl WorkspaceKey {
         )
     }
 
-    /// Seals a field that also records when the local write behind it happened,
-    /// so replicas can order concurrent edits by edit time instead of by which
-    /// device published first. Older readers ignore the extra field.
     #[allow(clippy::too_many_arguments)]
     pub fn seal_field_at(
         &self,
@@ -553,9 +526,6 @@ impl WorkspaceKey {
         )
     }
 
-    /// Seals a field using deflate compression + v2 AEAD framing when the encoded
-    /// plaintext benefits from compression; small payloads remain v1 so older readers
-    /// can continue reading unbloated fields.
     #[allow(clippy::too_many_arguments)]
     pub fn seal_field_v2_at(
         &self,
@@ -1149,8 +1119,6 @@ mod tests {
         let requester_nonce = DeviceEnrollmentNonce::generate().unwrap();
         let commitment = requester.commitment(&requester_nonce);
         let approver = DeviceEnrollmentApprover::generate().unwrap();
-        // The approver only sees what the server relays: the listed key and commitment, then
-        // the revealed nonce.
         let revealed = DeviceEnrollmentNonce::parse(&requester_nonce.encode()).unwrap();
 
         let shown_on_new_device = device_enrollment_code(
@@ -1189,8 +1157,6 @@ mod tests {
             code(&requester, &approver_public_key),
             code(&substitute, &approver_public_key)
         );
-        // A relay that swaps in its own key can't keep the requester's commitment: the
-        // requester's nonce doesn't open it for another key.
         assert!(matches!(
             device_enrollment_code(
                 "account-a",
@@ -1214,8 +1180,6 @@ mod tests {
             code(&requester, &approver.public_key()),
             code(&requester, &substitute.public_key())
         );
-        // A package from any key but the approver's in the confirmed code is refused, even
-        // though it decrypts for the requester.
         let package = substitute
             .seal_recovery_key(
                 &RecoveryKey([9; 32]),
@@ -1339,7 +1303,6 @@ mod tests {
         assert_eq!(opened.revision, 3);
         assert_eq!(opened.edited_at_ms, Some(42));
 
-        // Version downgrade/substitution in envelope header must fail AEAD authentication.
         let mut downgraded = env;
         downgraded["version"] = json!(1);
         assert!(matches!(
@@ -1347,7 +1310,6 @@ mod tests {
             Err(Error::AuthenticationFailed)
         ));
 
-        // Short strings below compression threshold stay on v1 automatically.
         let small = key
             .seal_field_v2_at(
                 "workspace-a",

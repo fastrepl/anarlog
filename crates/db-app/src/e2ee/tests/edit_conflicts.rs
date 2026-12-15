@@ -1,6 +1,5 @@
 use super::*;
 
-// A fixed morning well in the past so real write times always land after it.
 const EIGHT_AM: i64 = 1_700_000_000_000;
 const NINE_AM: i64 = EIGHT_AM + 3_600_000;
 const TEN_AM: i64 = NINE_AM + 3_600_000;
@@ -68,7 +67,6 @@ async fn later_edit_wins_even_when_the_earlier_edit_published_first() {
     let workspace_keys = keys("workspace-a");
     let (a, b) = seed_base_session(&workspace_keys).await;
 
-    // B edits first but publishes second; A edits later and publishes first.
     edit_title(&b, "From B", EIGHT_AM).await;
     encrypt_e2ee_replica_changes(b.pool(), &workspace_keys)
         .await
@@ -94,7 +92,6 @@ async fn later_edit_wins_even_when_the_earlier_edit_published_first() {
     assert_eq!(conflicts[0].value_json, "\"From B\"");
     assert_eq!(conflicts[0].edited_at_ms, Some(EIGHT_AM));
 
-    // A republishes its later edit above B's revision with the original edit time.
     let stats = encrypt_e2ee_replica_changes(a.pool(), &workspace_keys)
         .await
         .unwrap();
@@ -110,7 +107,6 @@ async fn later_edit_wins_even_when_the_earlier_edit_published_first() {
         .unwrap();
     assert_eq!(title(&b).await, "From A");
 
-    // Nothing left to ping-pong.
     let stats = apply_e2ee_replica_changes(a.pool(), &workspace_keys)
         .await
         .unwrap();
@@ -144,14 +140,12 @@ async fn earlier_unsent_edit_yields_to_a_later_remote_edit_and_keeps_a_copy() {
     assert_eq!(conflicts[0].value_json, "\"From B\"");
     assert_eq!(conflicts[0].edited_at_ms, Some(EIGHT_AM));
 
-    // The overwritten local edit is not pushed back out.
     encrypt_e2ee_replica_changes(b.pool(), &workspace_keys)
         .await
         .unwrap();
     let (_, value, _) = title_revision(&b, &workspace_keys).await;
     assert_eq!(value, json!("From A"));
 
-    // Restoring the copy makes it a fresh local edit that syncs normally.
     assert!(
         restore_e2ee_field_conflict(b.pool(), &conflicts[0].id)
             .await
@@ -243,7 +237,6 @@ async fn records_without_edit_times_keep_the_local_change_as_before() {
     let (a, b) = seed_base_session(&workspace_keys).await;
     edit_title(&b, "From B", EIGHT_AM).await;
 
-    // A legacy client seals fields without an edit time.
     let legacy = key
         .seal_field(
             "workspace-a",

@@ -1,16 +1,3 @@
-//! The marker the native app leaves in a channel's data folder ([`crate::Locations::base`]) the
-//! first time it opens that channel's library, so a Tauri build that runs on the data
-//! afterwards, and support, can tell the native app took it over:
-//!
-//! ```json
-//! {"version":"1.6.0","at":"2026-11-21T09:30:00Z","bundle":"App"}
-//! ```
-//!
-//! `version` is the native app's release, `at` when that launch started (RFC 3339, UTC), and
-//! `bundle` its package type as `--print-package` reports it: `App` on macOS, `null` for a
-//! Linux or Windows binary the bundler didn't patch. Written once and never rewritten; readers
-//! ignore fields they don't know.
-
 use std::path::Path;
 
 pub const TAKEOVER_FILENAME: &str = "gpui-takeover.json";
@@ -22,8 +9,6 @@ pub struct Takeover {
     pub bundle: Option<String>,
 }
 
-/// Writes the marker unless the folder has one: it records the first takeover. Returns whether
-/// it wrote.
 pub fn record(base: &Path, takeover: &Takeover) -> std::io::Result<bool> {
     let path = base.join(TAKEOVER_FILENAME);
     if path.symlink_metadata().is_ok() {
@@ -38,7 +23,6 @@ pub fn record(base: &Path, takeover: &Takeover) -> std::io::Result<bool> {
     Ok(true)
 }
 
-/// The marker in `base`, if the native app has taken it over.
 pub fn read(base: &Path) -> std::io::Result<Option<Takeover>> {
     let content = match std::fs::read_to_string(base.join(TAKEOVER_FILENAME)) {
         Ok(content) => content,
@@ -64,7 +48,6 @@ pub fn read(base: &Path) -> std::io::Result<Option<Takeover>> {
 mod tests {
     use super::*;
 
-    /// A later launch, even of a newer version, must keep the first takeover's record.
     #[test]
     fn records_only_the_first_takeover() {
         let base = tempfile::tempdir().unwrap();

@@ -1,4 +1,3 @@
-/// cargo run -p audio-chunking --example chunking
 use std::time::Duration;
 
 use audio_chunking::{SpeechChunkExt, SpeechChunkingConfig};

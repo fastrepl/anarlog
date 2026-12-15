@@ -36,8 +36,6 @@ pub(crate) enum OpusOpen {
     Error(Error),
 }
 
-// Symphonia (and therefore rodio) ships no Opus decoder, so Ogg/WebM Opus files such as
-// WhatsApp voice notes and 5.1 WebM soundtracks are demuxed here and decoded with libopus.
 pub(crate) struct OpusSource {
     format: Option<Box<dyn FormatReader>>,
     container: OpusContainer,
@@ -140,9 +138,6 @@ impl OpusSource {
             let packet = match format.next_packet() {
                 Ok(packet) => packet,
                 Err(SymphoniaError::IoError(err)) if err.kind() == ErrorKind::UnexpectedEof => {
-                    // Symphonia's Ogg and Matroska demuxers use UnexpectedEof for both clean
-                    // end-of-stream and truncated framing/headers; verify container boundaries
-                    // so truncated files fail instead of committing prefix audio.
                     if let Some(format) = self.format.take() {
                         let mut stream = format.into_inner();
                         let validation = match self.container {
@@ -190,7 +185,6 @@ impl OpusSource {
                         return true;
                     }
                 }
-                // A corrupt packet should not end the whole import, matching rodio's decoders.
                 Err(DecodePacketError::CorruptPacket) => continue,
                 Err(DecodePacketError::Fatal(err)) => {
                     self.record_error(err);
@@ -235,8 +229,6 @@ impl Source for OpusSource {
 
 pub(crate) fn probe_duration(path: &Path) -> Option<Duration> {
     let ProbedFormat { format, container } = probe_format(path).ok()??;
-    // Matroska/WebM populates track n_frames from segment Info.Duration (the
-    // container/video timeline), which can exceed the Opus audio track length.
     if container != OpusContainer::Ogg {
         return None;
     }
@@ -245,8 +237,6 @@ pub(crate) fn probe_duration(path: &Path) -> Option<Duration> {
         .iter()
         .find(|track| track.codec_params.codec == CODEC_TYPE_OPUS)
         .and_then(|track| duration_from_params(&track.codec_params))?;
-    // Symphonia's Ogg probe only measures the first physical link; chained Ogg
-    // streams defer to the decoded audio duration instead of under-reporting.
     let mut stream = format.into_inner();
     let framing = inspect_ogg_pages(&mut stream).ok()?;
     if framing.chained {
@@ -676,7 +666,6 @@ fn probe_format(path: &Path) -> Result<Option<ProbedFormat>, Error> {
         .format(
             &hint,
             stream,
-            // Gapless mode makes the Ogg demuxer mark the encoder's end padding for trimming.
             &FormatOptions {
                 enable_gapless: true,
                 ..Default::default()
@@ -971,8 +960,6 @@ mod tests {
         crc
     }
 
-    /// Rewrites the serial number on every Ogg page and refreshes each page's CRC-32 so two
-    /// valid streams can be concatenated into a spec-compliant chained Ogg file.
     fn rewrite_ogg_serial(bytes: &[u8], new_serial: u32) -> Vec<u8> {
         let mut out = bytes.to_vec();
         let mut offset = 0usize;
@@ -1002,7 +989,6 @@ mod tests {
         let source = open_opus(Path::new(anlg_data::english_1::AUDIO_OPUS_PATH));
         let error_slot = source.error_slot();
 
-        // ffmpeg decodes this mono fixture to 8,375,313 samples at 48 kHz.
         assert_eq!(source.count(), 8_375_313);
         assert!(error_slot.lock().unwrap().is_none());
     }
@@ -1019,8 +1005,6 @@ mod tests {
 
     #[test]
     fn ogg_opus_with_120_ms_packets_decodes_every_packet() {
-        // Three seconds of a 440 Hz tone, encoded by ffmpeg with `-frame_duration 120`. It spans
-        // several Ogg pages, which the demuxer needs to find the end padding.
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/data/opus-120ms-packets.ogg"
@@ -1028,7 +1012,6 @@ mod tests {
         let source = open_opus(Path::new(path));
         let error_slot = source.error_slot();
 
-        // ffmpeg decodes this fixture to 144,000 samples at 48 kHz.
         assert_eq!(source.count(), 144_000);
         assert!(error_slot.lock().unwrap().is_none());
     }
@@ -1084,7 +1067,6 @@ mod tests {
             "/tests/data/opus-120ms-packets.ogg"
         ))
         .unwrap();
-        // Second link is Ogg Vorbis rather than Opus, so stream reset cannot continue decoding.
         let link_2 = rewrite_ogg_serial(
             &std::fs::read(anlg_data::english_1::AUDIO_OGG_PATH).unwrap(),
             0x2345_6789,
@@ -1153,7 +1135,6 @@ mod tests {
             .windows(OPUS_HEAD_MAGIC.len())
             .position(|window| window == OPUS_HEAD_MAGIC)
             .expect("WebM fixture should embed an OpusHead CodecPrivate");
-        // Set channel mapping family (byte 18 of OpusHead) to ambisonics family 2.
         bytes[header_pos + 18] = 2;
 
         let temp = TempDir::new().unwrap();
@@ -1178,7 +1159,6 @@ mod tests {
             "/tests/data/opus-120ms-packets.ogg"
         ))
         .unwrap();
-        // Chop the final audio page inside its declared body so earlier pages decode before EOF.
         bytes.truncate(bytes.len() - 64);
 
         let temp = TempDir::new().unwrap();
@@ -1238,7 +1218,6 @@ mod tests {
             "/tests/data/opus-5.1.webm"
         ))
         .unwrap();
-        // Patch Matroska Info.Duration (EBML element 0x4489, 8-byte f64) to 60s while audio is ~0.5s.
         let duration_pos = webm_bytes
             .windows(3)
             .position(|window| window == [0x44, 0x89, 0x88])
@@ -1293,7 +1272,6 @@ mod tests {
         let seg_end = pos + id_len + size_len + seg_size as usize;
         pos += id_len + size_len;
 
-        // 8-byte RFC 8794 unknown-size Segment header.
         out.extend_from_slice(&EBML_ID_SEGMENT.to_be_bytes());
         out.extend_from_slice(&[0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF]);
 
@@ -1309,7 +1287,6 @@ mod tests {
                     out.extend_from_slice(&bytes[el_start..el_end]);
                 }
                 EBML_ID_CLUSTER => {
-                    // 1-byte RFC 8794 unknown-size Cluster header.
                     out.extend_from_slice(&EBML_ID_CLUSTER.to_be_bytes());
                     out.push(0xFF);
 
@@ -1391,7 +1368,6 @@ mod tests {
 
         let temp = TempDir::new().unwrap();
 
-        // Valid unknown-length Segment/Cluster ending cleanly on an element boundary normalizes.
         let streaming_path = temp.path().join("streaming.webm");
         std::fs::write(&streaming_path, &streaming_bytes).unwrap();
         let tmp_ok = temp.path().join("streaming.tmp.mp3");
@@ -1401,8 +1377,6 @@ mod tests {
         assert_eq!(u32::from(decoded.sample_rate()), TARGET_SAMPLE_RATE_HZ);
         assert!(decoded.count() > 0);
 
-        // Truncated right after SimpleBlock tag (0xA3), before its size VINT begins,
-        // and truncated mid-VINT size must both fail without committing a partial MP3.
         let truncated_after_tag = streaming_bytes[..last_simple_block_offset + 1].to_vec();
         let mut truncated_mid_size = streaming_bytes[..last_simple_block_offset].to_vec();
         truncated_mid_size.extend_from_slice(&[EBML_ID_SIMPLE_BLOCK as u8, 0x40]);
@@ -1429,8 +1403,6 @@ mod tests {
             EBML_ID_SIMPLE_BLOCK as u8
         );
 
-        // Insert a 1-byte SimpleBlock (track number only, missing timestamp and flags) before
-        // the trailing valid SimpleBlock so Symphonia returns UnexpectedEof with unread bytes left.
         let mut mid_file_short_block = Vec::with_capacity(streaming_bytes.len() + 3);
         mid_file_short_block.extend_from_slice(&streaming_bytes[..last_simple_block_offset]);
         mid_file_short_block.extend_from_slice(&[EBML_ID_SIMPLE_BLOCK as u8, 0x81, 0x81]);
@@ -1461,14 +1433,12 @@ mod tests {
         let mut block_payload =
             streaming_bytes[payload_start..payload_start + block_len as usize].to_vec();
         let track_vint_len = block_payload[0].leading_zeros() as usize + 1;
-        // Clear SimpleBlock-only flags (keyframe/discardable) to form a Matroska Block payload.
         block_payload[track_vint_len + 2] &= 0x06;
 
         let mut group_children = Vec::new();
         group_children.push(EBML_ID_BLOCK as u8);
         group_children.extend_from_slice(&encode_ebml_vint_size(block_payload.len()));
         group_children.extend_from_slice(&block_payload);
-        // Include a DiscardPadding (0x75A2) sibling child so multi-child BlockGroups stay valid.
         group_children.extend_from_slice(&[0x75, 0xA2, 0x81, 0x00]);
 
         let mut valid_block_group_bytes = streaming_bytes[..last_simple_block_offset].to_vec();
@@ -1486,8 +1456,6 @@ mod tests {
         assert_eq!(u32::from(decoded.sample_rate()), TARGET_SAMPLE_RATE_HZ);
         assert!(decoded.count() > 0);
 
-        // Ending in a BlockGroup whose payload stops after the Block ID (0xA1) with no size VINT
-        // must fail normalization even though the outer BlockGroup length fits the file.
         let mut truncated_block_group = streaming_bytes[..last_simple_block_offset].to_vec();
         truncated_block_group.extend_from_slice(&[
             EBML_ID_BLOCK_GROUP as u8,

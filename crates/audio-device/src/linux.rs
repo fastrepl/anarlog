@@ -555,7 +555,6 @@ impl AudioDeviceBackend for LinuxBackend {
     }
 }
 
-/// PulseAudio names analog jack ports after what is plugged in, e.g. `analog-output-headphones`.
 pub fn is_headphone_port(port_name: &str) -> bool {
     let name_lower = port_name.to_lowercase();
     name_lower.contains("headphone") || name_lower.contains("headset")

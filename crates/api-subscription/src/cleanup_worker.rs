@@ -497,9 +497,6 @@ impl CleanupWorker {
             if cancellation.is_cancelled() {
                 return Ok(());
             }
-            // Encrypted replica rows live only in Supabase, so deleting the auth
-            // user below cascades through the owned workspaces to remove them.
-            // `finish_account_deletion` still requires this checkpoint RPC first.
             let marked: bool = self
                 .supabase
                 .admin_rpc(

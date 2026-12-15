@@ -26,7 +26,6 @@ common_derives! {
 
 common_derives! {
     #[derive(askama::Template)]
-    // Escaped so note, chat, and transcript text can't close the <context> fence.
     #[template(path = "context.block.md.jinja", escape = "html")]
     pub struct ContextBlock {
         pub contexts: Vec<SessionContext>,

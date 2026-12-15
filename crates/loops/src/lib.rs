@@ -56,7 +56,6 @@ impl LoopClient {
         LoopClientBuilder::default()
     }
 
-    // https://loops.so/docs/api-reference/send-event
     pub async fn send_event(&self, event: Event) -> Result<Response, Error> {
         let url = {
             let mut url = self.api_base.clone();
@@ -75,7 +74,6 @@ impl LoopClient {
         Ok(res)
     }
 
-    // https://loops.so/docs/api-reference/delete-contact
     pub async fn delete_contact_by_email(
         &self,
         email: &str,

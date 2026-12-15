@@ -69,8 +69,6 @@ pub async fn finish_legacy_import_run(
     pool: &SqlitePool,
     run_id: &str,
 ) -> Result<String, sqlx::Error> {
-    // One transaction: the run outcome and the migration-state control
-    // pointer must never diverge if the process dies between the writes.
     let mut transaction = pool.begin().await?;
     let aggregate = sqlx::query(
         "SELECT
@@ -152,7 +150,6 @@ pub async fn fail_legacy_import_run(
     run_id: &str,
     error: &str,
 ) -> Result<(), sqlx::Error> {
-    // One transaction, for the same reason as finish_legacy_import_run.
     let mut transaction = pool.begin().await?;
     sqlx::query(
         "UPDATE migration_import_runs

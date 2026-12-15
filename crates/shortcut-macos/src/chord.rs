@@ -1,7 +1,3 @@
-//! Press, release and interruption of a modifier-only shortcut (Fn, Right Command) as the event
-//! tap sees them, for gesture handling above this crate. Unlike [`crate::HotKeyProcessor`] it
-//! decides nothing about holds or latches; it only reports what the keys did.
-
 use crate::{
     hotkey::{HotKey, Modifier, Modifiers},
     key_event::KeyEvent,
@@ -14,9 +10,7 @@ pub const KVK_SPACE: u16 = 0x31;
 pub enum ChordInput {
     Down,
     Up,
-    /// Space while the shortcut is held.
     LatchKey,
-    /// Another key or modifier joined the held shortcut.
     Chord,
     Click,
     Escape,
@@ -25,7 +19,6 @@ pub enum ChordInput {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Tracked {
     pub input: Option<ChordInput>,
-    /// Swallow the event whatever the gesture does with it (a latched Space's repeats).
     pub swallow: bool,
 }
 
@@ -33,7 +26,6 @@ pub struct Tracked {
 enum State {
     Up,
     Down,
-    /// Interrupted or contaminated: nothing counts until every key is released.
     Dirty,
 }
 
@@ -44,7 +36,6 @@ pub struct ChordTracker {
 }
 
 impl ChordTracker {
-    /// For a modifier-only shortcut; a shortcut with a key goes through global registration.
     pub fn new(hotkey: HotKey) -> Self {
         Self {
             modifiers: hotkey.modifiers,
@@ -53,7 +44,6 @@ impl ChordTracker {
         }
     }
 
-    /// The Space that latched a dictation types nothing, nor do its repeats, until released.
     pub fn swallow_latch_key(&mut self) {
         self.swallow_space = true;
     }
@@ -124,7 +114,6 @@ impl ChordTracker {
         }
     }
 
-    // As HotKeyProcessor: Right Command is told apart from Command only when the shortcut uses it.
     fn normalize(&self, event: KeyEvent) -> Modifiers {
         let mut modifiers = event.modifiers;
         if self.modifiers.contains(Modifier::RightCommand) {

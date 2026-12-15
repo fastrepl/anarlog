@@ -8,7 +8,6 @@ use serde::Serialize;
 use super::{LanguageQuality, LanguageSupport};
 use crate::providers::Provider;
 
-// https://dev.meta.ai/docs/speech-to-text
 pub(crate) const MODEL: &str = "muse-voice-transcribe-1.0";
 pub(crate) const WS_PATH: &str = "/v1/asr/realtime";
 pub(crate) const DEFAULT_API_BASE: &str = "https://api.meta.ai/v1";
@@ -67,7 +66,6 @@ impl MetaAdapter {
         })
     }
 
-    // Muse Voice has turn-level timing only, so words share the turn evenly.
     fn word_spans(text: &str, start: f64, end: f64) -> Vec<(&str, f64, f64)> {
         let tokens: Vec<&str> = text.split_whitespace().collect();
         if tokens.is_empty() {

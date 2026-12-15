@@ -49,8 +49,6 @@ impl ChannelState {
         }
     }
 
-    /// Finalize everything pending and remember where delivery stopped, so a stream resumed over
-    /// replayed audio does not emit the same words a second time.
     pub(super) fn checkpoint(&mut self, flush_partials: bool) -> Vec<FinalizedWord> {
         let delivered = if flush_partials {
             self.drain()
@@ -78,11 +76,6 @@ impl ChannelState {
             .retain(|word| word.end_ms <= start_ms || word.start_ms >= end_ms);
     }
 
-    /// Process a confirmed final batch.
-    ///
-    /// When partial finalization is enabled, partials that end before this
-    /// batch starts are promoted to final.
-    /// Partials overlapping the final range are dropped.
     pub(super) fn apply_final(
         &mut self,
         words: Vec<RawWord>,
@@ -105,9 +98,6 @@ impl ChannelState {
             .map(|pending| pending.resolved_until_ms)
             .max();
         let has_exact_pending_match = matched_resolved_until.is_some();
-        // An exact replacement final supersedes an un-emitted pending commit, so it must not be
-        // clipped by an unrelated earlier final's watermark, while still excluding any prefix of
-        // that commit already resolved by an earlier overlapping final (and `resume_boundary`).
         let dedup_watermark = matched_resolved_until.unwrap_or(self.watermark);
         let new_words = dedup(words, dedup_watermark, self.resume_boundary);
         if new_words.is_empty() {
@@ -123,13 +113,10 @@ impl ChannelState {
         let mut remaining_committed = Vec::new();
         for pending in std::mem::take(&mut self.pending_committed) {
             if pending_commit_id.is_some() && pending.commit_id == pending_commit_id {
-                // Exact pending-commit replacement: discard even if timestamps shifted.
                 continue;
             }
             match (segment_index, pending.segment_index) {
-                (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx => {
-                    // Exact segment replacement: discard even if timestamps shifted.
-                }
+                (Some(final_idx), Some(pending_idx)) if pending_idx == final_idx => {}
                 (Some(final_idx), Some(pending_idx)) if pending_idx > final_idx => {
                     remaining_committed.push(pending);
                 }
@@ -137,8 +124,6 @@ impl ChannelState {
                     || segment_index.is_some()
                     || pending.segment_index.is_some() =>
                 {
-                    // Distinct commit (either this final already matched another pending commit or
-                    // carries/faces a provider segment identity): never split or discard on overlap.
                     if pending.end_ms() <= final_start {
                         pre_committed.extend(pending.words);
                     } else {
@@ -208,10 +193,6 @@ impl ChannelState {
         finalize_words(to_finalize, state)
     }
 
-    /// Store committed timed words that are awaiting final enrichment (such as
-    /// speaker diarization). They stay replaceable while the stream is open,
-    /// are promoted if the buffer overflows, and are flushed at checkpoint/stop
-    /// if no final replacement arrives.
     pub(super) fn apply_pending_commit(
         &mut self,
         words: Vec<RawWord>,
@@ -301,8 +282,6 @@ impl ChannelState {
         true
     }
 
-    /// Replace the channel's provisional partial snapshot without promoting
-    /// words to final or advancing any watermark.
     pub(super) fn apply_provisional_partial(&mut self, words: Vec<RawWord>) {
         let mut words = dedup(words, self.watermark, self.resume_boundary);
         if words.is_empty() {
@@ -329,11 +308,6 @@ impl ChannelState {
         self.provisional_partials = words;
     }
 
-    /// Update the partial buffer with a simple time-range replacement.
-    ///
-    /// Old preview words are promoted when partials are commit-worthy. For
-    /// snapshot-only providers, they are discarded without advancing the
-    /// finalized watermark so a later confirmed final can still replace them.
     pub(super) fn apply_partial(
         &mut self,
         words: Vec<RawWord>,
@@ -405,11 +379,6 @@ impl ChannelState {
         finalize_words(emitted, WordState::Final)
     }
 
-    /// Drain remaining state at session end.
-    ///
-    /// The held word and any unmatched pending-commit words are always promoted.
-    /// Remaining partials are promoted as final (they survived the session without
-    /// being superseded). Provisional snapshot partials are always discarded.
     pub(super) fn drain(&mut self) -> Vec<FinalizedWord> {
         let mut raw: Vec<RawWord> = self.held.take().into_iter().collect();
         self.provisional_partials.clear();

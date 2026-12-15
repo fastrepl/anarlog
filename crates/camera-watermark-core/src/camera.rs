@@ -18,11 +18,8 @@ use crate::switch::{
     SwitchObserver, Switcher,
 };
 
-/// How long a meeting-app automation step may take in total.
 const NATIVE_TIMEOUT: Duration = Duration::from_secs(8);
-/// How long "Add extension" waits for macOS's first answer before showing what it knows.
 const EXTENSION_ANSWER: Duration = Duration::from_secs(5);
-/// How long settings waits for `serve` to look for the camera.
 const CHECK_ANSWER: Duration = Duration::from_secs(2);
 const LOGIN_ITEMS_AND_EXTENSIONS: &str =
     "x-apple.systempreferences:com.apple.LoginItems-Settings.extension";
@@ -30,9 +27,7 @@ const LOGIN_ITEMS_AND_EXTENSIONS: &str =
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UnavailableReason {
-    /// Not macOS.
     UnsupportedPlatform,
-    /// This build has no Anarlog Camera (the App Store build, or a build packaged without it).
     NotBundled,
 }
 
@@ -43,7 +38,6 @@ pub enum CameraAvailability {
     Unavailable { reason: UnavailableReason },
 }
 
-/// Whether macOS has the extension, as far as Anarlog can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionSetup {
@@ -53,15 +47,10 @@ pub enum ExtensionSetup {
     Failed,
 }
 
-/// Which apps Anarlog drives itself, and which stay manual. Static: these are what the code and
-/// its fixtures support, not a live check.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutomationSupport {
-    /// Apps whose camera Anarlog switches through Accessibility. Meet is the browser extension's.
     pub switches_camera: Vec<CameraApp>,
-    /// Apps whose own blur or background Anarlog can read and turn off after the receipt.
     pub removes_app_background: Vec<CameraApp>,
-    /// Apps whose own blur or background the person must check and turn off themselves.
     pub manual_app_background: Vec<CameraApp>,
 }
 
@@ -82,24 +71,19 @@ impl AutomationSupport {
     }
 }
 
-/// Everything settings shows about Anarlog Camera.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CameraWatermarkState {
     pub prefs: CameraPrefs,
     pub availability: CameraAvailability,
     pub extension: ExtensionSetup,
-    /// Why activation failed, as macOS said (`missing_entitlement`, `not_in_applications`, …).
     pub extension_failure: Option<String>,
     pub camera_access: CameraAccess,
-    /// The login agent reported lately.
     pub agent_running: bool,
     pub agent_registration: Option<AgentRegistration>,
-    /// Signing IDs of the apps showing Anarlog Camera now.
     pub in_use_by: Vec<String>,
     pub automation: AutomationSupport,
 }
 
-/// Anarlog Camera from Anarlog's side: the person's choices, the helper, and the automatic switch.
 pub struct CameraWatermark {
     prefs: Arc<PrefsStore>,
     helper: Arc<Helper>,
@@ -145,8 +129,6 @@ impl CameraWatermark {
         self.availability() == CameraAvailability::Available
     }
 
-    /// At launch: tells the agent the saved choices, and keeps it registered while the camera is
-    /// on. Never opens the camera; the agent does that only while a meeting app uses Anarlog Camera.
     pub fn launch(&self) {
         if !self.available() {
             return;
@@ -158,7 +140,6 @@ impl CameraWatermark {
         }
     }
 
-    /// Anarlog is quitting: the agent keeps showing the camera, without the badge.
     pub fn close(&self) {
         if self.available() {
             self.helper.close();
@@ -199,8 +180,6 @@ impl CameraWatermark {
         }
     }
 
-    /// Turning the camera on registers the agent, which shows the person's camera in any app that
-    /// picks Anarlog Camera; off stops it at once. Refused where this build has no Anarlog Camera.
     pub fn set_enabled(&self, enabled: bool) -> crate::Result<CameraWatermarkState> {
         if enabled && !self.available() {
             return Err(crate::Error::Unavailable);
@@ -219,7 +198,6 @@ impl CameraWatermark {
         Ok(self.state())
     }
 
-    /// The person's own Background, which always wins over one Anarlog saved for them.
     pub fn set_background(
         &self,
         background: CameraBackground,
@@ -228,8 +206,6 @@ impl CameraWatermark {
         Ok(self.state())
     }
 
-    /// What settings shows. While the agent says nothing (the camera is off), `serve` looks for
-    /// the device itself, so an added extension never reads as missing.
     pub async fn refreshed_state(&self) -> CameraWatermarkState {
         if self.available() && !self.helper.snapshot().running {
             self.ask(HelperCommand::Check, CHECK_ANSWER, |event| {
@@ -240,7 +216,6 @@ impl CameraWatermark {
         self.state()
     }
 
-    /// Sends `command` to `serve` and waits up to `wait` for the event `answers` accepts.
     async fn ask(
         &self,
         command: HelperCommand,
@@ -259,8 +234,6 @@ impl CameraWatermark {
         .await;
     }
 
-    /// Submits the extension; macOS asks the person to allow it. Never claims success macOS didn't
-    /// report: without the provisioning profile the answer is `failed` / `missing_entitlement`.
     pub async fn add_extension(&self) -> CameraWatermarkState {
         if self.available() {
             self.ask(HelperCommand::Activate, EXTENSION_ANSWER, |event| {
@@ -271,7 +244,6 @@ impl CameraWatermark {
         self.state()
     }
 
-    /// The agent reads the camera under its own permission, so it asks macOS itself.
     pub fn allow_camera(&self) -> CameraWatermarkState {
         if self.available() && self.state().camera_access == CameraAccess::NotAsked {
             self.helper.request_camera();
@@ -289,26 +261,21 @@ impl CameraWatermark {
         Ok(())
     }
 
-    /// Register this with the meeting runtime's lifecycle fan-out.
     pub fn observer(&self) -> Arc<dyn MeetingLifecycleObserver> {
         Arc::new(SwitchObserver(self.switcher.clone()))
     }
 
-    /// The browser route's input: what the extension answered after trying Meet's camera.
     pub fn meet_camera_outcome(&self, capture: &CaptureIdentity, outcome: MeetCameraOutcome) {
         self.switcher.meet_outcome(capture, outcome);
     }
 
-    /// The camera name the extension should switch Meet to, or None to leave Meet's camera alone.
     pub fn camera_for_extension(&self, browser_bundle_id: &str) -> Option<&'static str> {
         self.switcher.camera_for_extension(browser_bundle_id)
     }
 }
 
-/// The real switch host: Anarlog Camera's agent files, and `anlg_detect::meeting_camera`.
 struct NativeHost {
     helper: Arc<Helper>,
-    /// Without Anarlog Camera in this build, nothing is written for an agent that can't exist.
     available: bool,
 }
 
@@ -414,7 +381,6 @@ mod tests {
         ));
         assert!(!camera.state().prefs.enabled);
 
-        // Disabling and toggling auto_switch/background still succeed and persist locally.
         let state = camera.set_auto_switch(true).unwrap();
         assert!(state.prefs.auto_switch);
         let state = camera.set_background(CameraBackground::Blur).unwrap();

@@ -1,8 +1,3 @@
-//! Shared contract between the native meeting capture engine, the single meeting runtime that owns
-//! a recording's lifecycle, and the features that act on a confirmed call (speaker labels, chat
-//! notices, camera). Audio itself keeps flowing through `CaptureStream`; everything here is the
-//! context that must never be attributed to the wrong account, session, or recording.
-
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -17,8 +12,6 @@ pub const NATIVE_SAMPLE_RATE: u32 = 48_000;
 
 const FRAMES_PER_MS: f64 = NATIVE_SAMPLE_RATE as f64 / 1_000.0;
 
-/// A session can be recorded many times, so the session id alone cannot scope evidence or side
-/// effects. `capture_id` is fresh for every start and is never reused or restored.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CaptureIdentity {
     pub account_id: String,
@@ -56,7 +49,6 @@ impl CallPlatform {
     }
 }
 
-/// One call, confirmed by the same native observation that chose what the recording taps.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConfirmedCall {
     pub pid: i32,
@@ -70,7 +62,6 @@ pub struct ConfirmedCall {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CaptureScope {
     Call(ConfirmedCall),
-    /// No single call was confirmed: the microphone plus the whole system output.
     System,
 }
 
@@ -83,8 +74,6 @@ impl CaptureScope {
     }
 }
 
-/// `Discover` is only valid for the first open of a capture. Re-opening the same capture must ask
-/// for exactly what it had, so a failure never broadens an app-scoped recording to the system.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScopeRequest {
     Discover,
@@ -102,7 +91,6 @@ pub enum CaptureEngine {
 #[serde(rename_all = "snake_case")]
 pub enum MicProcessing {
     Raw,
-    /// Already echo-cancelled by the OS: never presented as raw input or cancelled again.
     VoiceProcessed,
 }
 
@@ -123,8 +111,6 @@ impl CaptureProvenance {
     }
 }
 
-/// Capture-relative monotonic time in `NATIVE_SAMPLE_RATE` frames since the capture's first frame.
-/// Pauses and gaps advance it. A transcript offset is the session's audio offset plus `as_millis`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct CaptureInstant(pub u64);
 
@@ -155,8 +141,6 @@ struct Span {
     frames: u64,
 }
 
-/// Maps the contiguous audio delivered to a consumer back onto capture time. The holes between
-/// spans are pauses or gaps: evidence on either side of one must never be joined.
 #[derive(Debug, Clone, Default)]
 pub struct CaptureTimeline {
     spans: Vec<Span>,
@@ -187,7 +171,6 @@ impl CaptureTimeline {
         Ok(())
     }
 
-    /// At a hole, an end time belongs before it and a start time after it.
     pub fn capture_ms(&self, stream_ms: f64, end: bool) -> Result<f64, TimelineError> {
         let frame = stream_ms * FRAMES_PER_MS;
         if !frame.is_finite() || frame < 0.0 || frame > (self.delivered as f64 + FRAMES_PER_MS) {
@@ -223,12 +206,10 @@ pub struct ObservedParticipant {
     pub participant_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    /// `None` when the meeting UI does not say whether this row is the local user.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub is_self: Option<bool>,
 }
 
-/// An explicit "is speaking" signal. A name that merely appears in a roster is not one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpeakingCue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -243,13 +224,10 @@ pub struct SpeakerObservation {
     pub source: ObservationSource,
     pub platform: CallPlatform,
     pub at: CaptureInstant,
-    /// Visible rows only; never assumed to be the whole membership.
     pub participants: Vec<ObservedParticipant>,
-    /// True only for a roster shown to be complete, which alone may support 1:1 labeling.
     pub roster_complete: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub participant_count: Option<u32>,
-    /// `None`: this source gives no speaking signal. `Some(vec![])`: it says nobody is speaking.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub speaking: Option<Vec<SpeakingCue>>,
 }
@@ -261,7 +239,6 @@ pub enum CaptureEndReason {
     AppClosed,
     CaptureFailed,
     AccountChanged,
-    /// The helper reached its maximum recording length.
     DurationLimit,
 }
 
@@ -272,7 +249,6 @@ pub enum TrackKind {
     Remote,
 }
 
-/// Device errors, missing buffers, and real silence are different failures and stay distinct.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum TrackStatus {
@@ -302,8 +278,6 @@ pub enum MeetingCaptureEvent {
         track: TrackKind,
         status: TrackStatus,
     },
-    /// The OS switched the microphone between voice processing and raw input (headphones on or
-    /// off). Frames carry the current mode through `aec_mic`; this records when it changed.
     MicProcessingChanged {
         at: CaptureInstant,
         mic: MicProcessing,
@@ -319,25 +293,19 @@ pub type MeetingEventStream = Pin<Box<dyn Stream<Item = MeetingCaptureEvent> + S
 pub trait MeetingCaptureControl: Send + Sync {
     fn pause(&self) -> BoxFuture<'static, Result<(), Error>>;
     fn resume(&self) -> BoxFuture<'static, Result<(), Error>>;
-    /// Resolves once both tracks are finished.
     fn stop(&self) -> BoxFuture<'static, Result<(), Error>>;
-    /// Only called after Anarlog durably adopted the audio; removes the raw staging files.
     fn release_staging(&self) -> Result<(), Error>;
 }
 
 pub struct MeetingCaptureRequest {
     pub capture: CaptureIdentity,
     pub scope: ScopeRequest,
-    /// New, empty, and owned by the runtime's cleanup. Engines never choose their own paths.
     pub staging_dir: PathBuf,
-    /// `sample_rate` and `chunk_size` describe Anarlog's live-consumer boundary.
     pub config: CaptureConfig,
     pub locale: Option<String>,
 }
 
 pub struct MeetingCapture {
-    /// Frame/Gap at `config.sample_rate` (Gap pads pauses so offsets stay capture-relative) and
-    /// per-track ChannelReady/ChannelFailed, exactly like the legacy engine.
     pub stream: CaptureStream,
     pub scope: CaptureScope,
     pub provenance: CaptureProvenance,
@@ -348,13 +316,8 @@ pub struct MeetingCapture {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum EngineAvailability {
-    /// `selects_microphone: false` means only the system default input can be recorded.
-    Available {
-        selects_microphone: bool,
-    },
-    Unavailable {
-        reason: String,
-    },
+    Available { selects_microphone: bool },
+    Unavailable { reason: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -376,19 +339,13 @@ pub struct CallApp {
 
 pub trait MeetingCaptureEngine: Send + Sync {
     fn availability(&self) -> EngineAvailability;
-    /// A read of the call windows that can be shown to the user. It never authorizes anything.
     fn calls_in_progress(&self) -> Result<Vec<CallApp>, Error>;
     fn open(&self, request: MeetingCaptureRequest) -> Result<MeetingCapture, Error>;
 }
 
-/// The single lifecycle owner's answer to "may I still act for this capture?".
 pub trait CaptureAuthority: Send + Sync {
-    /// Same capture, same signed-in account, and still recording or finalizing.
     fn is_current(&self, capture: &CaptureIdentity) -> bool;
-    /// The confirmed call of exactly this capture; `None` for system scope, stale, or unknown.
     fn confirmed_call(&self, capture: &CaptureIdentity) -> Option<ConfirmedCall>;
-    /// Once a browser extension link is attached it owns that call's Meet actions, so native
-    /// dispatch must not also act for the same capture.
     fn extension_handles_actions(&self, capture: &CaptureIdentity) -> bool;
 }
 
@@ -439,7 +396,6 @@ impl MeetingLifecycleEvent {
     }
 }
 
-/// Observers must return quickly and re-check `authority.is_current` after every await.
 pub trait MeetingLifecycleObserver: Send + Sync {
     fn on_lifecycle(&self, event: &MeetingLifecycleEvent, authority: Arc<dyn CaptureAuthority>);
 }
@@ -454,7 +410,6 @@ pub enum NoticeOutcome {
 }
 
 impl NoticeOutcome {
-    /// Once a send may have happened, retrying could post twice.
     pub fn may_have_sent(self) -> bool {
         matches!(self, Self::Sent | Self::Unconfirmed)
     }
@@ -474,8 +429,6 @@ pub struct CameraOutputReceipt {
 }
 
 impl CameraOutputReceipt {
-    /// A fresh output for exactly the current request, which an app effect may only be disabled
-    /// after.
     pub fn confirms(&self, request: &CameraBackgroundRequest, not_before_ms: u64) -> bool {
         self.request_id == request.request_id && self.emitted_at_ms >= not_before_ms
     }
@@ -491,13 +444,11 @@ mod tests {
     fn timeline_maps_delivered_audio_across_a_pause() {
         let mut timeline = CaptureTimeline::new();
         timeline.append(0, 1_000 * MS).unwrap();
-        // Paused from 1 s to 3 s, then contiguous again.
         timeline.append(3_000 * MS, 500 * MS).unwrap();
         timeline.append(3_500 * MS, 500 * MS).unwrap();
 
         assert_eq!(timeline.capture_ms(500.0, false).unwrap(), 500.0);
         assert_eq!(timeline.capture_ms(1_500.0, false).unwrap(), 3_500.0);
-        // The boundary: an end stays before the pause, a start goes after it.
         assert_eq!(timeline.capture_ms(1_000.0, true).unwrap(), 1_000.0);
         assert_eq!(timeline.capture_ms(1_000.0, false).unwrap(), 3_000.0);
     }

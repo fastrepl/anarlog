@@ -1,5 +1,3 @@
-// https://docs.gladia.io/api-reference/v2/live/init
-
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -341,10 +339,6 @@ struct GladiaConfig<'a> {
     realtime_processing: Option<RealtimeProcessing>,
 }
 
-// `languages` is a candidate set Gladia detects within; `code_switching` additionally lets it
-// switch language mid-audio. Configured languages describe the user, not one meeting, so leave
-// switching off — otherwise a monolingual German meeting is decoded by the code-switching path
-// and loses accuracy against detecting German once and locking to it.
 #[derive(Serialize, Debug, PartialEq)]
 struct LanguageConfig {
     languages: Vec<String>,

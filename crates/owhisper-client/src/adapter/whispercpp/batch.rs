@@ -298,7 +298,6 @@ impl<S> SseParserState<S> {
                 }
                 data.push_str(rest.trim());
             } else if line.starts_with(':') {
-                // comment, skip
             }
         }
 

@@ -260,8 +260,6 @@ fn make_proxy_url(base: &url::Url, path: impl std::fmt::Display) -> Result<url::
         None => (path_str.as_str(), None),
     };
 
-    // Use `set_path` instead of `path_segments_mut().extend(...)` so already percent-encoded
-    // path segments (such as base64 Graph IDs with `%2B`, `%2F`, `%3D`) are not double-encoded.
     let mut full_path = format!("{}/proxy", url.path().trim_end_matches('/'));
     for segment in path_part.split('/').filter(|s| !s.is_empty()) {
         if segment.contains(['\\', '\t', '\n', '\r']) || is_dot_segment(segment) {

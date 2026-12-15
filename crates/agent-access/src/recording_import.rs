@@ -90,8 +90,6 @@ fn staging_directory(vault: &Path, database: &Path) -> Result<PathBuf> {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     let mut directory = std::fs::canonicalize(vault).map_err(file_error)?;
-    // This directory is exclusively owned by this staging protocol. Do not sweep
-    // recordings made by older versions or files elsewhere in the vault.
     for component in ["recording-imports", ".staging-v1", &namespace] {
         directory.push(component);
         match std::fs::create_dir(&directory) {
@@ -221,8 +219,6 @@ pub async fn import_recording(
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    // Open synchronously while holding the lock: a cancelled async open could
-    // otherwise create its file after cleanup has already finished.
     let mut output = tokio::fs::File::from_std(options.open(&staged).map_err(file_error)?);
     let copy = tokio::io::copy(&mut { file }, &mut output).await;
     if let Err(error) = copy {

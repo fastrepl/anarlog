@@ -81,8 +81,6 @@ fn provider_supports_model(
     }
 }
 
-/// The requested live model as telemetry may record it: an exact model ID this provider supports,
-/// never an open-ended client value.
 pub(super) fn telemetry_model(provider: Provider, model: Option<&str>) -> &str {
     let Some(model) = model else {
         return "default";

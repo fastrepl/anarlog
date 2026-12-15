@@ -33,7 +33,6 @@ fn source_has_speech(source: impl Source) -> io::Result<bool> {
         for index in 0..FRAME_10MS {
             for frame in &mut frames {
                 let Some(sample) = source.next() else {
-                    // A truncated or undecodable recording is not proof of silence.
                     if (read_frames + samples) as f64 + 160.0 < expected_frames {
                         return Err(io::Error::other("audio_decode_incomplete"));
                     }
@@ -53,7 +52,6 @@ fn source_has_speech(source: impl Source) -> io::Result<bool> {
             samples += 1;
         }
         read_frames += samples;
-        // Inspect channels separately: downmixing could cancel opposite-phase speech.
         for (detector, frame) in detectors.iter_mut().zip(&frames) {
             if detector.predict_16khz(frame).map_err(io::Error::other)? {
                 return Ok(true);

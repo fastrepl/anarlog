@@ -1,12 +1,3 @@
-//! Anarlog's echo canceller for a raw native microphone, with the call track as its reference.
-//!
-//! Apple's voice processing cancels echo but ducks every other app's audio, the call included,
-//! and macOS has no public setting that turns the ducking off. A raw microphone is not ducked;
-//! this runs the existing engine's canceller (AEC model, reference alignment, linear residual
-//! pass) on it. The helper placed both tracks on one host clock, so the reference only ever
-//! leads the echo: it is held back only on a late speaker route, and the microphone is never
-//! delayed to meet it.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16,7 +7,6 @@ use crate::capture::{AecReferenceAligner, build_aec, process_aec};
 
 pub(crate) struct EchoCanceller {
     sample_rate: u32,
-    /// The listener's choice: off while every output is headphones.
     wanted: Arc<AtomicBool>,
     state: Option<State>,
 }
@@ -36,7 +26,6 @@ impl EchoCanceller {
         }
     }
 
-    /// A rebuilt microphone or call tap is a new echo path.
     pub(crate) fn reset(&mut self) {
         if let Some(state) = &mut self.state {
             if let Some(aec) = &mut state.aec {
@@ -47,9 +36,6 @@ impl EchoCanceller {
         }
     }
 
-    /// The microphone without the call's echo. It trails the raw microphone only by the model's
-    /// block latency (24 ms at 16 kHz), as on the existing engine. None while cancellation is off
-    /// or failed: the listener then keeps the raw microphone.
     pub(crate) fn cancel(&mut self, mic: &[f32], speaker: &[f32]) -> Option<Arc<[f32]>> {
         if !self.wanted.load(Ordering::Acquire) {
             self.state = None;
@@ -94,12 +80,8 @@ mod tests {
 
     const IN_RATE: usize = 48_000;
     const OUT_RATE: usize = 16_000;
-    /// The AEC model's block latency: its output trails the raw microphone, as on the existing
-    /// engine. Nothing else may move the microphone off its clock.
     const AEC_LATENCY: usize = anlg_aec::BLOCK_SIZE - anlg_aec::BLOCK_SHIFT;
 
-    /// Speech at the helper's rate. 16 kHz sources are interpolated; the converter's low-pass
-    /// removes the images, and every reference below takes the same path.
     fn speech(path: &str, offset_seconds: usize, seconds: usize, rms_db: f32) -> Vec<f32> {
         let mut reader = hound::WavReader::open(path).unwrap();
         let rate = reader.spec().sample_rate as usize;
@@ -129,9 +111,6 @@ mod tests {
         signal[at(from_seconds)..at(to_seconds)].fill(0.0);
     }
 
-    /// A small speaker in a room, `delay_ms` after the call track and 12.8 dB lower: what the
-    /// helper's `plain` mode measured on a MacBook Pro's built-in speakers at 48 ms. No bass,
-    /// mild distortion, and early reflections, so a delay line alone cannot cancel it.
     fn room_echo(far: &[f32], delay_ms: usize) -> Vec<f32> {
         let alpha = 1.0 / (1.0 + 2.0 * std::f32::consts::PI * 250.0 / IN_RATE as f32);
         let (mut previous_in, mut previous_out) = (0.0, 0.0);
@@ -197,7 +176,6 @@ mod tests {
         voice_processed: usize,
     }
 
-    /// The helper's wire messages for one capture, through the adapter as Anarlog runs it.
     fn capture(mic: &[f32], remote: &[f32], processing: &str, wanted: Arc<AtomicBool>) -> Run {
         let mut dispatcher = Dispatcher::new(
             CaptureIdentity {
@@ -258,7 +236,6 @@ mod tests {
         run
     }
 
-    /// One track at the live rate, through the same converter.
     fn converted(signal: &[f32]) -> Vec<f32> {
         let mut converter = Converter::new(OUT_RATE as u32, 1_920).unwrap();
         converter.push(Track::Microphone, 0, signal);
@@ -288,9 +265,6 @@ mod tests {
         cross / (power(a) * power(b)).sqrt()
     }
 
-    /// The call talks alone for 6 s, the person alone from 6.5 s, then both from 10 s, through
-    /// the built-in speakers' measured echo. Synthetic: this proves the adapter cancels a raw
-    /// microphone's echo on its clock, not what a real room or speaker does.
     #[test]
     fn a_raw_microphone_on_speakers_has_the_calls_echo_cancelled_on_its_own_clock() {
         let mut far = speech(anlg_data::english_1::AUDIO_PATH, 15, 14, -20.0);
@@ -311,8 +285,6 @@ mod tests {
         let reduction = db(far_only(&run.raw, 0) / far_only(&run.mic, AEC_LATENCY));
         assert!(reduction >= 30.0, "far-end echo reduced {reduction:.1} dB");
 
-        // The person's speech is untouched and stays on the microphone's clock: the processed
-        // track matches it exactly the model's block latency later, and at no other lag.
         let near_only = |s: &[f32], lag| seconds(s, 7.0, 10.0, lag).to_vec();
         let kept = db(power(&near_only(&run.mic, AEC_LATENCY)) / power(&near_only(&near, 0)));
         assert!(kept.abs() <= 1.5, "near-end speech changed {kept:.1} dB");
@@ -330,7 +302,6 @@ mod tests {
             );
         }
 
-        // Both talking: the person stays, most of the echo goes.
         let both = |s: &[f32], lag| seconds(s, 11.0, 13.9, lag).to_vec();
         let residual: Vec<f32> = both(&run.mic, AEC_LATENCY)
             .iter()
@@ -344,8 +315,6 @@ mod tests {
         );
     }
 
-    /// A Bluetooth or display speaker can play a quarter second late. The reference is held
-    /// back to a short lead once the lag locks, so the echo stays cancelled.
     #[test]
     fn a_late_speaker_route_is_cancelled_once_its_lag_locks() {
         let far = speech(anlg_data::english_1::AUDIO_PATH, 15, 8, -20.0);
@@ -359,8 +328,6 @@ mod tests {
         assert!(reduction >= 25.0, "late echo reduced {reduction:.1} dB");
     }
 
-    /// Apple's voice processing already cancelled the echo; cancelling again would eat speech.
-    /// Headphones leave no echo, so the listener turns the canceller off until speakers return.
     #[test]
     fn only_a_raw_microphone_the_listener_wants_cancelled_is_cancelled() {
         let far = speech(anlg_data::english_1::AUDIO_PATH, 15, 2, -20.0);

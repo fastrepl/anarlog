@@ -1,6 +1,5 @@
 use sqlx::SqliteConnection;
 
-/// `home` comes from `resolve_note_home`.
 #[allow(clippy::too_many_arguments)]
 pub async fn insert_session(
     conn: &mut SqliteConnection,
@@ -69,8 +68,6 @@ pub async fn insert_empty_session_note(
     Ok(result.rows_affected())
 }
 
-/// The owner's own human stays in Personal whatever the note's home, so notes
-/// in every home share it and moves leave it in place.
 pub async fn upsert_session_owner_human(
     conn: &mut SqliteConnection,
     session_id: &str,

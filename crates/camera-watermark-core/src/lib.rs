@@ -1,10 +1,5 @@
 #![forbid(unsafe_code)]
 
-//! Anarlog Camera (`tools/camera-watermark`): an opt-in virtual camera that shows the person's
-//! camera with an "anarlog is taking notes" badge while Anarlog records, and an automatic switch
-//! to it in Zoom, Teams and Webex. macOS direct distribution only; other builds report
-//! `unavailable`.
-
 use std::path::PathBuf;
 
 pub mod camera;
@@ -33,9 +28,6 @@ pub use switch::{
 
 pub const PREFS_FILE: &str = "camera-watermark.json";
 
-/// `Anarlog.app/Contents/Helpers/Anarlog Camera.app/Contents/MacOS/anarlog-camera`. A debug build
-/// may point `ANARLOG_CAMERA_HELPER` at a dev bundle instead
-/// (`tools/camera-watermark/bundle.noindex/...`).
 pub fn helper_executable() -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;

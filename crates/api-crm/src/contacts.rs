@@ -91,8 +91,6 @@ pub struct CrmLoggedNote {
     pub url: Option<String>,
 }
 
-/// A raw contact matches when the email is exactly the requested one, or —
-/// with no email to check — the normalized name contains the query.
 pub fn contact_matches(contact: &CrmContact, query: &CrmContactQuery) -> bool {
     let query_email = query
         .email
@@ -166,9 +164,6 @@ pub enum WritebackMatchError {
     UnverifiedUniqueness,
 }
 
-/// Incrementally collects exact normalized-name matches across paginated search responses for
-/// name-only note writeback, deduplicating by non-empty contact ID and stopping early once
-/// ambiguity (>= 2 matches) is established.
 pub(crate) struct NameWritebackCollector<T> {
     target_name: String,
     seen_ids: std::collections::HashSet<String>,
@@ -222,11 +217,6 @@ impl<T> NameWritebackCollector<T> {
     }
 }
 
-/// Resolves a single target contact for note writeback (`log_note`).
-/// When `query.email` is present, matches exact email (case-insensitively).
-/// When `query.email` is absent, requires a unique exact normalized full-name
-/// match so substring hits (e.g. "Ann Lee" vs "Joann Lee") or ambiguous names
-/// never attach meeting notes to the wrong CRM contact.
 pub fn resolve_writeback_contact<T>(
     candidates: Vec<T>,
     query: &CrmContactQuery,
@@ -386,7 +376,6 @@ mod tests {
         );
         assert_eq!(ambiguous, Err(WritebackMatchError::Ambiguous(2)));
 
-        // Duplicate search hits for the same contact ID do not trigger ambiguity.
         let deduped = resolve_writeback_contact(
             vec![
                 contact_with_id("1", None, Some("Ada Lovelace")),

@@ -443,8 +443,6 @@ impl Db {
         &self,
         max_chunks: Option<i64>,
     ) -> Result<anlg_cloudsync::NetworkResult, anlg_cloudsync::Error> {
-        // Keep the argument for mobile ABI compatibility while preventing callers
-        // from bypassing the one-chunk production receive bound.
         let _ = max_chunks;
         let _sync_operation = self.cloudsync_sync_operation.lock().await;
         let mut connection = self.reserve_cloudsync_connection().await?;
@@ -503,8 +501,6 @@ impl Db {
         wait_ms: Option<i64>,
         max_retries: Option<i64>,
     ) -> Result<anlg_cloudsync::NetworkResult, anlg_cloudsync::Error> {
-        // These legacy arguments remain in the mobile ABI; retries now belong to
-        // the runtime so every call performs exactly one bounded transport step.
         let _ = (wait_ms, max_retries);
         let _sync_operation = self.cloudsync_sync_operation.lock().await;
         let mut connection = self.reserve_cloudsync_connection().await?;

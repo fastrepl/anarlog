@@ -5,16 +5,8 @@ use crate::{DegradedError, SessionLifecycleEvent, TranscriptionMode};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SessionModeState {
-    /// Live streaming transcription is active (or starting up and buffering audio until the
-    /// listener attaches).
     Live,
-    /// Live streaming transcription degraded to batch fallback after a listener failure and may
-    /// reconnect via scheduled retry or refreshed credentials.
     BatchFallback,
-    /// Session intentionally runs in batch-only mode (either explicitly requested as batch, or
-    /// resolved from a requested live mode because the provider/model/languages do not support
-    /// live streaming). Preserves `requested` for lifecycle reporting without permitting live
-    /// streaming retries.
     BatchOnly { requested: TranscriptionMode },
 }
 

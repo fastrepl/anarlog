@@ -62,8 +62,6 @@ async fn do_transcribe_file(
         )
     };
 
-    // Fish's aggregate 1,024-token key term limit can't be checked locally, and
-    // a refused term fails the whole request, so retry once without them.
     let response = match request(&keyterms).await {
         Err(Error::UnexpectedStatus { status, body })
             if status == reqwest::StatusCode::BAD_REQUEST
@@ -113,8 +111,6 @@ async fn send_request(
     Ok(ensure_success(response).await?.json().await?)
 }
 
-/// Fish rejects `num_speakers` combined with a range and a range whose minimum
-/// exceeds its maximum.
 fn speaker_hints(params: &ListenParams) -> Vec<(&'static str, u32)> {
     if let Some(count) = params.num_speakers.filter(|&count| count > 0) {
         return vec![("num_speakers", count)];
@@ -130,10 +126,6 @@ fn speaker_hints(params: &ListenParams) -> Vec<(&'static str, u32)> {
         .collect()
 }
 
-/// One refused key term fails the whole request, so terms outside Fish's
-/// documented rules are dropped instead of sent. Fish refuses terms that differ
-/// only in case or character width (`ABC`, `ＡＢＣ`), so duplicates are found
-/// after NFKC folding.
 fn keyterms(keywords: &[String]) -> Vec<String> {
     const RESERVED_PREFIXES: [&str; 6] = [
         "style:",
@@ -262,10 +254,6 @@ fn build_batch_response(response: FishAudioResponse) -> BatchResponse {
     }
 }
 
-/// Turns are ordered and can share a boundary, so a word belongs to the turn
-/// holding its midpoint rather than the first turn touching its start. Turns
-/// overlap during crosstalk; then the holding turn whose text has the word wins,
-/// preferring whole words over text found inside one, as in unspaced scripts.
 fn turn_index(turns: &[FishAudioSpeakerTurn], segment: &FishAudioSegment) -> Option<usize> {
     let midpoint = (segment.start + segment.end) / 2.0;
     let holding: Vec<usize> = (0..turns.len())
@@ -308,13 +296,6 @@ fn comparable_words(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// Segment text drops punctuation and can normalize numbers (`35` for `3.5`),
-/// so words display the turn text while keeping segment timings. Segments are
-/// matched in order at a cursor in the turn text; a segment that doesn't match
-/// there starts a run that ends where a later segment is found again. A run
-/// pairs with the whitespace tokens of its text when the counts agree and
-/// otherwise becomes one word spanning its segments. A turn without segments
-/// becomes one word over its span.
 fn turn_words(
     text: &str,
     speaker: Option<usize>,
@@ -347,7 +328,6 @@ fn turn_words(
         index
     };
 
-    // Each group is a segment range, whether it matched, and its text start.
     let mut groups = Vec::new();
     let mut cursor = 0;
     let mut index = 0;
@@ -401,8 +381,6 @@ fn turn_words(
     words
 }
 
-/// Matches `needle` starting exactly at `start`, ignoring letter case and
-/// whitespace inside the match, and returns the char index after it.
 fn match_at(chars: &[(usize, char)], start: usize, needle: &str) -> Option<usize> {
     let same = |a: char, b: char| a == b || a.to_lowercase().eq(b.to_lowercase());
     let mut position = start;
@@ -418,7 +396,6 @@ fn match_at(chars: &[(usize, char)], start: usize, needle: &str) -> Option<usize
     (position > start).then_some(position)
 }
 
-/// Pro models mark speaker changes inline as `<|speaker:N|>`.
 fn strip_speaker_markers(text: &str) -> String {
     let mut stripped = String::with_capacity(text.len());
     let mut rest = text;

@@ -8,8 +8,6 @@ pub struct PilotSettingRow {
     pub value_json: String,
 }
 
-/// Only capture clocks and their measurement ledger; never notes, transcripts,
-/// attendee fields, provider configuration or lifecycle markers' raw memo.
 pub async fn list_pilot_setting_rows(
     conn: &mut SqliteConnection,
 ) -> Result<Vec<PilotSettingRow>, sqlx::Error> {
@@ -47,8 +45,6 @@ pub async fn count_pilot_pending_sessions(
     .await
 }
 
-/// Sessions with a capture in the window that has no `capture_usage` record.
-/// Malformed usage records are reported separately as invalid metadata.
 pub async fn list_pilot_legacy_session_candidates(
     conn: &mut SqliteConnection,
     from_ms: i64,

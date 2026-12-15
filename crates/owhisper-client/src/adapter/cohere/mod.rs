@@ -12,7 +12,6 @@ pub(crate) const ARABIC_MODEL: &str = "cohere-transcribe-arabic-07-2026";
 const SUPPORTED_LANGUAGE_CODES: &[&str] = &[
     "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
 ];
-// The Arabic finetune handles Arabic dialects plus English code-switching.
 const ARABIC_MODEL_LANGUAGE_CODES: &[&str] = &["ar", "en"];
 
 impl CohereAdapter {
@@ -23,7 +22,6 @@ impl CohereAdapter {
         }
     }
 
-    /// Transcribe 2 takes `language=auto`; earlier models need the one spoken language.
     pub(crate) fn detects_language(model: &str) -> bool {
         matches!(model, DEFAULT_MODEL | NANO_MODEL)
     }

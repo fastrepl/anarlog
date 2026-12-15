@@ -97,7 +97,6 @@ pub(super) fn create_disk_sink(session_dir: &Path) -> Result<DiskSink, ActorProc
         is_stereo,
         recovered_audio,
     };
-    // Capture can stall before its first samples; leave a readable header on disk.
     flush_all(&mut sink)?;
     std::fs::OpenOptions::new()
         .write(true)
@@ -245,7 +244,6 @@ fn preserve_invalid_wav(path: &Path) -> Result<bool, ActorProcessingErr> {
     }
 
     let recovery_path = path.with_extension(format!("recovery-{}.wav", uuid::Uuid::new_v4()));
-    // Preserve the original until a durable backup exists, including on filesystems without links.
     if let Err(link_error) = std::fs::hard_link(path, &recovery_path) {
         tracing::debug!(?link_error, "recording_backup_copy_fallback");
         copy_recovery_backup(path, &recovery_path)?;
@@ -456,7 +454,6 @@ mod tests {
     fn resume_after_startup_without_samples_keeps_valid_audio() {
         let dir = tempdir().unwrap();
         let mut sink = create_disk_sink(dir.path()).unwrap();
-        // Copy only the bytes already visible on disk, without dropping/finalizing the writer.
         let interrupted = tempdir().unwrap();
         std::fs::copy(dir.path().join(WAV_FILE), interrupted.path().join(WAV_FILE)).unwrap();
         let mut resumed = create_disk_sink(interrupted.path()).unwrap();

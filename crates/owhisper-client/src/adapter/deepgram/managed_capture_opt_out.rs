@@ -1,6 +1,3 @@
-//! Request-level contracts for the managed Nova-3 live and recovery paths.
-//! All requests go to an owned loopback fixture, with fictional bytes and keys.
-
 use anlg_ws_client::client::WebSocketConnectPolicy;
 use owhisper_interface::ListenParams;
 use wiremock::{
@@ -52,8 +49,6 @@ fn assert_opted_out(request: &wiremock::Request) {
 #[tokio::test]
 async fn managed_capture_opt_out_reaches_each_live_handshake_and_connection_retry() {
     let server = MockServer::start().await;
-    // Refuse the upgrade: no audio is sent. A transient response makes the real
-    // transport retry its request, so both observed attempts must opt out.
     Mock::given(method("GET"))
         .and(path("/v1/listen"))
         .respond_with(ResponseTemplate::new(503))

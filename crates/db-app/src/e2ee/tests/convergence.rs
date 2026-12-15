@@ -275,8 +275,6 @@ async fn local_transcript_edit_rebases_above_witnessed_field_and_tombstone() {
         .await
         .unwrap();
 
-    // Keep the compatible whole-column format and rebase both records above
-    // their witnessed revisions.
     let local_words_payload: String =
         sqlx::query_scalar("SELECT payload FROM e2ee_records WHERE id = ?")
             .bind(&words_id)
@@ -421,7 +419,6 @@ async fn chunked_recreation_materializes_late_transcript_and_summary_fields() {
         .await
         .unwrap();
 
-    // Transcript words sync as chunk records plus a chunk count.
     let words_chunk_id = key.blind_field_id("transcripts", "transcript-1", "words_json#0");
     let words_count_id = key.blind_field_id("transcripts", "transcript-1", "words_json#n");
     let body_id = key.blind_field_id("session_documents", "summary-1", "body");

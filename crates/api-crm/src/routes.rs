@@ -138,8 +138,6 @@ pub async fn search_contacts(
         .map(|limit| limit as usize)
         .unwrap_or(MAX_CONTACT_RESULTS)
         .clamp(1, 50);
-    // Fetch extra candidates upstream: `matching_contacts` may drop provider
-    // hits, so requesting only `limit` records can hide later matches.
     let fetch = (limit * 2).clamp(10, 100);
     let contacts = match (provider.search)(http, query.clone(), fetch).await {
         Ok(contacts) => contacts,
@@ -362,7 +360,6 @@ mod tests {
         let server = MockServer::start().await;
         let app = setup_app(&server).await;
 
-        // 400 validation errors on /contact-context and /log-note
         let (status, body) = post_json(
             &app,
             "/contact-context",
@@ -390,7 +387,6 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_REQUEST);
         assert_eq!(body["error"]["code"], "bad_request");
 
-        // 404 contact_not_found on /log-note
         Mock::given(method("POST"))
             .and(path("/proxy/crm/v3/objects/contacts/search"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"results": []})))
@@ -405,7 +401,6 @@ mod tests {
         assert_eq!(status, StatusCode::NOT_FOUND);
         assert_eq!(body["error"]["code"], "contact_not_found");
 
-        // 424 reconnect_required on HubSpot 403 MISSING_SCOPES
         let scope_server = MockServer::start().await;
         let scope_app = setup_app(&scope_server).await;
         Mock::given(method("POST"))
@@ -433,7 +428,6 @@ mod tests {
         assert_eq!(status, StatusCode::FAILED_DEPENDENCY);
         assert_eq!(body["error"]["code"], "reconnect_required");
 
-        // 409 ambiguous_contact on name-only multi-match
         let ambig_server = MockServer::start().await;
         let ambig_app = setup_app(&ambig_server).await;
         Mock::given(method("POST"))

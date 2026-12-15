@@ -14,8 +14,6 @@ pub(crate) const VOXTRAL_3_REALTIME_MODEL: &str = "voxtral-mini-transcribe-realt
 const VOXTRAL_2_BATCH_MODEL: &str = "voxtral-mini-2602";
 const VOXTRAL_2_REALTIME_MODEL: &str = "voxtral-mini-transcribe-realtime-2602";
 
-// https://docs.mistral.ai/studio/audio/specs-and-limits/languages lists these 53 for Voxtral 3
-// file transcription. The realtime model's 45 aren't listed, so it keeps the Voxtral 2 list.
 const VOXTRAL_3_BATCH_LANGUAGES: &[&str] = &[
     "ar", "bn", "bg", "my", "ca", "zh", "cs", "da", "nl", "en", "et", "tl", "fi", "fr", "de", "el",
     "gu", "hi", "hu", "is", "id", "it", "ja", "kn", "km", "ko", "lv", "lt", "lb", "mk", "ms", "ml",
@@ -49,7 +47,6 @@ impl Default for MistralAdapter {
 }
 
 impl MistralAdapter {
-    /// Voxtral 3's file models, which have no realtime model of their own.
     pub fn is_voxtral_3_file_model(model: &str) -> bool {
         is_voxtral_3_batch_model(model)
     }
@@ -64,8 +61,6 @@ impl MistralAdapter {
             };
         }
 
-        // Voxtral documents ISO-639-1 codes only. OS locales like de-DE must
-        // still match; matches_any_code does not fall back across alpha regions.
         if languages
             .iter()
             .all(|lang| supported.contains(&lang.iso639().code()))

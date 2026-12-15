@@ -20,18 +20,12 @@ const VAULT_FILES: &[&str] = &[
     "store.json",
 ];
 
-// The search index is rebuilt from the database whenever it disagrees with it,
-// so it is never copied: a stale copy would be opened as if it were current.
 const DERIVED_DIRECTORIES: &[&str] = &["search_index"];
 
-// Only artifacts the current app writes are removed from a folder it stops
-// using. Legacy-era names such as `prompts` or `humans` are too generic to
-// delete from a folder the user also uses for other things.
 const OWNED_DIRECTORIES: &[&str] = &["sessions", "search_index"];
 const OWNED_FILES: &[&str] = &["settings.json", "store.json"];
 const GENERATED_AGENTS_HEADERS: &[&str] = &["# Anarlog", "# Hyprnote"];
 
-/// Copies the vault items of `src` over `dst`; files in `src` win on conflict.
 pub fn copy_vault_items(src: &Path, dst: &Path) -> std::io::Result<()> {
     for dir_name in VAULT_DIRECTORIES {
         let src_dir = src.join(dir_name);
@@ -62,8 +56,6 @@ pub fn remove_derived_items(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Removes the artifacts the app owns from a folder it no longer stores data
-/// in, leaving everything else in place.
 pub fn remove_owned_items(path: &Path) -> std::io::Result<()> {
     for dir_name in OWNED_DIRECTORIES {
         let dir = path.join(dir_name);

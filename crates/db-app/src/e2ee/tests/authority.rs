@@ -79,7 +79,6 @@ async fn cloud_order_survives_lower_client_revisions_and_pending_edits_survive_l
         .await
         .unwrap()
         .unwrap();
-    // Freezing a retry is durable; reloading it cannot change its id or payload.
     let retry = pending_e2ee_cloud_batch(db.pool(), "workspace-a", true)
         .await
         .unwrap()
@@ -262,7 +261,6 @@ async fn cloud_rebase_merges_disjoint_document_edits_before_freezing_the_upload(
     )
     .await
     .unwrap();
-    // An edit typed after encryption also belongs to the durable pending overlay.
     sqlx::query("UPDATE session_documents SET body = ? WHERE id = 's'")
         .bind(document("latest local", "second"))
         .execute(db.pool())
@@ -402,7 +400,6 @@ async fn replaying_cloud_history_retires_an_edit_from_a_backup_taken_before_batc
         .await
         .unwrap()
         .unwrap();
-    // The restored outbox has ciphertext but no persisted upload identity.
     reject_e2ee_cloud_batch(db.pool(), "workspace-a", &batch.mutation_id)
         .await
         .unwrap();
@@ -571,7 +568,6 @@ async fn cloud_batch_never_splits_single_large_row_over_packed_cap() {
         .await
         .unwrap();
 
-    // 'humans' sorts before 'sessions', and 'transcripts' sorts after 'sessions'.
     for i in 0..260 {
         sqlx::query(
             "INSERT INTO e2ee_cloud_outbox(record_id, workspace_id, table_name, row_id, payload_hash, payload)
@@ -930,7 +926,6 @@ async fn import_snapshot_does_not_downgrade_newer_retained_witness_or_drop_repai
         )
         .unwrap();
     let newer_hash = anlg_e2ee::payload_hash(&newer.payload);
-    // Simulate a prior cancelled merge that left sequence 100 in witness tables while cursor < 90.
     merge_e2ee_witness_events_with_keyring(
         db.pool(),
         keyring,
@@ -1239,7 +1234,6 @@ async fn rebase_e2ee_cloud_documents_cancellable_resumes_after_first_page() {
         .await
         .unwrap();
 
-    // Cancel after page 1 commits 8 documents (initial + loop start + tx start + 8 docs = 11 checks).
     let checks = std::sync::atomic::AtomicUsize::new(0);
     let err = rebase_e2ee_cloud_documents_cancellable(db.pool(), "workspace-a", keyring, || {
         checks.fetch_add(1, std::sync::atomic::Ordering::SeqCst) >= 11

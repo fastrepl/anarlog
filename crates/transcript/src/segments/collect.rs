@@ -26,7 +26,6 @@ pub(super) fn collect_segments(
                 if last.key != key || frame.word.start_ms - last_end > max_gap_ms {
                     return false;
                 }
-                // Continue only past overlapping turns with no complete word inside this pause.
                 segments[index + 1..].iter().all(|segment| {
                     segment
                         .words

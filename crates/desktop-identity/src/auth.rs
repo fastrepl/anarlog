@@ -1,8 +1,3 @@
-//! Where the desktop app keeps the sign-in session: a supabase-js storage map in
-//! `<local data dir>/auth.json` on macOS, `auth.dpapi` beside it on Windows
-//! (`anlg_storage::windows_auth`), and the secure store on Linux, with the bundled CLI's
-//! `auth.cli.json` as the fallback the CLI writes when Secret Service is unavailable.
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -11,16 +6,13 @@ use crate::paths::STORE_FILENAME;
 
 pub const FILENAME: &str = "auth.json";
 pub const CLI_FALLBACK_FILENAME: &str = "auth.cli.json";
-/// The secure-store scope and key of the Linux session.
 pub const LINUX_SECRET_SCOPE: &str = "auth";
 pub const LINUX_SECRET_KEY: &str = "supabase-storage";
-// Older builds kept the session map, JSON-encoded, under this key of `store.json`.
 const LEGACY_STORE_KEY: &str = "auth";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthPaths {
     pub current: PathBuf,
-    /// Older builds kept `auth.json` in the base instead.
     pub legacy: PathBuf,
     pub legacy_store_json: PathBuf,
 }
@@ -34,8 +26,6 @@ impl AuthPaths {
         }
     }
 
-    /// Moves a legacy session to `current`, then returns the session file to load. A failed
-    /// move keeps the legacy file in use.
     pub fn resolve(&self) -> PathBuf {
         if let Err(error) = migrate_auth_state(&self.legacy, &self.legacy_store_json, &self.current)
         {
@@ -64,14 +54,11 @@ pub fn cli_fallback_path(auth_path: &Path) -> PathBuf {
     auth_path.with_file_name(CLI_FALLBACK_FILENAME)
 }
 
-/// Truncates a plaintext session before unlinking it, so a hard link can't keep the tokens.
 pub fn remove_plaintext(path: &Path) -> std::io::Result<()> {
     if !path.is_file() {
         return Ok(());
     }
 
-    // Removing the file is what retires the session, so a file that can't be truncated, such as
-    // a read-only one, is still removed.
     if let Ok(file) = std::fs::OpenOptions::new()
         .write(true)
         .truncate(true)
@@ -82,15 +69,12 @@ pub fn remove_plaintext(path: &Path) -> std::io::Result<()> {
     std::fs::remove_file(path)
 }
 
-/// Drops the legacy session from `store.json` once a secure store owns it.
 pub fn remove_auth_from_store_json(store_json_path: &Path) -> std::io::Result<()> {
     if !store_json_path.is_file() {
         return Ok(());
     }
 
     let content = std::fs::read_to_string(store_json_path)?;
-    // An unreadable store is left alone, as store2 leaves it: it also holds onboarding, pins and
-    // preferences, which a repaired file gets back. No reader takes a session from it meanwhile.
     let mut store: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&content).map_err(invalid_data)?;
 

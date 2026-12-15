@@ -23,9 +23,6 @@ pub fn parse_recurrence_info(
     event: &EKEvent,
     has_recurrence_rules: bool,
 ) -> Option<RecurrenceInfo> {
-    // Only return RecurrenceInfo for events that actually have recurrence rules.
-    // Single events may have occurrence_date populated but should not be treated
-    // as recurring events.
     if !has_recurrence_rules {
         return None;
     }

@@ -134,11 +134,6 @@ fn apply_synthetic_sort(index: &SyntheticSortIndex, segments: &mut [RenderedTran
     });
 }
 
-// Providers like Soniqo batch emit per-channel text without real word
-// alignment: every word gets a synthetic timestamp, so naive chronological
-// interleaving alternates channels every few words. Words that carry
-// `synthetic_timing` are instead grouped into per-channel blocks per chunk
-// (or per legacy run when chunk starts are absent) for display only.
 pub(crate) fn render_segments(
     mut request: RenderTranscriptRequest,
 ) -> Vec<RenderedTranscriptSegment> {
@@ -153,8 +148,6 @@ pub(crate) fn render_segments(
     segments
 }
 
-/// Orders rendered segments across multiple transcripts using the same chronological and
-/// synthetic-timing grouping rules as `render_transcript_segments`.
 pub fn sort_rendered_transcript_segments(
     transcripts: &[RenderTranscriptInput],
     segments: &mut [RenderedTranscriptSegment],
@@ -251,9 +244,6 @@ fn split_synthetic_transcript(transcript: RenderTranscriptInput) -> Vec<RenderTr
         return vec![transcript];
     }
     if !timed_words.is_empty() {
-        // A timed word belongs to the latest synthetic chunk that started at
-        // or before it; merging all of them into one trailing group lets the
-        // renderer bridge speech across intervening chunks.
         let mut chunk_starts: Vec<f64> = groups.iter().map(|group| group.1).collect();
         chunk_starts.sort_by(f64::total_cmp);
         chunk_starts.dedup();

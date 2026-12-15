@@ -330,7 +330,6 @@ mod tests {
         .unwrap();
         assert_eq!(t_two_count, 0);
 
-        // Older builds that only know STEP_ONE must still be allowed to open the DB.
         migrate(&db, schema_of(&[STEP_ONE])).await.unwrap();
     }
 
@@ -391,8 +390,6 @@ mod tests {
             MigrateError::SqlxMigrate(sqlx::migrate::MigrateError::ExecuteMigration(_, 20))
         ));
 
-        // Progress must report version 10 complete only after commit, and never report
-        // version 20 complete when its deferred foreign-key check fails on COMMIT.
         assert_eq!(
             updates,
             vec![
@@ -432,8 +429,6 @@ mod tests {
         .unwrap();
         assert_eq!(floor, 0);
 
-        // Version 20's mid-SQL failure in a later run must also preserve an earlier
-        // version committed in the same run.
         let err = migrate(
             &db,
             schema_of(&[
@@ -481,8 +476,6 @@ mod tests {
             .await
             .unwrap();
 
-        // A leading descriptive comment before `-- no-transaction` stays transactional
-        // (matching sqlx), so a mid-script failure rolls back without leaving a dirty row.
         let err = migrate(
             &db_a,
             schema_of(&[STEP_COUNTER_INIT, STEP_LEADING_COMMENT_BEFORE_NO_TX_FAILS]),
@@ -514,7 +507,6 @@ mod tests {
         }
         assert!(res_a.is_ok() || res_b.is_ok());
 
-        // Idempotent rerun after completion must succeed without incrementing again.
         migrate(&db_b, target).await.unwrap();
         let count_after_race: i64 = sqlx::query_scalar("SELECT n FROM counter WHERE id = 0")
             .fetch_one(db_a.pool())
@@ -522,8 +514,6 @@ mod tests {
             .unwrap();
         assert_eq!(count_after_race, 1);
 
-        // While another opener holds an in-flight `success = FALSE` claim for version 30,
-        // a second opener must see `Dirty(30)` and never execute step 30's SQL.
         let step_30_checksum = sqlx::migrate::Migration::new(
             30,
             std::borrow::Cow::Borrowed("counter_inc2_no_tx"),
@@ -557,7 +547,6 @@ mod tests {
             .unwrap();
         assert_eq!(count_while_claimed, 1);
 
-        // Once the holder finishes and marks version 30 complete, rerun is idempotent.
         sqlx::query(
             "UPDATE _sqlx_migrations SET success = TRUE, execution_time = 0 WHERE version = 30",
         )
@@ -566,8 +555,6 @@ mod tests {
         .unwrap();
         migrate(&db_b, with_step_30).await.unwrap();
 
-        // A plain `-- no-transaction` failure after an autocommit statement leaves the
-        // version dirty so subsequent retries cannot re-run the partial script.
         let with_failing_40 = schema_of(&[
             STEP_COUNTER_INIT,
             STEP_COUNTER_INC_NO_TX,
@@ -599,7 +586,6 @@ mod tests {
 
         migrate(&db_a, schema_of(&[STEP_ONE])).await.unwrap();
 
-        // Execution error inside locked session must still release the lock.
         migrate(&db_a, schema_of(&[STEP_ONE, STEP_TWO_BREAKING_FAILS]))
             .await
             .unwrap_err();
@@ -608,12 +594,10 @@ mod tests {
         assert!(!conn.is_in_transaction());
         drop(conn);
 
-        // A second opener on the same SQLite file must acquire the lock immediately and succeed.
         migrate(&db_b, schema_of(&[STEP_ONE, STEP_TWO_ADDITIVE]))
             .await
             .unwrap();
 
-        // Validation error (missing local migration / ahead DB) must also release the lock cleanly.
         let err = migrate(&db_a, schema_of(&[STEP_ONE, STEP_TWO_BREAKING]))
             .await
             .unwrap_err();
@@ -645,9 +629,6 @@ mod tests {
 
         migrate(&db_b, schema_of(&[STEP_ONE])).await.unwrap();
 
-        // Hold SQLite's write lock as another opener applying STEP_TWO_ADDITIVE
-        // before committing. Without a lock covering read-validate-apply, WAL
-        // lets db_a read the pre-commit snapshot and then fail trying to re-apply 20.
         let mut writer = db_b.pool().begin_with("BEGIN IMMEDIATE").await.unwrap();
         let step_two_checksum = sqlx::migrate::Migration::new(
             20,
@@ -676,7 +657,6 @@ mod tests {
             tokio::spawn(async move { migrate(&db, target).await })
         };
 
-        // Give handle_a time to reach the migration lock while writer still holds it.
         tokio::task::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_millis(30)))
             .await
             .unwrap();
@@ -740,8 +720,6 @@ mod tests {
                 .unwrap();
         assert_eq!(recorded, vec![10, 20, 30]);
 
-        // Also verify a dirty claim injected by another connection between steps
-        // invalidates the cached plan and stops the run with `Dirty(30)`.
         let temp_dirty = TempDbPath::new("interleave-dirty-invalidation");
         let db_c = open_local_db(&temp_dirty.0).await;
         let dirty_path = temp_dirty.0.clone();

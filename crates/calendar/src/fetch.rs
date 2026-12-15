@@ -91,7 +91,6 @@ pub async fn list_google_events(
             .map_err(|e| Error::Api(e.to_string()))?
             .into_inner();
         events.extend(response.items);
-        // Google can return an empty page even when more events match the query.
         let Some(token) = response.next_page_token.filter(|t| !t.is_empty()) else {
             return Ok(events);
         };
@@ -104,7 +103,6 @@ pub async fn list_google_events(
     }
 }
 
-// The generated client discards the error body for documented 424 responses.
 async fn post_outlook<T: serde::de::DeserializeOwned>(
     client: &anlg_api_client::Client,
     operation: &str,

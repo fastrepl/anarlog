@@ -14,27 +14,16 @@ use super::protocol::{
 use super::relay::Relay;
 use super::route::{BrowserMeetingRoute, Peer};
 
-/// The directory under the user's data directory (`dirs::data_dir()`) where running apps put their
-/// endpoint records and sockets. The native host looks here; it is not any app's own data folder.
 pub const ENDPOINT_DIR_NAME: &str = "anarlog-browser-meeting";
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
-/// How often a linked tab hears about changes made in Anarlog's window.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// macOS `sun_path` holds 104 bytes including the terminator.
 const MAX_SOCKET_PATH: usize = 103;
-/// How long [`Endpoint::close`] waits for open connections to let go of their tabs.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How long a closing connection tries to tell its tab how it was let go. A host that stopped
-/// reading is not waited for.
 const FAREWELL_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The endpoint's closing signal, held by every connection it accepted: set or dropped, it ends
-/// them all. A connection that outlived its endpoint would otherwise keep acting for a bridge the
-/// person turned off.
 pub type Closing = watch::Receiver<bool>;
 
 async fn closed(closing: &mut Closing) {
-    // A dropped sender closes too.
     let _ = closing.wait_for(|closed| *closed).await;
 }
 
@@ -42,8 +31,6 @@ fn is_closed(closing: &Closing) -> bool {
     *closing.borrow() || closing.has_changed().is_err()
 }
 
-/// What a connection must present: this launch's secret and an extension origin this app's native
-/// host registration allows.
 #[derive(Clone)]
 pub struct Admission {
     pub secret: String,
@@ -98,8 +85,6 @@ async fn write_json(
     writer.flush().await
 }
 
-/// Writes a frame unless the endpoint closes first. `Ok(false)`: closing cut it short, so part of
-/// the frame may be out and nothing more can follow it.
 async fn send(
     writer: &mut (impl AsyncWrite + Unpin),
     closing: &mut Closing,
@@ -112,11 +97,6 @@ async fn send(
     }
 }
 
-/// Serves one native-host connection: the hello, then the tab's messages through a [`Relay`] until
-/// either side closes or `closing` fires. However it ends, the tab is let go the way leaving does
-/// (a recording it started stops, one it joined keeps going), it is told so when it can still
-/// hear, and the socket is shut. Nothing waits on a host that stopped reading once `closing`
-/// fires, so the connection ends even then.
 pub async fn serve_connection<S, P>(
     stream: S,
     route: Arc<BrowserMeetingRoute<P>>,
@@ -154,7 +134,6 @@ where
         return Ok(());
     }
 
-    // Frames are read on their own task so a poll never cuts a frame in half.
     let (frames, mut incoming) = mpsc::channel::<Vec<u8>>(64);
     let reading = tokio::spawn(async move {
         while let Ok(Some(frame)) = read_frame(&mut reader).await {
@@ -167,7 +146,6 @@ where
     let mut relay = Relay::new(peer);
     let mut poll = tokio::time::interval(POLL_INTERVAL);
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    // A frame closing cut short: the host can't read anything after it.
     let mut torn = false;
     let result = 'serving: loop {
         let events: Vec<ExtensionEvent> = tokio::select! {
@@ -175,17 +153,11 @@ where
             () = closed(&mut closing) => break Ok(()),
             frame = incoming.recv() => match frame {
                 Some(frame) => match serde_json::from_slice::<ExtensionMessage>(&frame) {
-                    // Closing cuts a start short: it is cancelled, and its recording, once begun,
-                    // stops (`BrowserMeetingPort::start`). A notice or camera claim cut mid-way
-                    // is never handed out, so nothing posts twice.
                     Ok(message @ ExtensionMessage::MeetingStart { .. }) => tokio::select! {
                         biased;
                         () = closed(&mut closing) => break Ok(()),
                         events = relay.handle(&route, message) => events,
                     },
-                    // A pause, resume, stop or detach finishes first, so the tab is let go from
-                    // the state it left: a pause the recorder still acknowledges would otherwise
-                    // land after the tab let go of an app recording, and nothing would resume it.
                     Ok(message) => relay.handle(&route, message).await,
                     Err(_) => vec![],
                 },
@@ -208,9 +180,7 @@ where
         }
     };
     reading.abort();
-    // The tab is let go by owner before anything is said to it: that needs nothing from the host.
     let farewell = relay.close(&route).await;
-    // It hears how it was let go if it still can; a host that hung up or stopped reading doesn't.
     if !torn {
         let _ = tokio::time::timeout(FAREWELL_TIMEOUT, async {
             for event in &farewell {
@@ -223,17 +193,12 @@ where
     result
 }
 
-/// A running endpoint: the socket, the record the native host reads, and every connection it
-/// accepted. Dropping it stops accepting, removes its socket and, while it is still this
-/// endpoint's, its record, and closes those connections, each letting go of its tab by owner.
-/// [`Endpoint::close`] does the same and waits for them.
 #[cfg(unix)]
 pub struct Endpoint {
     record_path: PathBuf,
     socket_path: PathBuf,
     accepting: tokio::task::JoinHandle<()>,
     closing: watch::Sender<bool>,
-    /// Every accepted connection holds a sender; all of them gone means all have closed.
     open: mpsc::Receiver<()>,
     stopped: bool,
 }
@@ -252,8 +217,6 @@ impl Endpoint {
         let _ = std::fs::remove_file(&self.socket_path);
     }
 
-    /// Closes the endpoint and waits, briefly, until every connection let go of its tab.
-    /// Returns whether they all did in time.
     pub async fn close(mut self) -> bool {
         self.stop();
         tokio::time::timeout(CLOSE_TIMEOUT, self.open.recv())
@@ -269,9 +232,6 @@ impl Drop for Endpoint {
     }
 }
 
-/// Holds `<record>.lock` while replacing or removing an app's record, so of this app's endpoints
-/// and launches, one removes the record only while it is still the one it wrote. The native host
-/// reads only `*.json` and never needs it: records are replaced by rename.
 #[cfg(unix)]
 fn lock_record(record_path: &Path) -> io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
@@ -285,8 +245,6 @@ fn lock_record(record_path: &Path) -> io::Result<std::fs::File> {
     Ok(lock)
 }
 
-/// A newer endpoint for the same app (the bridge turned on again, or another launch) replaced the
-/// record in place; its record stays.
 #[cfg(unix)]
 fn remove_own_record(record_path: &Path, socket_path: &Path) -> io::Result<()> {
     let _lock = lock_record(record_path)?;
@@ -336,10 +294,6 @@ fn write_record(path: &Path, record: &EndpointRecord) -> io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
-/// Starts serving the browser bridge for this app launch: a 0600 Unix socket and its endpoint
-/// record (`<app_identifier>.json`) in `dir`, a 0700 directory. `allowed_origins` are the
-/// `chrome-extension://<id>/` origins this app's native host manifest allows. Only one record per
-/// app identifier exists; a newer launch replaces it.
 #[cfg(unix)]
 pub fn serve<P: BrowserMeetingPort>(
     dir: &Path,
@@ -395,7 +349,6 @@ pub fn serve<P: BrowserMeetingPort>(
     let accepting = tokio::spawn(async move {
         loop {
             let Ok((stream, _)) = listener.accept().await else {
-                // Out of descriptors or similar: back off instead of spinning.
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 continue;
             };

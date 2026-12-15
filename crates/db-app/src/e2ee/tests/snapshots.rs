@@ -320,7 +320,6 @@ async fn fresh_device_parks_new_rows_until_the_snapshot_download_completes() {
         })
         .collect::<Vec<_>>();
 
-    // Every witness has arrived, but the title record itself is still in flight.
     let fresh = test_db().await;
     for (record_id, payload) in encrypted
         .iter()
@@ -363,8 +362,6 @@ async fn fresh_device_parks_new_rows_until_the_snapshot_download_completes() {
     assert!(parked > 0);
 
     copy_replica(source.pool(), fresh.pool()).await;
-    // CloudSync recovery drives witness repair itself but still reports a
-    // complete snapshot, so parked rows must be requeued on that path too.
     let stats = apply_received_e2ee_replica_changes_with_options_cancellable(
         fresh.pool(),
         &workspace_keys,

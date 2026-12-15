@@ -29,9 +29,6 @@ pub fn extract_zip(zip_path: impl AsRef<Path>, output_dir: impl AsRef<Path>) -> 
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i)?;
         let entry_name = entry.name()?.into_owned();
-        // `zip` 9's `enclosed_name()` strips leading root/prefix components instead of
-        // rejecting absolute paths, and nested drive segments can still re-root a `PathBuf`
-        // on Windows, so reject both raw and enclosed rooted/prefixed components explicitly.
         if has_disallowed_path(&entry_name) {
             return Err(Error::OperationFailed(format!(
                 "zip entry has invalid path: {entry_name}"

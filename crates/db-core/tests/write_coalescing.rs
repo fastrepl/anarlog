@@ -52,10 +52,6 @@ async fn repeated_writes_to_one_row_do_not_multiply_the_sync_payload() {
     }
     let repeated = pending(&many).await;
 
-    // One pending row either way: the changeset carries the row's current
-    // value, not an entry per write. Debouncing local writes therefore cannot
-    // reduce what sync ships -- only the sync interval and the payload shape
-    // can.
     assert_eq!(single.0, 1, "a single write should stage one row");
     assert_eq!(
         repeated.0, 1,

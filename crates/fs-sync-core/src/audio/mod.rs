@@ -69,20 +69,10 @@ enum DeleteMode<'a> {
     Version(Option<&'a str>),
 }
 
-/// Removes every primary session audio format (`audio.mp3`, `audio.wav`, `audio.ogg`), legacy
-/// playable formats (such as `audio.m4a`), and capture auxiliary/recovery artifacts in
-/// `session_dir`, refusing symlink traversal. Callers performing session-wide deletion (explicit
-/// manual deletion or synced tombstone cleanup) must hold the per-session audio lock so a
-/// concurrent restore cannot publish into `session_dir` during cleanup.
 pub fn delete_all(session_dir: &Path) -> std::io::Result<bool> {
     delete_matching(session_dir, DeleteMode::All)
 }
 
-/// Revalidates primary session audio files in `session_dir` against `expected_sha256` and removes
-/// only artifacts belonging to that version. Any primary audio file whose SHA-256 differs from
-/// `expected_sha256` (including a concurrently restored replacement under a different format) is
-/// left untouched. Capture auxiliary artifacts are removed only when no preserved primary audio
-/// file remains in `session_dir`.
 pub fn delete_version(session_dir: &Path, expected_sha256: Option<&str>) -> std::io::Result<bool> {
     delete_matching(session_dir, DeleteMode::Version(expected_sha256))
 }
@@ -630,18 +620,15 @@ mod tests {
             .sha256
             .clone();
 
-        // Targeting the old MP3 hash removes only audio.mp3 and leaves the replacement WAV intact.
         assert!(delete_version(temp.path(), Some(&sha_mp3)).unwrap());
         assert!(!mp3.exists());
         assert_eq!(std::fs::read(&wav).unwrap(), b"new-wav-bytes");
         assert!(mic.exists());
 
-        // An untargeted or mismatched unlink leaves the replacement WAV intact.
         assert!(!delete_version(temp.path(), None).unwrap());
         assert!(!delete_version(temp.path(), Some(&sha_mp3)).unwrap());
         assert!(wav.exists());
 
-        // Targeting the replacement WAV hash removes it along with capture auxiliary artifacts.
         assert!(delete_version(temp.path(), Some(&sha_wav)).unwrap());
         assert!(!wav.exists());
         assert!(!mic.exists());

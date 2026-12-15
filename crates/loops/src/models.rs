@@ -14,7 +14,6 @@ pub enum TransactionalSendOutcome {
     AlreadySent,
 }
 
-// https://loops.so/docs/api-reference/send-event#body
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Event {
     #[serde(rename = "eventName")]

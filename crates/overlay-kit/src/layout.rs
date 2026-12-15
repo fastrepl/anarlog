@@ -1,8 +1,3 @@
-//! Small, deterministic layout primitives for native overlay chrome.
-//!
-//! This intentionally implements only what the overlays use: named leaves,
-//! rows/columns, fixed or flexible gaps, and anchored children.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 

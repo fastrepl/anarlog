@@ -25,7 +25,6 @@ pub fn open_default_playback_sink() -> Result<MixerDeviceSink, DeviceSinkError> 
 }
 
 fn open_builder(builder: DeviceSinkBuilder) -> Result<MixerDeviceSink, DeviceSinkError> {
-    // rodio's default callback uses eprintln!, which panics if writing to stderr fails.
     builder
         .with_error_callback(log_audio_stream_error)
         .open_sink_or_fallback()

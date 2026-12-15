@@ -5,7 +5,6 @@ use crate::types::{
     ListConversationsResponse, PostMessageRequest, PostMessageResponse, SlackResponse,
 };
 
-// Nango's Slack provider base URL already includes `/api`.
 const POST_MESSAGE_PATH: &str = "/chat.postMessage";
 const LIST_CONVERSATIONS_PATH: &str =
     "/conversations.list?exclude_archived=true&limit=200&types=public_channel,private_channel";

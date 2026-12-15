@@ -156,8 +156,6 @@ async fn fetch_notes(
     contact_id: &str,
     limit: usize,
 ) -> Result<Vec<CrmNote>> {
-    // Associations are not ordered by timestamp; over-read slightly before batch-reading
-    // and sorting descending so newer notes are not truncated beforehand.
     let fetch_limit = (limit.saturating_mul(3)).clamp(10, 20);
     let ids = associated_ids(proxy, contact_id, "notes", fetch_limit).await?;
     if ids.is_empty() {

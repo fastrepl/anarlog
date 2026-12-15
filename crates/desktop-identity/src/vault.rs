@@ -1,20 +1,8 @@
-//! Where the shipping app keeps a channel's notes, recordings and attachments: its data folder,
-//! [`crate::Locations::base`].
-//!
-//! Older versions let users keep them in another folder, often an Obsidian vault, recorded as
-//! `vault_path` in the base's `global.json`. Each shipping start moves that folder's contents
-//! into the base under the launch lock, before anything opens the vault
-//! (`anlg_storage::vault::consolidate_custom_vault`); a failed copy keeps the setting and is
-//! retried at the next start. A recorded folder that is missing, such as an unmounted drive, or
-//! is the base itself holds nothing to move, and shipping only drops the setting.
-
 use std::{
     fmt,
     path::{Path, PathBuf},
 };
 
-/// Notes and recordings that shipping's next start would move from a legacy custom folder into
-/// the base. Until it has, the library is split between the two folders.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UnfinishedMove {
     pub from: PathBuf,
@@ -32,7 +20,6 @@ impl fmt::Display for UnfinishedMove {
     }
 }
 
-/// The move shipping's next start would make into `base`, if any. Only reads.
 pub fn unfinished_move(base: &Path) -> Option<UnfinishedMove> {
     anlg_storage::vault::pending_vault_path(base, base).map(|from| UnfinishedMove {
         from,
@@ -68,9 +55,6 @@ mod tests {
         std::fs::write(folder.join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
     }
 
-    /// Every `vault_path` shipping can find at startup; an interrupted copy leaves the setting,
-    /// so it is the separate-folder case. The native app must refuse exactly when shipping's
-    /// consolidation would move notes into the base, and change nothing itself.
     #[test]
     fn refuses_exactly_when_shipping_would_still_move_notes() {
         for case in [
@@ -126,7 +110,6 @@ mod tests {
                     }
                 );
             }
-            // Once shipping has run, the library is in the base and nothing is pending.
             assert_eq!(unfinished_move(&base), None, "{case}");
         }
     }

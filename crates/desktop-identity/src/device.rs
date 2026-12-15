@@ -1,18 +1,11 @@
-//! How the desktop app identifies this device to CloudSync (`x-device-fingerprint`,
-//! `x-anarlog-device-name`). The fingerprint is machine-derived, so every channel and both
-//! desktop apps on one machine present the same device.
-
 pub use anlg_host::{fingerprint, fingerprint_from};
 
 const MAX_DEVICE_NAME_BYTES: usize = 128;
 
-/// The OS hostname as the device name, like shipping's `getDeviceIdentity`.
 pub fn device_name() -> Option<String> {
     sanitize_device_name(&gethostname::gethostname().to_string_lossy())
 }
 
-/// Printable ASCII, trimmed and capped. Matches `sanitizeDeviceName` in
-/// `apps/desktop/src/auth/cloudsync-credentials.ts`.
 pub fn sanitize_device_name(name: &str) -> Option<String> {
     let ascii: String = name
         .chars()
@@ -29,8 +22,6 @@ pub fn sanitize_device_name(name: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    /// `DefaultHasher` is unspecified across Rust releases; a change would make every user a
-    /// new sync device. The native app's workspace pins the same values on its toolchain.
     #[test]
     fn fingerprint_golden() {
         for (machine_uid, expected) in [

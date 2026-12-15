@@ -111,7 +111,6 @@ fn test_adapter_kind_from_url_and_languages() {
     use anlg_language::ISO639::*;
 
     let cases: &[(&str, &[anlg_language::ISO639], Option<&str>, AdapterKind)] = &[
-        // AnarlogCloud - always routes to Anarlog adapter (proxy owns provider selection)
         (
             "https://api.anarlog.so/stt",
             &[En],
@@ -154,7 +153,6 @@ fn test_adapter_kind_from_url_and_languages() {
             None,
             AdapterKind::Anarlog,
         ),
-        // AnarlogCloud - multi-language
         (
             "https://api.anarlog.so/stt",
             &[En, Es],
@@ -179,7 +177,6 @@ fn test_adapter_kind_from_url_and_languages() {
             None,
             AdapterKind::Anarlog,
         ),
-        // localhost proxy
         (
             "http://localhost:3001/stt",
             &[En],
@@ -192,14 +189,12 @@ fn test_adapter_kind_from_url_and_languages() {
             None,
             AdapterKind::Anarlog,
         ),
-        // localhost argmax
         (
             "http://localhost:50060/v1",
             &[En],
             None,
             AdapterKind::Argmax,
         ),
-        // Other local endpoints are custom Deepgram-compatible providers.
         (
             "http://localhost:8080/v1",
             &[En],

@@ -652,8 +652,6 @@ async fn e2ee_dirty_rows_migration_seeds_existing_domain_rows_and_tombstones() {
     .await
     .unwrap();
 
-    // Only the domain tables that exist before the dirty-rows migration can be
-    // seeded here; later tables are backfilled by their own trigger migrations.
     let backfilled_tables: Vec<&str> = E2EE_DOMAIN_TABLES
         .iter()
         .copied()
@@ -1022,8 +1020,6 @@ async fn e2ee_dirty_triggers_apply_to_initialized_cloudsync_tables() {
     )
     .await
     .unwrap();
-    // Tables created after this point in the migration history cannot be
-    // initialized here; their migrations run below.
     for table_name in E2EE_DOMAIN_TABLES
         .iter()
         .filter(|table_name| !matches!(**table_name, "synced_preferences" | "folders"))
@@ -1080,9 +1076,6 @@ async fn torn_e2ee_payload_hash_local_state_migration_is_repaired() {
         include_str!("../../migrations/20260816100100_e2ee_payload_hash_local_state.sql");
     let clean_db = test_db().await;
 
-    // A pre-transactional 1.4.10 runner force-quit mid-migration leaves the
-    // column dropped with no history row: either nothing recreated yet, or
-    // some views/triggers (including a non-IF-EXISTS trigger) already back.
     for cut_marker in [
         "CREATE VIEW e2ee_local_state_resolved",
         "CREATE TRIGGER e2ee_replica_payload_hash_update",
@@ -1132,7 +1125,6 @@ async fn torn_e2ee_payload_hash_local_state_migration_is_repaired() {
     }
 }
 
-// The prebuilt sqlite-sync extension only ships for these targets.
 #[cfg(any(
     all(test, target_os = "macos", target_arch = "aarch64"),
     all(test, target_os = "macos", target_arch = "x86_64"),
@@ -1184,8 +1176,6 @@ async fn torn_e2ee_payload_hash_repair_refreshes_the_cloudsync_schema_hash() {
     let migration_sql =
         include_str!("../../migrations/20260816100100_e2ee_payload_hash_local_state.sql");
 
-    // Reference: the same migration applied through the CloudsyncAlter runner
-    // records the schema hash of the post-drop e2ee_records table.
     let clean_dir = tempfile::tempdir().unwrap();
     let clean_hash = {
         let db = open_cloudsync_db(&clean_dir.path().join("app.db")).await;
@@ -1196,9 +1186,6 @@ async fn torn_e2ee_payload_hash_repair_refreshes_the_cloudsync_schema_hash() {
         hash
     };
 
-    // Torn 1.4.10 run: cloudsync_begin_alter dropped the change-tracking
-    // triggers, the ALTER plus part of the DDL committed, and the process died
-    // before cloudsync_commit_alter recorded the post-drop schema hash.
     let torn_dir = tempfile::tempdir().unwrap();
     let torn_path = torn_dir.path().join("app.db");
     {

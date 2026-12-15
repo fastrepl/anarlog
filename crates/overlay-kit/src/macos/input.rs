@@ -8,16 +8,10 @@ pub enum KeyModifier {
     Shift,
 }
 
-/// Whether this process currently has permission to post synthetic events.
 pub fn can_post_key_events() -> bool {
     CGPreflightPostEventAccess()
 }
 
-/// Post one modified key press directly to a macOS process.
-///
-/// The caller owns the application-specific virtual key code and modifier
-/// policy. This helper only validates that posting is possible and emits the
-/// matching key-down and key-up events.
 pub fn post_key_chord_to_pid(pid: i32, key_code: u16, modifiers: &[KeyModifier]) -> bool {
     if pid <= 0 || !can_post_key_events() {
         return false;

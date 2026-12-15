@@ -1,6 +1,3 @@
-//! Live checks against a running sync API and its Supabase replica. Deployment
-//! verification runs them with dedicated accounts; they are ignored otherwise.
-
 use std::collections::HashMap;
 
 use db_sync::{E2eeWitnessCancellation, E2eeWitnessClient, E2eeWitnessConfig};
@@ -52,8 +49,6 @@ async fn fresh_devices_converge_through_the_replica_and_other_accounts_stay_out(
         .expect("replica credentials name the personal workspace")
         .to_string();
 
-    // The compatibility endpoint must issue only replica credentials and turn
-    // away clients that do not advertise `accepted_replica`.
     let token_request = || {
         http.post(format!("{api}/sync/token"))
             .bearer_auth(&token_a)
@@ -73,8 +68,6 @@ async fn fresh_devices_converge_through_the_replica_and_other_accounts_stay_out(
     assert_eq!(upgraded["transport"], "replica");
     assert!(upgraded.get("token").is_none());
 
-    // Builds that predate the accepted replica are refused on the replica route
-    // too, so none keeps syncing after SQLite Cloud's retirement.
     let old_client = http
         .post(format!("{api}/sync/replica/credentials"))
         .bearer_auth(&token_a)
@@ -132,7 +125,6 @@ async fn fresh_devices_converge_through_the_replica_and_other_accounts_stay_out(
         .initialize_cancellable(reader.pool(), &key, &E2eeWitnessCancellation::default())
         .await
         .expect("a fresh device could not recover from the replica");
-    // Each pass applies a bounded batch; the workspace keeps every earlier run.
     while anlg_db_app::apply_received_e2ee_replica_changes_with_witness(reader.pool(), &keys, true)
         .await
         .unwrap()

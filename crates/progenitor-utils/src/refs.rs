@@ -2,8 +2,6 @@ use std::collections::{BTreeSet, VecDeque};
 
 use serde_json::Value;
 
-/// BFS from every `$ref` found under `paths`, expanding through schema
-/// definitions until the closure is complete.
 pub(crate) fn transitively_referenced_schemas(spec: &Value) -> BTreeSet<String> {
     let mut visited = BTreeSet::new();
     let mut queue = VecDeque::new();

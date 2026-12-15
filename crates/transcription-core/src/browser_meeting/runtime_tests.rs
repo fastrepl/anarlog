@@ -1,7 +1,3 @@
-//! The bridge over the real meeting runtime and audio router, through real Unix sockets. Only the
-//! native helper is faked: it pauses when the test lets its acknowledgement through and reports
-//! that on its event stream, also when nobody waits for the answer anymore, as the real one does.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -30,7 +26,6 @@ const APP: &str = "com.hyprnote.dev";
 #[derive(Default)]
 struct Helper {
     events: Mutex<Option<mpsc::UnboundedSender<MeetingCaptureEvent>>>,
-    /// Holds each pause until notified.
     pause_gate: Option<Arc<Notify>>,
     commands: Mutex<Vec<&'static str>>,
 }
@@ -44,7 +39,6 @@ impl Helper {
                 .lock()
                 .unwrap()
                 .push(if paused { "pause" } else { "resume" });
-            // The command is out: the helper applies it whether or not anyone waits.
             let gate = paused.then(|| helper.pause_gate.clone()).flatten();
             let (acked, ack) = tokio::sync::oneshot::channel();
             tokio::spawn(async move {
@@ -165,8 +159,6 @@ impl AudioProvider for Audio {
     }
 }
 
-/// The app's port as `meeting_browser.rs` wires it, over the real runtime and router. Stop is the
-/// record path's capture-aware stop, which ends exactly that capture.
 #[derive(Clone)]
 struct RuntimePort {
     router: Arc<MeetingAudioRouter>,
@@ -345,7 +337,6 @@ impl Setup {
         self.port.runtime()
     }
 
-    /// A native recording of the Meet call, the app's own or the extension's.
     fn record(&self, owner: LifecycleOwner) -> CaptureIdentity {
         let capture = self.runtime().begin("local", "note", owner).unwrap();
         self.port
@@ -384,7 +375,6 @@ fn peer() -> Peer {
 }
 
 fn endpoints() -> (tempfile::TempDir, std::path::PathBuf) {
-    // Short, so the socket path stays inside `sun_path`.
     let dir = tempfile::Builder::new()
         .prefix("bm")
         .tempdir_in("/tmp")
@@ -431,7 +421,6 @@ async fn send(tab: &mut (impl tokio::io::AsyncWrite + Unpin), message: serde_jso
         .unwrap();
 }
 
-/// A tab on the recorded call that follows the active recording.
 async fn follow(record: &EndpointRecord) -> tokio::net::UnixStream {
     let mut tab = hello(record).await;
     send(&mut tab, json!({"type": "meeting_start", "url": MEET})).await;
@@ -439,16 +428,11 @@ async fn follow(record: &EndpointRecord) -> tokio::net::UnixStream {
     tab
 }
 
-/// Turning the bridge off and on again quickly leaves the old bridge's cleanup to finish after the
-/// new one served a tab. The old cleanup lets go of its own links only: the new tab keeps its
-/// link and the recording it holds keeps going.
 #[tokio::test]
 async fn an_old_bridge_letting_go_never_touches_a_newer_bridges_tab() {
     let setup = setup(None);
     let capture = setup.record(LifecycleOwner::Extension);
 
-    // The old bridge holds a link no connection knew about (its start was cut short), and must
-    // let go of it by owner when it retires.
     let old = BrowserMeetingRoute::new(setup.port.clone());
     old.start(MEET, &peer()).await.unwrap();
 
@@ -467,7 +451,6 @@ async fn an_old_bridge_letting_go_never_touches_a_newer_bridges_tab() {
     send(&mut tab, json!({"type": "meeting_pause"})).await;
     assert_eq!(read_event(&mut tab).await.unwrap()["event"], "paused");
 
-    // Retired, the old bridge acts on nothing again.
     assert_eq!(
         old.start(MEET, &peer()).await.unwrap_err().code,
         RefusalCode::AppNotReady
@@ -476,7 +459,6 @@ async fn an_old_bridge_letting_go_never_touches_a_newer_bridges_tab() {
     assert_eq!(setup.stops(), vec![capture]);
 }
 
-/// A bridge turned off with its old link still current lets go of it the way the tab leaving does.
 #[tokio::test]
 async fn a_retiring_bridge_lets_go_of_a_link_no_connection_knew_by_owner() {
     let setup = setup(None);
@@ -493,15 +475,12 @@ async fn a_retiring_bridge_lets_go_of_a_link_no_connection_knew_by_owner() {
     let link = route.start(MEET, &peer()).await.unwrap().link;
     route.command(&link, Command::Pause).await.unwrap();
     route.retire().await;
-    // Whatever the helper still reports has landed.
     tokio::time::sleep(Duration::from_millis(20)).await;
     assert!(setup.runtime().is_current(&capture));
     assert!(!setup.paused(), "nothing in Anarlog's window resumes it");
     assert!(!setup.runtime().active().unwrap().linked);
 }
 
-/// A newer endpoint for the same app (the bridge turned on again, or another launch) replaced the
-/// record; the older one closing or dropping leaves that record for the native host to find.
 #[tokio::test]
 async fn an_older_endpoint_never_removes_a_newer_endpoints_record() {
     let setup = setup(None);
@@ -522,8 +501,6 @@ async fn an_older_endpoint_never_removes_a_newer_endpoints_record() {
     assert_eq!(record_of(&dir), None);
 }
 
-/// Closing never waits on a host that stopped reading, or one that never finished its hello or
-/// its frame: each connection still lets go of its tab by owner and ends within the close bound.
 #[tokio::test]
 async fn closing_ends_connections_whose_host_stopped_reading_or_stalled_mid_frame() {
     let setup = setup(None);
@@ -545,7 +522,6 @@ async fn closing_ends_connections_whose_host_stopped_reading_or_stalled_mid_fram
     let mut stalled_frame = hello(&record).await;
     stalled_frame.write_all(&64u32.to_le_bytes()).await.unwrap();
 
-    // The tab keeps asking and never reads the answers, until the app can't write to it anymore.
     let (mut reading, mut writing) = follow(&record).await.into_split();
     let sent = Arc::new(AtomicU64::new(0));
     let flooding = tokio::spawn({
@@ -576,7 +552,6 @@ async fn closing_ends_connections_whose_host_stopped_reading_or_stalled_mid_fram
     assert!(closing.elapsed() < Duration::from_secs(3));
     assert!(!setup.runtime().is_current(&capture));
     assert_eq!(setup.stops(), vec![capture]);
-    // The app hung up on each of them.
     let mut rest = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(2), reading.read_to_end(&mut rest)).await;
     assert!(read.is_ok());
@@ -586,9 +561,6 @@ async fn closing_ends_connections_whose_host_stopped_reading_or_stalled_mid_fram
     }
 }
 
-/// Turning the bridge off while the recorder still acknowledges a pause the tab asked for: the
-/// pause lands, and the app recording the tab lets go of is resumed rather than left paused with
-/// nothing in Anarlog's window to resume it.
 #[tokio::test]
 async fn closing_while_a_pause_is_acknowledged_leaves_the_app_recording_running() {
     let gate = Arc::new(Notify::new());
@@ -611,15 +583,12 @@ async fn closing_while_a_pause_is_acknowledged_leaves_the_app_recording_running(
     gate.notify_one();
     assert!(closing.await.unwrap());
     assert_eq!(read_event(&mut tab).await.unwrap()["event"], "detached");
-    // Whatever the helper still reports has landed.
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(setup.runtime().is_current(&capture));
     assert!(!setup.paused());
     assert!(setup.stops().is_empty());
 }
 
-/// The bridge's own cleanup after a slow close: it waits for a pause still being acknowledged
-/// before letting go, and resumes the app recording it kept.
 #[tokio::test]
 async fn retiring_waits_for_a_pause_still_being_acknowledged() {
     let gate = Arc::new(Notify::new());

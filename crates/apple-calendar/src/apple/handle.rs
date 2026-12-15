@@ -28,9 +28,6 @@ fn retry_backoff() -> ConstantBuilder {
 
 struct SendSyncStore(Retained<EKEventStore>);
 
-// SAFETY: EKEventStore is known to be safe to use across threads.
-// See: https://stackoverflow.com/a/21372672 and also: https://developer.apple.com/documentation/eventkit/ekeventstore/enumerateevents(matching:using:)
-// We enforce a single shared instance via OnceLock to prevent concurrent creation.
 unsafe impl Send for SendSyncStore {}
 unsafe impl Sync for SendSyncStore {}
 

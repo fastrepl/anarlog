@@ -181,20 +181,16 @@ impl StreamingProxyPlan {
         self
     }
 
-    /// Initial message for the second (speaker) upstream in split mode; defaults to `initial_message`.
     pub fn split_initial_message(mut self, message: impl Into<String>) -> Self {
         self.split_initial_message = Some(std::sync::Arc::new(message.into()));
         self
     }
 
-    /// Upstream acknowledgement each upstream must emit before client payloads are forwarded.
     pub fn upstream_readiness(mut self, readiness: UpstreamEvent) -> Self {
         self.upstream_readiness = Some(readiness);
         self
     }
 
-    /// Upstream message after which a split upstream is treated as cleanly closed, even if the
-    /// provider keeps the socket open (e.g. DashScope `task-finished`).
     pub fn upstream_completion(mut self, completion: UpstreamEvent) -> Self {
         self.upstream_completion = Some(completion);
         self
@@ -226,7 +222,6 @@ impl StreamingProxyPlan {
         self
     }
 
-    /// Client message filter for the second (speaker) upstream in split mode; defaults to `client_message_filter`.
     pub fn split_client_message_filter(mut self, filter: ClientMessageFilter) -> Self {
         self.split_client_message_filter = Some(filter);
         self

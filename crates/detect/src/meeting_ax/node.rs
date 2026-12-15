@@ -170,8 +170,6 @@ pub(super) fn nodes_show_remote_screen_share(nodes: &[AxNode]) -> bool {
         .any(|node| node_labels(node).any(label_indicates_remote_screen_share))
 }
 
-// Someone else's share is what the meeting window shows; our own share only
-// shows a "you are presenting" placeholder, so it is not worth capturing.
 pub(super) fn label_indicates_remote_screen_share(label: &str) -> bool {
     let label = label.trim().to_lowercase().replace('\u{2019}', "'");
     let label = label.strip_suffix(", selected").unwrap_or(&label);

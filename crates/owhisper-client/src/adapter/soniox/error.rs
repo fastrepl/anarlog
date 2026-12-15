@@ -1,5 +1,3 @@
-// https://soniox.com/docs/stt/rt/error-handling
-
 use serde::Deserialize;
 
 use crate::error_detection::ProviderError;
