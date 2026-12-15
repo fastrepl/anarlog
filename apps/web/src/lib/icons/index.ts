@@ -1,3 +1,6 @@
+// Brand marks for public pages, bundled so no page requests icon data at
+// runtime. Sources and licenses: PROVENANCE.md.
+
 export const simpleIconsApple = {
   width: 24,
   height: 24,

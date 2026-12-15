@@ -433,6 +433,7 @@ function quoteRule(pattern: RegExp, replacement: string) {
   });
 }
 
+// Ported from char's editor taskListRule.
 function taskListRule() {
   return new InputRule(/^\s*\[([ xX]?)\]\s$/, (state, match, start, end) => {
     const $start = state.doc.resolve(start);

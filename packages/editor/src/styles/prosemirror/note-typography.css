@@ -1,3 +1,5 @@
+/* Note typography, ported from char's editor-core styles. */
+
 .note-typography {
   font-size: var(--note-editor-font-size, 1rem);
   line-height: 1.5;
