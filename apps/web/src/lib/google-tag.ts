@@ -42,8 +42,6 @@ function getGoogleTagState(win: Window): GoogleTagState {
   return state;
 }
 
-// Google Analytics otherwise reports the full referring address, which can
-// carry a search, a profile or a token. Send only the referring site.
 function referringSite(referrer: string) {
   try {
     return referrer ? new URL(referrer).origin : "";
@@ -52,8 +50,6 @@ function referringSite(referrer: string) {
   }
 }
 
-// Google Ads reads these from the address itself to credit a conversion. They
-// are the only query keys it may see, so it stays off when any other is there.
 const AD_CLICK_PARAMETERS = [
   "gclid",
   "gbraid",
@@ -64,14 +60,8 @@ const AD_CLICK_PARAMETERS = [
   "gad_campaignid",
 ];
 
-// Google Analytics' site search reads these from the address itself and
-// reports their values as search terms.
 const SITE_SEARCH_PARAMETERS = ["q", "s", "search", "query", "keyword"];
 
-// Google tags otherwise read the full address, which can carry codes, ids and
-// campaign parameters. They get the page with identifier-like path segments
-// masked and no query. Google Ads also gets its click parameters, which it
-// needs to credit a conversion.
 function pageLocation({ clickIds }: { clickIds: boolean }) {
   const { origin, pathname, search } = window.location;
   const params = new URLSearchParams(search);
@@ -94,8 +84,6 @@ export function googleAdsPageFields() {
   };
 }
 
-// Enhanced measurement events such as scrolls read the page set here, so keep
-// it at the current route after client-side navigation.
 function setGooglePageLocation() {
   if (typeof window === "undefined") return;
   (window as GoogleTagWindow).gtag?.("set", {
@@ -111,7 +99,6 @@ export function buildGoogleConsentState(consent: ConsentState) {
     analytics_storage: analyticsConsent,
     ad_storage: adsConsent,
     ad_user_data: adsConsent,
-    // Marketing consent covers conversion measurement, never ad personalization.
     ad_personalization: "denied",
   } as const;
 }
@@ -184,7 +171,6 @@ export function configureGoogleTag({
   if (marketingEnabled) configureGoogleAds(gtag);
 }
 
-// Runs after each client-side navigation.
 export function updateGoogleTagRoute({
   analyticsEnabled,
   marketingEnabled,
@@ -199,15 +185,6 @@ export function updateGoogleTagRoute({
   if (marketingEnabled) configureGoogleAds(gtag);
 }
 
-// Google's tags report the real address in pings that ignore page_location:
-// their sampled diagnostics send the path, Google Analytics' site search sends
-// the search terms, and Google Ads' page-load ping sends the path, the query
-// and the referrer's path. So each tag loads, and is configured once its
-// script has loaded, only while the address has no identifier in its path and
-// is neither private nor an admin page. Google Analytics also waits for an
-// address without site-search terms, and Google Ads for one whose query holds
-// only its click parameters and a referrer that is a bare site or one of our
-// own routes without an identifier.
 function hasIdentifier(pathname: string) {
   return (
     normalizePath(pathname) !== pathname || /^\/invite(\/|$)/i.test(pathname)
@@ -254,8 +231,6 @@ function googleAdsRouteBlocked(address: URL) {
   }
 }
 
-// True when Google Ads can't take a conversion here: it isn't configured or
-// loading on this page, or the consent or the address doesn't allow it.
 export function googleAdsBlocked() {
   if (typeof window === "undefined") return false;
   const state = getGoogleTagState(window);
@@ -266,8 +241,6 @@ export function googleAdsBlocked() {
   );
 }
 
-// Runs the callback once Google Ads' script has loaded or failed, right away
-// when it isn't loading, so a conversion made while it loads isn't lost.
 export function whenGoogleAdsReady(callback: () => void) {
   if (
     typeof window === "undefined" ||
@@ -281,9 +254,6 @@ export function whenGoogleAdsReady(callback: () => void) {
   script?.addEventListener("error", callback, { once: true });
 }
 
-// A tag script still loading runs Google's diagnostics against whatever address
-// the page has once it arrives, so it must not arrive at an address that tag
-// must not see.
 export function loadingGoogleTagForbids(href: string) {
   if (typeof window === "undefined") return false;
   const state = getGoogleTagState(window);
@@ -336,8 +306,6 @@ function configureGoogleAds(gtag: (...args: unknown[]) => void) {
   });
 }
 
-// Each tag gets its own script, so its configuration is read only after the
-// script has loaded, by which time the visitor may be on another route.
 function loadGoogleTagScript(tagId: string, onLoad: () => void) {
   const state = getGoogleTagState(window);
   if (state.loadedTags.has(tagId)) {

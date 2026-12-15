@@ -1,32 +1,12 @@
-/* Note typography, ported from char's editor-core styles.
- *
- * Shared by every surface that renders note content: the ProseMirror note
- * editor AND the Streamdown streaming view both put `.note-typography` on
- * their root, so the streaming enhanced note and the persisted editor render
- * identically and the swap between them is pixel-stable.
- *
- * Editor-only interaction styling (block-row hover backdrop, negative row
- * margins, placeholder, focus backdrop, caret) scopes to
- * `.note-typography.prosemirror-editor`. Non-editor containers (Streamdown)
- * get the same text column without the row treatment.
- *
- * Colors ride the shadcn `--color-*` token contract; every var() carries a
- * literal fallback for surfaces that do not define it (web share pages). */
-
 .note-typography {
   font-size: var(--note-editor-font-size, 1rem);
   line-height: 1.5;
 }
 
-/* Shared vertical rhythm; the editor adds the hover-row inset on top so the
- * text column stays at the same x in both contexts. */
 .note-typography > * {
   padding-block: 0.125em;
 }
 
-/* The inset is `rem`, not `em`: it has to cancel against the scroll
- * container's fixed `px-3`, so it must not scale with the block's own font
- * size. */
 .note-typography.prosemirror-editor > * {
   transition: background-color 120ms ease;
   margin-inline: -0.75rem;
@@ -34,15 +14,12 @@
   padding-inline: 0.75rem;
 }
 
-/* font-size is explicit, not inherited: web's `@layer base` sets `p` to
- * 1.3rem, and a direct match beats inheritance from the container. */
 .note-typography p {
   margin-block: 0;
   font-size: inherit;
   line-height: 1.5;
 }
 
-/* Document hierarchy is proportional to the base size. */
 .note-typography h1 {
   font-weight: 700;
   font-size: 1.25em;
@@ -66,14 +43,12 @@
   color: inherit;
 }
 
-/* First-line session title. */
 .note-typography.note-title-editor > h1:first-child {
   font-size: 1.5rem;
   line-height: 1.875rem;
   margin-bottom: 1rem;
 }
 
-/* Lists. Hide native `::marker` and draw our own via `::before`. */
 .note-typography ul,
 .note-typography ol {
   margin-block: 0;
@@ -82,15 +57,12 @@
   list-style: none;
 }
 
-/* Unordered markers cycle by depth: filled squircle -> hollow squircle -> square. */
 .note-typography ul:not([data-type="taskList"]) {
   & > li::before {
     position: absolute;
     top: calc(0.125em + 0.75em);
     left: 0.5em;
     transform: translate(-50%, -50%);
-    /* Border-box so the hollow variant's border draws inward and every
-     * marker shape keeps the same outer size. */
     box-sizing: border-box;
     border: 0 solid currentColor;
     border-radius: 50%;
@@ -159,7 +131,6 @@
   left: calc(0.5em + 0.75rem);
 }
 
-/* Ordered markers cycle by depth: decimal -> lower-alpha -> lower-roman. */
 .note-typography ol {
   counter-reset: ol-counter;
 
@@ -212,9 +183,6 @@
   left: 0.75rem;
 }
 
-/* Li layout. In the editor the margin extends past the text column for the
- * hover backdrop and padding compensates; outside it the padding alone
- * produces the same 1.5em indent. */
 .note-typography li {
   position: relative;
   margin-block: 0;
@@ -236,8 +204,6 @@
   padding-left: calc(1.5em + 0.75rem);
 }
 
-/* Guide rail centered under the parent li marker. Second selector handles
- * task-item's content `<div>`. */
 .note-typography li > :where(ul, ol),
 .note-typography li > div > :where(ul, ol) {
   position: relative;
@@ -298,9 +264,6 @@
   );
 }
 
-/* Outer margin so the filled background clears neighbouring text by the same
- * gap two plain paragraphs leave between them. `pre` is the only element here
- * carrying a margin, so this is also the only pair that can double up. */
 .note-typography pre {
   margin-block: 0.5em;
   border-radius: 0.375rem;
@@ -332,26 +295,14 @@
   }
 }
 
-/* Adjacent margins collapse in the editor's block flow but not in the streaming
- * surface, which puts `flex flex-col` on this same scope. Dropping the second
- * block's top margin leaves one 0.5em gap in both, keeping the swap stable. */
 .note-typography pre + pre {
   margin-block-start: 0;
 }
 
-/* base.css zeroes the first child's top margin, but only under
- * `.prosemirror-editor`, so streaming would start a leading code block 0.5em
- * lower than the editor does. `pre` is the only element with a top margin, so
- * this is the whole divergence. */
 .note-typography > :first-child {
   margin-block-start: 0;
 }
 
-/* In the editor, the hover-row rule (higher specificity than the element
- * rules above) would drag these blocks into the -0.75rem row inset. Their
- * visible left edge — quote border, code background, hr — belongs at the text
- * column, aligned with plain text. That rule's radius also rounds off the ends
- * of the quote border, so it is reset here too. */
 .note-typography.prosemirror-editor blockquote {
   margin-inline-start: 0;
   border-radius: 0;
@@ -431,8 +382,6 @@
   background-color: var(--color-pink-200, #fbcfe8);
 }
 
-/* Highlight backgrounds stay on the light -200 palette in dark mode, so the
- * inherited light foreground would wash out — pin dark text instead. */
 .dark .note-typography mark {
   color: #1c1917;
 }
@@ -443,7 +392,6 @@
   height: auto;
 }
 
-/* Editor-only: caret, placeholder, focus backdrop. */
 .note-typography.prosemirror-editor {
   caret-color: var(--color-foreground, #374151);
 }
@@ -455,8 +403,6 @@
   color: var(--color-muted-foreground, #9ca3af);
 }
 
-/* Innermost block under the caret gets a subtle backdrop; `.is-empty`
- * excluded so the placeholder shows. */
 :is(.note-typography.prosemirror-editor li, .note-typography.prosemirror-editor
   > *):not(.is-empty):focus-within:not(:has(li:focus-within)) {
   background-color: color-mix(

@@ -14,8 +14,6 @@ export type CommentAnchorsEvent =
 
 type CommentAnchorsState = {
   decorations: DecorationSet;
-  // Canonical ranges mapped through every transaction; decorations are a
-  // render artifact and may fragment, so ranges are never derived from them.
   anchors: CommentAnchorInput[];
   activeId: string | null;
 };
@@ -28,11 +26,6 @@ export const commentAnchorsPluginKey = new PluginKey<CommentAnchorsState>(
   "commentAnchors",
 );
 
-/**
- * Highlights comment-anchored ranges. Anchors and the active highlight are
- * controlled after mount through transaction metadata (the editor never
- * reconfigures plugins), via setCommentAnchors / setActiveCommentAnchor.
- */
 export function commentAnchorsPlugin(options?: {
   onEvent?: (event: CommentAnchorsEvent) => void;
 }): Plugin<CommentAnchorsState> {
@@ -138,9 +131,6 @@ function dispatchCommentAnchorsMeta(
   view: EditorView,
   meta: CommentAnchorsMeta,
 ) {
-  // Callers push these from useEffect / callback refs. react-prosemirror
-  // wrap view.dispatch in flushSync unless the transaction is marked async;
-  // decorations do not need a synchronous React flush.
   view.dispatch(
     view.state.tr.setMeta("async", true).setMeta(commentAnchorsPluginKey, meta),
   );
@@ -160,14 +150,12 @@ export function setActiveCommentAnchor(
   dispatchCommentAnchorsMeta(view, { type: "active", commentId });
 }
 
-/** Current anchor ranges, mapped through any edits since they were set. */
 export function getCommentAnchorRanges(
   state: EditorState,
 ): CommentAnchorInput[] {
   return commentAnchorsPluginKey.getState(state)?.anchors ?? [];
 }
 
-/** Viewport coordinates for each anchor, for aligning side cards. */
 export function getCommentAnchorScreenPositions(
   view: EditorView,
 ): Array<CommentAnchorInput & { top: number; bottom: number; left: number }> {
@@ -183,7 +171,6 @@ export function getCommentAnchorScreenPositions(
   });
 }
 
-/** Viewport rectangle spanning the current selection, for floating UI. */
 export function getSelectionScreenRect(
   view: EditorView,
 ): { left: number; top: number; right: number; bottom: number } | null {

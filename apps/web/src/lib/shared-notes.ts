@@ -748,12 +748,6 @@ const FILE_ATTACHMENT_EDITOR_ATTRS = new Set([
 const CLIP_EDITOR_ATTRS = new Set(["src", "sharedAttachmentId"]);
 const LINK_EDITOR_ATTRS = new Set(["href", "target"]);
 
-/**
- * Strips editor-only default attributes and normalizes supported shared-note
- * nodes and marks to the canonical shape accepted by the web-edit API
- * (`crates/api-sync/src/snapshot.rs`). Unsupported nodes, marks, or unexpected
- * attributes are left intact so the API still rejects non-editable content.
- */
 export function canonicalizeSharedNoteWebEditBody(
   body: unknown,
   allowedAttachmentIds?: ReadonlySet<string>,

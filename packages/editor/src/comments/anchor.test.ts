@@ -108,7 +108,6 @@ describe("captureCommentAnchor", () => {
     const document = doc(paragraph("first block"), paragraph("second block"));
     const index = buildDocTextIndex(document);
     const separator = index.text.indexOf(ANCHOR_BLOCK_SEPARATOR);
-    // Selection starts at the end of block one, before the separator.
     const from = index.endPosAt(separator);
     const to = index.endPosAt(index.text.indexOf("second") + "second".length);
 
@@ -133,7 +132,6 @@ describe("captureCommentAnchor", () => {
     );
     const index = buildDocTextIndex(document);
     const start = index.text.indexOf("one");
-    // Selection ends on the literal newline inside the code block.
     const end = index.text.indexOf("\nline two", start) + 1;
     const anchor = captureCommentAnchor(
       document,

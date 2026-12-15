@@ -176,10 +176,6 @@ export const ResizableImageView = forwardRef<
 
   const isSelected = useIsNodeSelected();
 
-  // we register all resize event handlers during resize start and unregister them on resize end.
-  // all drag state lives inside this callback scope.
-  // during a drag, draftWidth is a pixel value for immediate visual feedback.
-  // once the drag ends, draftWidth resets to null and we calculate and persist the percentage as attributes.
   const handleResizeStart = useCallback(
     (
       direction: "left" | "right",

@@ -26,7 +26,6 @@ export function forgetAuthFlowContext() {
   } catch {}
 }
 
-// Inlined into <head> via toString(), so it must stay self-contained.
 export function redirectRootAuthReturn(now = Date.now()) {
   const storageKey = "anarlog.auth-flow-context";
   const maxAgeMs = 15 * 60_000;
@@ -35,8 +34,6 @@ export function redirectRootAuthReturn(now = Date.now()) {
 
   const params = new URLSearchParams(location.search);
   if (!params.has("error") && !params.has("error_code")) {
-    // Prerendered "/" never runs its beforeLoad, so forward success returns
-    // here with their own params only (no saved context).
     const target =
       params.get("token_hash") && params.get("type")
         ? "/confirm-auth/"
@@ -79,7 +76,6 @@ export function redirectRootAuthReturn(now = Date.now()) {
   } catch {}
 
   document.documentElement.style.visibility = "hidden";
-  // A failed OAuth return restarts sign-in instead of showing an error page.
   const retry = new URLSearchParams();
   const flow = params.get("flow") === "desktop" ? "desktop" : "web";
   retry.set("flow", flow);

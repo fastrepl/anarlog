@@ -35,7 +35,6 @@ function configureOgFonts() {
 `,
   );
   process.env.FONTCONFIG_FILE = runtimeConfigPath;
-  // Use bundled fonts on macOS too, instead of Pango's CoreText backend.
   process.env.PANGOCAIRO_BACKEND = "fc";
 }
 

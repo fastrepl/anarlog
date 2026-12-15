@@ -18,9 +18,6 @@ function safeIdentifier(value) {
     : undefined;
 }
 
-// A deployed bundle's path holds no request or user data, and Sentry needs it to match the frame
-// to the source map uploaded under the bundle's debug ID. Vercel runs the bundle from /var/task;
-// any other path belongs to a local or unknown machine.
 function isDeployedSource(value) {
   return typeof value === "string" && DEPLOYED_SOURCE_RE.test(value);
 }

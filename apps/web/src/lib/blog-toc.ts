@@ -92,21 +92,18 @@ function collectH2Headings(node: unknown, headings: BlogHeading[]): void {
   }
 }
 
-/** Extracts top-level `h2` headings with non-empty `id` attributes from a HAST tree. */
 export function extractBlogHeadingsFromHast(tree: unknown): BlogHeading[] {
   const headings: BlogHeading[] = [];
   collectH2Headings(tree, headings);
   return headings;
 }
 
-/** Rehype plugin that appends extracted `h2` headings into `headings` after slug generation. */
 export function rehypeExtractH2Headings(headings: BlogHeading[]) {
   return (tree: unknown): void => {
     headings.push(...extractBlogHeadingsFromHast(tree));
   };
 }
 
-/** Returns whether a blog article has enough sections to show a table of contents. */
 export function shouldRenderBlogToc(
   headings: ReadonlyArray<BlogHeading>,
 ): boolean {

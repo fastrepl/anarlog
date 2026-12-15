@@ -131,7 +131,6 @@
 }
 
 @theme {
-  /* ── Typography ──────────────────────────────── */
   --font-sans:
     "Geist", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
     sans-serif;
@@ -141,18 +140,14 @@
   --font-hand: var(--font-mono);
   --font-note: "Reenie Beanie", cursive;
 
-  /* ── Layout ──────────────────────────────────── */
   --breakpoint-laptop: 72rem;
   --breakpoint-wide: 87.5rem;
 
-  /* ── Animations ──────────────────────────────── */
-  /* Near-instant UI motion: transitions stay functional, never decorative. */
   --default-transition-duration: 70ms;
   --animate-ios-opacity-spin: ios-opacity-spin 1s linear infinite;
   --animate-anarlog-dancing-stick: anarlog-dancing-stick 1s ease-in-out
     infinite;
 
-  /* ── Colors: greys ────────────────────────────── */
   --grey-900: oklch(0.3 0.0197 81.53);
   --grey-700: oklch(0.4922 0.0127 67.79);
   --grey-600: oklch(0.6182 0.0018 67.8);
@@ -160,36 +155,26 @@
   --grey-300: oklch(0.9213 0.0027 106.45);
   --grey-100: oklch(0.9558 0.0045 78.3);
 
-  /* ── Colors: backgrounds ─────────────────────── */
   --color-page: #f2f1ef;
   --color-surface: #ffffff;
   --color-surface-subtle: var(--grey-100);
 
-  /* ── Colors: foreground / text ───────────────── */
   --color-fg: var(--grey-900);
   --color-fg-muted: var(--grey-500);
   --color-fg-secondary: var(--grey-600);
 
-  /* Shim for shared components (e.g. @anlg/pricing's PlanFeatureList) that
-     use shadcn-style semantic tokens. Without these, `text-foreground` /
-     `text-muted-foreground` resolve to no color at all on the marketing
-     site (this stylesheet never defines them otherwise), so that text
-     rendered near-black instead of this site's warm-grey palette. */
   --color-foreground: var(--color-fg);
   --color-muted-foreground: var(--color-fg-secondary);
 
-  /* ── Colors: borders ─────────────────────────── */
   --color-border: var(--grey-500);
   --color-border-subtle: var(--grey-300);
   --color-border-bright: oklch(0.5959 0.0333 78.6);
   --color-border-active: oklch(0.9213 0.0027 106.45);
 
-  /* ── Colors: brand ───────────────────────────── */
   --color-brand-dark: #57534e;
   --brand-yellow: oklch(0.9484 0.0672 90.6);
   --color-ink: #0059ff;
 
-  /* ── Shadows ─────────────────────────────────── */
   --shadow-ring: 0 0 0 1px var(--color-border);
   --shadow-ring-left: -1px 0 0 1px var(--color-border);
 }

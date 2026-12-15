@@ -1,6 +1,3 @@
-// Service logos for the signed-in web app, kept apart from ./index.ts so public
-// pages don't load them. Sources and licenses: PROVENANCE.md.
-
 export const logosClose = {
   width: 256,
   height: 256,
@@ -110,7 +107,6 @@ export const simpleIconsFathom = {
 };
 
 export const thesvgColorAttio = {
-  // MIT requires the notice to ship with the icon, and minification strips comments.
   license:
     'thesvg (https://github.com/glincker/thesvg)\n\nMIT License\n\nCopyright (c) 2025 thesvg.org\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the "Software"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.',
   width: 32,

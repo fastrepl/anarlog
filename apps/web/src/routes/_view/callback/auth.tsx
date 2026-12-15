@@ -77,7 +77,6 @@ const validateSearch = z.object({
 });
 
 export const Route = createFileRoute("/_view/callback/auth")({
-  // Exchange from a same-origin request after Safari's cross-site return.
   ssr: false,
   validateSearch,
   component: Component,

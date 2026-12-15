@@ -8,7 +8,6 @@ type Event = Record<string, unknown> & { kind: string };
 
 const LIT = "border: 4px solid rgb(26, 115, 232)";
 
-/** A Meet call's grid, shaped as Meet marks it: one tile per participant, the person's own named. */
 function call(lit: string | null, count = 3) {
   const tile = (id: string, name: string, self = false) => `
     <div data-participant-id="${id}">
@@ -47,7 +46,6 @@ function start() {
     JSON,
     chrome: { runtime: { sendMessage } },
   });
-  // Each recording injects the script into the tab again.
   const inject = () => vm.runInContext(script, tab);
   inject();
   const stop = () => vm.runInContext("anarlogMeetingSpeakers.stop()", tab);
@@ -82,7 +80,6 @@ it("tells who Meet lights as speaking, the roster with the person's own tile, an
   vi.advanceTimersByTime(200);
   call("spaces/s/devices/3");
   vi.advanceTimersByTime(200);
-  // Unchanged reads say nothing until the next heartbeat.
   vi.advanceTimersByTime(1_000);
   expect(sent).toEqual([
     expect.objectContaining({
@@ -149,7 +146,6 @@ it("tells the next recording in the same tab who is lit and who is here, from it
   });
   sent.length = 0;
   vi.advanceTimersByTime(1_000);
-  // One reader still: unchanged reads say nothing.
   expect(sent).toEqual([]);
 });
 
@@ -171,7 +167,6 @@ it("stops reading once the extension is gone", async () => {
 it("stops reading, without throwing on every read, when Chrome refuses the send outright", () => {
   call(null);
   const { sendMessage } = start();
-  // An orphaned content script's `sendMessage` throws at once rather than rejecting.
   sendMessage.mockImplementation(() => {
     throw new Error("Extension context invalidated.");
   });

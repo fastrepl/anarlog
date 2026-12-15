@@ -149,16 +149,10 @@ export function consumeDesktopAuthHandoff(
   return null;
 }
 
-// Admin pages load no third-party tags.
 export function isAdminPathname(pathname: string) {
   return canonicalPath(pathname).startsWith("/admin");
 }
 
-// The router matches paths percent-decoded (each valid escape, even next to
-// a malformed one; %2F stays data), case-insensitively, with repeated slashes
-// collapsed and without trailing slashes, so /RESET-PASSWORD/ or
-// //reset-password/ render the reset page. Compare the same way, or such an
-// address would count as public.
 function canonicalPath(pathname: string) {
   const path = decodePath(pathname)
     .toLowerCase()

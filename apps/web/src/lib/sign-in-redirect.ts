@@ -1,5 +1,3 @@
-// Search params for sending a signed-out /app visitor to /auth and back.
-// The iOS app's marker rides along so its sign-in shows no trial offer.
 export function signInRedirectSearch(
   pathname: string,
   search: Record<string, unknown>,

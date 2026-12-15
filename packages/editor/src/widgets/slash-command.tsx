@@ -37,9 +37,6 @@ import { cn } from "@anlg/utils";
 import { schema } from "../note/schema";
 import { createTaskItemAttrs } from "../tasks";
 
-// ---------------------------------------------------------------------------
-// Slash command items
-// ---------------------------------------------------------------------------
 export interface SlashCommandItem {
   id: string;
   label: string;
@@ -209,9 +206,6 @@ const SLASH_COMMANDS: SlashCommandItem[] = [
   },
 ];
 
-// ---------------------------------------------------------------------------
-// Derive slash command state from EditorState (no plugin needed)
-// ---------------------------------------------------------------------------
 interface SlashCommandState {
   query: string;
   from: number;
@@ -252,9 +246,6 @@ function filterCommands(query: string): SlashCommandItem[] {
   );
 }
 
-// ---------------------------------------------------------------------------
-// React component
-// ---------------------------------------------------------------------------
 export function SlashCommandMenu() {
   const popupRef = useRef<HTMLDivElement>(null);
   const cleanupRef = useRef<(() => void) | null>(null);

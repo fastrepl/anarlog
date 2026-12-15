@@ -20,11 +20,6 @@ export type CommentAnchor = {
 
 export type ResolvedAnchorRange = { from: number; to: number };
 
-/**
- * Captures a quote anchor for the selected range. Returns null when the
- * selection has no anchorable text (empty, or only leaf placeholders) or is
- * longer than MAX_ANCHOR_QUOTE_LENGTH — callers hide the comment affordance.
- */
 export function captureCommentAnchor(
   doc: PMNode,
   from: number,
@@ -35,10 +30,6 @@ export function captureCommentAnchor(
   const index = buildDocTextIndex(doc);
   let fromIndex = index.indexAt(from);
   let toIndex = index.indexAt(to);
-  // Trim boundary block separators: a quote stored with one would stop
-  // matching when the neighboring block changes, even though every visibly
-  // selected character still exists. Real newlines inside code blocks are
-  // content and must be kept, so this checks positions, not characters.
   while (fromIndex < toIndex && index.isSeparatorAt(fromIndex)) fromIndex += 1;
   while (toIndex > fromIndex && index.isSeparatorAt(toIndex - 1)) toIndex -= 1;
   const quoteExact = index.text.slice(fromIndex, toIndex);
@@ -62,12 +53,6 @@ export function captureCommentAnchor(
   };
 }
 
-/**
- * Resolves an anchor against a document. The hint fast path is only trusted
- * when the revision matches AND the hinted slice still equals the quote;
- * otherwise the quote is searched. Several occurrences are disambiguated by
- * prefix/suffix overlap; a tie resolves to null (unanchored) — never a guess.
- */
 export function resolveCommentAnchor(
   doc: PMNode,
   anchor: CommentAnchor,
@@ -128,7 +113,6 @@ export function resolveCommentAnchor(
   return from < to ? { from, to } : null;
 }
 
-/** Batch resolution that builds the text index once. */
 export function resolveCommentAnchors<
   T extends { commentId: string; anchor: CommentAnchor | null },
 >(

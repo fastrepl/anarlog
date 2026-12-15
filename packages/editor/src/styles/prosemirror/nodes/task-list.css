@@ -1,9 +1,3 @@
-/* Task lists (note surfaces only). DOM: ul[data-type="taskList"] > li >
- * label.task-checkbox-label + div(content). The checkbox sits in the list
- * marker column like a bullet; content flows at the standard text column.
- * Colors ride the --color-* tokens so dark mode needs no overrides. */
-
-/* Base label box — also used outside task lists (session rows). */
 .note-typography .task-checkbox-label {
   position: relative;
   display: inline-flex;
@@ -109,8 +103,6 @@
   }
 }
 
-/* Checked: fade only the content (the checkbox keeps its real foreground
- * color) and grow a strikethrough across the task text. */
 .note-typography ul[data-type="taskList"] > li[data-checked="true"] > div {
   opacity: 0.5;
 }

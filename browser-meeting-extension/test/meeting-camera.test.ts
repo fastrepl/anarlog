@@ -11,10 +11,6 @@ const source = readFileSync(
 
 type MeetingCamera = { select(name: string): Promise<string>; cancel(): void };
 
-/**
- * A Meet call page whose More options menu opens Settings, with a Video tab holding a camera
- * picker that lists `cameras` and shows the one in use in its label.
- */
 function meetPage(
   options: { inCall?: boolean; cameras?: string[]; current?: string } = {},
 ) {
@@ -93,7 +89,6 @@ function install(): MeetingCamera {
 
 async function select(camera: MeetingCamera, name: string) {
   const result = camera.select(name);
-  // Past the ten minutes it waits for the person to join.
   await vi.advanceTimersByTimeAsync(11 * 60_000);
   return result;
 }
@@ -153,7 +148,6 @@ it("does nothing once the recording stops before it acts", async () => {
 it("tries once per call, so a later recording keeps the camera the person picked", async () => {
   const page = meetPage();
   expect(await select(install(), "Anarlog Camera")).toBe("switched");
-  // The person switches back by hand, then records again in the same call.
   page.layer.innerHTML = "";
   expect(await select(install(), "Anarlog Camera")).toBe("already_tried");
   expect(page.picks).toEqual(["Anarlog Camera"]);

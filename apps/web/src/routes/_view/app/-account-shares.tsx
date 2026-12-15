@@ -52,8 +52,6 @@ export function SharedNotesSection() {
       publishedAt: string;
       shareId: string;
     } | null,
-    // Skip the SSR fetch: this data is session-scoped and better fetched
-    // client-side like the rest of the account queries.
     enabled: typeof window !== "undefined",
     queryFn: async ({ pageParam }) => {
       const result = await listMyManagedShares({

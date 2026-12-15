@@ -1,4 +1,3 @@
-// Legacy browser IDs may already be linked to accounts, even if locally anonymous.
 export const ANALYTICS_IDENTITY_COOKIE = "anlg_analytics_identity_v2";
 export const ANALYTICS_IDENTITY_MAX_AGE_SECONDS = 60 * 60 * 24 * 365;
 
@@ -67,7 +66,6 @@ export function serializeAnalyticsIdentity(identity: AnalyticsIdentity) {
   });
 }
 
-/** Keeps private-route events on an anonymous browser identity. */
 export function createPrivateRouteIdentity(
   store: {
     read: () => AnalyticsIdentity;
@@ -109,7 +107,6 @@ export function createPrivateRouteIdentity(
       return anonymousId;
     },
 
-    /** Rotates the anonymous identity when an authenticated session ends. */
     signOut(postHogDistinctId: string | null) {
       const identity = store.read();
       if (!identity.postHogId && !identity.legacyIdentified) {

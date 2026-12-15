@@ -1,5 +1,3 @@
-// Old object paths that now live elsewhere in the bucket. Old URLs from posts, search
-// engines and other sites keep working through a permanent redirect.
 export const MOVED_ASSETS: Record<string, string> = {
   "blog/articles/ai-meeting-summary-tools/summary-10.webp":
     "blog/library/products/meetgeek/meeting-insights/2026-08-27-meeting-analysis.webp",

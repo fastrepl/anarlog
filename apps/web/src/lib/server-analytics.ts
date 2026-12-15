@@ -122,15 +122,6 @@ function createRequestIdentityStore() {
   };
 }
 
-/**
- * Ends the signed-in analytics identity for this browser.
- *
- * A hard navigation to `/callback/signout` redirects from the server, so
- * `posthog.reset()` never runs and the posthog-js anonymous id outlives the
- * session still tied to the user who just left. Dropping the record entirely
- * would let the next sign-in merge that id into a second person, so the claim
- * is kept and a fresh anonymous id takes over for later events.
- */
 export function clearServerAnalyticsIdentity() {
   const claimed = createPrivateRouteIdentity(
     createRequestIdentityStore(),
@@ -141,14 +132,7 @@ export function clearServerAnalyticsIdentity() {
   }
 }
 
-/**
- * Compatibility no-op kept at auth call sites. Server auth flows do not merge
- * the browser's anonymous analytics id into the account; the browser emits
- * anonymous `auth_completed` events instead.
- */
 export async function identifyServerUserFromRequest(
   _userId: string,
   _properties: Record<string, unknown> = {},
-) {
-  // Server auth flows intentionally do not stitch browser activity to an account.
-}
+) {}

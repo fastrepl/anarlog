@@ -61,7 +61,6 @@ function scriptSource(id: string) {
   return (document.getElementById(id) as HTMLScriptElement | null)?.src;
 }
 
-// jsdom never fetches the scripts, so finish loading every Google tag script.
 function loadTagScripts() {
   for (const script of document.querySelectorAll(
     `script[id^="${GOOGLE_TAG_ID}-"]`,
@@ -172,7 +171,6 @@ test("analytics-only consent configures GA4 only and upgrading enables Ads witho
     false,
   );
 
-  // Upgrading to both updates consent and configures Ads without duplicating script or page_view.
   configureGoogleTag({ analyticsEnabled: true, marketingEnabled: true });
   loadTagScripts();
   assert.equal(document.querySelectorAll(`#${ANALYTICS_SCRIPT_ID}`).length, 1);
@@ -207,7 +205,6 @@ test("analytics-only consent configures GA4 only and upgrading enables Ads witho
     true,
   );
 
-  // Disabling revokes all consent signals and sets ga-disable.
   disableGoogleTag();
   assert.equal(
     (win as unknown as Record<string, unknown>)[

@@ -1,4 +1,3 @@
-/* AI highlight - DEAD SIMPLE APPROACH */
 .prosemirror-editor mark[data-ai-highlight="true"] {
   color: inherit !important;
   background: rgba(59, 130, 246, 0.08) !important;

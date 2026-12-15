@@ -244,8 +244,6 @@ describe("createReadOnlyPlugin", () => {
       top: 0,
     });
 
-    // An IME makes the DOM selection cover the composing text; the state
-    // selection follows it, but that range is not a user selection.
     fireEvent.compositionStart(view!.dom);
     act(() => {
       view?.dispatch(
@@ -254,17 +252,12 @@ describe("createReadOnlyPlugin", () => {
     });
     expect(screen.queryByRole("toolbar")).toBeNull();
 
-    // The composition ends and an unrelated transaction arrives before
-    // ProseMirror applies the final caret; keeping the provisional range
-    // means it must not release the gate.
     fireEvent.compositionEnd(view!.dom);
     act(() => {
       view?.dispatch(view.state.tr.setMeta("meta-only", true));
     });
     expect(screen.queryByRole("toolbar")).toBeNull();
 
-    // The settle update collapses the selection to a caret, so the gate
-    // releases but the toolbar still has no real selection to show for.
     act(() => {
       view?.dispatch(
         view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)),
@@ -272,7 +265,6 @@ describe("createReadOnlyPlugin", () => {
     });
     expect(screen.queryByRole("toolbar")).toBeNull();
 
-    // A real selection after composition still opens the toolbar.
     act(() => {
       view?.dispatch(
         view.state.tr.setSelection(TextSelection.create(view.state.doc, 5, 9)),
@@ -280,11 +272,6 @@ describe("createReadOnlyPlugin", () => {
     });
     await screen.findByRole("toolbar");
 
-    // If the settle leaves the provisional range in place and no selection
-    // change ever arrives, the gate still must not hold forever: after
-    // ProseMirror's settle window the same range counts as a real
-    // selection. Return to a caret first so the stale jsdom DOM selection
-    // cannot reconcile the previous range into a deletion.
     act(() => {
       view?.dispatch(
         view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)),
@@ -303,8 +290,6 @@ describe("createReadOnlyPlugin", () => {
     });
     await screen.findByRole("toolbar");
 
-    // A composition that starts inside the settle window must not be
-    // released by the previous composition's pending timer.
     act(() => {
       view?.dispatch(
         view.state.tr.setSelection(TextSelection.create(view.state.doc, 6)),
@@ -702,7 +687,6 @@ describe("browser-safe editor controls", () => {
     );
     await waitFor(() => expect(ref.current?.view).not.toBeNull());
     act(() => ref.current?.view?.focus());
-    // Newer stored content waits for blur, and nothing local is queued.
     rendered.rerender(
       createElement(NoteEditor, { ...props, initialContent: nextDoc }),
     );
@@ -738,8 +722,6 @@ describe("browser-safe editor controls", () => {
     await waitFor(() => expect(ref.current?.view).not.toBeNull());
     vi.useFakeTimers();
 
-    // Keystrokes arrive faster than the debounce delay for 25s, so the
-    // trailing edge never fires and only maxWait can force a write.
     for (let keystroke = 0; keystroke < 100; keystroke++) {
       act(() => {
         const view = ref.current?.view;

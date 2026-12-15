@@ -3,9 +3,6 @@ import type { BillingPeriod } from "./subscription-selection.ts";
 export const INCLUDED_PRO_SYNC_DEVICES = 5;
 export const MAX_SYNC_DEVICE_ADDONS = 50;
 
-// Lookup keys are the contract shared with
-// supabase/migrations/*_sync_device_addons.sql, which counts these items
-// toward the sync device allowance.
 export const SYNC_DEVICE_ADDON_LOOKUP_KEYS = {
   monthly: "hyprnote_sync_device_addon_monthly",
   yearly: "hyprnote_sync_device_addon_yearly",

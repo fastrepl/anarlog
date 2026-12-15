@@ -28,8 +28,6 @@ const gridCellClassName =
   "border-color-subtle flex flex-col gap-7 border-b py-10 md:border-l md:px-9 md:[&:nth-child(3n+1)]:border-l-0 md:[&:nth-child(3n+1)]:pl-0 md:[&:nth-child(3n)]:pr-0";
 
 export const Route = createFileRoute("/_view/download/")({
-  // The iOS app shares this page, so client=ios leaves out pricing and plan
-  // links, as on the account page.
   validateSearch: z.object({
     client: z.literal("ios").optional().catch(undefined),
   }),
@@ -101,8 +99,6 @@ function Component() {
     ? experimentProperties("downloadLayout", variant)
     : {};
   const threeColumn = variant === "three-column";
-  // The page is prerendered without search params, so apply client=ios after
-  // hydration to keep the first client render identical to the static HTML.
   const search = Route.useSearch();
   const client = useHydrated() ? search.client : undefined;
 

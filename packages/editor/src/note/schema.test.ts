@@ -5,8 +5,6 @@ import type { JSONContent } from "./index";
 import { schema } from "./schema";
 
 describe("note schema", () => {
-  // Saved notes fall back to an empty document when deserialization throws,
-  // so saved rich-text notes must keep loading.
   const fixture: JSONContent = {
     type: "doc",
     content: [

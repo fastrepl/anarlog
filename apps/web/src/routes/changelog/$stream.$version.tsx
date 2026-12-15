@@ -31,9 +31,6 @@ export const Route = createFileRoute("/changelog/$stream/$version")({
     return {
       links: [{ rel: "canonical", href: url }],
       meta: [
-        // Per-version release notes are reference material for existing users,
-        // not search targets. Indexing ~90 near-identical thin pages spends
-        // crawl budget that belongs to the blog; /changelog/ stays the hub.
         { name: "robots", content: "noindex, follow" },
         {
           title: `Anarlog ${changelogStreamLabel(entry.stream)} v${entry.version} Changelog`,

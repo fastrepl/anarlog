@@ -145,7 +145,6 @@ export const Route = createFileRoute("/_view/app/integration")({
   }),
 });
 
-// Signs out and reloads, so the app route sends the visitor to sign in and back here.
 export function useSwitchAccount() {
   return useMutation({
     mutationFn: async () => {

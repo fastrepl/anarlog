@@ -42,8 +42,6 @@ export async function switchPlanWithAddon({
     };
   }
 
-  // The portal cannot update multiple items. Change both atomically, leaving
-  // the existing plan intact if payment fails or requires authentication.
   await stripe.subscriptions.update(subscription.id, {
     items,
     proration_behavior: "always_invoice",
