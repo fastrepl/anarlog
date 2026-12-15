@@ -507,7 +507,7 @@ msgid "Always on Top"
 msgstr ""
 
 #: src/product/pages.rs
-msgid "An hour before a meeting, writes a short brief from your earlier notes with the same people. Your AI model receives the meeting's details and those notes."
+msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
 msgstr ""
 
 #: src/settings/appearance/app-icon.tsx
