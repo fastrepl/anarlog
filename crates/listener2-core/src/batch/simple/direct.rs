@@ -705,6 +705,7 @@ async fn transcribe_with_compression_retry<A: BatchSttAdapter>(
         .api_base(params.base_url.clone())
         .api_key(params.api_key.clone())
         .params(retry_params)
+        .request_headers(anlg_host::usage_data_headers)
         .build();
     let mut responses = Vec::with_capacity(compressed.paths().len());
     for path in compressed.paths() {

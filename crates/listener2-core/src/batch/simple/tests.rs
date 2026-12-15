@@ -963,6 +963,76 @@ async fn zoom_scribe_compresses_unknown_containers_and_gateway_rejections() {
 }
 
 #[tokio::test]
+async fn zoom_scribe_compression_retry_keeps_the_usage_data_opt_out() {
+    use axum::{Json, http::HeaderMap, response::IntoResponse, routing::post};
+    let opt_outs = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = opt_outs.clone();
+    let app = Router::new().route(
+        "/transcribe",
+        post(
+            move |headers: HeaderMap, Json(payload): Json<serde_json::Value>| async move {
+                seen.lock().unwrap().push(
+                    headers
+                        .get("x-anarlog-usage-data")
+                        .map(|value| value.to_str().unwrap().to_owned()),
+                );
+                if payload["file"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("data:audio/wav;")
+                {
+                    return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+                }
+                Json(serde_json::json!({"result":{"segments":[
+                    {"start":0.0,"end":1.0,"text":"Retried.","speaker":"Speaker 1"}
+                ]}}))
+                .into_response()
+            },
+        ),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+    anlg_host::set_first_party_api(&format!("http://{address}"));
+    anlg_host::set_usage_data_shared(false);
+    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    write_test_wav_samples(source.path(), TARGET_SAMPLE_RATE as usize);
+    let output = run_direct_batch_for_adapter_kind(
+        Arc::new(super::super::test_fixtures::NeverCancelled),
+        owhisper_client::AdapterKind::ZoomScribe,
+        BatchParams {
+            session_id: "zoom-usage-data".into(),
+            provider: super::super::BatchProvider::ZoomScribe,
+            file_path: source.path().to_string_lossy().into_owned(),
+            model: Some("zoom-scribe-multilingual".into()),
+            base_url: format!("http://{address}"),
+            api_key: "test-key".into(),
+            languages: vec![],
+            keywords: vec![],
+            num_speakers: None,
+            min_speakers: None,
+            max_speakers: None,
+            known_speakers: vec![],
+        },
+        owhisper_interface::ListenParams::default(),
+    )
+    .await
+    .unwrap();
+    anlg_host::set_first_party_api("");
+    server.abort();
+    assert_eq!(
+        output.response.results.channels[0].alternatives[0].transcript,
+        "Retried."
+    );
+    assert_eq!(
+        *opt_outs.lock().unwrap(),
+        [Some("off".to_owned()), Some("off".to_owned())]
+    );
+}
+
+#[tokio::test]
 async fn zoom_scribe_preserves_stereo_through_conversion_and_413_415_retry() {
     use anlg_audio_utils::Source;
     use axum::{Json, routing::post};
