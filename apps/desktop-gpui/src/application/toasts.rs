@@ -404,11 +404,15 @@ impl Toasts {
         self.hidden = hidden;
         if hidden {
             self.hovered = false;
-            for item in &mut self.items {
-                item.counting = None;
-            }
+            self.stop_countdowns();
         }
         self.run_timers(now);
+    }
+
+    fn stop_countdowns(&mut self) {
+        for item in &mut self.items {
+            item.counting = None;
+        }
     }
 
     /// The main window hides the stack behind its startup, lock and hand-off screens, where no
@@ -555,6 +559,19 @@ impl Toasts {
             item.toast.id.as_ref() == id && item.leaving.is_none() && item.toast.action.is_some()
         })
     }
+}
+
+/// Stops every running countdown at once. The app lock calls it: a window it hides may not draw
+/// again to hide the stack, and a countdown must not act behind the lock.
+pub(crate) fn stop_countdowns(cx: &mut App) {
+    let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
+        return;
+    };
+    store.update(cx, |toasts, cx| {
+        toasts.stop_countdowns();
+        toasts.run_timers(Instant::now());
+        cx.notify();
+    });
 }
 
 /// What's left of a showing toast's timer, held while the pointer rests on the stack.
@@ -1153,6 +1170,38 @@ mod tests {
         toasts.hide(false, at(42_000));
         assert!(toasts.expire(at(45_000)).is_empty());
         assert!(toasts.showing("update"));
+    }
+
+    #[gpui::test]
+    fn locking_the_app_stops_a_countdown_without_a_redraw(cx: &mut gpui::TestAppContext) {
+        let start = cx.executor().now();
+        let store = cx.update(|cx| {
+            let store = install(cx);
+            store.update(cx, |toasts, _| {
+                toasts.insert(
+                    Toast::info("Anarlog 1.2.0 is ready to install")
+                        .id("update")
+                        .countdown_action(
+                            crate::i18n::LocalizedText::english("Restart"),
+                            Duration::from_secs(3),
+                            |seconds| (format!("Restarting in {seconds}s"), "en"),
+                            |_| {},
+                        ),
+                    start,
+                );
+                assert!(toasts.toggle_countdown("update", start));
+            });
+            store
+        });
+
+        cx.update(crate::application::lock::lock_app);
+
+        let acted = cx.update(|cx| {
+            store.update(cx, |toasts, _| {
+                toasts.expire(start + Duration::from_secs(3)).len()
+            })
+        });
+        assert_eq!(acted, 0);
     }
 
     #[test]
