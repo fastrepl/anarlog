@@ -2127,7 +2127,6 @@ mod tests {
     fn template_edits_are_flushed_on_demand_and_kept_until_they_persist(
         cx: &mut gpui::TestAppContext,
     ) {
-        cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
             database: directory.path().join("library.sqlite"),
