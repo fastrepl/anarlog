@@ -219,6 +219,9 @@ struct Panel {
     auto_join: Load<AutoJoin>,
     auto_join_error: Option<String>,
     domains: Load<Arc<[client::Domain]>>,
+    /// Counts domain list loads; only the latest applies, so a load that started before a
+    /// change cannot undo it.
+    domain_loads: u64,
     /// TXT records from Add domain, Verify and Check again, so a row waiting on DNS keeps
     /// showing what to publish.
     records: Vec<client::DomainClaim>,
@@ -237,16 +240,24 @@ struct Panel {
 }
 
 impl Panel {
-    /// Keeps a claim's TXT record, and lists a domain just added before the list reloads.
+    /// Keeps a claim's TXT record, and shows the claim's domain and status before the list
+    /// reloads.
     fn keep_record(&mut self, claim: client::DomainClaim) {
-        if let Some(Ok(domains)) = &self.domains
-            && !domains.iter().any(|domain| domain.domain == claim.domain)
-        {
-            let added = client::Domain {
+        if let Some(Ok(domains)) = &self.domains {
+            let claimed = client::Domain {
                 domain: claim.domain.clone(),
                 verified: claim.verified,
             };
-            self.domains = Some(Ok(domains.iter().cloned().chain([added]).collect()));
+            let listed = domains.iter().any(|domain| domain.domain == claim.domain);
+            let updated = domains.iter().map(|domain| {
+                if domain.domain == claim.domain {
+                    claimed.clone()
+                } else {
+                    domain.clone()
+                }
+            });
+            let added = (!listed).then(|| claimed.clone());
+            self.domains = Some(Ok(updated.chain(added).collect()));
         }
         self.records.retain(|record| record.domain != claim.domain);
         self.records.push(claim);
@@ -470,6 +481,7 @@ impl TeamsView {
             auto_join: None,
             auto_join_error: None,
             domains: None,
+            domain_loads: 0,
             records: Vec::new(),
             new_domain,
             name,
@@ -510,14 +522,17 @@ impl TeamsView {
     }
 
     fn load_panel(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = &self.panel else {
+        let viewer = self.viewer_id();
+        let Some(panel) = &mut self.panel else {
             return;
         };
         let calls = self.calls.clone();
         let id = panel.workspace.id.clone();
         let role = panel.workspace.role;
-        let primary = self.viewer_id().as_ref() == Some(&panel.workspace.owner_user_id);
+        let primary = viewer.as_ref() == Some(&panel.workspace.owner_user_id);
         let generation = panel.generation;
+        panel.domain_loads += 1;
+        let domain_load = panel.domain_loads;
         cx.spawn(async move |this, cx| {
             let (access, members, ownership) = futures::join!(
                 client::access(&*calls, &id),
@@ -580,6 +595,7 @@ impl TeamsView {
                     panel.auto_join = Some(auto_join.map_err(text));
                 }
                 if let Some(domains) = domains
+                    && domain_load == panel.domain_loads
                     && (domains.is_ok() || panel.domains.is_none())
                 {
                     panel.domains = Some(domains.map(Into::into).map_err(text));
@@ -1083,13 +1099,17 @@ impl TeamsView {
         }
         let id = panel.workspace.id.clone();
         let calls = self.calls.clone();
+        let submitted = domain.clone();
         self.auto_join_task(
             Busy::Domain,
             async move { client::verify_domain(&*calls, &id, &domain).await },
-            |panel, claim, cx| {
-                panel
-                    .new_domain
-                    .update(cx, |input, cx| input.set_text(String::new(), cx));
+            move |panel, claim, cx| {
+                // A domain typed while this one was being added stays in the field.
+                panel.new_domain.update(cx, |input, cx| {
+                    if input.buffer.text.trim().to_lowercase() == submitted {
+                        input.set_text(String::new(), cx);
+                    }
+                });
                 panel.keep_record(claim);
             },
             cx,
@@ -1497,6 +1517,18 @@ pub(super) fn button(
                 }
             })
         })
+}
+
+/// The TXT record a domain row still waits on. The list decides the row's status, so a
+/// cached record from an earlier verification never marks a reclaimed domain verified.
+fn waiting_record<'a>(
+    domain: &client::Domain,
+    records: &'a [client::DomainClaim],
+) -> Option<&'a client::DomainClaim> {
+    records
+        .iter()
+        .find(|record| record.domain == domain.domain && !record.verified)
+        .filter(|_| !domain.verified)
 }
 
 /// The DNS TXT record that proves a claimed email domain, or that it is already verified.
@@ -2404,17 +2436,11 @@ impl TeamsView {
             .and_then(|value| value.as_ref().ok());
         let enabled = setting.is_some_and(|setting| setting.enabled);
         let records = &panel.records;
-        let verified = |domain: &client::Domain| {
-            domain.verified
-                || records
-                    .iter()
-                    .any(|record| record.domain == domain.domain && record.verified)
-        };
         let any_verified = panel
             .domains
             .as_ref()
             .and_then(|domains| domains.as_ref().ok())
-            .is_some_and(|domains| domains.iter().any(verified));
+            .is_some_and(|domains| domains.iter().any(|domain| domain.verified));
         let detail = setting.map(|_| {
             i18n::t_shared(
                 match (enabled, any_verified) {
@@ -2502,11 +2528,8 @@ impl TeamsView {
                     ),
                 Some(Ok(domains)) => div().children(domains.iter().map(|domain| {
                     let name = domain.domain.clone();
-                    let is_verified = verified(domain);
-                    let record = records
-                        .iter()
-                        .find(|record| record.domain == name)
-                        .filter(|_| !is_verified);
+                    let is_verified = domain.verified;
+                    let record = waiting_record(domain, records);
                     let (state, color) = if is_verified {
                         ("Verified", emerald)
                     } else if record.is_some() {
@@ -3668,7 +3691,235 @@ fn close_menu(this: &mut TeamsView) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use desktop_runtime::ServiceError;
+    use futures::{channel::oneshot, future::BoxFuture};
+    use gpui::TestAppContext;
+    use serde_json::Value;
+    use zeroize::Zeroizing;
+
     use super::*;
+    use crate::product::{
+        account::{Account, User},
+        cloud::calls::{SyncCommand, SyncState},
+    };
+
+    const WORKSPACE: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
+    const VIEWER: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+
+    /// A Team workspace the viewer owns. Calls named in `hold` wait until the test answers.
+    struct Cloud {
+        hold: &'static [&'static str],
+        held: Mutex<Vec<(&'static str, oneshot::Sender<Value>)>>,
+    }
+
+    impl Cloud {
+        fn holding(hold: &'static [&'static str]) -> Arc<Self> {
+            Arc::new(Self {
+                hold,
+                held: Mutex::default(),
+            })
+        }
+
+        fn reply(&self, name: &'static str, value: Value) -> BoxFuture<'static, Result<Value>> {
+            if !self.hold.contains(&name) {
+                return Box::pin(async move { Ok(value) });
+            }
+            let (answer, answered) = oneshot::channel();
+            self.held.lock().unwrap().push((name, answer));
+            Box::pin(async move {
+                answered
+                    .await
+                    .map_err(|_| ServiceError::Failed("unanswered".into()))
+            })
+        }
+
+        /// Takes the oldest waiting call to `name`.
+        fn take(&self, name: &str) -> oneshot::Sender<Value> {
+            let mut held = self.held.lock().unwrap();
+            let index = held
+                .iter()
+                .position(|(held, _)| *held == name)
+                .unwrap_or_else(|| panic!("no {name} call is waiting"));
+            held.remove(index).1
+        }
+    }
+
+    impl CloudCalls for Cloud {
+        fn rpc(&self, name: &'static str, _: Value) -> BoxFuture<'static, Result<Value>> {
+            let value = match name {
+                "get_workspace_access" => {
+                    json!([{"workspace_role": "owner", "workspace_tier": "team",
+                    "used_seats": 1, "seat_limit": 5, "capabilities": ["team.manage_members"]}])
+                }
+                "get_workspace_email_auto_join" => {
+                    json!([{"domain": "acme.co", "enabled": true}])
+                }
+                "remove_workspace_domain" => Value::Null,
+                _ => json!([]),
+            };
+            self.reply(name, value)
+        }
+        fn api(
+            &self,
+            _: reqwest::Method,
+            _: String,
+            _: Option<Value>,
+        ) -> BoxFuture<'static, Result<Value>> {
+            self.reply("verify_domain", Value::Null)
+        }
+        fn select(
+            &self,
+            _: &'static str,
+            _: Vec<(&'static str, String)>,
+        ) -> BoxFuture<'static, Result<Value>> {
+            Box::pin(async {
+                Ok(
+                    json!([{"id": WORKSPACE, "name": "Acme", "kind": "shared", "owner_user_id": VIEWER,
+                    "share_slug": null, "logo_data": null, "workspace_memberships": [{"role": "owner"}]}]),
+                )
+            })
+        }
+        fn open_web(
+            &self,
+            _: &'static str,
+            _: Vec<(&'static str, String)>,
+            _: Option<&'static str>,
+        ) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(&self, _: Zeroizing<String>) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn invitation_url(&self, invitation: &str, token: &str) -> Result<String> {
+            Ok(format!(
+                "https://anarlog.invalid/team/invite/{invitation}/#token={token}"
+            ))
+        }
+        fn devices(&self) -> BoxFuture<'static, Result<Value>> {
+            Box::pin(async { Ok(json!({})) })
+        }
+        fn sync_state(&self) -> BoxFuture<'static, Result<SyncState>> {
+            Box::pin(async { Ok(SyncState::default()) })
+        }
+        fn sync(&self, _: SyncCommand) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn refresh_account(&self, _: &mut App) {}
+    }
+
+    fn open(cx: &mut TestAppContext, cloud: Arc<Cloud>) -> Entity<TeamsView> {
+        let view = cx.update(|cx| {
+            cx.set_global(Account {
+                user: Some(User {
+                    id: VIEWER.into(),
+                    email: Some("alex@acme.co".into()),
+                    created_at: None,
+                }),
+                ..Account::default()
+            });
+            cx.new(|cx| TeamsView::new(cloud, cx))
+        });
+        cx.run_until_parked();
+        view
+    }
+
+    fn domains(view: &Entity<TeamsView>, cx: &mut TestAppContext) -> Vec<String> {
+        view.read_with(cx, |view, _| {
+            let panel = view.panel.as_ref().expect("the workspace is open");
+            let Some(Ok(domains)) = &panel.domains else {
+                panic!("the domain list has not loaded");
+            };
+            domains
+                .iter()
+                .map(|domain| domain.domain.to_string())
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn a_domain_list_loaded_before_a_removal_does_not_bring_the_domain_back(
+        cx: &mut TestAppContext,
+    ) {
+        let cloud = Cloud::holding(&["list_workspace_domains"]);
+        let view = open(cx, cloud.clone());
+        let acme = json!([{"domain": "acme.co", "status": "verified"}]);
+        cloud
+            .take("list_workspace_domains")
+            .send(acme.clone())
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(domains(&view, cx), ["acme.co"]);
+
+        view.update(cx, |view, cx| view.load_panel(cx));
+        cx.run_until_parked();
+        let stale = cloud.take("list_workspace_domains");
+        view.update(cx, |view, cx| view.remove_domain("acme.co".into(), cx));
+        cx.run_until_parked();
+        cloud
+            .take("list_workspace_domains")
+            .send(json!([]))
+            .unwrap();
+        cx.run_until_parked();
+        stale.send(acme).unwrap();
+        cx.run_until_parked();
+        assert!(domains(&view, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_domain_typed_while_another_is_added_stays_in_the_field(cx: &mut TestAppContext) {
+        let cloud = Cloud::holding(&["verify_domain"]);
+        let view = open(cx, cloud.clone());
+        let input = view.read_with(cx, |view, _| {
+            view.panel
+                .as_ref()
+                .expect("the workspace is open")
+                .new_domain
+                .clone()
+        });
+        input.update(cx, |input, cx| input.set_text("acme.co".into(), cx));
+        view.update(cx, |view, cx| view.add_domain(cx));
+        cx.run_until_parked();
+        input.update(cx, |input, cx| input.set_text("example.com".into(), cx));
+        cloud
+            .take("verify_domain")
+            .send(json!({"domain": "acme.co", "status": "unverified",
+                "txt_record_name": "_anarlog-challenge.acme.co",
+                "txt_record_value": "anarlog-domain-verification=token"}))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            input.read_with(cx, |input, _| input.buffer.text.clone()),
+            "example.com"
+        );
+    }
+
+    #[test]
+    fn a_domain_claimed_again_after_verifying_waits_for_verification_again() {
+        let verified = client::DomainClaim {
+            domain: "acme.co".into(),
+            verified: true,
+            record_name: "_anarlog-challenge.acme.co".into(),
+            record_value: "anarlog-domain-verification=old".into(),
+        };
+        let reclaimed = client::Domain {
+            domain: "acme.co".into(),
+            verified: false,
+        };
+        assert_eq!(
+            waiting_record(&reclaimed, std::slice::from_ref(&verified)),
+            None
+        );
+        let pending = client::DomainClaim {
+            verified: false,
+            ..verified
+        };
+        assert_eq!(
+            waiting_record(&reclaimed, std::slice::from_ref(&pending)),
+            Some(&pending)
+        );
+    }
 
     fn access(tier: WorkspaceTier, capabilities: &[&str]) -> Access {
         Access {
