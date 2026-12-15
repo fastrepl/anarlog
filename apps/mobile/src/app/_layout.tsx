@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { Spacing, Typography } from "@/constants/theme";
 import { isOnDeviceTranscriptionAvailable } from "@/data/on-device-transcription";
 import { OnDeviceTranscriptionLifecycle } from "@/data/on-device-transcription-lifecycle";
+import { seedDiagNotes } from "@/diag/seed";
 import { initializeAnalytics, screenAnalytics } from "@/lib/analytics";
 import {
   addNavigationBreadcrumb,
@@ -81,6 +82,7 @@ function AnalyticsLifecycle() {
 function Screens({ accountUserId }: { accountUserId: string | null }) {
   const Colors = useColors();
   useMountEffect(() => {
+    void seedDiagNotes().catch((error) => console.warn("[diag] seed", error));
     void recoverInterruptedRecordings(accountUserId).catch((error) => {
       captureOperationalError(error, {
         operation: "recording_recovery",

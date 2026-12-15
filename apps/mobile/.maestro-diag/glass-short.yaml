@@ -1,0 +1,24 @@
+appId: so.anarlog.mobile.dev
+name: Liquid Glass accessibility renders
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Quarterly planning sync.*"
+    timeout: 240000
+- extendedWaitUntil:
+    visible: "Design review: onboarding.*"
+    timeout: 120000
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-01-home-rest
+- tapOn: "Quarterly planning sync.*"
+- extendedWaitUntil:
+    visible: Transcript
+    timeout: 30000
+- waitForAnimationToEnd
+- swipe:
+    start: 50%, 60%
+    end: 50%, 48%
+    duration: 1500
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-04-summary-scrolled
+- tapOn: Back

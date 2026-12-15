@@ -1,0 +1,143 @@
+name: diag_liquid_glass
+
+on:
+  push:
+    branches:
+      - diag/liquid-glass-renders
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CI: "1"
+  APP_VARIANT: dev
+  EXPO_NO_GIT_STATUS: "1"
+  SENTRY_DISABLE_AUTO_UPLOAD: "true"
+  MAESTRO_CLI_NO_ANALYTICS: "1"
+  MAESTRO_VERSION: 2.13.0
+  MAESTRO_SHA256: ccc536679ed35e3a84b7e9e5c364f2371204c291fb331fec8c00e3e496dda5ff
+  REUSE_RUN: "49632389657"
+  MAESTRO_DRIVER_STARTUP_TIMEOUT: "240000"
+
+jobs:
+  render:
+    runs-on: macos-26
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [today, glass]
+    env:
+      VARIANT: ${{ matrix.variant }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - name: Boot an iPhone simulator
+        run: |
+          udid=$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries | sort_by(.key)[] | select(.key | test("iOS-26-")) | .value[] | select(.name == "iPhone 17")] | last | .udid')
+          test -n "$udid" && test "$udid" != null
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl status_bar "$udid" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+          echo "SIMULATOR_UDID=$udid" >> "$GITHUB_ENV"
+      - name: Reuse the app built by an earlier run
+        id: reuse
+        if: env.REUSE_RUN != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$REUSE_RUN" -R "$GITHUB_REPOSITORY" -n "renders-$VARIANT" -D "$RUNNER_TEMP/reuse"
+          ditto -x -k "$RUNNER_TEMP/reuse/AnarlogDev-$VARIANT.zip" "$RUNNER_TEMP/app"
+          echo "app=$RUNNER_TEMP/app/AnarlogDev.app" >> "$GITHUB_OUTPUT"
+      - if: steps.reuse.outputs.app != '' && matrix.variant == 'glass'
+        uses: ./.github/actions/pnpm_install
+      - name: Swap in this commit's JS bundle
+        if: steps.reuse.outputs.app != '' && matrix.variant == 'glass'
+        run: |
+          pnpm -F @anlg/mobile exec expo export:embed --platform ios --dev false --minify true --bundle-output "$RUNNER_TEMP/app/AnarlogDev.app/main.jsbundle" --assets-dest "$RUNNER_TEMP/app/AnarlogDev.app"
+          codesign --force --sign - "$RUNNER_TEMP/app/AnarlogDev.app"
+      - name: Restore today's mobile UI
+        if: steps.reuse.outputs.app == '' && matrix.variant == 'today'
+        run: |
+          git diff HEAD~2 HEAD~1 -- apps/mobile | git apply -R
+          git status --short
+      - if: steps.reuse.outputs.app == ''
+        uses: ./.github/actions/pnpm_install
+      - if: steps.reuse.outputs.app == ''
+        uses: ./.github/actions/rust_install
+        with:
+          platform: ios
+      - if: steps.reuse.outputs.app == ''
+        run: cargo xtask mobile-bridge ios
+      - if: steps.reuse.outputs.app == ''
+        run: pnpm -F @anlg/mobile exec expo prebuild --platform ios
+      - name: Build the app
+        if: steps.reuse.outputs.app == ''
+        working-directory: apps/mobile/ios
+        run: |
+          xcodebuild \
+            -workspace AnarlogDev.xcworkspace \
+            -scheme AnarlogDev \
+            -configuration Release \
+            -sdk iphonesimulator \
+            -destination "id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
+            PROVISIONING_PROFILE_SPECIFIER= \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            build
+          mkdir -p "$RUNNER_TEMP/app"
+          ditto "$RUNNER_TEMP/ios-build/Build/Products/Release-iphonesimulator/AnarlogDev.app" "$RUNNER_TEMP/app/AnarlogDev.app"
+      - name: Install the app
+        run: |
+          xcrun simctl install "$SIMULATOR_UDID" "$RUNNER_TEMP/app/AnarlogDev.app"
+          mkdir -p "$RUNNER_TEMP/out"
+          ditto -c -k --keepParent "$RUNNER_TEMP/app/AnarlogDev.app" "$RUNNER_TEMP/out/AnarlogDev-$VARIANT.zip"
+      - name: Install Maestro
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/maestro.zip" "https://github.com/mobile-dev-inc/maestro/releases/download/cli-$MAESTRO_VERSION/maestro.zip"
+          echo "$MAESTRO_SHA256  $RUNNER_TEMP/maestro.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/maestro.zip" -d "$RUNNER_TEMP/maestro-cli"
+          echo "$RUNNER_TEMP/maestro-cli/maestro/bin" >> "$GITHUB_PATH"
+      - name: Render light and dark
+        run: |
+          for mode in light dark; do
+            xcrun simctl ui "$SIMULATOR_UDID" appearance "$mode"
+            xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
+            maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/glass-renders.yaml -e MODE="$VARIANT-$mode" --test-output-dir "$RUNNER_TEMP/out/maestro-$mode" || echo "flow failed for $mode"
+          done
+      - name: Render Increase Contrast
+        if: matrix.variant == 'glass'
+        continue-on-error: true
+        run: |
+          xcrun simctl ui "$SIMULATOR_UDID" appearance light
+          xcrun simctl ui "$SIMULATOR_UDID" increase_contrast enabled
+          xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
+          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/glass-short.yaml -e MODE=glass-increase-contrast --test-output-dir "$RUNNER_TEMP/out/maestro-contrast"
+          xcrun simctl ui "$SIMULATOR_UDID" increase_contrast disabled
+      - name: Render Reduce Transparency
+        if: matrix.variant == 'glass'
+        continue-on-error: true
+        run: |
+          xcrun simctl spawn "$SIMULATOR_UDID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool true
+          xcrun simctl terminate "$SIMULATOR_UDID" so.anarlog.mobile.dev || true
+          maestro --device "$SIMULATOR_UDID" test apps/mobile/.maestro-diag/glass-short.yaml -e MODE=glass-reduce-transparency --test-output-dir "$RUNNER_TEMP/out/maestro-rt"
+          xcrun simctl spawn "$SIMULATOR_UDID" defaults write com.apple.Accessibility EnhancedBackgroundContrastEnabled -bool false
+      - if: always()
+        run: find "$RUNNER_TEMP/out" -name '*.png' | sort || true
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renders-${{ matrix.variant }}
+          path: ${{ runner.temp }}/out
+          if-no-files-found: ignore
+          retention-days: 7

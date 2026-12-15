@@ -1,0 +1,55 @@
+appId: so.anarlog.mobile.dev
+name: Liquid Glass renders
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "Quarterly planning sync.*"
+    timeout: 240000
+- extendedWaitUntil:
+    visible: "Design review: onboarding.*"
+    timeout: 120000
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-01-home-rest
+- swipe:
+    start: 50%, 75%
+    end: 50%, 45%
+    duration: 1500
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-02-home-scrolled
+- swipe:
+    start: 50%, 35%
+    end: 50%, 85%
+    duration: 800
+- waitForAnimationToEnd
+- tapOn: "Quarterly planning sync.*"
+- extendedWaitUntil:
+    visible: Transcript
+    timeout: 30000
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-03-summary-rest
+- swipe:
+    start: 50%, 60%
+    end: 50%, 48%
+    duration: 1500
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-04-summary-scrolled
+- tapOn: Transcript
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-05-transcript-rest
+- swipe:
+    start: 50%, 60%
+    end: 50%, 47%
+    duration: 1500
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-06-transcript-scrolled
+- tapOn: Memos
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-07-memos
+- tapOn: Back
+- extendedWaitUntil:
+    visible: "Quarterly planning sync.*"
+    timeout: 30000
+- tapOn:
+    id: open-settings
+- waitForAnimationToEnd
+- takeScreenshot: ${MODE}-08-settings
