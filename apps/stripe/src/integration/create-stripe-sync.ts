@@ -18,9 +18,6 @@ export function createStripeSync({
     stripeWebhookSecret,
     stripeApiVersion,
     backfillRelatedEntities: true,
-    // Stripe event timestamps have one-second precision and deliveries can arrive
-    // late or out of order, so subscription and entitlement events reconcile
-    // against Stripe's current state instead of the event payload.
     revalidateObjectsViaStripeApi: ["subscription", "entitlements"],
   });
 }

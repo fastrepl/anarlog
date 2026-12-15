@@ -89,8 +89,6 @@ pub fn init(service_name: &str, env: &Env) -> ObservabilityGuard {
     ObservabilityGuard { otel_provider }
 }
 
-/// Events carry their enclosing spans' fields, so `anlg_user_error::sanitize_sentry_event`
-/// can group a failure by the request's route.
 pub fn sentry_layer<S>() -> sentry::integrations::tracing::SentryLayer<S>
 where
     S: tracing::Subscriber + for<'a> LookupSpan<'a>,
@@ -739,8 +737,6 @@ mod tests {
             .with_writer(buffer.clone())
             .finish();
 
-        // The shape `/sync/token` emits; its longest value must not read as an
-        // opaque identifier.
         tracing::subscriber::with_default(subscriber, || {
             tracing::info!(
                 anarlog.operation = %format_args!(

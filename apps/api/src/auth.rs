@@ -8,8 +8,6 @@ pub async fn sentry_and_analytics(mut request: Request, next: Next) -> Response 
         let user_id = auth.claims.sub.clone();
         if sentry::types::Uuid::parse_str(&user_id).is_ok() {
             let account = user_id.clone();
-            // NewSentryLayer gives each request its own hub, so the processor stays on this
-            // request. Unlike the scope user, event processors never reach its transaction.
             sentry::configure_scope(|scope| {
                 scope.add_event_processor(move |mut event| {
                     event.user = Some(sentry::User {

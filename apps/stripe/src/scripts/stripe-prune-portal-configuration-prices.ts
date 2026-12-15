@@ -1,13 +1,3 @@
-// Drop archived prices from a customer portal configuration's
-// features.subscription_update.products list.
-//
-// Stripe validates the whole products list on every save, so a single archived
-// price makes the configuration permanently unsaveable:
-//   "Only active, per unit licensed prices are supported."
-// Collapsing pricing to a single Pro plan archived the old prices without
-// pruning them here, which is how that state was reached.
-//
-// https://docs.stripe.com/api/customer_portal/configuration
 import Stripe from "stripe";
 import { parseArgs } from "util";
 
@@ -60,7 +50,6 @@ const resolveConfigurationId = async () => {
   return defaultConfiguration.id;
 };
 
-// Only active, per-unit licensed prices are accepted by the portal.
 const isSupportedPrice = (price: Stripe.Price) =>
   price.active &&
   price.billing_scheme === "per_unit" &&

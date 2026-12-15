@@ -52,9 +52,6 @@ test("durable receipts survive repeated events, retry the same payload, and stop
     ).toEqual({ state: "sent", key: "ack:sub", alreadySent: true });
     expect(deliveries).toHaveLength(1);
 
-    // Uncertain send after provider already accepted the key: retry resends the
-    // frozen payload and keeps the original receipt intact instead of recording
-    // a newer recipient email as sent.
     const uncertainFailure = await deliverSubscriptionNotice(
       pool,
       "renewal:sub:1",
@@ -96,8 +93,6 @@ test("durable receipts survive repeated events, retry the same payload, and stop
     );
     expect(sentReceipt.sent_at).not.toBeNull();
 
-    // Ambiguous provider failure after an attempt starts also keeps the frozen
-    // payload and original attempted_at on retry.
     const failedAttempt = await deliverSubscriptionNotice(
       pool,
       "renewal:sub:fresh",
@@ -136,8 +131,6 @@ test("durable receipts survive repeated events, retry the same payload, and stop
     expect(deliveries).toHaveLength(3);
     expect(deliveries[2]).toEqual(payload);
 
-    // Past the 23h window without confirmation: escalate cleanly to needs_review
-    // without resending or throwing.
     await db.exec(
       "INSERT INTO private.subscription_email_deliveries VALUES ('uncertain', '{}', now() - interval '24 hours', null)",
     );

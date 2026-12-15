@@ -72,7 +72,6 @@ test("a Stripe success followed by a database failure can be replayed without gr
     update,
   };
   await applyPreparedReferralExtension({ ...args, subscription: live });
-  // The persisted target survives a crash; the second attempt reads Stripe's receipt.
   await applyPreparedReferralExtension({
     ...args,
     subscription: live,
@@ -265,7 +264,6 @@ describe("referral reward state machine", () => {
       } as unknown as Pick<pg.Pool, "connect">;
       const errors: unknown[] = [];
 
-      // Phase 1: prepares sub_1.
       expect(
         await processReferralMonthReward({
           pool,
@@ -275,7 +273,6 @@ describe("referral reward state machine", () => {
         }),
       ).toBe(true);
 
-      // Between Phase 1 and Phase 2, sub_1 cancels and sub_2 replaces it.
       sub1 = { ...sub1, status: "canceled" } as Stripe.Subscription;
       subscriptions.set("sub_1", sub1);
       sub2 = {
@@ -286,7 +283,6 @@ describe("referral reward state machine", () => {
       sub2.items.data[0].current_period_end = epoch("2026-11-15T09:00:00Z");
       subscriptions.set("sub_2", sub2);
 
-      // Phase 2 resets stale prepared columns instead of wedging forever.
       expect(
         await processReferralMonthReward({
           pool,
@@ -313,7 +309,6 @@ describe("referral reward state machine", () => {
         applied_at: null,
       });
 
-      // Re-prepares sub_2, then applies cleanly to sub_2.
       expect(
         await processReferralMonthReward({
           pool,
@@ -384,7 +379,6 @@ describe("referral reward state machine", () => {
         [rewardA, rewardB],
       );
 
-      // 1. Non-starving claim: simulate another worker holding refA's advisory lock.
       const subB = {
         ...subscription(),
         id: "sub_b",
@@ -446,7 +440,6 @@ describe("referral reward state machine", () => {
         },
       } as unknown as Pick<Stripe, "customers" | "subscriptions">;
 
-      // Worker skips locked refA and prepares refB instead of returning false.
       expect(
         await processReferralMonthReward({
           pool,
@@ -463,8 +456,6 @@ describe("referral reward state machine", () => {
       ).rows[0];
       expect(refBRow.subscription_id).toBe("sub_b");
 
-      // 2. Lock safety on failure: retry UPDATE/INSERT uses ROLLBACK TO SAVEPOINT
-      //    and COMMIT without a bare ROLLBACK releasing the advisory lock first.
       lockRefA = false;
       failStripeOnRefA = true;
       recordedTxOps.length = 0;
@@ -483,7 +474,6 @@ describe("referral reward state machine", () => {
         "COMMIT",
       ]);
 
-      // 3. Atomic analytics flush: two concurrent flushers emit once total.
       await db.query(
         `INSERT INTO private.referral_events(event_key, kind, referrer_user_id, referred_user_id, referral_id, occurred_at)
          VALUES ('trial:concurrent', 'referral_trial_started', $1, $2, $3, now() - interval '1 minute')`,
@@ -614,7 +604,6 @@ describe("referral reward state machine", () => {
           now: () => now,
         });
 
-      // Phase 1: prepare rewardA (keep rewardB due after rewardA).
       expect(await runOnce()).toBe(true);
       const preparedA = (
         await db.query<{
@@ -630,7 +619,6 @@ describe("referral reward state machine", () => {
       expect(preparedA.previous_end).not.toBeNull();
       expect(preparedA.target_end).not.toBeNull();
 
-      // Missing owner metadata defers without clearing the prepared target.
       metadataByCustomer.set("cus_a", {});
       expect(await runOnce()).toBe(false);
       const afterMissing = (
@@ -659,7 +647,6 @@ describe("referral reward state machine", () => {
         retryable: true,
       });
 
-      // Conflicting owner metadata also defers without clearing the prepared target.
       await db.query(
         "UPDATE private.referral_month_rewards SET next_attempt_at = now() - interval '2 minutes' WHERE referral_id = $1",
         [rewardA],
@@ -692,7 +679,6 @@ describe("referral reward state machine", () => {
         retryable: true,
       });
 
-      // Once metadata is restored, Phase 2 applies directly from the preserved target.
       await db.query(
         "UPDATE private.referral_month_rewards SET next_attempt_at = now() - interval '2 minutes' WHERE referral_id = $1",
         [rewardA],
@@ -716,7 +702,6 @@ describe("referral reward state machine", () => {
         Number(preparedA.target_end),
       );
 
-      // Prepare rewardB, then change cus_b to a verified different user: must terminate and clear prepared target.
       expect(await runOnce()).toBe(true);
       metadataByCustomer.set("cus_b", { userId: otherUser });
       expect(await runOnce()).toBe(true);

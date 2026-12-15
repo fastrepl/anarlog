@@ -283,8 +283,6 @@ describe("membership-driven Team billing", () => {
       retryDelaySeconds: 60,
       subscriptionId: "sub_team",
     });
-    // Past-due grace expires before Stripe advances current_period_end:
-    // quarantine the historical event and defer its next-period follow-up.
     expect(
       await reconcileWorkspaceSeatEvent(event, f.api, () => 1_750_003_400),
     ).toEqual({
@@ -309,7 +307,6 @@ describe("membership-driven Team billing", () => {
       retryDelaySeconds: 60,
       subscriptionId: "sub_team",
     });
-    // Longer invoice waits apply bounded increasing retry delays.
     expect(
       await reconcileWorkspaceSeatEvent(
         { ...event, id: "43", occurred_at: new Date(1_750_003_000_000) },
@@ -346,7 +343,6 @@ describe("membership-driven Team billing", () => {
       retryDelaySeconds: 3600,
       subscriptionId: "sub_team",
     });
-    // Period rolls over while past_due; event occurred in the previous period.
     f.subscription.items.data[0].current_period_start = 1_750_003_000;
     f.subscription.items.data[0].current_period_end = 1_750_006_000;
     expect(
@@ -432,7 +428,6 @@ describe("membership-driven Team billing", () => {
     await expect(
       reconcileWorkspaceSeatEvent(event, f.api, inPeriodNow),
     ).rejects.toThrow("Connection lost");
-    // Even an external quantity edit after the uncertain write cannot replay it.
     f.subscription.items.data[0].quantity = 4;
     expect(
       await reconcileWorkspaceSeatEvent(event, f.api, inPeriodNow),

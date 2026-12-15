@@ -256,12 +256,10 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         [workspace, 1_750_000_500],
       );
 
-      // Period 1 while past_due: removal defers without updating Stripe.
       expect(await runOnce()).toBe(true);
       expect(updates).toHaveLength(0);
       expect(errors).toHaveLength(0);
 
-      // Billing period rolls over while still past_due at 3 seats.
       subscription.items.data[0].current_period_start = 1_750_003_000;
       subscription.items.data[0].current_period_end = 1_750_006_000;
       currentTime = 1_750_003_500;
@@ -270,7 +268,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         [workspace],
       );
 
-      // Historical event quarantines for audit/telemetry while preserving original occurred_at.
       expect(await runOnce()).toBe(true);
       expect(updates).toHaveLength(0);
       expect(errors).toHaveLength(1);
@@ -287,7 +284,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         { occurred_at: new Date(1_750_000_500_000), processed_at: null },
       ]);
 
-      // Follow-up waits while invoice remains unpaid without repeating quarantine alerts.
       await db.query(
         "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1 AND processed_at IS NULL",
         [workspace],
@@ -296,7 +292,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
       expect(updates).toHaveLength(0);
       expect(errors).toHaveLength(1);
 
-      // Payment clears with Stripe still reporting 3 seats and no new membership edits.
       subscription.status = "active";
       currentTime = 1_750_004_000;
       await db.query(
@@ -419,7 +414,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         "INSERT INTO public.workspaces (id, kind, stripe_customer_id, seat_limit) VALUES ($1, 'shared', 'cus_team', 3)",
         [workspace],
       );
-      // Current live membership already reflects the post-renewal addition back to 3 seats.
       await db.query(
         `INSERT INTO public.workspace_memberships (workspace_id, user_id, deleted_at)
          VALUES ($1, $2, NULL), ($1, $3, NULL), ($1, $4, NULL)`,
@@ -438,9 +432,7 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         [workspace, 1_750_000_200, 1_750_000_500, 1_750_004_000],
       );
 
-      while (await runOnce()) {
-        // Drain every event for the workspace in queue order.
-      }
+      while (await runOnce()) {}
 
       const rows = (
         await db.query<{
@@ -621,14 +613,11 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         [workspace, 1_750_000_500, 1_750_004_000],
       );
 
-      // Period 1 attempt fails on Stripe and caches the original idempotency key.
       expect(await runOnce()).toBe(true);
       expect(appliedUpdates).toHaveLength(0);
       expect(errors).toHaveLength(1);
       expect(errors[0].occurredAt).toEqual(new Date(1_750_000_500_000));
 
-      // Period rolls over before retry; boundary reconciliation must use a new key
-      // while keeping occurred_at immutable, then apply the post-renewal event.
       subscription.items.data[0].current_period_start = 1_750_003_000;
       subscription.items.data[0].current_period_end = 1_750_006_000;
       currentTime = 1_750_004_500;
@@ -701,9 +690,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
             boundaryQueries.push(sql);
           }
           const res = await db.query(sql, params);
-          // Simulate a concurrent membership transaction that held the workspace
-          // lock, inserted a pre-renewal removal back to 3 seats, and committed
-          // while the worker waited on SELECT ... FROM public.workspaces FOR UPDATE.
           if (
             !injectedConcurrentEvent &&
             sql.includes("FROM public.workspaces") &&
@@ -721,9 +707,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
             reinsertAfterSavepoint &&
             sql.includes("RELEASE SAVEPOINT")
           ) {
-            // Single-connection PGlite rolls back the simulated concurrent insert
-            // along with the worker's read-only savepoint; restore the committed
-            // row so the next worker pass drains it as on real Postgres.
             reinsertAfterSavepoint = false;
             await db.query(
               `INSERT INTO private.workspace_seat_billing_events (workspace_id, customer_id, quantity, occurred_at)
@@ -811,8 +794,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         [workspace, 1_750_000_200],
       );
 
-      // Stale qty=4 must observe the concurrent pre-renewal qty=3 event after
-      // acquiring the workspace lock and retire without updating Stripe.
       expect(await runOnce()).toBe(true);
       expect(await runOnce()).toBe(true);
       expect(await runOnce()).toBe(false);
@@ -858,8 +839,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
             };
           }
           if (!waitingPaid) {
-            // Reconciling takes longer than the retry delay so waitingA becomes
-            // due again before waitingB finishes.
             await new Promise((resolve) => setTimeout(resolve, 60));
             return {
               state: "deferred",
@@ -895,8 +874,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         [waitingA, waitingB, paid],
       );
 
-      // waitingA and waitingB defer; by the time waitingB finishes, waitingA's
-      // head is due again, yet the newer paid workspace must run before waitingA retries.
       expect(await runOnce()).toBe(true);
       expect(await runOnce()).toBe(true);
       expect(await runOnce()).toBe(true);
@@ -922,7 +899,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         { workspace_id: paid, quantity: 4, processed: true },
       ]);
 
-      // Once unpaid invoices clear, waitingA's queued events still apply in strict order.
       waitingPaid = true;
       await db.query(
         "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE processed_at IS NULL",
@@ -1049,7 +1025,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         sessions: {
           list: async () => ({ data: openSessions, has_more: false }),
           expire: async (id: string) => {
-            // Simulate checkout completing right before expire runs.
             openSessions = openSessions.filter((session) => session.id !== id);
             subscriptions.push({
               id: "sub_race",
@@ -1110,7 +1085,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         [workspace, 1_750_000_500, 1_750_000_800],
       );
 
-      // First attempt hits concurrent completion during expire and defers instead of discarding.
       expect(await runOnce()).toBe(true);
       expect(updates).toHaveLength(0);
       expect(errors).toHaveLength(0);
@@ -1126,7 +1100,6 @@ describe("workspace seat queue state transitions and worker shutdown", () => {
         { quantity: 0, processed: false },
       ]);
 
-      // Retry sees the newly created subscription and reconciles it to 0 seats.
       await db.query(
         "UPDATE private.workspace_seat_billing_events SET next_attempt_at = now() WHERE workspace_id = $1 AND processed_at IS NULL",
         [workspace],
@@ -1338,7 +1311,6 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
       );
       await started;
       try {
-        // The other workspace can proceed, but quantity 3 must wait behind 2.
         await processWorkspaceSeatEvent(
           pool!,
           async (event) => {
@@ -1513,8 +1485,6 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
         [workspace, customerId, 1_750_000_200],
       );
 
-      // Hold the workspace lock as an in-flight pre-renewal membership edit
-      // that removes a seat back down to Stripe's renewed quantity of 3.
       const membershipPid = (
         await membershipTx.query<{ pid: number }>(
           "SELECT pg_backend_pid() AS pid",
@@ -1605,8 +1575,6 @@ describe.skipIf(!pool)("durable seat queue (isolated Postgres)", () => {
         (error) => errors.push(error),
       );
 
-      // Wait until the worker's boundary lock query is actively blocked on the
-      // workspace row lock before committing the pre-renewal membership edit.
       const deadline = Date.now() + 5_000;
       let workerBlocked = false;
       while (Date.now() < deadline) {

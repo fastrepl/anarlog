@@ -136,14 +136,8 @@ impl ProxyRequestKind {
 }
 
 enum ProxyAdmission {
-    /// Accepted while the server is accepting traffic; the permit stays held
-    /// until the proxied WebSocket closes or the response stream finishes.
     Tracked(SessionPermit),
-    /// Residual plain HTTP request received after cordoning; completed without
-    /// replaying writes while Axum graceful shutdown waits for in-flight bodies.
     ResidualHttp,
-    /// New long-lived connection (WebSocket or SSE) rejected during drain so
-    /// Fly Proxy replays it to a non-draining machine.
     RejectDraining,
 }
 
@@ -186,9 +180,6 @@ pub(crate) fn is_event_stream_request(headers: &HeaderMap) -> bool {
         })
 }
 
-/// Classifies whether a request opens an SSE stream either via `Accept: text/event-stream`
-/// or via a bounded inspection of JSON `"stream": true` on chat completion routes.
-/// Always returns the full, unmodified request body for downstream forwarding/extraction.
 pub(crate) async fn classify_event_stream_request(request: Request) -> (bool, Request) {
     if is_event_stream_request(request.headers()) {
         return (true, request);
@@ -306,7 +297,6 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request, _next: N
     let host = headers.get(header::HOST).cloned();
     strip_hop_headers(&mut headers);
     headers.remove(header::HOST);
-    // Instance selection belongs to this Fly app, not the destination service.
     for name in [
         "fly-force-instance-id",
         "fly-prefer-instance-id",
@@ -373,7 +363,6 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request, _next: N
         });
         return (status, headers, Body::empty()).into_response();
     }
-    // Keep the drain permit until the streamed response completes or the client disconnects.
     let stream = futures_util::stream::unfold(
         (response.bytes_stream(), permit),
         |(mut stream, permit)| async move { stream.next().await.map(|item| (item, (stream, permit))) },
@@ -387,8 +376,6 @@ async fn forward(State(proxy): State<Arc<Proxy>>, mut request: Request, _next: N
         .into_response()
 }
 
-/// The client's request body broke off (it disconnected or sent a malformed body) before the
-/// upstream service answered.
 fn request_body_failed(error: &reqwest::Error) -> bool {
     std::iter::successors(std::error::Error::source(error), |cause| cause.source())
         .any(|cause| cause.is::<axum::Error>())
