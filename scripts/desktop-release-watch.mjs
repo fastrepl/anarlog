@@ -1,10 +1,6 @@
 import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-// A release regressed when its crash-free session rate is more than half a point below the
-// previous release's, or when its capture-start or summary failures per session are more than
-// 1.5 times the previous release's plus one per 100 sessions. Fewer sessions than minSessions on
-// either release decides nothing.
 export const THRESHOLDS = {
   minSessions: 100,
   crashFreeDrop: 0.005,
@@ -12,7 +8,6 @@ export const THRESHOLDS = {
   failureFloor: 0.01,
 };
 
-// Sentry operations the desktop app reports when a recording can't start and when a summary fails.
 export const FAILURES = {
   capture: "session_start",
   summary: "note_enhancement",
@@ -65,7 +60,6 @@ async function sentry(base, path, token) {
   return response.json();
 }
 
-// The read-only Sentry token: SENTRY_AUTH_TOKEN when set, otherwise Infisical prod:/anarlog/sentry.
 export async function sentryToken(env = process.env) {
   if (env.SENTRY_AUTH_TOKEN) return env.SENTRY_AUTH_TOKEN;
   const url = `https://app.infisical.com/api/v4/secrets/SENTRY_READ_TOKEN?${new URLSearchParams(
@@ -104,7 +98,6 @@ async function sentryProject(token) {
   return { base, project };
 }
 
-// Distinct users of each desktop release in the last 24 hours, from Sentry's release list.
 export function usersByVersion(releases) {
   return releases
     .filter(
@@ -173,7 +166,6 @@ async function measure(base, project, release, start, end, token) {
     token,
   );
 
-  // Without groupBy, Sentry answers one group with the release's totals.
   const totals = sessions.groups?.[0]?.totals;
   const count = totals?.["sum(session)"] ?? 0;
   const crashFree = totals?.["crash_free_rate(session)"];
@@ -197,7 +189,6 @@ async function measure(base, project, release, start, end, token) {
   };
 }
 
-// The release since it was published, against the previous release over the week before that.
 export async function health({ version, previous, published, now, token }) {
   const { base, project } = await sentryProject(token);
   const weekBefore = new Date(Date.parse(published) - 7 * 24 * 3600 * 1000);

@@ -1,8 +1,3 @@
-# Publishes agent-plugins/anarlog/server.json to the official MCP Registry as
-# io.github.fastrepl/anarlog. GitHub OIDC proves the run comes from the fastrepl
-# organization, which the interactive `login github` flow cannot do for an
-# organization namespace. Bump the plugin version first (see
-# agent-plugins/anarlog/README.md); the registry rejects a version it already has.
 name: Publish MCP Registry
 
 on:

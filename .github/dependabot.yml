@@ -24,8 +24,6 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
-    # These families only build when every member moves together, and 0.x minor
-    # bumps are breaking. Advisories in them are handled by hand.
     ignore:
       - dependency-name: glib
         update-types:

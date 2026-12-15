@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Installs the desktop DMG into /Applications and checks that the app passes Gatekeeper, reports
-# the expected package, and launches to the first onboarding screen in its accessibility tree.
-#
-#   macos.sh <dmg> <channel> <version> <out-dir>
 set -euo pipefail
 
 dmg=$1

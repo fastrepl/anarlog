@@ -1,14 +1,4 @@
 #!/usr/bin/env bash
-# Runs a command inside a throwaway desktop session: an Xvfb display with fluxbox, a private
-# D-Bus session bus with the AT-SPI bus enabled, and a PulseAudio daemon whose default sink and
-# source are virtual devices. Hosted runners have no sound card and no snd-aloop, so audio stays
-# in userspace.
-#
-#   session.sh <out-dir> <command> [args...]
-#
-# The command sees:
-#   E2E_SPEAKER_SINK  default sink; its monitor is what the app records as system audio
-#   E2E_MIC_SINK      sink whose monitor is remapped into E2E_MIC_SOURCE, the default source
 set -euo pipefail
 
 out=$(realpath -m "$1")
@@ -65,17 +55,14 @@ wait_for "the AT-SPI bus" dbus-send --session --dest=org.a11y.Bus --print-reply 
   /org/a11y/bus org.a11y.Bus.GetAddress
 /usr/libexec/at-spi2-registryd >>"$out/at-spi.log" 2>&1 &
 pids+=($!)
-# accesskit_unix publishes the tree only while IsEnabled is true; a headless session starts false.
 dbus-send --session --dest=org.a11y.Bus --print-reply /org/a11y/bus \
   org.freedesktop.DBus.Properties.Set string:org.a11y.Status string:IsEnabled variant:boolean:true \
   >/dev/null
 
 fluxbox >"$out/fluxbox.log" 2>&1 &
 pids+=($!)
-# Maximizing needs the window manager's EWMH hints, which fluxbox sets once it manages the screen.
 wait_for "fluxbox" sh -c 'xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"'
 
-# The app keeps provider keys in the Secret Service, as on a desktop session with a keyring.
 printf e2e | gnome-keyring-daemon --login >"$out/keyring.log" 2>&1
 gnome-keyring-daemon --start --components=secrets >>"$out/keyring.log" 2>&1
 
@@ -92,7 +79,6 @@ pactl load-module module-remap-source master="$E2E_MIC_SINK.monitor" \
   source_name="$E2E_MIC_SOURCE" source_properties=device.description=E2E-Microphone >/dev/null
 pactl set-default-sink "$E2E_SPEAKER_SINK"
 pactl set-default-source "$E2E_MIC_SOURCE"
-# cpal opens the microphone through ALSA; route ALSA's default device to PulseAudio.
 printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' >"$HOME/.asoundrc"
 
 "$@"

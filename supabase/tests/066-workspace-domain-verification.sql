@@ -283,7 +283,6 @@ select is(
   'A verified domain does not enroll anonymous accounts'
 );
 
--- Claims that predate verification are grandfathered as pending_review.
 insert into public.workspace_verified_domains (workspace_id, domain, status)
 select workspace_id, 'legacy.test', 'pending_review'
 from domain_test_state
@@ -427,7 +426,6 @@ select lives_ok(
 select tests.clear_authentication();
 reset role;
 
--- SCIM tokens only reach the workspace's own directory.
 insert into public.workspace_memberships (workspace_id, user_id, role)
 select workspace_id, tests.get_supabase_uid('domain_contractor'), 'member'
 from domain_test_state

@@ -30,7 +30,6 @@ select tests.enable_workspace_plan(
 select tests.clear_authentication();
 reset role;
 
--- Two seats: the owner plus exactly one teammate.
 update public.workspaces
 set seat_limit = 2
 where id = (select workspace_id from cap_test_state where name = 'hq');
@@ -63,8 +62,6 @@ select results_eq(
 select tests.clear_authentication();
 reset role;
 
--- The invitee only signs up now, so the invitation still has a NULL
--- invitee_user_id when the membership row is created.
 select tests.create_supabase_user('cap_newcomer', 'newcomer@example.com');
 
 update auth.users

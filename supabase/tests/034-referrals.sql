@@ -242,8 +242,6 @@ select is(
 select tests.clear_authentication();
 reset role;
 
--- An in-flight reward from before the amount change must retain the same
--- Stripe idempotency parameters when its webhook is retried.
 update private.referral_invites
 set referred_user_id = tests.get_supabase_uid('referred_other'),
     claimed_at = now(),

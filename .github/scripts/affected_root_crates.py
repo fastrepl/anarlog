@@ -10,7 +10,6 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-# Every package builds against these, so a change to one tests the whole workspace.
 WORKSPACE_FILES = {
     "Cargo.toml",
     "Cargo.lock",

@@ -82,7 +82,6 @@ select results_eq(
 );
 reset role;
 
--- A verified domain on Team only powers auto-join: capture, Require SSO and SCIM stay Enterprise-only.
 select tests.create_supabase_user('join_captured', 'captured@auto-join-company.test');
 update auth.users set email_confirmed_at = now() where id = tests.get_supabase_uid('join_captured');
 select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_captured')), 0::bigint, 'A Team workspace''s verified domain does not enroll sign-ups by itself');
@@ -255,7 +254,6 @@ select workspace_id, 'auto-join-company.test', 'verified', now() from email_join
 update auth.users set last_sign_in_at = now() where id = tests.get_supabase_uid('join_unproven');
 select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_unproven')), 1::bigint, 'Verifying the domain resumes automatic joining for the existing setting');
 
--- Auto-join covers every domain the workspace verified; managers list and remove claims.
 select tests.create_supabase_user('join_second', 'person@second-join-company.test');
 select tests.create_supabase_user('join_second_later', 'later@second-join-company.test');
 select tests.create_supabase_user('join_second_unconfirmed', 'unconfirmed@second-join-company.test');

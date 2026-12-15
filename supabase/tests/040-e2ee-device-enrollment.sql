@@ -10,7 +10,6 @@ insert into public.workspace_memberships (workspace_id, user_id, role)
 values ('04000000-0000-4000-8000-000000000001', tests.get_supabase_uid('enrollment_owner'), 'owner');
 select tests.enable_workspace_plan('04000000-0000-4000-8000-000000000001');
 
--- register(user, fingerprint, name, platform, public key, commitment, pickup token, replace)
 create function pg_temp.register(p_fingerprint text, p_public_key text, p_commitment text, p_pickup_token text)
 returns setof record
 language sql

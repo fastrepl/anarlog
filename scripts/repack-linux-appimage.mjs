@@ -12,12 +12,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Libraries that must come from the host rather than the Ubuntu build box:
-// Wayland, because host Mesa and WebKitGTK need the matching ABI; PipeWire and
-// its SPA modules, because libpipewire loads plugins from a directory baked in
-// at build time (Ubuntu's multiarch path does not exist on Fedora), so a bundled
-// copy silently fails to capture there. libpulse stays bundled: it only speaks a
-// stable socket protocol to the daemon, and it dlopens its own libpulsecommon.
 const hostLibraryPatterns = [
   /^libwayland-.*\.so(?:\..*)?$/,
   /^libpipewire-.*\.so(?:\..*)?$/,
@@ -30,7 +24,6 @@ function patchGtkHook(source) {
     return source;
   }
 
-  // Keep X11 preferred, but allow Wayland-only sessions and explicit overrides.
   const forcedX11 = /^export GDK_BACKEND=x11(?:[ \t]+#.*)?$/m;
   if (!forcedX11.test(source)) {
     throw new Error("Unrecognized GDK_BACKEND setting in AppImage GTK hook");

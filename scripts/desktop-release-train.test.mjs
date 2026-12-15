@@ -248,7 +248,6 @@ test("the GitHub release backfill takes a first-attempt train run that already f
   assert.ok(!accepts(dryRun({ conclusion: "failure" }), 999));
 });
 
-// Splits a workflow into its jobs, and a job into its steps, by indentation.
 function blocks(text, indent) {
   const marker = new RegExp(`^ {${indent}}(?:- |[\\w-]+:)`, "m");
   const parts = [];

@@ -108,8 +108,6 @@ export const gpuiArtifactSpecs = {
   },
 };
 
-// The authored plan is the single source for supported release platforms;
-// workflow matrices are validated against it in the provenance tests.
 export const releasePlatformPlan = JSON.parse(
   readFileSync(
     new URL("./desktop-release-platforms.json", import.meta.url),
@@ -298,10 +296,6 @@ export function verifyDesktopPlatformSets(
   );
 }
 
-// Validates workflow files against the authored release plan instead of
-// letting each workflow repeat its own expected platform sets. The publish
-// workflow must download exactly the planned public platforms, and the CD
-// workflow must build every planned target triple.
 export function verifyWorkflowPlatformCoverage({
   publishWorkflow,
   cdWorkflow,
@@ -311,8 +305,6 @@ export function verifyWorkflowPlatformCoverage({
     .filter((group) => typeof group === "object" && group.publicPlatforms)
     .flatMap((group) => group.publicPlatforms)
     .sort();
-  // A platform may be downloaded by more than one job (e.g. the Windows
-  // signature check), so compare unique platform names.
   const downloadPlatforms = [
     ...new Set(
       [
@@ -1131,9 +1123,6 @@ export async function verifyGpuiRelease({
   }
 }
 
-// Binds the legacy-named GitHub Release installers to the GPUI provenance of the
-// CD run that built them. CrabNebula supplies the updater signatures; DMGs are
-// not minisign-signed, so the provenance SHA-256 is their only check.
 export async function verifyGpuiGithubAssets({
   manifest,
   release,

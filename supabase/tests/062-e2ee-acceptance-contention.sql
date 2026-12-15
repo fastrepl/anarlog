@@ -1,5 +1,4 @@
 create extension if not exists dblink with schema extensions;
--- Loopback uses trust auth; use the local container address so dblink authenticates.
 select extensions.dblink_connect('replica_lock', format(
   'hostaddr=%s user=postgres password=postgres dbname=%s', inet_server_addr(), current_database()));
 create temporary table contention_owner as

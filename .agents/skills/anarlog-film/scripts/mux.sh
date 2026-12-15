@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# Encodes render.mjs frames into a faststart MP4 and lays the narration under it untouched: one
-# take, delayed to NARRATION_AT, padded to the film's length. No trimming, re-timing or loudness
-# changes. With MUSIC set to the film's music from music.py (already held low under the voice), the
-# music is mixed under the take; the take itself is added sample for sample.
-#   [MUSIC=music.wav] [NARRATION_AT=2.2] mux.sh <framesDir> <out.mp4> [narration.mp3 [narrationAt]] [fps]
 set -euo pipefail
 usage="usage: [MUSIC=music.wav] [NARRATION_AT=s] mux.sh <framesDir> <out.mp4> [narration.mp3 [narrationAt]] [fps]"
 frames="${1:?$usage}"

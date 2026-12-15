@@ -82,8 +82,6 @@ test("repository marketplaces list a single Anarlog plugin", async () => {
   assert.equal(codexMarketplace.plugins[0].policy.authentication, "ON_USE");
 });
 
-// Hosts start every bundled server, so a bundled local stdio server would fail
-// for Cloud-only users without the CLI.
 test("the Anarlog plugin bundles only Cloud MCP over HTTP", async () => {
   const portable = await readJson(`${PLUGIN_ROOT}/mcp.json`);
   const native = await readJson(`${PLUGIN_ROOT}/.mcp.json`);
