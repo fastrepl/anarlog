@@ -5557,7 +5557,7 @@ mod tests {
         assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "custom");
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "ollama");
 
-        for page in ["app", "ai"] {
+        for page in ["app", "intelligence"] {
             pane.update(cx, |pane, cx| {
                 pane.select_page(super::super::navigation::page(page), cx)
             });

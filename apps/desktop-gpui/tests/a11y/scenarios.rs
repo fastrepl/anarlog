@@ -965,7 +965,8 @@ fn settings_navigation_and_controls_are_named() {
         [
             "General",
             "Meetings",
-            "AI",
+            "Voice",
+            "Intelligence",
             "Dictation, Requires Anarlog Pro",
             "Notifications",
             "Privacy and data",

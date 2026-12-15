@@ -78,7 +78,6 @@ pub struct ProductPane {
     /// The Permissions surface shown at the end of Privacy and data.
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
     active: navigation::Page,
-    ai_tab: navigation::AiTab,
     account_ui: account_view::AccountUi,
     profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
     onboarding: Option<Entity<OnboardingView>>,
@@ -171,7 +170,6 @@ impl ProductPane {
             service: None,
             permissions: None,
             active: navigation::page("app"),
-            ai_tab: navigation::AiTab::default(),
             account_ui: Default::default(),
             profile: None,
             onboarding: None,
@@ -247,14 +245,8 @@ impl ProductPane {
         self.onboarding_root = None;
         let (page, surface) = match route {
             ProductRoute::Settings => ("app", None),
-            ProductRoute::Transcription => {
-                self.ai_tab = navigation::AiTab::Transcription;
-                ("ai", None)
-            }
-            ProductRoute::Intelligence => {
-                self.ai_tab = navigation::AiTab::Intelligence;
-                ("ai", None)
-            }
+            ProductRoute::Transcription => ("transcription", None),
+            ProductRoute::Intelligence => ("intelligence", None),
             ProductRoute::Account => ("account", None),
             ProductRoute::Billing => ("account", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
@@ -262,7 +254,7 @@ impl ProductPane {
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
-            ProductRoute::Models => ("ai", Some(Surface::Models)),
+            ProductRoute::Models => ("transcription", Some(Surface::Models)),
             ProductRoute::Integrations => ("developers", Some(Surface::Developers)),
             ProductRoute::Calendar => ("calendar", Some(Surface::Calendar)),
             ProductRoute::Onboarding => {
@@ -338,7 +330,7 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
-        if surface.is_some() || self.active.id != "ai" {
+        if surface.is_some() || navigation::AiPage::of(self.active).is_none() {
             self.hide_model_lists(cx);
         }
         if let Some(previous) = self.service.take() {
@@ -380,7 +372,7 @@ impl ProductPane {
             }));
             self.service = Some(view);
         } else {
-            if self.active.id == "ai" {
+            if navigation::AiPage::of(self.active).is_some() {
                 let kinds = [
                     crate::meeting::config::ProviderKind::Stt,
                     crate::meeting::config::ProviderKind::Llm,
@@ -455,7 +447,7 @@ impl ProductPane {
             .any(|view| view.read(cx).has_unsaved(cx))
     }
 
-    /// Whether a provider has unsaved edits, opening its AI tab so they're on screen.
+    /// Whether a provider has unsaved edits, opening its page so they're on screen.
     fn show_unsaved_provider(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(index) = self
             .providers
@@ -464,8 +456,12 @@ impl ProductPane {
         else {
             return false;
         };
-        if self.active.id == "ai" {
-            self.ai_tab = navigation::AiTab::ALL[index];
+        if navigation::AiPage::of(self.active).is_some() {
+            let id = navigation::AiPage::ALL[index].id();
+            self.active = navigation::page(id);
+            if let Some(view) = &self.preferences {
+                view.update(cx, |view, cx| view.select(id, cx));
+            }
         }
         true
     }
@@ -515,18 +511,12 @@ impl ProductPane {
         self.open_search_match(cx);
     }
 
-    /// Shows the row the settings search names on the open page: AI's tab holding it, or the
-    /// page's expanded Advanced group.
+    /// Shows the row the settings search names on the open page: the page's expanded Advanced
+    /// group.
     fn open_search_match(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).buffer.text.clone();
         let page = self.active;
         let locale = crate::i18n::current_locale(cx);
-        if page.id == "ai"
-            && navigation::matches(page, &query, locale)
-            && let Some(tab) = navigation::ai_tab(&query, locale)
-        {
-            self.ai_tab = tab;
-        }
         if !navigation::opens_advanced(page, &query, locale) {
             return;
         }
@@ -791,7 +781,7 @@ impl ProductPane {
     fn header(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let title = crate::i18n::t_resolved(self.title(cx), cx);
         let surface = self.service.as_ref().map(|view| view.read(cx).surface);
-        let link = if self.active.id == "ai" && self.service.is_none() {
+        let link = if navigation::AiPage::of(self.active).is_some() && self.service.is_none() {
             Some(("local-models", "Manage local models", Some(Surface::Models)))
         } else if surface == Some(Surface::Models) {
             Some(("local-models-back", "Back", None))
@@ -886,52 +876,36 @@ impl ProductPane {
             .gap_6()
             .children(self.notice(colors))
             .when_some(self.service.clone(), |view, service| view.child(service))
-            .when(self.active.id == "ai" && self.service.is_none(), |view| {
-                let label = crate::i18n::t_resolved("AI", cx);
-                let tabs = navigation::AiTab::ALL.map(|tab| {
-                    let tab_label = crate::i18n::t_resolved(tab.label(), cx);
-                    controls::tab(
-                        tab.id(),
-                        tab.icon(),
-                        tab_label.text,
-                        tab == self.ai_tab,
-                        colors,
+            .when_some(
+                navigation::AiPage::of(self.active).filter(|_| self.service.is_none()),
+                |view, page| {
+                    let subtitle = crate::i18n::t_resolved(page.subtitle(), cx);
+                    let content = match page {
+                        navigation::AiPage::Voice => {
+                            let vocabulary = self
+                                .preferences_root
+                                .clone()
+                                .map(|root| root.into_any_element())
+                                .or_else(|| {
+                                    self.preferences.clone().map(|view| view.into_any_element())
+                                });
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_10()
+                                .children(self.providers.first().cloned())
+                                .children(vocabulary)
+                        }
+                        navigation::AiPage::Intelligence => {
+                            div().children(self.providers.get(1).cloned())
+                        }
+                    };
+                    view.child(
+                        controls::description(subtitle.text, colors).a11y_language(subtitle.locale),
                     )
-                    .a11y_language(tab_label.locale)
-                    .debug_selector(move || tab.id().into())
-                    .tooltip(crate::ui::tooltip::Tooltip::text(
-                        crate::i18n::t_resolved(tab.tooltip(), cx).text,
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.ai_tab = tab;
-                        cx.notify();
-                    }))
-                });
-                let content = match self.ai_tab {
-                    navigation::AiTab::Transcription => {
-                        let vocabulary = self
-                            .preferences_root
-                            .clone()
-                            .map(|root| root.into_any_element())
-                            .or_else(|| {
-                                self.preferences.clone().map(|view| view.into_any_element())
-                            });
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_10()
-                            .children(self.providers.first().cloned())
-                            .children(vocabulary)
-                    }
-                    navigation::AiTab::Intelligence => {
-                        div().children(self.providers.get(1).cloned())
-                    }
-                };
-                view.child(div().flex().child(
-                    controls::tabs("ai-tabs", label.text, tabs, colors).a11y_language(label.locale),
-                ))
-                .child(content)
-            })
+                    .child(content)
+                },
+            )
     }
 }
 

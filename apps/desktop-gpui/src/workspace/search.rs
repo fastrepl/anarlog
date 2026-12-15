@@ -533,9 +533,11 @@ mod tests {
             ("Billing", "account"),
             ("permissions", "privacy"),
             ("developers", "developers"),
-            ("transcription", "ai"),
-            ("Intelligence", "ai"),
-            ("dictionary", "ai"),
+            ("transcription", "transcription"),
+            ("voice", "transcription"),
+            ("dictionary", "transcription"),
+            ("Intelligence", "intelligence"),
+            ("summaries and chat", "intelligence"),
         ] {
             let found = rows(&library(), &[], query);
             assert!(
@@ -570,7 +572,7 @@ mod tests {
             ["All Notes", "Shared roadmap"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 16);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 17);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))

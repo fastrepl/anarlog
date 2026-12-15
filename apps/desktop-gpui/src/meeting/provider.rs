@@ -403,7 +403,7 @@ impl ProviderAdapter for HttpProvider {
                     && let Some(provider) = subscription_provider.as_deref()
                 {
                     return Err(failure(format!(
-                        "Provider returned HTTP {code}. Reconnect {} in Settings → AI → Intelligence.",
+                        "Provider returned HTTP {code}. Reconnect {} in Settings → Intelligence.",
                         super::subscription::provider_display_name(provider)
                     )));
                 }
