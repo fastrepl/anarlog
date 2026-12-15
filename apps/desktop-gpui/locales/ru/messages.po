@@ -780,12 +780,28 @@ msgstr ""
 msgid "Apply to summary"
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Approval cancelled"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Approval denied"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Approval was interrupted"
+msgstr ""
+
 #: src/session-sharing/access-management.tsx
 msgid "Approve"
 msgstr ""
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Approve Anarlog Camera in System Settings under Login Items & Extensions."
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Approve from another device"
 msgstr ""
 
 #: src/composer/index.tsx
@@ -1153,6 +1169,11 @@ msgstr ""
 msgid "Chat history"
 msgstr ""
 
+#. placeholder {0}: grouped(&approval.code)
+#: src/product/cloud/sync_view.rs
+msgid "Check that your other device shows {0}, then approve it there."
+msgstr ""
+
 #: src/settings/team/index.tsx
 msgid "Checking availability…"
 msgstr ""
@@ -1351,6 +1372,10 @@ msgstr ""
 msgid "Click here, then use your dictation shortcut."
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Clipboard copies clear after 60 seconds when supported."
+msgstr ""
+
 #: src/shared/ui/resource-list/preview-header.tsx
 msgid "Clone"
 msgstr ""
@@ -1429,6 +1454,10 @@ msgstr ""
 
 #: src/settings/sync/index.tsx
 msgid "Cloud sync resumes when the current activity finishes."
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Codes match"
 msgstr ""
 
 #: src/session-sharing/comments.tsx
@@ -2310,6 +2339,10 @@ msgstr ""
 msgid "Disconnect"
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Disconnect another device below. This device will continue automatically."
+msgstr ""
+
 #: src/settings/todo/github.tsx
 msgid "Disconnect private repo access."
 msgstr ""
@@ -3098,6 +3131,10 @@ msgstr ""
 
 #: src/settings/sync/index.tsx
 msgid "Install Anarlog and sign in with this account on the new device. Keep this device online and the new device will connect automatically."
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Install Anarlog and sign in with this account on the new device. This device will ask you to approve it after you check that both show the same code."
 msgstr ""
 
 #: src/settings/developers/skills.tsx
@@ -5052,6 +5089,10 @@ msgstr ""
 msgid "Retry setup"
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Review"
+msgstr ""
+
 #: src/session/components/pending-proposals-banner.tsx
 msgid "Review memo"
 msgstr ""
@@ -6392,6 +6433,10 @@ msgstr ""
 msgid "Try again"
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Try again to get a new code."
+msgstr ""
+
 #: src/settings/dictation.tsx
 msgid "Try dictation"
 msgstr ""
@@ -6755,6 +6800,14 @@ msgstr ""
 msgid "Waiting for an existing device"
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "Waiting for approval"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Waiting for approval on a device that's already syncing."
+msgstr ""
+
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Waiting for authorization in your browser…"
 msgstr ""
@@ -6895,6 +6948,11 @@ msgstr ""
 msgid "You can use up to three example summaries."
 msgstr ""
 
+#. placeholder {0}: grouped(&approval.code)
+#: src/product/cloud/sync_view.rs
+msgid "You confirmed {0}. Approve this device on your other device to finish."
+msgstr ""
+
 #: src/onboarding/account/after-login.tsx
 msgid "You have an active plan"
 msgstr ""
@@ -6991,6 +7049,10 @@ msgstr ""
 
 #: src/settings/sync/index.tsx
 msgid "Your notes remain available locally. Try again in a moment."
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "Your other device denied this request."
 msgstr ""
 
 #: src/auth/connect-local-library-dialog.tsx
