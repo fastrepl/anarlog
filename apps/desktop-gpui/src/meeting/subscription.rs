@@ -1579,6 +1579,14 @@ async fn refresh_stored_credential(
     let body: Value = serde_json::from_slice(&data).unwrap_or(Value::Null);
     if !status.is_success() {
         if is_reauth_error(provider, status, &headers, &body) {
+            crate::telemetry::capture_operational_error_with_status_and_code(
+                "subscription_refresh",
+                Some("refresh"),
+                "Subscription refresh refused",
+                Some(provider),
+                Some(status.as_u16()),
+                Some(oauth_error_code(&body)),
+            );
             let reason = oauth_error_detail(&body).unwrap_or_else(|| status.to_string());
             let _mutation_lock = coord.mutation.lock().await;
             match verify_refresh_commit(
@@ -1828,6 +1836,36 @@ fn oauth_error_detail(body: &Value) -> Option<String> {
         .collect();
     let trimmed = cleaned.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn oauth_error_code(body: &Value) -> &'static str {
+    const CODES: &[&str] = &[
+        "invalid_grant",
+        "invalid_request",
+        "invalid_client",
+        "invalid_scope",
+        "invalid_token",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        "access_denied",
+        "invalid_request_error",
+        "authentication_error",
+        "permission_error",
+        "not_found_error",
+        "refresh_token_expired",
+        "refresh_token_reused",
+        "refresh_token_invalidated",
+    ];
+    let error = &body["error"];
+    [
+        error.as_str(),
+        error["code"].as_str(),
+        error["type"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|code| CODES.iter().copied().find(|known| *known == code))
+    .unwrap_or("other")
 }
 
 fn oauth_error_message(body: &Value, fallback: &str) -> String {
@@ -4532,6 +4570,107 @@ mod tests {
             is_reauth_required(&stored).as_deref(),
             Some("Invalid request format")
         );
+
+        runtime.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn refused_refresh_reports_only_its_oauth_code_and_status_to_sentry() {
+        use ::sentry::SentryFutureExt;
+
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+        let services = ProviderServices {
+            runtime: runtime.clone(),
+            api_url: String::new(),
+            cloud: Arc::new(|| Box::pin(async { Err(ServiceError::Closed) })),
+            local: Arc::new(|_| Box::pin(async { Err(ServiceError::Closed) })),
+            on_device: Arc::new(|| Box::pin(async { Default::default() })),
+            secret: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider| {
+                    let secrets = secrets.clone();
+                    Box::pin(
+                        async move { Ok(secrets.lock().unwrap().get(&(kind, provider)).cloned()) },
+                    )
+                })
+            },
+            secret_write: {
+                let secrets = secrets.clone();
+                Arc::new(move |kind, provider, value| {
+                    let secrets = secrets.clone();
+                    Box::pin(async move {
+                        secrets.lock().unwrap().insert((kind, provider), value);
+                        Ok(())
+                    })
+                })
+            },
+            subscription_coordinator: Default::default(),
+            antigravity: None,
+        };
+        secrets.lock().unwrap().insert(
+            (ProviderKind::Llm, "claude".into()),
+            serialize(&Credential {
+                kind: "oauth".into(),
+                refresh: "refresh-1".into(),
+                access: "access-1".into(),
+                expires: 1,
+                account_id: None,
+                reauth_required: None,
+            })
+            .unwrap(),
+        );
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .respond_with(ResponseTemplate::new(400).set_body_json(json!({
+                "error": "invalid_grant",
+                "error_description": "Refresh token not found or invalid"
+            })))
+            .mount(&server)
+            .await;
+        let reports: Arc<Mutex<Vec<::sentry::protocol::Event<'static>>>> = Default::default();
+        let sink = reports.clone();
+        let hub = Arc::new(::sentry::Hub::new(
+            Some(Arc::new(::sentry::Client::from(::sentry::apply_defaults(
+                ::sentry::ClientOptions {
+                    dsn: "https://public@example.ingest.sentry.io/123456"
+                        .parse()
+                        .ok(),
+                    before_send: Some(Arc::new(move |event| {
+                        sink.lock().unwrap().push(event);
+                        None
+                    })),
+                    ..Default::default()
+                },
+            )))),
+            Arc::default(),
+        ));
+
+        let _consent = crate::telemetry::consent_test_guard();
+        crate::telemetry::set_crash_reporting_enabled(true);
+        let refused = refresh_stored_credential(services, "claude".into(), endpoints)
+            .bind_hub(hub)
+            .await;
+        crate::telemetry::set_crash_reporting_enabled(false);
+        assert!(refused.is_err());
+
+        let reports = std::mem::take(&mut *reports.lock().unwrap());
+        assert_eq!(reports.len(), 1);
+        let tag = |key: &str| reports[0].tags.get(key).map(String::as_str);
+        assert_eq!(tag("anarlog.operation"), Some("subscription_refresh"));
+        assert_eq!(tag("error.code"), Some("invalid_grant"));
+        assert_eq!(tag("http.response.status_code"), Some("400"));
+        let sent = serde_json::to_string(&reports[0]).unwrap();
+        assert!(!sent.contains("Refresh token not found"), "{sent}");
 
         runtime.shutdown().await.unwrap();
     }
