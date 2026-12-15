@@ -1,0 +1,122 @@
+# Diagnostic only (diag/corner-renders, ANAR-116): builds the macOS desktop app for main, the
+# concentric radii branch, and that branch with GPUI's corner smoothing patch, with no secrets and
+# no signing identity, installs each build and shoots Home, a note with its More menu and Move to
+# open, and Settings in light and dark appearance. Uploads only the renders.
+name: diag_macos_corners
+on:
+  push:
+    branches: [diag/corner-renders]
+    paths: [.github/workflows/diag_macos_corners.yaml, .github/diag/corners/**]
+permissions:
+  contents: read
+env:
+  # main at the 2.0.17 freeze.
+  CONTROL_REF: b1fab836909b55b4b5067545138e369bc303015c
+  # fix/concentric-corners.
+  CONCENTRIC_REF: 81bab7a0113c1131465308311122597bfc993a9e
+  # proto/concentric-squircle: fix/concentric-corners plus cx.set_corner_smoothing(0.6).
+  SQUIRCLE_REF: 5c423e73342f623457a86cac59b9616a92856fcd
+jobs:
+  shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [control, concentric, squircle]
+    runs-on: macos-26
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      SIDE: ${{ matrix.side }}
+      TARGET: aarch64-apple-darwin
+      RELEASE_CHANNEL: staging
+      BUNDLE_DIR: apps/desktop-gpui/target/packaging.noindex/aarch64-apple-darwin/release/bundle
+    steps:
+      - id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || matrix.side == 'concentric' && env.CONCENTRIC_REF || env.SQUIRCLE_REF }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$SIDE ref '$REF' does not resolve to a commit"
+            exit 1
+          fi
+          echo "$SIDE: $REF -> $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "EXPECT_SHAS=${sha:0:7}" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/out"
+          echo "$REF -> $sha" > "$RUNNER_TEMP/out/build.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: .github/diag/corners
+      - run: printf '0.0.0.0 %s\n' us.i.posthog.com us.posthog.com app.posthog.com eu.i.posthog.com i.posthog.com us-assets.i.posthog.com eu-assets.i.posthog.com | sudo tee -a /etc/hosts >/dev/null
+      - uses: $/.github/actions/install_desktop_deps
+        with:
+          target: macos
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: macos
+      - working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      - run: |
+          version=$(ls packages/changelog/content/desktop | sed -n 's/^\([0-9]*\.[0-9]*\.[0-9]*\)\.md$/\1/p' | sort -V | tail -1)
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+      - run: TARGET_TRIPLE="$TARGET" cargo xtask prepare-binaries
+      - env:
+          CLOUDSYNC_DYLIB: crates/cloudsync/vendor/cloudsync/macos/aarch64/cloudsync.dylib
+        run: |
+          codesign --force --sign - "$CLOUDSYNC_DYLIB"
+          codesign --verify --strict --verbose=2 "$CLOUDSYNC_DYLIB"
+      - working-directory: apps/desktop-gpui
+        run: cargo fetch --locked
+      # Cargo doesn't fingerprint git dependencies' sources, so the patched crates are cleaned.
+      - if: ${{ matrix.side == 'squircle' }}
+        working-directory: apps/desktop-gpui
+        run: |
+          checkout=$(ls -d "$HOME"/.cargo/git/checkouts/zed-*/053d91c*)
+          git -C "$checkout" apply "$GITHUB_WORKSPACE/.diag/.github/diag/corners/gpui-corner-smoothing.patch"
+          git -C "$checkout" diff --stat
+          cargo clean --locked -p gpui -p gpui_apple -p gpui_macos -p gpui_platform
+      - working-directory: apps/desktop-gpui
+        env:
+          ANARLOG_CHANNEL: ${{ env.RELEASE_CHANNEL }}
+          VITE_APP_URL: "https://anarlog.so"
+          VITE_API_URL: "https://api.anarlog.so"
+        run: VITE_APP_VERSION="$APP_VERSION" cargo build --locked --release --target "$TARGET"
+      - run: |
+          python3 apps/desktop-gpui/packaging/bundle.py bundle \
+            --channel "$RELEASE_CHANNEL" \
+            --target "$TARGET" \
+            --version "$APP_VERSION" \
+            --binary "apps/desktop-gpui/target/$TARGET/release/desktop-gpui" \
+            --bundles app,dmg \
+            --no-sign
+      - id: dmg
+        run: |
+          shopt -s nullglob
+          dmgs=("$BUNDLE_DIR"/dmg/*.dmg)
+          if [[ ${#dmgs[@]} -ne 1 ]]; then
+            echo "::error::Expected one DMG in $BUNDLE_DIR/dmg, found ${#dmgs[@]}"
+            exit 1
+          fi
+          echo "path=${dmgs[0]}" >> "$GITHUB_OUTPUT"
+      - env:
+          DMG: ${{ steps.dmg.outputs.path }}
+        run: bash .diag/.github/diag/corners/macos/corner-shots.sh "$DMG" "$RUNNER_TEMP/out" apps/desktop-gpui/tests/screens "$SIDE"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-corners-${{ matrix.side }}
+          path: ${{ runner.temp }}/out
+          retention-days: 3
