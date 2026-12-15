@@ -4,9 +4,37 @@ use std::time::Duration;
 use anlg_audio_utils::Source;
 use owhisper_client::BatchUploadLimit;
 
+pub(in crate::batch) const CHANNEL_FILE_PREFIX: &str = "anarlog_channel_";
+
 pub(in crate::batch) fn is_recovery_directory(path: &std::path::Path) -> bool {
     path.file_name()
         .is_some_and(|name| name == "audio-recovery")
+}
+
+pub fn remove_derived_recovery_audio(recovery: &std::path::Path) -> std::io::Result<usize> {
+    let entries = match std::fs::read_dir(recovery) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut removed = 0;
+    for entry in entries {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let kind = entry.file_type()?;
+        if kind.is_file() && name.starts_with(CHANNEL_FILE_PREFIX) && name.ends_with(".wav") {
+            std::fs::remove_file(entry.path())?;
+        } else if kind.is_dir() && name.starts_with(".tmp") {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            continue;
+        }
+        removed += 1;
+    }
+    Ok(removed)
 }
 
 pub(in crate::batch) fn temporary_audio_directory(

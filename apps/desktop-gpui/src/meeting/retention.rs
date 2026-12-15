@@ -37,10 +37,7 @@ pub struct Activities {
 #[derive(Default)]
 struct ActivityState {
     sessions: HashSet<SessionId>,
-    frozen: bool,
 }
-
-pub struct StartupLease(Activities);
 
 pub struct Activity {
     registry: Activities,
@@ -70,7 +67,7 @@ impl Activities {
 
     pub fn acquire(&self, session: SessionId) -> Result<Activity> {
         let mut state = self.state.lock().map_err(failure)?;
-        if state.frozen || !state.sessions.insert(session.clone()) {
+        if !state.sessions.insert(session.clone()) {
             return Err(ServiceError::Busy);
         }
         Ok(Activity {
@@ -78,30 +75,11 @@ impl Activities {
             session,
         })
     }
-
-    pub fn startup(&self) -> Result<StartupLease> {
-        let mut state = self.state.lock().map_err(failure)?;
-        if state.frozen || !state.sessions.is_empty() {
-            return Err(ServiceError::Busy);
-        }
-        state.frozen = true;
-        Ok(StartupLease(self.clone()))
-    }
 }
 
 impl Activity {
     pub(crate) fn session_audio_locks(&self) -> SessionAudioLocks {
         self.registry.session_audio_locks()
-    }
-}
-
-impl Drop for StartupLease {
-    fn drop(&mut self) {
-        self.0
-            .state
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .frozen = false;
     }
 }
 

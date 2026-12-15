@@ -546,27 +546,14 @@ impl ApplicationView {
             });
             let audio_vault = vault.clone();
             let recovery_runtime = startup_runtime.clone();
-            let resolver = native.providers.recovery_resolver();
-            let recovery_result = match startup_runtime.service(move |_| async move {
-                recovery::recover_startup(
-                    &recovery_runtime,
-                    vault,
-                    retention::Activities::default(),
-                    resolver,
-                )
-                .await
+            let prepared = match startup_runtime.service(move |_| async move {
+                recovery::prepare_startup(&recovery_runtime, vault).await
             }) {
                 Ok(reply) => reply.receive().await,
                 Err(error) => Err(error),
             };
-            let (interrupted, recovery_error) = match recovery_result {
-                Ok(reports) => (
-                    reports
-                        .into_iter()
-                        .filter(|report| report.result.is_err())
-                        .collect::<Vec<_>>(),
-                    None,
-                ),
+            let (interrupted, recovery_error) = match prepared {
+                Ok(sessions) => (sessions, None),
                 Err(error) => {
                     tracing::error!(%error, "interrupted capture recovery failed on startup");
                     (Vec::new(), Some(error))
@@ -687,9 +674,7 @@ impl ApplicationView {
                             cx,
                         );
                     }
-                    for capture in interrupted {
-                        this.offer_discard(capture, vault.clone(), cx);
-                    }
+                    this.recover_interrupted(interrupted, cx);
                     lock::resume_deferred_recoveries(cx);
                 }
                 Err(error) => {
@@ -1638,6 +1623,49 @@ impl ApplicationView {
                     break;
                 }
             }
+        })
+        .detach();
+    }
+
+    fn recover_interrupted(&mut self, sessions: Vec<SessionId>, cx: &mut Context<Self>) {
+        let (Some(services), Some(native)) = (&self.services, &self.native) else {
+            return;
+        };
+        if sessions.is_empty() {
+            return;
+        }
+        let vault = services.vault.clone();
+        let (work, work_vault, activities, resolver) = (
+            self.runtime.clone(),
+            vault.clone(),
+            services.capture.activities.clone(),
+            native.providers.recovery_resolver(),
+        );
+        let reply = self.runtime.service(move |services| async move {
+            tokio::select! {
+                _ = services.shutdown_requested.cancelled() => Ok(Vec::new()),
+                reports = recovery::recover_sessions(&work, work_vault, activities, resolver, sessions) => reports,
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let result = match reply {
+                Ok(reply) => reply.receive().await,
+                Err(error) => Err(error),
+            };
+            let _ = this.update(cx, |this, cx| match result {
+                Ok(reports) => {
+                    for capture in reports.into_iter().filter(|report| report.result.is_err()) {
+                        this.offer_discard(capture, vault.clone(), cx);
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(%error, "interrupted capture recovery failed");
+                    this.status(
+                        &format!("Interrupted recording recovery failed: {error}"),
+                        cx,
+                    );
+                }
+            });
         })
         .detach();
     }

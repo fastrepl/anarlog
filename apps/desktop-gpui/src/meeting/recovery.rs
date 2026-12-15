@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use anlg_listener_core::actors::recorder::{
     DELETE_ON_STOP, RecoveryAudioChunk, acknowledge_recovery_chunk,
@@ -9,7 +10,8 @@ use anlg_listener_core::actors::recorder::{
     recover_interrupted_captures_protected,
 };
 use anlg_listener2_core::{
-    BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, CoverageCounts, run_batch,
+    BatchEvent, BatchFailureKind, BatchParams, BatchRuntime, CoverageCounts,
+    remove_derived_recovery_audio, run_batch,
 };
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError, SessionId};
 use futures::future::BoxFuture;
@@ -171,6 +173,7 @@ struct ParsedMarker {
     /// The build whose recovery failed in a way trying again can't fix. That build leaves the
     /// recording as it is; another one may have fixed the failure.
     failed_build: Option<String>,
+    finished: bool,
 }
 
 impl ParsedMarker {
@@ -313,6 +316,10 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         failed_build: marker["repairFailure"]["appVersion"]
             .as_str()
             .map(str::to_owned),
+        finished: matches!(
+            marker["summaryMode"].as_str(),
+            Some("regenerate" | "if_empty" | "refresh")
+        ),
     })
 }
 
@@ -590,7 +597,7 @@ fn protected_archive_sessions_from_rows(rows: &[serde_json::Value]) -> HashSet<S
     protected
 }
 
-pub(super) async fn protected_archive_sessions(runtime: &RuntimeHandle) -> Result<HashSet<String>> {
+async fn pending_marker_rows(runtime: &RuntimeHandle) -> Result<Vec<serde_json::Value>> {
     let rows = runtime
         .submit(move |services| async move {
             services
@@ -623,49 +630,17 @@ pub(super) async fn protected_archive_sessions(runtime: &RuntimeHandle) -> Resul
             "Too many interrupted captures; recovery requires bounded pages.",
         ));
     }
-    Ok(protected_archive_sessions_from_rows(&rows))
+    Ok(rows)
 }
 
-pub async fn recover_startup(
-    runtime: &RuntimeHandle,
-    vault: PathBuf,
-    activities: Activities,
-    resolver: RecoveryResolver,
-) -> Result<Vec<InterruptedCapture>> {
-    let _startup = activities.startup()?;
-    let rows = runtime
-        .submit(move |services| async move {
-            services
-                .executor
-                .execute(
-                    "SELECT a.id, a.value_json, COALESCE(s.title, '') AS title, \
-                            CASE \
-                                WHEN json_valid(a.value_json) AND json_extract(a.value_json, '$.transcriptId') IS NOT NULL \
-                                THEN EXISTS ( \
-                                    SELECT 1 FROM transcripts t \
-                                    WHERE t.id = json_extract(a.value_json, '$.transcriptId') \
-                                      AND (t.deleted_at IS NOT NULL OR t.session_id != substr(a.id, 27)) \
-                                ) \
-                                ELSE 0 \
-                            END AS primary_transcript_unowned \
-                     FROM app_settings a \
-                     LEFT JOIN sessions s ON s.id = substr(a.id, 27) \
-                     WHERE a.id GLOB 'capture_lifecycle_pending:*' \
-                     ORDER BY a.id \
-                     LIMIT 1001"
-                        .into(),
-                    Vec::new(),
-                )
-                .await
-                .map_err(failure)
-        })?
-        .receive()
-        .await?;
-    if rows.len() > 1000 {
-        return Err(failure(
-            "Too many interrupted captures; recovery requires bounded pages.",
-        ));
-    }
+pub(super) async fn protected_archive_sessions(runtime: &RuntimeHandle) -> Result<HashSet<String>> {
+    Ok(protected_archive_sessions_from_rows(
+        &pending_marker_rows(runtime).await?,
+    ))
+}
+
+pub async fn prepare_startup(runtime: &RuntimeHandle, vault: PathBuf) -> Result<Vec<SessionId>> {
+    let rows = pending_marker_rows(runtime).await?;
     // Pass durably retained (and unreadable) pending marker session IDs into the filesystem
     // janitor so a stale `.delete-audio-on-stop` marker cannot unlink a retained archive even
     // when an unrelated unreadable sibling folder blocks directory lookup.
@@ -676,15 +651,51 @@ pub async fn recover_startup(
     })
     .await
     .map_err(failure)??;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            row["id"]
+                .as_str()?
+                .strip_prefix("capture_lifecycle_pending:")
+                .filter(|id| !id.is_empty())
+        })
+        .map(|id| SessionId(id.to_owned().into()))
+        .collect())
+}
+
+pub async fn recover_sessions(
+    runtime: &RuntimeHandle,
+    vault: PathBuf,
+    activities: Activities,
+    resolver: RecoveryResolver,
+    sessions: Vec<SessionId>,
+) -> Result<Vec<InterruptedCapture>> {
     let mut reports = Vec::new();
-    for row in rows {
-        if let Some(report) =
-            recover_marker_row(runtime, &vault, &activities, &resolver, row).await?
+    for session in sessions {
+        if let Some(report) = recover_session(
+            runtime,
+            vault.clone(),
+            activities.clone(),
+            resolver.clone(),
+            session,
+        )
+        .await?
         {
             reports.push(report);
         }
     }
     Ok(reports)
+}
+
+#[cfg(test)]
+pub async fn recover_startup(
+    runtime: &RuntimeHandle,
+    vault: PathBuf,
+    activities: Activities,
+    resolver: RecoveryResolver,
+) -> Result<Vec<InterruptedCapture>> {
+    let sessions = prepare_startup(runtime, vault.clone()).await?;
+    recover_sessions(runtime, vault, activities, resolver, sessions).await
 }
 
 /// Resumes interrupted-capture recovery for one session after it becomes accessible (for example
@@ -754,6 +765,7 @@ async fn recover_marker_row(
         untranscribed,
         earliest,
         failed_build,
+        finished,
         ..
     } = parsed;
     let transcript = primary.transcript.clone();
@@ -880,6 +892,28 @@ async fn recover_marker_row(
             }
         }
     }
+    if finished && retained && inherited.is_empty() {
+        let settled = settle_finished(
+            runtime,
+            vault,
+            activities,
+            &session,
+            &transcript,
+            untranscribed,
+        )
+        .await;
+        if matches!(settled, Ok(false)) {
+            return Ok(None);
+        }
+        return Ok(Some(InterruptedCapture {
+            session,
+            transcript,
+            title: string(&row, "title")?.to_owned().into(),
+            retained,
+            retries_next_launch: true,
+            result: settled.map(|_| ()),
+        }));
+    }
     if failed_build.as_deref() == Some(crate::platform::package::VERSION) {
         tracing::info!(
             session_id = %session.0,
@@ -890,6 +924,13 @@ async fn recover_marker_row(
     let mut failed_kind = None;
     let result = async {
         let directory = session_directory(vault, &session)?;
+        if let Err(error) = remove_derived_audio(&directory).await {
+            tracing::warn!(
+                session_id = %session.0,
+                %error,
+                "audio a stopped recovery derived was not removed"
+            );
+        }
         let store = TranscriptStore(runtime.clone());
         let mut prepared = HashSet::new();
         let mut deleted_targets = HashSet::new();
@@ -1217,6 +1258,75 @@ async fn recover_marker_row(
         retries_next_launch,
         result,
     }))
+}
+
+async fn remove_derived_audio(directory: &Path) -> Result<usize> {
+    let recovery = directory.join(RECOVERY_DIR);
+    tokio::task::spawn_blocking(move || remove_derived_recovery_audio(&recovery))
+        .await
+        .map_err(failure)?
+        .map_err(failure)
+}
+
+async fn settle_finished(
+    runtime: &RuntimeHandle,
+    vault: &Path,
+    activities: &Activities,
+    session: &SessionId,
+    transcript: &Arc<str>,
+    untranscribed: bool,
+) -> Result<bool> {
+    let directory = session_directory(vault, session)?;
+    let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
+    let archived = archived_ms(&directory).await?;
+    let mut chunks = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = Recovery::chunks_after(directory.clone(), cursor).await?;
+        let Some(last) = page.last() else {
+            break;
+        };
+        cursor = Some((last.capture_started_at, last.start_ms));
+        chunks.extend(page);
+    }
+    if chunks
+        .iter()
+        .any(|chunk| archived.is_none_or(|archived| chunk.end_ms > archived))
+    {
+        tracing::info!(
+            session_id = %session.0,
+            "leaving a finished capture whose archive doesn't hold all its chunks"
+        );
+        return Ok(false);
+    }
+    for chunk in chunks {
+        release(&directory, chunk.id).await?;
+    }
+    remove_derived_audio(&directory).await?;
+    cleanup_recovery_artifacts(directory.clone(), false).await?;
+    if let Err(error) =
+        catalog_retained_archive(runtime, vault, session, &directory, untranscribed).await
+    {
+        tracing::error!(
+            session_id = %session.0,
+            %error,
+            "failed to catalog a finished capture's audio"
+        );
+    }
+    super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
+    finalize_marker(
+        runtime,
+        session.clone(),
+        transcript.clone(),
+        FinalizeMarkerOptions {
+            extra_closed_transcript: None,
+            primary_transcript: PrimaryTranscriptClose::CloseIfPresent,
+            discard_processing_audio: false,
+            require_marker: true,
+        },
+    )
+    .await?;
+    Ok(true)
 }
 
 /// Notes on the pending marker that this build's recovery failed in a way trying again can't fix,
@@ -2216,6 +2326,10 @@ impl BatchRuntime for BatchAdapter {
     }
 }
 
+const REPAIR_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub(crate) const REPAIR_TIMED_OUT: &str =
+    "Transcribing the interrupted recording took too long, so its audio is kept.";
+
 #[derive(Clone)]
 pub struct Recovery {
     pub cancellation: CancellationToken,
@@ -2223,6 +2337,7 @@ pub struct Recovery {
     serial: Arc<Mutex<()>>,
     /// Window coverage of every chunk this capture's repairs transcribed on device.
     coverage: Arc<std::sync::Mutex<CoverageCounts>>,
+    timeout: Duration,
 }
 
 impl Default for Recovery {
@@ -2232,11 +2347,20 @@ impl Default for Recovery {
             generation: Arc::new(AtomicU64::new(0)),
             serial: Arc::new(Mutex::new(())),
             coverage: Arc::default(),
+            timeout: REPAIR_TIMEOUT,
         }
     }
 }
 
 impl Recovery {
+    #[cfg(test)]
+    pub(super) fn with_timeout(timeout: Duration) -> Self {
+        Self {
+            timeout,
+            ..Self::default()
+        }
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation.load(Ordering::Acquire)
     }
@@ -2287,18 +2411,23 @@ impl Recovery {
             chunk.capture_started_at as i64 - snapshot.started_at + chunk.audio_start_ms as i64;
         let before = snapshot.words;
         let path = PathBuf::from(&chunk.path);
-        let params = tokio::select! {
-            _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
-            result = resolver(session.clone(), path.clone()) => result?,
+        let batch = self.cancellation.child_token();
+        let _stop_batch = batch.clone().drop_guard();
+        let transcribe = async {
+            let params = resolver(session.clone(), path.clone()).await?;
+            if params.session_id != session.0.as_ref()
+                || std::path::Path::new(&params.file_path) != path
+            {
+                return Err(ServiceError::Conflict.into());
+            }
+            Ok::<_, TranscriptionError>(run_batch(Arc::new(BatchAdapter(batch)), params).await?)
         };
-        if params.session_id != session.0.as_ref()
-            || std::path::Path::new(&params.file_path) != path
-        {
-            return Err(ServiceError::Conflict.into());
-        }
         let output = tokio::select! {
             _ = self.cancellation.cancelled() => return Err(ServiceError::Cancelled.into()),
-            result = run_batch(Arc::new(BatchAdapter(self.cancellation.clone())), params) => result?,
+            result = tokio::time::timeout(self.timeout, transcribe) => result.map_err(|_| TranscriptionError {
+                error: failure(REPAIR_TIMED_OUT),
+                kind: Some(BatchFailureKind::Timeout),
+            })??,
         };
         self.check(generation)?;
         let coverage = output.coverage;

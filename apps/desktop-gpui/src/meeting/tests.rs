@@ -3985,7 +3985,6 @@ async fn retention_honors_activity_and_preserves_non_audio_data() {
     fixture.sql("INSERT INTO session_attachments (id, session_id, source_type, source_id) VALUES ('audio', ?, 'session_audio', 'primary')", vec![json!(fixture.session)]).await;
     let activities = Activities::default();
     let lease = activities.acquire(fixture.session.clone()).unwrap();
-    assert!(activities.startup().is_err());
     assert!(
         super::retention::cleanup(
             &fixture.runtime,
@@ -4317,6 +4316,188 @@ async fn dont_save_startup_recovery_transcribes_every_chunk_page_before_deleting
             .any(|word| word.start_ms >= 129_000)
     );
     fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_recovery_transcription_that_never_answers_gives_up_and_keeps_the_chunk() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let chunk_path = chunks.join("1000-0-1000-0.mp3");
+    silent_chunk(&chunk_path);
+    let chunk = super::recovery::Recovery::chunks_after(directory.clone(), None)
+        .await
+        .unwrap()
+        .remove(0);
+    let stuck: super::recovery::RecoveryResolver =
+        Arc::new(|_, _| Box::pin(futures::future::pending()));
+    let recovery = super::recovery::Recovery::with_timeout(std::time::Duration::from_millis(200));
+
+    let error = tokio::time::timeout(
+        std::time::Duration::from_secs(30),
+        recovery.repair(
+            &fixture.store,
+            fixture.session.clone(),
+            fixture.transcript.clone(),
+            chunk,
+            Vec::new(),
+            &stuck,
+        ),
+    )
+    .await
+    .expect("a stuck transcription gives up on its own")
+    .unwrap_err();
+
+    assert_eq!(
+        error.kind,
+        Some(anlg_listener2_core::BatchFailureKind::Timeout)
+    );
+    assert!(
+        error
+            .error
+            .to_string()
+            .contains(super::recovery::REPAIR_TIMED_OUT)
+    );
+    assert!(chunk_path.exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn startup_recovery_removes_audio_a_killed_recovery_derived_and_keeps_its_chunks() {
+    let fixture = Fixture::new().await;
+    let directory =
+        super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+    let chunks = directory.join("audio-recovery");
+    std::fs::create_dir_all(&chunks).unwrap();
+    let chunk = chunks.join("1000-0-1000-0.mp3");
+    silent_chunk(&chunk);
+    let derived = [
+        chunks.join("anarlog_channel_a1b2c3.wav"),
+        chunks.join("anarlog_channel_d4e5f6.wav"),
+    ];
+    for file in &derived {
+        std::fs::write(file, b"resampled channel").unwrap();
+    }
+    std::fs::create_dir(chunks.join(".tmpA1b2C3")).unwrap();
+    std::fs::write(chunks.join(".tmpA1b2C3/segment-0.mp3"), b"upload").unwrap();
+    fixture
+        .setting(
+            &format!("capture_lifecycle_pending:{}", fixture.session.0),
+            json!({"version":1, "sessionId":fixture.session, "transcriptId":fixture.transcript, "retainAudio":true, "startedAt":1000}),
+        )
+        .await;
+    let offline: super::recovery::RecoveryResolver =
+        Arc::new(|_, _| Box::pin(async { Err(super::model::failure("Provider is offline.")) }));
+
+    let reports = super::recovery::recover_startup(
+        &fixture.runtime,
+        fixture.directory.clone(),
+        Activities::default(),
+        offline,
+    )
+    .await
+    .unwrap();
+
+    assert!(reports[0].result.is_err());
+    assert!(chunk.exists());
+    assert!(derived.iter().all(|file| !file.exists()));
+    assert!(!chunks.join(".tmpA1b2C3").exists());
+    fixture.close().await;
+}
+
+#[tokio::test]
+async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
+    let write_audio = |path: &std::path::Path, seconds: usize| {
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 16_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        for _ in 0..16_000 * 2 * seconds {
+            writer.write_sample(0i16).unwrap();
+        }
+        writer.finalize().unwrap();
+    };
+    for (chunk_name, settled) in [("1000-0-1000-0.mp3", true), ("1000-0-5000-0.mp3", false)] {
+        let fixture = Fixture::new().await;
+        let directory =
+            super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
+        let chunks = directory.join("audio-recovery");
+        std::fs::create_dir_all(&chunks).unwrap();
+        let chunk = chunks.join(chunk_name);
+        silent_chunk(&chunk);
+        write_audio(&directory.join("audio.wav"), 2);
+        let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
+        fixture
+            .setting(
+                &key,
+                json!({
+                    "version": 1,
+                    "sessionId": fixture.session,
+                    "transcriptId": fixture.transcript,
+                    "retainAudio": true,
+                    "startedAt": 1000,
+                    "createdAt": "2026-12-01T00:00:00Z",
+                    "audioOffsetMs": 0,
+                    "preserveExistingTranscript": false,
+                    "ownerUserId": "",
+                    "memo": "",
+                    "chunkedAudio": true,
+                    "phase": "finalizing",
+                    "summaryMode": "if_empty",
+                }),
+            )
+            .await;
+        let transcribed = Arc::new(AtomicBool::new(false));
+        let resolver: super::recovery::RecoveryResolver = Arc::new({
+            let transcribed = transcribed.clone();
+            move |_, _| {
+                transcribed.store(true, Ordering::SeqCst);
+                Box::pin(async { Err(super::model::failure("Provider is offline.")) })
+            }
+        });
+
+        let reports = super::recovery::recover_startup(
+            &fixture.runtime,
+            fixture.directory.clone(),
+            Activities::default(),
+            resolver,
+        )
+        .await
+        .unwrap();
+
+        assert!(!transcribed.load(Ordering::SeqCst), "{chunk_name}");
+        assert!(
+            reports.iter().all(|report| report.result.is_ok()),
+            "{chunk_name}"
+        );
+        assert_eq!(chunk.exists(), !settled, "{chunk_name}");
+        assert!(directory.join("audio.wav").exists(), "{chunk_name}");
+        assert_eq!(
+            fixture
+                .sql("SELECT id FROM app_settings WHERE id = ?", vec![json!(key)])
+                .await
+                .is_empty(),
+            settled,
+            "{chunk_name}"
+        );
+        let ended = fixture
+            .sql(
+                "SELECT ended_at_ms FROM transcripts WHERE id = ?",
+                vec![json!(fixture.transcript)],
+            )
+            .await;
+        assert_eq!(
+            ended[0]["ended_at_ms"].as_i64().is_some(),
+            settled,
+            "{chunk_name}"
+        );
+        fixture.close().await;
+    }
 }
 
 /// A batch provider that answers every request with `status`, counting the requests.
@@ -6801,9 +6982,9 @@ async fn cleanup_preserves_audio_owned_by_durable_finalization_marker() {
 #[test]
 fn activity_exclusion_and_path_provenance() {
     let activities = Activities::default();
-    let startup = activities.startup().unwrap();
+    let held = activities.acquire(SessionId("session".into())).unwrap();
     assert!(activities.acquire(SessionId("session".into())).is_err());
-    drop(startup);
+    drop(held);
     assert!(activities.acquire(SessionId("session".into())).is_ok());
     for unsafe_id in ["", "..", "../another", "/outside", "x\\y"] {
         assert!(
