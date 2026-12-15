@@ -858,7 +858,7 @@ impl ApplicationView {
                                 }
                             }
                             Err(error) => {
-                                tracing::warn!(%error, "pre-meeting brief failed");
+                                tracing::error!(%error, "pre-meeting brief failed");
                                 if !stale && !this.closing && !this.writers_paused {
                                     this.schedule.brief_scheduler.mark_outcome(
                                         &event_id,
