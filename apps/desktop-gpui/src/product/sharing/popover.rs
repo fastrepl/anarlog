@@ -1326,6 +1326,7 @@ impl SharePopover {
             .id("share-gate")
             .absolute()
             .inset_0()
+            .rounded(floating::inner_radius(px(0.)))
             .px_6()
             .flex()
             .items_center()
