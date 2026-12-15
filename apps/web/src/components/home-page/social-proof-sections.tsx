@@ -8,10 +8,6 @@ import { useMountEffect } from "@/hooks/useMountEffect";
 import { assetUrl } from "@/lib/asset-url";
 import { getResizedImageSrcSet, getResizedImageUrl } from "@/lib/image-cdn";
 
-// `width`/`height` are the intrinsic dimensions of each asset so the browser
-// can reserve the correct aspect ratio before the image loads (CLS). CSS still
-// controls the rendered size. `resizeWidth` routes oversized bitmap logos
-// through the Netlify Image CDN at ~2x their rendered width.
 const credibilityLogos: {
   name: string;
   src: string;

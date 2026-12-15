@@ -50,8 +50,6 @@ export async function sendServerAnalytics({
   surface?: "api" | "web";
   fetcher?: typeof fetch;
 }) {
-  // Retries need the same UUID, distinct ID, event, and timestamp. The identity
-  // is scoped to this event so it cannot join separate checkouts to an account.
   const uuid = insertId ? createEventUuid(event, insertId) : randomUUID();
   const response = await fetcher(`${host.replace(/\/+$/, "")}/capture/`, {
     method: "POST",

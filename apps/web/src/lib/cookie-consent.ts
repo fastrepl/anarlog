@@ -52,7 +52,6 @@ export function parseConsentCookie(cookieHeader: string): ConsentState {
 
 export type AnalyticsConsentStatus = "granted" | "denied" | "pending";
 
-// "pending" means the banner has no stored answer, so it is still showing.
 export function parseAnalyticsConsentStatus(
   cookieHeader: string,
 ): AnalyticsConsentStatus {
@@ -286,8 +285,6 @@ export function getServerCookieConsent(): ConsentState {
 export function refreshCookieConsent(options?: {
   broadcast?: boolean;
 }): ConsentState {
-  // Broadcast before notifying local listeners in case a withdrawal handler
-  // immediately reloads this tab.
   if (options?.broadcast) {
     broadcastCookieConsentChange();
   }

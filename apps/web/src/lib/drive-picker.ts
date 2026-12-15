@@ -38,7 +38,6 @@ export function prepareDrivePickerHandoff() {
     return;
   const query = new URLSearchParams(window.location.search);
   const fragment = new URLSearchParams(window.location.hash.slice(1));
-  // OAuth codes must be cleared before analytics and error reporting initialize.
   window.history.replaceState(
     window.history.state,
     "",

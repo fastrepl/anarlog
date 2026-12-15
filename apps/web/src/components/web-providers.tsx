@@ -41,8 +41,6 @@ const MICROSOFT_CLARITY_SCRIPT_ID = "microsoft-clarity-script";
 const MICROSOFT_CLARITY_TAG_ID = "wcjttoibok";
 const VISITOR_ID_SCRIPT_ID = "visitor-id-script";
 
-// Set once the page is reloading so a still-loading Google tag never runs at
-// the new address. The outgoing page then counts nothing more.
 let reloadingForGoogleTag = false;
 
 type ClarityWindow = Window &
@@ -74,17 +72,11 @@ function GoogleTagScript({
     }
 
     configureGoogleTag({ analyticsEnabled, marketingEnabled });
-    // A tag script still loading runs Google's diagnostics against whatever
-    // address the page has once it arrives. When a link, a redirect, or back
-    // and forward takes the page to an address that tag must not see, stop the
-    // script and load that address in full instead.
     const unwatch = router.history.subscribe(({ location }) => {
       if (reloadingForGoogleTag || !loadingGoogleTagForbids(location.href)) {
         return;
       }
       reloadingForGoogleTag = true;
-      // The history change has only queued the address update, so reload
-      // after it. A reload keeps any fragment and always loads a new document.
       queueMicrotask(() => {
         window.stop();
         window.location.reload();
@@ -174,8 +166,6 @@ function VisitorIdentificationScript() {
 
     return () => {
       cancelIdle();
-      // A third-party script cannot be unloaded, so reload when consent is
-      // withdrawn or when entering a private route.
       if (
         document.getElementById(VISITOR_ID_SCRIPT_ID) &&
         (!readCookieConsent().marketing ||
@@ -240,10 +230,6 @@ export function WebProviders({
   );
 }
 
-// Counts each settled page once by its route template (/invite/$code), never
-// the address, so no code or id from a URL enters the pre-consent count. Only
-// resolved navigations count, so a private page that is still on screen while
-// the next one loads is never counted. Not-found pages count without a route.
 function AnonymousPageCounter() {
   const router = useRouter();
 
@@ -280,7 +266,6 @@ function ConsentWithdrawalGuard({
   telemetryEnabledRef.current = telemetryEnabled;
 
   useMountEffect(() => {
-    // Reading drops a download record whose consent lapsed or that outlived its 30 days.
     readDownloadAttribution();
     return subscribeCookieConsentChange((change) => {
       if (change.source !== "external") return;

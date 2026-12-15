@@ -1,7 +1,6 @@
 import { servePublicAsset } from "../lib/public-assets.ts";
 import { MOVED_ASSETS } from "./moved-assets.ts";
 
-// Matches how servePublicAsset reads paths, so encoded spellings of an old path redirect too.
 function movedAsset(pathname: string) {
   let path: string;
   try {
@@ -23,7 +22,6 @@ export default {
       return Response.redirect(url, 308);
     }
     const moved = movedAsset(url.pathname);
-    // Preflights are answered below: browsers do not follow a redirected preflight.
     if (moved && (request.method === "GET" || request.method === "HEAD")) {
       return new Response(null, {
         status: 301,

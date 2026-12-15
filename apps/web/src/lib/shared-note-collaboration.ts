@@ -96,8 +96,6 @@ export function hasSharedNoteCollaborationAccess(
   return result?.status === "ready";
 }
 
-// The latest request may be a viewer request made from the access gate; the
-// comment panel must not present it as a comment-access outcome.
 export function selectSharedNoteCommentAccessRequest(
   request: SessionAccessRequestState | null,
 ): SessionAccessRequestState | null {

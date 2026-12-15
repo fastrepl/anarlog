@@ -59,7 +59,6 @@
     --alert: 0 50% 14%;
     --alert-foreground: 0 86% 72%;
     --alert-border: 0 45% 24%;
-    /* Dark destructive is too close to dark cards to mark today's date. */
     --today: 0 84.2% 60.2%;
     --today-foreground: 0 0% 98%;
     --border: 24 6% 28%;

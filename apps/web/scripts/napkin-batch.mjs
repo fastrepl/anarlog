@@ -203,9 +203,6 @@ async function main() {
   }
 
   if (checkOnly) {
-    // Undeclared articles and stale entries fail the build: those are authoring
-    // mistakes. A generation backlog only warns unless --strict, so an unrun
-    // batch never turns CI red on its own.
     const strict = Boolean(args.strict);
 
     if (undeclared.length > 0) {

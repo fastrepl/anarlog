@@ -20,8 +20,6 @@ const { JSDOM } = require("jsdom") as {
   ) => { window: Window & typeof globalThis & { close: () => void } };
 };
 
-// Exercise the installed SDK's serialization and HTTP transport against a local
-// ingest contract. No project credentials or production analytics writes in CI.
 test(
   "PostHog capture authenticates after privacy filtering",
   { timeout: 15_000 },
@@ -87,7 +85,6 @@ test(
       pretendToBeVisual: true,
     });
     t.after(async () => {
-      // Let pageview scroll measurements finish before disposing the document.
       await new Promise((resolve) => setTimeout(resolve, 0));
       dom.window.close();
     });
@@ -183,7 +180,6 @@ test(
           }
           assert.equal(client.get_property("$user_state"), "anonymous");
 
-          // This is the exact missing-field failure introduced by #7351.
           const missingToken = structuredClone(events[0]);
           delete missingToken.properties.token;
           const rejected = await fetch(`${host}/e/`, {
@@ -210,15 +206,12 @@ test(
           client.sessionManager?.destroy();
         }
       });
-      // opt_out_capturing persists across SDK instances.
       window.localStorage.clear();
       for (const cookie of document.cookie.split("; ")) {
         document.cookie = `${cookie.split("=")[0]}=; max-age=0; path=/`;
       }
     }
 
-    // posthog-js reads the referrer from persistence for /flags/ requests and
-    // person properties, outside before_send.
     Object.defineProperty(document, "referrer", {
       configurable: true,
       value: "https://www.google.com/search?q=privatekeyword",
@@ -311,7 +304,6 @@ test(
               "https://www.google.com/",
             );
 
-            // $set reaches the flag overrides before before_send runs.
             const setStart = flagRequests.length;
             client.capture(
               "download_clicked",
@@ -324,7 +316,6 @@ test(
               "https://www.google.com/",
             );
 
-            // reset() clears persistence and the next capture stores it again.
             const resetStart = flagRequests.length;
             client.reset();
             client.capture("$pageview");

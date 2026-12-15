@@ -131,7 +131,6 @@ export function PostHogProvider({
             maskTextSelector: "*",
           },
           before_send: (event) => {
-            // Capture has just stored the visit's referrer for later requests.
             sanitizePostHogPersistence(client, window.location.origin);
             return isTelemetryPrivateLocation(
               window.location.pathname,
@@ -151,8 +150,6 @@ export function PostHogProvider({
         });
         client.startSessionRecording();
         routeDisabledRef.current = false;
-        // The history change that left the private route ran while pageview
-        // capture was disabled, so record the public destination explicitly.
         client.capture("$pageview");
       }
 
@@ -203,10 +200,6 @@ export function PostHogProvider({
   );
 }
 
-/**
- * Hook for type-safe PostHog event tracking.
- * All callbacks are stable references that use the latest readiness state.
- */
 export function useAnalytics() {
   const {
     analyticsReady,

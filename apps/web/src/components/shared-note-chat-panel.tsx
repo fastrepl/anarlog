@@ -60,8 +60,6 @@ export function SharedNoteChatPanel({
   };
 
   const sendMutation = useMutation({
-    // The controller doubles as the request's identity: every callback of a
-    // superseded request bails out so it can never touch the active stream.
     onMutate: () => {
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -88,9 +86,6 @@ export function SharedNoteChatPanel({
         },
       });
     },
-    // A failed or interrupted stream discards its partial reply: keeping it
-    // would show an error beside a half answer and feed the fragment into
-    // the next request's history.
     onSuccess: (_data, _history, context) => {
       if (abortRef.current !== context.controller) return;
       const reply = streamingRef.current;
@@ -112,9 +107,6 @@ export function SharedNoteChatPanel({
     },
   });
 
-  // isPending only flips after a re-render, so a double submit in the same
-  // tick could start two requests and build the second history without the
-  // first user turn. The ref blocks re-entry synchronously.
   const sendInFlightRef = useRef(false);
   const send = () => {
     const content = draft.trim();

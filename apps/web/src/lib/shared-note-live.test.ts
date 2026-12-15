@@ -33,7 +33,6 @@ import {
   withoutDuplicateLeadingTitle,
 } from "./shared-notes.ts";
 
-/** In-memory socket paired with a yjs doc standing in for the relay. */
 class FakeRelay {
   readonly doc = new Y.Doc();
   readonly sockets: FakeSocket[] = [];
@@ -80,11 +79,6 @@ class FakeRelay {
     this.seedRequired = false;
   }
 
-  /**
-   * Emulates `crates/api-sync/src/live_docs.rs` on seed rejection: sends
-   * `{"type":"reset"}` followed immediately by `SyncStep2` with the full
-   * authoritative document state.
-   */
   sendReset(socket: FakeSocket): void {
     if (socket.closed) return;
     const encoder = encoding.createEncoder();
@@ -97,7 +91,6 @@ class FakeRelay {
     };
 
     if (this.asyncReplies) {
-      // Queue full state ahead of any reply to the client's subsequent SyncStep1.
       setTimeout(deliverFullState, 0);
       socket.onmessage?.(
         new MessageEvent("message", {
@@ -420,7 +413,6 @@ test("buffers local edits while socket is CONNECTING instead of calling send() b
   assert.equal(client.isSynced(), false);
   assert.equal(pendingSocket.readyState, LIVE_SOCKET_CONNECTING);
 
-  // Editing while CONNECTING must not call socket.send(); FakeSocket asserts readyState === OPEN.
   appendParagraph(client, "typed while connecting");
   assert.equal(pendingSocket.sentCount, 0);
 
@@ -463,8 +455,6 @@ test("reset swaps in a fresh doc, resyncs authoritative state, and re-enables ed
   assert.notEqual(client.doc, before);
   assert.equal(client.isSynced(), false);
 
-  // Server queued SyncStep2 with full authoritative state immediately after "reset",
-  // and also replies to the client's follow-up SyncStep1; editing restores without duplicating state.
   await flush();
   assert.equal(client.isSynced(), true);
   assert.equal(client.fragment.toString(), "<paragraph>winner</paragraph>");
@@ -497,7 +487,6 @@ test("serializes concurrent flushes, re-reads current Y.Doc on incorporated conf
   let inFlight = 0;
   let maxConcurrent = 0;
 
-  // Durable rev 6 holds Peer B's edit, which is already synced into this live Y.Doc.
   const peerBBody = {
     type: "doc",
     content: [
@@ -536,7 +525,6 @@ test("serializes concurrent flushes, re-reads current Y.Doc on incorporated conf
     }) as unknown as typeof clearTimeout,
   });
 
-  // 1. Edit D1 -> fire debounce -> R1 enters flight at baseRevision 5.
   appendParagraph(client, "D1");
   const fireDebounce = scheduledTimers.pop();
   assert.ok(fireDebounce !== undefined);
@@ -551,13 +539,10 @@ test("serializes concurrent flushes, re-reads current Y.Doc on incorporated conf
     ],
   });
 
-  // 2. While R1 is in flight, edit D2 arrives -> must queue instead of starting a concurrent flush.
   appendParagraph(client, "D2");
   assert.equal(calls.length, 1);
   assert.equal(flusher.isDirty(), true);
 
-  // 3. R1 hits 409 conflict against Peer B's already-incorporated rev 6. Retry MUST re-read the
-  //    CURRENT live Y.Doc body (Peer B + D1 + D2) and mark those queued edits flushed.
   pendingResolvers.shift()!({ status: "conflict" });
   await flush();
   assert.equal(maxConcurrent, 1);
@@ -572,7 +557,6 @@ test("serializes concurrent flushes, re-reads current Y.Doc on incorporated conf
     ],
   });
 
-  // Completing the retry at rev 7 must settle cleanly without double-publishing unchanged content.
   pendingResolvers.shift()!({
     status: "ready",
     snapshot: fakeSnapshot(7, calls[1]?.body),
@@ -630,14 +614,12 @@ test("drains queued edits on unmount after in-flight save completes without firi
     }) as unknown as typeof clearTimeout,
   });
 
-  // 1. First edit enters flight and stays open.
   appendParagraph(client, "D1");
   const fireDebounce = scheduledTimers.pop();
   assert.ok(fireDebounce !== undefined);
   fireDebounce();
   assert.equal(calls.length, 1);
 
-  // 2. Second edit queues while the first save is still in flight.
   appendParagraph(client, "D2");
   assert.equal(calls.length, 1);
 
@@ -647,13 +629,11 @@ test("drains queued edits on unmount after in-flight save completes without firi
     if (unmounted) postUnmountNotifications += 1;
   });
 
-  // 3. Navigate away: capture queued draft before tearing down the flusher and Y.Doc.
   unmounted = true;
   const drain = flusher.flushAndDestroy();
   client.destroy();
   assert.equal(calls.length, 1);
 
-  // 4. First save resolves at rev 6 -> outliving drain publishes the captured D1 + D2 at rev 6.
   pendingResolvers.shift()!({
     status: "ready",
     snapshot: fakeSnapshot(6, calls[0]?.body),
@@ -724,13 +704,11 @@ test("drains pending edits automatically after a transient socket drop during de
     }) as unknown as typeof clearTimeout,
   });
 
-  // 1. Local edit schedules 2s debounce.
   appendParagraph(client, "survives transient drop");
   assert.equal(flusher.isDirty(), true);
   const fireDebounce = flushTimers.pop();
   assert.ok(fireDebounce !== undefined);
 
-  // 2. Socket drops before debounce fires; debounce fires while offline.
   relay.sockets[0]?.disconnect();
   assert.equal(client.getStatus().kind, "offline");
   assert.equal(client.isSynced(), false);
@@ -739,7 +717,6 @@ test("drains pending edits automatically after a transient socket drop during de
   assert.equal(saved.length, 0);
   assert.equal(flusher.isDirty(), true);
 
-  // 3. Socket reconnects and reaches synced live state: pending edits drain automatically.
   const fireReconnect = reconnectTimers.pop();
   assert.ok(fireReconnect !== undefined);
   fireReconnect();
@@ -841,7 +818,6 @@ test("does not silently overwrite newer desktop revision after offline edit and 
   await flush();
   assert.ok(client.isSynced());
 
-  // 1. Collaborator drops offline and makes a local edit based on rev 5.
   relay.sockets[0]?.disconnect();
   assert.equal(client.getStatus().kind, "offline");
   appendParagraph(client, "Offline web edit");
@@ -851,13 +827,9 @@ test("does not silently overwrite newer desktop revision after offline edit and 
   await flush();
   assert.equal(attempts.length, 0);
 
-  // 2. Owner publishes rev 6 from desktop (out-of-band from the live Y.Doc).
   serverRevision = 6;
   durableSnapshot = fakeSnapshot(6, desktopRev6Body);
 
-  // 3. Collaborator reconnects; ticket and ready control frames report rev 6.
-  //    The flush MUST keep draftBaseRevision = 5 so CAS rejects with conflict instead of
-  //    adopting rev 6 and overwriting the desktop publish.
   const fireReconnect = reconnectTimers.pop();
   assert.ok(fireReconnect !== undefined);
   fireReconnect();
@@ -957,10 +929,8 @@ test("keeps live saves blocked across conflict reload when nonempty relay still 
   assert.equal(flusher1.isLiveDocReconciled(), true);
   assert.equal(flusher1.getRevision(), 5);
 
-  // Owner publishes rev 6 from desktop without replacing the nonempty relay Y.Doc.
   durableSnapshot = fakeSnapshot(6, rev6Body);
 
-  // Browser 1 edits, hits conflict, and reloads.
   appendParagraph(client1, "Draft before reload");
   timers1.pop()!();
   await flush();
@@ -970,7 +940,6 @@ test("keeps live saves blocked across conflict reload when nonempty relay still 
   flusher1.destroy();
   client1.destroy();
 
-  // Browser 2 reloads with the loader's rev 6 snapshot, while the relay still serves the stale doc.
   const rev6Snapshot = durableSnapshot;
   const timers2: Array<() => void> = [];
   const client2 = new SharedNoteLiveClient({
@@ -1013,7 +982,6 @@ test("keeps live saves blocked across conflict reload when nonempty relay still 
   assert.equal(flusher2.hasConflict(), true);
   assert.equal(flusher2.getRevision(), 5);
 
-  // Subsequent edits while the relay is still stale MUST NOT save against rev 6.
   appendParagraph(client2, "Next steps");
   assert.equal(timers2.length, 0);
   flusher2.flushNow();
@@ -1022,7 +990,6 @@ test("keeps live saves blocked across conflict reload when nonempty relay still 
   assert.equal(durableSnapshot.contentRevision, 6);
   assert.deepEqual(durableSnapshot.body, rev6Body);
 
-  // Once the collaborative document reconciles with rev 6, editing and saving resume safely.
   broadcastRelayUpdate(relay, () => {
     relay.doc.transact(() => {
       setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
@@ -1056,8 +1023,6 @@ test("rejects superseded historical body match on conflict while allowing edits 
   const bodyA = paragraphDoc(["Body A"]);
   const bodyB = paragraphDoc(["Body B"]);
 
-  // Part 1: Saw A at rev 5, received peer B, desktop restored A at rev 6 out-of-band,
-  // then user adds C -> B+C MUST NOT adopt rev 6 and overwrite the desktop restore.
   const relay1 = new FakeRelay(false);
   relay1.doc.transact(() => {
     setFragmentParagraphs(relay1.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
@@ -1102,7 +1067,6 @@ test("rejects superseded historical body match on conflict while allowing edits 
     }) as unknown as typeof clearTimeout,
   });
 
-  // Peer replaces A with B in the live document.
   broadcastRelayUpdate(relay1, () => {
     relay1.doc.transact(() => {
       setFragmentParagraphs(relay1.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
@@ -1111,10 +1075,8 @@ test("rejects superseded historical body match on conflict while allowing edits 
     });
   });
 
-  // Owner restores A at rev 6 on desktop without updating the live document.
   durable1 = fakeSnapshot(6, bodyA);
 
-  // User adds C on top of B -> save at rev 5 conflicts and MUST stay blocked.
   appendParagraph(client1, "Edit C");
   timers1.pop()!();
   await flush();
@@ -1127,8 +1089,6 @@ test("rejects superseded historical body match on conflict while allowing edits 
   flusher1.destroy();
   client1.destroy();
 
-  // Part 2: Once the restore of A actually reaches the live document and the user
-  // adds C on top of it, retrying on conflict MUST adopt rev 6 and save A+C.
   const relay2 = new FakeRelay(false);
   relay2.doc.transact(() => {
     setFragmentParagraphs(relay2.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
@@ -1173,7 +1133,6 @@ test("rejects superseded historical body match on conflict while allowing edits 
     }) as unknown as typeof clearTimeout,
   });
 
-  // Peer changes live doc to B, then restore of A (rev 6) reaches the live document.
   broadcastRelayUpdate(relay2, () => {
     relay2.doc.transact(() => {
       setFragmentParagraphs(relay2.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
@@ -1250,13 +1209,11 @@ test("ignores save results from a document replaced by reset before advancing th
   await flush();
   assert.ok(client.isSynced());
 
-  // 1. Start a save on the pre-reset document at baseRevision 5.
   appendParagraph(client, "Stale seed draft");
   timers.pop()!();
   assert.equal(calls.length, 1);
   assert.equal(calls[0]?.baseRevision, 5);
 
-  // 2. Relay rejects the seed, populates winning content, and sends reset (swapping client.doc).
   relay.doc.transact(() => {
     setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
       "Winning peer doc",
@@ -1265,8 +1222,6 @@ test("ignores save results from a document replaced by reset before advancing th
   relay.sendReset(relay.sockets[0]!);
   assert.equal(client.isSynced(), false);
 
-  // 3. The pre-reset save resolves with rev 6 AFTER reset replaced the doc.
-  //    It must be ignored so the replacement doc does not inherit rev 6 as its CAS base.
   durableSnapshot = fakeSnapshot(6, calls[0]?.body);
   pendingResolvers.shift()!({
     status: "ready",
@@ -1277,8 +1232,6 @@ test("ignores save results from a document replaced by reset before advancing th
   assert.equal(flusher.getRevision(), 5);
   assert.equal(flusher.getObservedRemoteRevision(), 5);
 
-  // 4. Editing the replacement doc must send baseRevision 5 (not 6) and block on conflict
-  //    instead of overwriting rev 6.
   appendParagraph(client, "Edit on replacement");
   timers.pop()!();
   assert.equal(calls.length, 2);
@@ -1332,7 +1285,6 @@ test("retains captured final draft and retries transient save errors during flus
     }) as unknown as typeof clearTimeout,
   });
 
-  // 1. D1 enters flight; D2 arrives before navigating away.
   appendParagraph(client, "D1");
   timers.pop()!();
   assert.equal(calls.length, 1);
@@ -1341,14 +1293,12 @@ test("retains captured final draft and retries transient save errors during flus
   const drain = flusher.flushAndDestroy();
   client.destroy();
 
-  // 2. D1 fails transiently after teardown -> captured D1+D2 must still be submitted at rev 5.
   pendingResolvers.shift()!({ status: "error" });
   await flush();
   assert.equal(calls.length, 2);
   assert.equal(calls[1]?.baseRevision, 5);
   assert.deepEqual(calls[1]?.body, paragraphDoc(["D1", "D2"]));
 
-  // 3. First retry also fails transiently -> bounded retry resubmits D1+D2 and succeeds.
   pendingResolvers.shift()!({ status: "error" });
   await flush();
   assert.equal(calls.length, 3);
@@ -1430,12 +1380,10 @@ test("clears offline conflict block and flushes once reconnect incorporates the 
   await flush();
   assert.ok(client.isSynced());
 
-  // 1. Local edit enters flight at baseRevision 5.
   appendParagraph(client, "Local edit");
   flushTimers.pop()!();
   assert.equal(attempts.length, 1);
 
-  // 2. Socket drops offline; meanwhile Peer B publishes rev 6 into the relay doc.
   relay.sockets[0]?.disconnect();
   assert.equal(client.getStatus().kind, "offline");
   const rev6Body = paragraphDoc(["Initial", "Peer B edit"]);
@@ -1449,7 +1397,6 @@ test("clears offline conflict block and flushes once reconnect incorporates the 
   });
   recordLiveDocRevision(relay.doc, durableSnapshot);
 
-  // 3. In-flight save conflicts while offline -> lookup cannot adopt offline, setting conflict block.
   pendingResolvers.shift()!({ status: "conflict" });
   await flush();
   assert.equal(flusher.hasConflict(), true);
@@ -1459,7 +1406,6 @@ test("clears offline conflict block and flushes once reconnect incorporates the 
   await flush();
   assert.equal(attempts.length, 1);
 
-  // 4. Reconnect syncs rev 6 without a server reset -> conflict block clears and merged draft flushes.
   reconnectTimers.pop()!();
   await flush();
   await flush();
@@ -1702,7 +1648,6 @@ test("reconciles unstamped live docs with leading section headings while blockin
         entry.name,
       );
 
-      // Navigating away with another body edit below the section heading must also preserve the title.
       appendParagraph(client, "Closing notes");
       assert.equal(timers.length, 1, entry.name);
       const drain = flusher.flushAndDestroy();
@@ -1749,7 +1694,6 @@ test("reconciles blocked joining tab once another tab publishes and stamps the l
   const relay = new FakeRelay(false);
   const rev5Body = paragraphDoc(["Initial"]);
   const livePeerBody = paragraphDoc(["Initial", "Unsaved peer edit"]);
-  // Unstamped legacy relay already holds Tab B's unsaved edit.
   relay.doc.transact(() => {
     setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
       "Initial",
@@ -1802,7 +1746,6 @@ test("reconciles blocked joining tab once another tab publishes and stamps the l
   assert.equal(flusherA.hasConflict(), true);
   assert.equal(flusherA.getRevision(), null);
 
-  // Tab B publishes the live body as rev 6 and stamps rev 6 into the live Y.Doc.
   const clientB = new SharedNoteLiveClient({
     connect: async () => ({
       status: "ready",
@@ -1820,7 +1763,6 @@ test("reconciles blocked joining tab once another tab publishes and stamps the l
   assert.equal(flusherA.hasConflict(), false);
   assert.equal(flusherA.getRevision(), 6);
 
-  // Tab A can now edit and save against rev 6 without reloading.
   appendParagraph(clientA, "Tab A follow-up");
   assert.equal(tabATimers.length, 1);
   tabATimers.pop()!();
@@ -1898,7 +1840,6 @@ test("reconciles and retries when a conflict retry loses another CAS race to an 
     }) as unknown as typeof clearTimeout,
   });
 
-  // 1. Save at rev 5 enters flight and hits conflict against incorporated rev 6.
   appendParagraph(client, "Local edit");
   timers.pop()!();
   assert.equal(calls.length, 1);
@@ -1909,8 +1850,6 @@ test("reconciles and retries when a conflict retry loses another CAS race to an 
   assert.equal(calls.length, 2);
   assert.equal(calls[1]?.baseRevision, 6);
 
-  // 2. Before the retry at rev 6 gets its 409 response, a peer commits rev 7 and
-  //    delivers both the Yjs update and the rev 7 stamp into the live doc.
   const rev7Body = paragraphDoc(["Initial", "Peer rev 6", "Peer rev 7"]);
   durableSnapshot = fakeSnapshot(7, rev7Body);
   broadcastRelayUpdate(relay, () => {
@@ -1926,8 +1865,6 @@ test("reconciles and retries when a conflict retry loses another CAS race to an 
     recordLiveDocRevision(relay.doc, durableSnapshot);
   });
 
-  // 3. The retry at rev 6 now receives its 409 conflict. Instead of installing an
-  //    unrecoverable null-target block, the controller verifies rev 7 and saves rev 8.
   holdSaveCalls = false;
   pendingResolvers.shift()!({ status: "conflict" });
   await flush();
@@ -1947,9 +1884,6 @@ test("reconciles and retries when a conflict retry loses another CAS race to an 
   assert.ok(savedTexts.includes("Peer rev 7"));
   assert.ok(savedTexts.includes("Local edit"));
 
-  // 4. If a conflict retry instead loses a CAS race to an un-incorporated desktop
-  //    publish (rev 10), it populates a concrete conflict target rather than null,
-  //    preserves desktop rev 10, and reconciles automatically once rev 10 syncs.
   const peerRev9Body = paragraphDoc([
     "Initial",
     "Peer rev 6",
@@ -1977,13 +1911,11 @@ test("reconciles and retries when a conflict retry loses another CAS race to an 
   assert.equal(calls.length, 4);
   assert.equal(calls[3]?.baseRevision, 8);
 
-  // First conflict adopts incorporated rev 9 and starts the retry at baseRevision 9.
   pendingResolvers.shift()!({ status: "conflict" });
   await flush();
   assert.equal(calls.length, 5);
   assert.equal(calls[4]?.baseRevision, 9);
 
-  // Desktop publishes rev 10 out-of-band before the retry at rev 9 receives 409.
   const desktopRev10Body = paragraphDoc(["Desktop rev 10"]);
   durableSnapshot = fakeSnapshot(10, desktopRev10Body);
   holdSaveCalls = false;
@@ -1995,8 +1927,6 @@ test("reconciles and retries when a conflict retry loses another CAS race to an 
   assert.equal(durableSnapshot.contentRevision, 10);
   assert.deepEqual(durableSnapshot.body, desktopRev10Body);
 
-  // Once rev 10 arrives into the live doc, the concrete conflict target reconciles
-  // and flushes cleanly as rev 11.
   broadcastRelayUpdate(relay, () => {
     relay.doc.transact(() => {
       setFragmentParagraphs(relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME), [
@@ -2095,7 +2025,6 @@ test("reconciles repeated CAS conflicts during flushAndDestroy using captured re
   assert.equal(flusher.isLiveDocReconciled(), true);
   assert.equal(flusher.getRevision(), 5);
 
-  // Peers publish rev 6 and rev 7 into the live doc and stamp both before navigation away.
   const rev6Snapshot: SharedNoteSnapshot = {
     ...fakeSnapshot(6, {
       type: "doc",
@@ -2142,14 +2071,11 @@ test("reconciles repeated CAS conflicts during flushAndDestroy using captured re
     recordLiveDocRevision(relay.doc, rev7Snapshot);
   });
 
-  // Server currently sits at rev 6 when the user types and navigates away before debounce fires.
   durableSnapshot = rev6Snapshot;
   appendParagraph(client, "Final unmount note");
   assert.equal(timers.length, 1);
   assert.equal(flusher.getRevision(), 5);
 
-  // Teardown destroys the live Y.Doc immediately; saveCapturedDraft must reconcile both
-  // rev 6 and rev 7 from the captured frozen revision stamps and preserve the reconciled title.
   const drain = flusher.flushAndDestroy();
   client.destroy();
   await drain;
@@ -2358,7 +2284,6 @@ test("reconciles unstamped live doc when stored snapshot heading omits default a
 
   for (const entry of cases) {
     const relay = new FakeRelay(false);
-    // Populate an unstamped relay through the production ProseMirror -> Yjs seed path.
     seedLiveEditorTestBody(
       withoutDuplicateLeadingTitle(entry.relayBody, entry.title),
       relay.doc.getXmlFragment(NOTE_FRAGMENT_NAME),
@@ -2518,14 +2443,12 @@ test("dispatches queued newer conflict recheck after an earlier in-flight read f
     assert.equal(flusher.hasConflict(), true, failureMode);
     assert.equal(pendingReads.length, 0, failureMode);
 
-    // Signal 6 triggers the first authoritative snapshot read, held in flight.
     durableSnapshot = fakeSnapshot(6, rev6Body);
     broadcastRelayUpdate(relay, () => {
       recordLiveDocRevision(relay.doc, durableSnapshot);
     });
     assert.equal(pendingReads.length, 1, failureMode);
 
-    // While signal 6's read is in flight, signal 7 arrives and queues behind it.
     durableSnapshot = fakeSnapshot(7, rev7Body);
     broadcastRelayUpdate(relay, () => {
       relay.doc.transact(() => {
@@ -2541,7 +2464,6 @@ test("dispatches queued newer conflict recheck after an earlier in-flight read f
     });
     assert.equal(pendingReads.length, 1, failureMode);
 
-    // Fail the first read (for signal 6): signal 7 must still dispatch one follow-up read.
     const firstRead = pendingReads[0]!;
     if (failureMode === "null") {
       firstRead.resolve(null);
@@ -2552,7 +2474,6 @@ test("dispatches queued newer conflict recheck after an earlier in-flight read f
     assert.equal(pendingReads.length, 2, failureMode);
     assert.equal(flusher.hasConflict(), true, failureMode);
 
-    // Resolving the follow-up read for signal 7 reconciles cleanly without further reads.
     pendingReads[1]!.resolve(durableSnapshot);
     await flush();
     assert.equal(pendingReads.length, 2, failureMode);
@@ -2560,7 +2481,6 @@ test("dispatches queued newer conflict recheck after an earlier in-flight read f
     assert.equal(flusher.hasConflict(), false, failureMode);
     assert.equal(flusher.getRevision(), 7, failureMode);
 
-    // Subsequent edits save cleanly against rev 7.
     appendParagraph(client, "Local after rev 7");
     assert.equal(timers.length, 1, failureMode);
     timers.pop()!();
@@ -2702,7 +2622,6 @@ test("canonicalizes editor-defaulted link and node attrs before live and teardow
   assert.equal(flusher.hasConflict(), false);
   assert.equal(flusher.getRevision(), 5);
 
-  // Confirm the raw y-prosemirror read retains editor-only defaults that api-sync rejects.
   const rawRead = yXmlFragmentToProsemirrorJSON(client.fragment) as {
     content: Array<{
       attrs?: Record<string, unknown>;
@@ -2718,7 +2637,6 @@ test("canonicalizes editor-defaulted link and node attrs before live and teardow
   assert.equal(rawRead.content[3]?.attrs?.editorWidth, 80);
   assert.equal(rawRead.content[4]?.attrs?.name, "");
 
-  // 1. Live save canonicalizes editor-only attrs to match crates/api-sync/src/snapshot.rs.
   appendParagraph(client, "Live edit");
   assert.equal(timers.length, 1);
   timers.pop()!();
@@ -2738,7 +2656,6 @@ test("canonicalizes editor-defaulted link and node attrs before live and teardow
     snapshotSignatureHash(durableSnapshot.title, durableSnapshot.body),
   );
 
-  // 2. Unmount/teardown save also canonicalizes the captured draft body.
   appendParagraph(client, "Teardown edit");
   const drain = flusher.flushAndDestroy();
   client.destroy();
@@ -2826,15 +2743,12 @@ test("dispatches queued same-revision reconnect recheck after an earlier in-flig
   assert.equal(flusher.hasConflict(), true);
   assert.equal(pendingReads.length, 0);
 
-  // Signal 6 triggers the first authoritative read, held in flight.
   durableSnapshot = fakeSnapshot(6, rev6Body);
   broadcastRelayUpdate(relay, () => {
     recordLiveDocRevision(relay.doc, durableSnapshot);
   });
   assert.equal(pendingReads.length, 1);
 
-  // While signal 6's read is still in flight, the socket disconnects and reconnects,
-  // queuing a same-revision (6) recheck.
   relay.sockets[0]!.disconnect();
   assert.equal(reconnectTimers.length, 1);
   reconnectTimers.pop()!();
@@ -2842,7 +2756,6 @@ test("dispatches queued same-revision reconnect recheck after an earlier in-flig
   assert.ok(client.isSynced());
   assert.equal(pendingReads.length, 1);
 
-  // The pre-reconnect read fails with null; the queued reconnect recheck for rev 6 must run.
   pendingReads[0]!(null);
   await flush();
   assert.equal(pendingReads.length, 2);

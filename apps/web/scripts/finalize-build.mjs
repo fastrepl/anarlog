@@ -13,8 +13,6 @@ const serverDir = vercel
 if (!existsSync(publicDir) || !existsSync(serverDir))
   throw new Error("Missing Nitro build output");
 
-// Sharp resolves its native binding dynamically; trace the external package
-// after both bundlers have finished so it remains intact in the function.
 await traceNodeModules([createRequire(import.meta.url).resolve("sharp")], {
   rootDir: process.cwd(),
   outDir: serverDir,

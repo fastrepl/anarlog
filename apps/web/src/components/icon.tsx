@@ -8,8 +8,6 @@ export function Icon({
 }: Omit<SVGProps<SVGSVGElement>, "children" | "dangerouslySetInnerHTML"> & {
   icon: { width: number; height: number; body: string };
 }) {
-  // SVG ids are global to the document. Prefix them per instance so a copy of
-  // a logo never paints with another copy's gradients.
   const prefix = useId().replace(/[^\w-]/g, "");
   return (
     <svg

@@ -62,9 +62,6 @@ export function SiteFooter({
     queryKey: ["auth-user"],
     queryFn: () => fetchUser(),
   });
-  // The iOS app sells nothing, so the page it opens leaves out sign-up and the
-  // Product links: Pricing, Enterprise, and a Download link that would drop
-  // client=ios and bring them back.
   const groups =
     client === "ios"
       ? footerGroups.filter((group) => group.title !== "Product")

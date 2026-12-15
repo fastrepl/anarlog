@@ -1,6 +1,5 @@
 import { IMAGE_SIZES } from "./image-sizes.ts";
 
-// Remote hosts must also be listed in the image domains of vercel-build-config.ts.
 export function canResize(src: string) {
   return (
     ((src.startsWith("/") &&

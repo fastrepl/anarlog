@@ -23,7 +23,6 @@ export const createWorkspaceShareOriginRequest = (
   const originRequest = new Request(new Request(originUrl, request), {
     redirect: "manual",
   });
-  // The hosting proxy can replace x-forwarded-host with its origin hostname.
   originRequest.headers.set("x-anarlog-workspace-share-host", incomingUrl.host);
   originRequest.headers.set("x-anarlog-workspace-share-token", proxySecret);
   originRequest.headers.set("x-forwarded-host", incomingUrl.host);

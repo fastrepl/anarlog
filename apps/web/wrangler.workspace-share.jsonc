@@ -4,7 +4,6 @@
   "main": "src/cloudflare/workspace-share-router.ts",
   "compatibility_date": "2026-08-04",
   "workers_dev": false,
-  // Set WORKSPACE_SHARE_PROXY_SECRET in this Worker and the Vercel web project.
   "routes": [
     {
       "pattern": "*.anarlog.so/*",

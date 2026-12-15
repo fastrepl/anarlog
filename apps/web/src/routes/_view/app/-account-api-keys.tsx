@@ -28,8 +28,6 @@ export function ApiKeysSection() {
 
   const keysQuery = useQuery({
     queryKey: apiKeysQueryKey,
-    // Skip the SSR fetch: the browser-only access token throws on the
-    // server, and this data is session-scoped anyway.
     enabled: typeof window !== "undefined",
     queryFn: async () => {
       const client = await getAuthorizedApiClient();
@@ -201,8 +199,6 @@ export function ApiKeysSection() {
         </p>
       ) : keys.length === 0 ? (
         <p className="p-6 text-sm leading-6 text-[#756b5d] sm:p-8">
-          {/* Listing keys is not plan-gated, so an empty list is the only
-              signal a free user gets; creating one is Pro-only. */}
           {isPro
             ? "No API keys yet. Create one to use the Cloud API."
             : "Cloud API keys come with Pro."}
