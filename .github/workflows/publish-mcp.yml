@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      id-token: write
+      id-token: write # mcp-publisher login github-oidc
       contents: read
     env:
       MCP_PUBLISHER_VERSION: v1.8.23
