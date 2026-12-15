@@ -22,7 +22,7 @@ pub mod radius {
     /// controls, chips/badges), single-line nav/menu rows, pills, indicators and circular avatars.
     pub const FULL: Pixels = px(9999.);
     /// The chrome ring of floating menus and popovers.
-    pub const FLOATING: Pixels = px(16.);
+    pub const FLOATING: Pixels = px(20.);
     /// The chrome ring's padding and border, between it and the panel inside.
     pub const FLOATING_INSET: Pixels = px(3.);
 
