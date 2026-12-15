@@ -611,6 +611,10 @@ msgstr "All Set"
 msgid "All time"
 msgstr "All time"
 
+#: src/product/pages.rs
+msgid "Allow Accessibility access so dictation can type into other apps."
+msgstr "Allow Accessibility access so dictation can type into other apps."
+
 #: src/settings/team/index.tsx
 msgid "Allow anyone-with-the-link sharing"
 msgstr "Allow anyone-with-the-link sharing"
@@ -618,6 +622,10 @@ msgstr "Allow anyone-with-the-link sharing"
 #: src/settings/general/camera-watermark.tsx
 msgid "Allow camera"
 msgstr "Allow camera"
+
+#: src/product/pages.rs
+msgid "Allow microphone access to dictate."
+msgstr "Allow microphone access to dictate."
 
 #: src/product/pages.rs
 msgid "Allow notifications"
@@ -630,6 +638,14 @@ msgstr "Allow public indexing"
 #: src/settings/team/index.tsx
 msgid "Already taken"
 msgstr "Already taken"
+
+#: src/product/pages.rs
+msgid "Also used for dictation."
+msgstr "Also used for dictation."
+
+#: src/product/pages.rs
+msgid "Also used for meetings."
+msgstr "Also used for meetings."
 
 #: src/workspace/open_note/versions.rs
 msgid "Also edited on another device"
@@ -1218,6 +1234,10 @@ msgstr "Capture shared screens in Memos"
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture your first conversation. Every collection starts somewhere."
 msgstr "Capture your first conversation. Every collection starts somewhere."
+
+#: src/product/pages.rs
+msgid "Change"
+msgstr "Change"
 
 #: src/calendar/components/event-chip.tsx
 msgid "Change auto-add folder"
@@ -2410,6 +2430,10 @@ msgstr "Dictation"
 #: src/settings/dictation-shortcut.tsx
 msgid "Dictation shortcut"
 msgstr "Dictation shortcut"
+
+#: src/product/pages.rs
+msgid "Dictation uses the model you pick in Voice."
+msgstr "Dictation uses the model you pick in Voice."
 
 #: src/settings/dictation.tsx
 #: src/settings/dictionary/index.tsx
@@ -4378,6 +4402,10 @@ msgstr "Not now"
 msgid "not receiving events"
 msgstr "not receiving events"
 
+#: src/product/pages.rs
+msgid "Not set up"
+msgstr "Not set up"
+
 #: src/resource-sharing/share-dialog.tsx
 msgid "Not shared with a Team"
 msgstr "Not shared with a Team"
@@ -4565,6 +4593,10 @@ msgstr "Open meeting"
 #: src/task/resource-view.tsx
 msgid "Open on GitHub"
 msgstr "Open on GitHub"
+
+#: src/product/pages.rs
+msgid "Open Permissions"
+msgstr "Open Permissions"
 
 #: src/crm/enrich-contact.tsx
 msgid "Open record"
@@ -6229,6 +6261,10 @@ msgstr "Source: OpenRouter or the AI model provider"
 msgid "Sparkle"
 msgstr "Sparkle"
 
+#: src/product/pages.rs
+msgid "Speech-to-text"
+msgstr "Speech-to-text"
+
 #: src/settings/general/storage/legacy-cleanup.tsx
 msgid "SQLite migration verification is incomplete"
 msgstr "SQLite migration verification is incomplete"
@@ -6528,6 +6564,10 @@ msgstr "System audio"
 #: src/onboarding/permissions.tsx
 msgid "System audio enabled"
 msgstr "System audio enabled"
+
+#: src/product/local/view.rs
+msgid "System permissions"
+msgstr "System permissions"
 
 #: src/settings/appearance/sidebar-item-fields.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -6854,6 +6894,10 @@ msgstr "Turn on Anarlog Camera in System Settings under Privacy & Security, Came
 #: src/calendar/components/apple/permission.tsx
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
 msgstr "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
+
+#: src/product/pages.rs
+msgid "Turn on notifications in Notifications to get this prompt."
+msgstr "Turn on notifications in Notifications to get this prompt."
 
 #: src/settings/dictionary/replacements.tsx
 msgid "Type"

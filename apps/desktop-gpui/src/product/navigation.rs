@@ -60,9 +60,6 @@ pub const PAGES: &[Page] = &[
             "Folder",
             "Tags",
             "App icon",
-            "Storage",
-            "Data location",
-            "Export location",
             "About",
             "What's new",
             #[cfg(target_os = "linux")]
@@ -256,7 +253,12 @@ pub const PAGES: &[Page] = &[
             "Choose how long recordings stay on this device.",
             "Require unlocking to open Anarlog",
             "Lock app",
+            "Storage",
+            "Data location",
+            "Notes database",
+            "Export location",
             "Permissions",
+            "System permissions",
             "Microphone",
             "System audio",
             "Accessibility",
@@ -267,7 +269,7 @@ pub const PAGES: &[Page] = &[
     page_entry(
         "sync",
         "Data",
-        "Notes and sync",
+        "Sync",
         "product/RefreshIcon.svg",
         &[
             "Cloud sync",
@@ -439,20 +441,7 @@ pub const GROUPS: &[&str] = &["Account", "App", "Recording", "AI", "Data", "Libr
 
 /// Search terms of the rows each page keeps under its collapsed Advanced group.
 const ADVANCED: &[(&str, &[&str])] = &[
-    (
-        "app",
-        &[
-            "Timezone",
-            "Week starts on",
-            "Notes list",
-            "Folder",
-            "Tags",
-            "App icon",
-            "Storage",
-            "Data location",
-            "Export location",
-        ],
-    ),
+    ("app", &["Notes list", "Folder", "Tags", "App icon"]),
     (
         "notifications",
         &[
@@ -533,6 +522,7 @@ pub fn former_labels(page: Page) -> &'static [&'static str] {
         "profile" => &["Account and billing"],
         "plan" => &["Account and billing"],
         "privacy" => &["Permissions"],
+        "sync" => &["Notes and sync"],
         "developers" => &["Developers"],
         "transcription" => &["AI", "Transcription", "Dictionary"],
         "intelligence" => &["AI", "Summaries and chat"],
@@ -671,6 +661,7 @@ mod tests {
         assert_eq!(found("dictation shortcut"), ["shortcuts", "dictation"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
+        assert_eq!(found("data location"), ["privacy"]);
         assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
@@ -679,18 +670,19 @@ mod tests {
     #[test]
     fn search_naming_an_advanced_row_opens_advanced() {
         let general = page("app");
-        assert!(opens_advanced(general, "week", crate::i18n::SOURCE_LOCALE));
+        assert!(opens_advanced(general, "tags", crate::i18n::SOURCE_LOCALE));
         assert!(opens_advanced(
             general,
-            "general week",
+            "general tags",
             crate::i18n::SOURCE_LOCALE
         ));
         assert!(opens_advanced(
             general,
-            "data location",
+            "app icon",
             crate::i18n::SOURCE_LOCALE
         ));
         assert!(!opens_advanced(general, "tray", crate::i18n::SOURCE_LOCALE));
+        assert!(!opens_advanced(general, "week", crate::i18n::SOURCE_LOCALE));
         assert!(!opens_advanced(
             general,
             "general",

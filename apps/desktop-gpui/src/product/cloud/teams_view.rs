@@ -3469,7 +3469,7 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_8()
-                .child(controls::section_title(i18n::t("Admin", cx)))
+                .child(controls::section_title(i18n::t("Policies", cx)))
                 .children(policy)
                 .children(domain)
                 .children(usage),

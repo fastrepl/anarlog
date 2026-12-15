@@ -2584,9 +2584,14 @@ fn account_states(
         ("dictation-free", free.clone(), "dictation"),
         ("plan-trial", trial, "plan"),
         ("plan-pro", pro.clone(), "plan"),
+        ("profile-pro", pro.clone(), "profile"),
+        ("app-pro", pro.clone(), "app"),
+        ("shortcuts-pro", pro.clone(), "shortcuts"),
         ("dictation-pro", pro.clone(), "dictation"),
         ("meetings-pro", pro.clone(), "meetings"),
+        ("privacy-pro", pro.clone(), "privacy"),
         ("plan-team-seat", seat.clone(), "plan"),
+        ("profile-team-seat", seat.clone(), "profile"),
         ("meetings-team-seat", seat, "meetings"),
     ] {
         cx.update(|cx| account::set(state, cx));
@@ -2602,6 +2607,12 @@ fn account_states(
     }
     // Recording a dictation shortcut, then a press on Pro-gated content.
     cx.update(|cx| account::set(pro, cx));
+    // The rest of the pages that gained rows, below the fold.
+    for page in ["app", "privacy"] {
+        open(cx, window, Route::Settings(page.into()));
+        scroll_content(cx, window, -600.);
+        capture(cx, window, out, &format!("settings-{page}-pro-scrolled"));
+    }
     open(cx, window, Route::Settings("dictation".into()));
     click(cx, window, 817., 222.);
     capture(cx, window, out, "settings-dictation-recording");

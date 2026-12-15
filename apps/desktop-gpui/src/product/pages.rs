@@ -190,39 +190,60 @@ impl PreferencesView {
                                 controls::nested(&colors)
                                     .pt_2()
                                     .child(self.spoken_languages(&colors, window, cx)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .child(section_title(i18n::t_resolved("Appearance", cx)).mb_4())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
+                            )
                             .child(setting_row(
-                                i18n::t_resolved("Theme", cx),
+                                i18n::t_resolved("Timezone", cx),
                                 None,
                                 true,
                                 self.dropdown_select(
-                                    "theme",
-                                    [
-                                        ("light", i18n::t_resolved("Light", cx)),
-                                        ("dark", i18n::t_resolved("Dark", cx)),
-                                        ("system", i18n::t_resolved("System", cx)),
-                                    ]
-                                    .into_iter()
-                                    .map(|(value, label)| SelectOption::localized(value, label))
-                                    .collect(),
-                                    theme_choice,
-                                    i18n::t_resolved("Theme", cx),
-                                    self.writable("theme"),
+                                    "timezone",
+                                    timezones,
+                                    &timezone,
+                                    i18n::t_resolved("Select timezone", cx),
+                                    self.writable("timezone"),
+                                    true,
+                                    288.,
+                                    |this, value, cx| {
+                                        let value = if value == locale::system_timezone() {
+                                            String::new()
+                                        } else {
+                                            value
+                                        };
+                                        this.set("timezone", json!(value), cx)
+                                    },
+                                    window,
+                                    cx,
+                                ),
+                                &colors,
+                            ))
+                            .child(setting_row(
+                                i18n::t_resolved("Week starts on", cx),
+                                None,
+                                true,
+                                self.dropdown_select(
+                                    "week_start",
+                                    vec![
+                                        SelectOption::localized(
+                                            "sunday",
+                                            i18n::t_resolved("Sunday", cx),
+                                        ),
+                                        SelectOption::localized(
+                                            "monday",
+                                            i18n::t_resolved("Monday", cx),
+                                        ),
+                                    ],
+                                    &week_start,
+                                    i18n::t_resolved("Select day", cx),
+                                    self.writable("week_start"),
                                     false,
                                     controls::CONTROL_WIDTH,
                                     |this, value, cx| {
-                                        super::settings::apply_theme(&value, cx);
-                                        this.set("theme", json!(value), cx)
+                                        let value = if value == locale::system_week_start() {
+                                            String::new()
+                                        } else {
+                                            value
+                                        };
+                                        this.set("week_start", json!(value), cx)
                                     },
                                     window,
                                     cx,
@@ -241,71 +262,46 @@ impl PreferencesView {
             )
             .child(
                 div()
+                    .child(section_title(i18n::t_resolved("Appearance", cx)).mb_4())
+                    .child(
+                        div().flex().flex_col().gap_4().child(setting_row(
+                            i18n::t_resolved("Theme", cx),
+                            None,
+                            true,
+                            self.dropdown_select(
+                                "theme",
+                                [
+                                    ("light", i18n::t_resolved("Light", cx)),
+                                    ("dark", i18n::t_resolved("Dark", cx)),
+                                    ("system", i18n::t_resolved("System", cx)),
+                                ]
+                                .into_iter()
+                                .map(|(value, label)| SelectOption::localized(value, label))
+                                .collect(),
+                                theme_choice,
+                                i18n::t_resolved("Theme", cx),
+                                self.writable("theme"),
+                                false,
+                                controls::CONTROL_WIDTH,
+                                |this, value, cx| {
+                                    super::settings::apply_theme(&value, cx);
+                                    this.set("theme", json!(value), cx)
+                                },
+                                window,
+                                cx,
+                            ),
+                            &colors,
+                        )),
+                    ),
+            )
+            .child(
+                div()
                     .flex()
                     .flex_col()
                     .gap_4()
                     .child(self.advanced_toggle(&colors, cx))
                     .when(self.advanced_open(), |view| {
-                        view.child(setting_row(
-                            i18n::t_resolved("Timezone", cx),
-                            None,
-                            true,
-                            self.dropdown_select(
-                                "timezone",
-                                timezones,
-                                &timezone,
-                                i18n::t_resolved("Select timezone", cx),
-                                self.writable("timezone"),
-                                true,
-                                288.,
-                                |this, value, cx| {
-                                    let value = if value == locale::system_timezone() {
-                                        String::new()
-                                    } else {
-                                        value
-                                    };
-                                    this.set("timezone", json!(value), cx)
-                                },
-                                window,
-                                cx,
-                            ),
-                            &colors,
-                        ))
-                        .child(setting_row(
-                            i18n::t_resolved("Week starts on", cx),
-                            None,
-                            true,
-                            self.dropdown_select(
-                                "week_start",
-                                vec![
-                                    SelectOption::localized(
-                                        "sunday",
-                                        i18n::t_resolved("Sunday", cx),
-                                    ),
-                                    SelectOption::localized(
-                                        "monday",
-                                        i18n::t_resolved("Monday", cx),
-                                    ),
-                                ],
-                                &week_start,
-                                i18n::t_resolved("Select day", cx),
-                                self.writable("week_start"),
-                                false,
-                                controls::CONTROL_WIDTH,
-                                |this, value, cx| {
-                                    let value = if value == locale::system_week_start() {
-                                        String::new()
-                                    } else {
-                                        value
-                                    };
-                                    this.set("week_start", json!(value), cx)
-                                },
-                                window,
-                                cx,
-                            ),
-                            &colors,
-                        ))
-                        .child(
+                        view.child(
                             div()
                                 .flex()
                                 .flex_col()
@@ -331,8 +327,6 @@ impl PreferencesView {
                         .when(macos, |view| {
                             view.child(self.app_icons(&colors, window, cx))
                         })
-                        .children(self.data_location(&colors, cx))
-                        .child(self.export_location(&colors, cx))
                     }),
             )
             .child({
@@ -1689,7 +1683,12 @@ impl PreferencesView {
                         .child(self.switch_row(
                             "notification_detect",
                             i18n::t_resolved("Ask to record when a call starts", cx),
-                            None,
+                            (!notify).then(|| {
+                                i18n::t(
+                                    "Turn on notifications in Notifications to get this prompt.",
+                                    cx,
+                                )
+                            }),
                             notify,
                             &colors,
                             cx,
@@ -1735,13 +1734,11 @@ impl PreferencesView {
             .child(
                 div()
                     .child(section_title(i18n::t_resolved("Audio", cx)).mb_4())
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .child(self.microphone_row(window, cx)),
-                    ),
+                    .child(div().flex().flex_col().gap_4().child(self.microphone_row(
+                        "Also used for dictation.",
+                        window,
+                        cx,
+                    ))),
             )
             .when(!windows, |view| {
                 view.child(
@@ -1949,7 +1946,13 @@ impl PreferencesView {
 
     /// `AudioDeviceRow`: the current default, then the devices sorted by name; a stored
     /// device that is not connected stays listed as unavailable.
-    fn microphone_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The microphone Meetings and Dictation share; `note` names the other page that uses it.
+    fn microphone_row(
+        &self,
+        note: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = theme(window);
         let stored = self.text("microphone_device");
         let mut devices = self.microphones.clone();
@@ -1973,7 +1976,7 @@ impl PreferencesView {
             .collect();
         setting_row(
             i18n::t_resolved("Microphone", cx),
-            None,
+            Some(i18n::t(note, cx).into()),
             true,
             self.dropdown_select(
                 "microphone_device",
@@ -2100,7 +2103,9 @@ impl PreferencesView {
                             .aria_label(lock_label.text),
                             &colors,
                         )
-                            }),
+                            })
+                            .children(self.data_location(&colors, cx))
+                            .child(self.export_location(&colors, cx)),
                     ),
             )
             .into_any_element()
@@ -2127,7 +2132,7 @@ impl PreferencesView {
                         cx,
                     ))
                     .child(self.dictation_shortcut_control(&colors, cx))
-                    .child(self.microphone_row(window, cx))
+                    .child(self.microphone_row("Also used for meetings.", window, cx))
                     .child(self.gated_switch_row(
                         "dictation_live_preview",
                         i18n::t_resolved("Live transcript preview", cx),
@@ -2146,27 +2151,7 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
-                    .child(div().flex().flex_wrap().gap_2().children(
-                        [("Permissions", "permissions"), ("Voice", "transcription")].map(
-                            |(label, page)| {
-                                let open = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                    cx.emit(super::OpenSettingsPage(page))
-                                });
-                                let resolved = i18n::t_resolved(label, cx);
-                                i18n::locale_scope(
-                                    SharedString::from(format!("locale:dictation-link-{page}")),
-                                    resolved.locale,
-                                    controls::outline_button(
-                                        label,
-                                        resolved.text,
-                                        true,
-                                        &colors,
-                                        Some(Box::new(open)),
-                                    ),
-                                )
-                            },
-                        ),
-                    ))
+                    .child(self.dictation_model_row(&colors, cx))
                     .when(self.flag("dictation_enabled"), |view| {
                         view.child(self.dictation_status(&colors, cx))
                     })
@@ -2200,6 +2185,65 @@ impl PreferencesView {
                 cx,
             ))
             .into_any_element()
+    }
+
+    /// Dictation transcribes with the speech-to-text model picked in Voice: this names it and opens
+    /// Voice to change it.
+    fn dictation_model_row(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let provider = self.text("current_stt_provider");
+        let model = self.text("current_stt_model");
+        let (value, value_locale): (SharedString, _) = if provider.is_empty() {
+            let unset = i18n::t_resolved("Not set up", cx);
+            (unset.text.into(), unset.locale)
+        } else {
+            let name = super::provider_catalog::STT
+                .iter()
+                .find(|info| info.id == provider)
+                .map_or(provider.as_str(), |info| info.name);
+            let text = if model.is_empty() {
+                name.to_owned()
+            } else {
+                format!(
+                    "{name} · {}",
+                    super::provider_catalog::stt_model_label(&model)
+                )
+            };
+            (text.into(), i18n::SOURCE_LOCALE)
+        };
+        let change = i18n::t_resolved("Change", cx);
+        setting_row(
+            i18n::t_resolved("Speech-to-text", cx),
+            Some(i18n::t("Dictation uses the model you pick in Voice.", cx).into()),
+            false,
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .id("dictation-model")
+                        .a11y_text(value.clone())
+                        .a11y_language(value_locale)
+                        .text_sm()
+                        .text_color(colors.muted_foreground)
+                        .child(value),
+                )
+                .child(i18n::locale_scope(
+                    "locale:dictation-model-change",
+                    change.locale,
+                    controls::outline_button(
+                        "dictation-model-change",
+                        change.text,
+                        true,
+                        colors,
+                        Some(Box::new(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                            cx.emit(super::OpenSettingsPage("transcription"))
+                        }))),
+                    ),
+                )),
+            colors,
+        )
+        .into_any_element()
     }
 
     fn dictation_shortcut_control(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
@@ -2388,6 +2432,22 @@ impl PreferencesView {
         let error = current.error.clone();
         let cancel_unavailable =
             current.ready && current.cancel_shortcut_unavailable && error.is_none();
+        let missing = self
+            .dictation_access_missing
+            .iter()
+            .map(|permission| {
+                i18n::t_resolved(
+                    match permission {
+                        crate::platform::permissions::Permission::Microphone => {
+                            "Allow microphone access to dictate."
+                        }
+                        _ => "Allow Accessibility access so dictation can type into other apps.",
+                    },
+                    cx,
+                )
+            })
+            .collect::<Vec<_>>();
+        let open_permissions = i18n::t_resolved("Open Permissions", cx);
         let active = current.phase != Phase::Idle;
         let retry = status.clone();
         let cancel = status.clone();
@@ -2406,6 +2466,32 @@ impl PreferencesView {
             .border_color(colors.border)
             .text_sm()
             .child(label.text)
+            .when(!missing.is_empty(), |view| {
+                view.children(missing.into_iter().map(|line| {
+                    div()
+                        .id(line.text)
+                        .a11y_text(line.text)
+                        .a11y_language(line.locale)
+                        .mt_2()
+                        .text_color(colors.destructive)
+                        .child(line.text)
+                }))
+                .child(i18n::locale_scope(
+                    "locale:dictation-open-permissions",
+                    open_permissions.locale,
+                    controls::outline_button(
+                        "dictation-open-permissions",
+                        open_permissions.text,
+                        true,
+                        colors,
+                        Some(Box::new(cx.listener(|_, _: &gpui::ClickEvent, _, cx| {
+                            cx.emit(super::OpenSettingsPage("permissions"))
+                        }))),
+                    )
+                    .debug_selector(|| "dictation-open-permissions".into())
+                    .mt_2(),
+                ))
+            })
             .when(cancel_unavailable, |view| {
                 view.child(
                     div()

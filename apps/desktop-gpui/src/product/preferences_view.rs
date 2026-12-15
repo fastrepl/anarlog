@@ -99,6 +99,8 @@ pub struct PreferencesView {
     status: Option<String>,
     active: bool,
     pub(super) lock_available: bool,
+    /// Permissions dictation needs that were missing when Dictation last opened.
+    pub(super) dictation_access_missing: Vec<crate::platform::permissions::Permission>,
     pub(super) authenticating: bool,
     pub(super) microphones: Vec<String>,
     pub(super) shortcut_capture: Option<ShortcutCapture>,
@@ -218,6 +220,7 @@ impl PreferencesView {
             status: None,
             active: true,
             lock_available: false,
+            dictation_access_missing: Vec::new(),
             authenticating: false,
             microphones: Vec::new(),
             shortcut_capture: None,
@@ -568,6 +571,9 @@ impl PreferencesView {
         }
         if section == "privacy" {
             self.lock_available = crate::platform::device_auth::available(cx);
+        }
+        if section == "dictation" {
+            self.dictation_access_missing = missing_dictation_access();
         }
         if section == "todo" {
             self.load_ticket(cx);
@@ -1338,6 +1344,23 @@ fn camera_background_from_value(value: &str) -> CameraBackground {
     }
 }
 
+/// What macOS hasn't granted that dictation needs: the microphone to hear, and Accessibility to
+/// type into the focused app. Other platforms don't gate either.
+#[cfg(target_os = "macos")]
+fn missing_dictation_access() -> Vec<crate::platform::permissions::Permission> {
+    use crate::platform::permissions::{NativePermissions, Permission, Status};
+    let permissions = NativePermissions::new(std::sync::Arc::new(anlg_audio_actual::ActualAudio));
+    [Permission::Microphone, Permission::Accessibility]
+        .into_iter()
+        .filter(|permission| matches!(permissions.check(*permission), Status::Denied(_)))
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn missing_dictation_access() -> Vec<crate::platform::permissions::Permission> {
+    Vec::new()
+}
+
 impl Drop for PreferencesView {
     fn drop(&mut self) {
         self.cancellation.cancel();
@@ -1427,6 +1450,44 @@ mod tests {
         });
         assert_eq!(stored["use_24_hour_time"].value, Value::Bool(true));
         assert_eq!(stored["use_24_hour_time"].source, "Synced");
+        drop(view);
+        futures::executor::block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn dictation_offers_permissions_only_while_access_is_missing(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        cx.update(|cx| {
+            crate::dictation::DictationStatus::install(cx);
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        futures::executor::block_on(ready.receive()).unwrap();
+        let (view, cx) =
+            cx.add_window_view(|_, cx| PreferencesView::new(runtime.clone(), None, cx));
+        settle(cx, |cx| view.read_with(cx, |view, _| view.loaded()));
+        cx.simulate_resize(gpui::size(px(900.), px(4000.)));
+        view.update(cx, |view, cx| {
+            view.select("dictation", cx);
+            view.set("dictation_enabled", Value::Bool(true), cx);
+            view.dictation_access_missing =
+                vec![crate::platform::permissions::Permission::Microphone];
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dictation-open-permissions").is_some());
+
+        view.update(cx, |view, cx| {
+            view.dictation_access_missing.clear();
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("dictation-open-permissions").is_none());
         drop(view);
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
