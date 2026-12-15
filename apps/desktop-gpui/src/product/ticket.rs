@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::{
     PlanRequired, account,
-    controls::{self, icon},
+    controls::icon,
     integrations::{self, Connection},
     local::imports_view::spinner,
     preferences_view::PreferencesView,
@@ -19,7 +19,6 @@ use super::{
 use crate::{
     application::toasts,
     ui::{
-        a11y::Accessible,
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, radius, theme},
     },
@@ -299,12 +298,10 @@ impl PreferencesView {
         }
         let count = providers.len();
         let accent = colors.accent;
-        let title = crate::i18n::t_resolved("Ticket", cx);
         div()
             .flex()
             .flex_col()
             .gap_6()
-            .child(controls::page_title(title.text).a11y_language(title.locale))
             .child(div().children(providers.into_iter().enumerate().map(
                 |(index, (name, logo, content))| {
                     let open = self.ticket.open[index];

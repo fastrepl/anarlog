@@ -110,11 +110,6 @@ impl SurfaceView {
         }
     }
 
-    /// The signed-in Teams and Sync pages draw their own title, like shipping's pages.
-    pub fn titled(&self) -> bool {
-        matches!(self.mounted, Mounted::Teams(_) | Mounted::Sync(_))
-    }
-
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
         match &self.mounted {
             Mounted::Teams(view) => view.read(cx).has_unsaved(),

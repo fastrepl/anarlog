@@ -18,13 +18,16 @@ pub const CONTROL_WIDTH: f32 = 192.;
 
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>;
 
+/// A settings page's title, as the settings header shows it.
 pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
     let title = title.into();
     div()
         .id(SharedString::from(format!("page-title:{title}")))
         .a11y_heading(title.clone(), 1)
-        .text_size(px(28.))
-        .line_height(px(34.))
+        .min_w_0()
+        .truncate()
+        .text_sm()
+        .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title)
 }
@@ -301,6 +304,50 @@ pub fn outline_button(
                 .hover(|style| style.bg(colors.accent))
                 .on_click(on_click)
         })
+}
+
+/// A settings search field around `input`: a faint fill without a border at rest, and a border
+/// with full-contrast icon and text while `focused`.
+pub fn search_field(focused: bool, input: impl IntoElement, colors: &Theme) -> Div {
+    div()
+        .h(px(32.))
+        .px_3()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .border_1()
+        .text_sm()
+        .when_else(
+            focused,
+            |field| field.border_color(colors.input).bg(colors.card),
+            |field| {
+                field
+                    .border_color(gpui::transparent_black())
+                    .bg(colors.foreground.opacity(0.05))
+            },
+        )
+        .child(icon(
+            "Search01Icon.svg",
+            16.,
+            if focused {
+                colors.foreground
+            } else {
+                colors.muted_foreground.opacity(0.7)
+            },
+        ))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(px(20.))
+                .line_height(px(20.))
+                .flex()
+                .items_center()
+                .overflow_hidden()
+                .when(!focused, |input| input.opacity(0.7))
+                .child(input),
+        )
 }
 
 pub fn icon(path: &'static str, size: f32, color: gpui::Hsla) -> gpui::Svg {

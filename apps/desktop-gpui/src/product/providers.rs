@@ -3,8 +3,8 @@ use std::collections::BTreeMap;
 use anlg_db_execute::TransactionStatement;
 use desktop_runtime::{CancellationToken, Result, ServiceError};
 use gpui::{
-    ClipboardItem, Context, Div, Entity, FontWeight, Render, SharedString, Stateful, Subscription,
-    Window, div, prelude::*, px,
+    ClipboardItem, Context, Div, Entity, Focusable, FontWeight, Render, SharedString, Stateful,
+    Subscription, Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 
@@ -4883,33 +4883,12 @@ impl Render for ProviderView {
                             .gap_3()
                             .child(heading(crate::i18n::t("Your own providers", cx)))
                             .child(
-                                div()
-                                    .w(px(224.))
-                                    .h(px(32.))
-                                    .px_3()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .rounded(radius::FULL)
-                                    .border_1()
-                                    .border_color(colors.border)
-                                    .bg(colors.accent.opacity(0.5))
-                                    .text_sm()
-                                    .child(controls::icon(
-                                        "Search01Icon.svg",
-                                        16.,
-                                        colors.muted_foreground,
-                                    ))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .h(px(20.))
-                                            .line_height(px(20.))
-                                            .flex()
-                                            .items_center()
-                                            .child(self.search.clone()),
-                                    ),
+                                controls::search_field(
+                                    self.search.focus_handle(cx).is_focused(window),
+                                    self.search.clone(),
+                                    &colors,
+                                )
+                                .w(px(224.)),
                             ),
                     )
                     .when(!self.status.is_empty(), |view| {

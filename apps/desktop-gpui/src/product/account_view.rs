@@ -305,10 +305,6 @@ fn container(
         })
 }
 
-fn page(title: crate::i18n::LocalizedText) -> Div {
-    body().child(controls::page_title(title.text).a11y_language(title.locale))
-}
-
 fn body() -> Div {
     div().flex().flex_col().gap_8()
 }
@@ -537,7 +533,7 @@ impl ProductPane {
             "account" => {
                 let profile = (signed_in || !self.account_ui.signing_in)
                     .then(|| self.profile_card(&account, cx));
-                page(crate::i18n::t_resolved("Account and billing", cx))
+                body()
                     .child(self.account(&account, colors, cx))
                     .child(self.billing(&account, colors, cx))
                     .children(profile)
@@ -551,19 +547,17 @@ impl ProductPane {
                         cx,
                     ))
             }
-            "team" if !signed_in => {
-                page(crate::i18n::t_resolved("Team", cx)).child(text_sm(colors, true).child(
-                    crate::i18n::t("Sign in to create a shared workspace for your team.", cx),
-                ))
-            }
-            "sync" if !signed_in => page(crate::i18n::t_resolved("Notes and sync", cx))
-                .child(self.sync_signed_out(colors, cx)),
-            "sync" if !pro => page(crate::i18n::t_resolved("Notes and sync", cx)).child(plan_gate(
+            "team" if !signed_in => body().child(text_sm(colors, true).child(crate::i18n::t(
+                "Sign in to create a shared workspace for your team.",
+                cx,
+            ))),
+            "sync" if !signed_in => body().child(self.sync_signed_out(colors, cx)),
+            "sync" if !pro => body().child(plan_gate(
                 false,
                 sync_preview(colors, cx),
                 cx.listener(|this, _, _, cx| this.notify_plan_required(cx)),
             )),
-            "developers" => page(crate::i18n::t_resolved("Integrations", cx))
+            "developers" => body()
                 .child(self.page_links(
                     "Connected apps",
                     &[
@@ -1954,7 +1948,9 @@ impl ProductPane {
             (Some(_), Some(Ok(data))) => self.referral_summary(&data, colors, cx),
         };
         let email_us = crate::i18n::t_resolved("Email us", cx);
-        page(crate::i18n::t_resolved("Invite friends", cx))
+        div()
+            .flex()
+            .flex_col()
             .gap_8()
             .child(body)
             .child(

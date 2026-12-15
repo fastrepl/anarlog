@@ -176,6 +176,10 @@ fn main() {
         note_title(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("settings") {
+        settings_pages(&mut cx, window, &runtime, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("language-chips") {
         language_chips(&mut cx, window, &runtime, &out);
         return;
@@ -322,30 +326,7 @@ fn main() {
             automations(&mut cx, window, &out);
         }
     }
-    for page in [
-        "account",
-        "billing",
-        "referrals",
-        "insights",
-        "team",
-        "sync",
-        "appearance",
-        "notifications",
-        "ai",
-        "dictation",
-        "meetings",
-        "imports",
-        "crm",
-        "privacy",
-        "permissions",
-        "developers",
-    ] {
-        open(&mut cx, window, Route::Settings(page.into()));
-        capture(&mut cx, window, &out, &format!("settings-{page}"));
-        if page == "ai" {
-            provider_menus(&mut cx, window, &runtime, &out);
-        }
-    }
+    settings_pages(&mut cx, window, &runtime, &out);
     developers(&mut cx, window, &runtime, &out);
     chat_edits(&mut cx, window, &runtime, &out);
     account_states(&mut cx, window, &out);
@@ -842,6 +823,49 @@ fn app_links_and_transcript_selection(
     click(cx, window, 777., 70.);
 }
 
+/// Every settings page, then AI's provider and model menus.
+fn settings_pages(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    runtime: &RuntimeHandle,
+    out: &std::path::Path,
+) {
+    // Windows draws the app's menu bar above Settings.
+    let chrome = if cfg!(target_os = "windows") { 40. } else { 0. };
+    for page in [
+        "account",
+        "billing",
+        "referrals",
+        "insights",
+        "team",
+        "sync",
+        "appearance",
+        "notifications",
+        "ai",
+        "dictation",
+        "meetings",
+        "imports",
+        "crm",
+        "privacy",
+        "permissions",
+        "developers",
+    ] {
+        open(cx, window, Route::Settings(page.into()));
+        capture(cx, window, out, &format!("settings-{page}"));
+        if page == "meetings" {
+            click(cx, window, 100., chrome + 75.);
+            capture(cx, window, out, "settings-search-focused");
+            click(cx, window, 600., chrome + 23.);
+        }
+        if page == "ai" {
+            provider_menus(cx, window, runtime, out);
+            click(cx, window, 774., chrome + 230.);
+            capture(cx, window, out, "settings-provider-search-focused");
+            click(cx, window, 600., chrome + 23.);
+        }
+    }
+}
+
 /// Settings › Transcription's provider and model menus, which are at least as wide as their
 /// triggers. Picking Deepgram saves it, so its rows are removed again afterwards.
 fn provider_menus(
@@ -850,13 +874,13 @@ fn provider_menus(
     runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
-    click(cx, window, 350., 225.);
+    click(cx, window, 350., 170.);
     capture(cx, window, out, "settings-transcription-provider-menu");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 350., 225.);
+    click(cx, window, 350., 170.);
     // Deepgram, the fifth provider.
-    click(cx, window, 350., 444.);
-    click(cx, window, 700., 225.);
+    click(cx, window, 350., 389.);
+    click(cx, window, 700., 170.);
     capture(cx, window, out, "settings-transcription-model-menu");
     type_text(cx, window, &["escape"]);
     sql(

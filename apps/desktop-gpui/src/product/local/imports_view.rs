@@ -17,7 +17,7 @@ use crate::{
     application::toasts,
     product::{
         account,
-        controls::{self, dropdown, icon, menu_panel},
+        controls::{dropdown, icon, menu_panel},
         integrations::{self, Connection, Integrations},
     },
     ui::theme::{MEDIUM, Theme, radius, theme},
@@ -1084,36 +1084,33 @@ impl ImportsView {
     }
 }
 
+/// Imports' link to its documentation, which the settings toolbar shows beside the title.
+pub(crate) fn documentation_button(colors: &Theme, cx: &App) -> Stateful<Div> {
+    let ghost_hover = colors.accent;
+    let documentation = i18n::t_resolved("Documentation", cx);
+    div()
+        .id("imports-documentation")
+        .a11y_button(documentation.text)
+        .a11y_language(documentation.locale)
+        .h(px(28.))
+        .px_3()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2()
+        .rounded(radius::FULL)
+        .text_xs()
+        .font_weight(MEDIUM)
+        .cursor_pointer()
+        .hover(move |style| style.bg(ghost_hover))
+        .on_click(|_, _, cx| cx.open_url(imports::DOCUMENTATION_URL))
+        .child(documentation.text)
+        .child(icon("product/ExternalLinkIcon.svg", 14., colors.foreground))
+}
+
 impl Render for ImportsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
-        let ghost_hover = colors.accent;
-        let documentation = i18n::t_resolved("Documentation", cx);
-        let title = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap_4()
-            .child(controls::page_title(i18n::t("Imports", cx)))
-            .child(
-                div()
-                    .id("imports-documentation")
-                    .a11y_button(documentation.text)
-                    .a11y_language(documentation.locale)
-                    .h(px(28.))
-                    .px_3()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .rounded(radius::FULL)
-                    .text_xs()
-                    .font_weight(MEDIUM)
-                    .cursor_pointer()
-                    .hover(move |style| style.bg(ghost_hover))
-                    .on_click(|_, _, cx| cx.open_url(imports::DOCUMENTATION_URL))
-                    .child(documentation.text)
-                    .child(icon("product/ExternalLinkIcon.svg", 14., colors.foreground)),
-            );
         let providers = match &self.detection {
             Detection::Ready(providers) => providers.clone(),
             _ => Vec::new(),
@@ -1124,7 +1121,7 @@ impl Render for ImportsView {
             .as_ref()
             .and_then(|connections| connections.as_ref().err().cloned())
             .filter(|_| self.signed_in);
-        let screen = div()
+        div()
             .flex()
             .flex_col()
             .gap_4()
@@ -1175,8 +1172,7 @@ impl Render for ImportsView {
                             self.provider_row(provider, index == 0, &colors, window, cx)
                         })),
                 )
-            });
-        div().flex().flex_col().gap_8().child(title).child(screen)
+            })
     }
 }
 
