@@ -133,6 +133,7 @@ pub const PAGES: &[Page] = &[
             "Formatting",
             "Bold",
             "Italic",
+            "Underline",
             "Strikethrough",
             "Highlight",
             "Inline code",

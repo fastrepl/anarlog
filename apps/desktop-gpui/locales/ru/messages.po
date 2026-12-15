@@ -6686,6 +6686,10 @@ msgstr ""
 msgid "Unavailable device"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Underline"
+msgstr ""
+
 #: src/main/windows-title-bar.tsx
 #: src/sidebar/toast/undo-delete-toast.tsx
 msgid "Undo"

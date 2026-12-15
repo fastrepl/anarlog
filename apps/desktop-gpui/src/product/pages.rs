@@ -2875,6 +2875,7 @@ const FIXED_SHORTCUTS: [(&str, &[FixedShortcut]); 3] = [
         &[
             ("Bold", SECONDARY, "B"),
             ("Italic", SECONDARY, "I"),
+            ("Underline", SECONDARY, "U"),
             ("Strikethrough", SECONDARY | SHIFT, "X"),
             ("Highlight", SECONDARY | SHIFT, "H"),
             ("Inline code", SECONDARY, "`"),
