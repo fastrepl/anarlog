@@ -1214,6 +1214,24 @@ fn settings_navigation_and_controls_are_named() {
         1
     );
 
+    let reply = app
+        .runtime
+        .submit(|services| async move {
+            services
+                .executor
+                .execute(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('ai_provider:llm:ollama', ?1)"
+                        .into(),
+                    vec![serde_json::json!(
+                        r#"{"type":"llm","base_url":"http://127.0.0.1:1/v1","api_key":""}"#
+                    )],
+                )
+                .await
+                .map_err(|error| desktop_runtime::ServiceError::Failed(error.to_string().into()))?;
+            Ok(())
+        })
+        .unwrap();
+    futures::executor::block_on(reply.receive()).unwrap();
     app.open(Route::Settings("intelligence".into()));
     app.tree().find(Role::TextInput, "Model");
     app.open(Route::Settings("ai".into()));
