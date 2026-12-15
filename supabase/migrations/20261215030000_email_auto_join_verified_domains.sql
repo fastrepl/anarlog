@@ -139,6 +139,11 @@ BEGIN
     'team.manage_members'
   );
 
+  -- Waits for a verification of the same domain, so the guard sees its result.
+  PERFORM pg_advisory_xact_lock(
+    hashtextextended('workspace_verified_domains:' || v_domain, 0)
+  );
+
   -- Removing a claim that Require SSO relies on would quietly stop enforcing it.
   IF EXISTS (
     SELECT 1
