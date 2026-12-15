@@ -138,7 +138,8 @@ mod tests {
             })
             .collect();
         json!({
-            "id": "transcript", "started_at_ms": 1000, "owner_user_id": "john",
+            "id": "transcript", "source": "live_capture", "started_at_ms": 1000,
+            "owner_user_id": "john",
             "words_json": serde_json::to_string(words).unwrap(),
             "speaker_hints_json": serde_json::to_string(&hints).unwrap(),
             "pending_deltas_json": "[]", "speaker_context_json": null,
@@ -220,7 +221,6 @@ mod tests {
             word("b", "Yes.", 1, 0, 100),
             word("c", "Great.", 0, 0, 200),
         ]);
-        request["source"] = json!("live_capture");
         request["owner_user_id"] = json!("owner");
         request["humans"] = json!([{"human_id": "guest", "name": "guest@example.com"}]);
         let speakers = |request: &Value| {
