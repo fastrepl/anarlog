@@ -547,6 +547,35 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
     assert_eq!(app.title_bar_double_clicks(), 2);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn home_starts_in_the_title_row_only_clear_of_its_controls() {
+    let app = Harness::start();
+    let bounds = |role, label| app.tree().find(role, label).raw().bounds().unwrap();
+    let toggle = bounds(Role::Button, "Hide sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    assert!(upcoming.x0 > toggle.x1, "{upcoming:?} clear of {toggle:?}");
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(600.), gpui::px(600.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 >= toggle.y1, "{upcoming:?} under {toggle:?}");
+}
+
 /// The app moves the macOS window itself, and only from empty title-bar space: a drag from there
 /// moves it however fast the pointer leaves, while one that starts on a control in the band, or
 /// after an earlier press ended as another button, leaves it where it is.

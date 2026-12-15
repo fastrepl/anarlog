@@ -19,8 +19,6 @@ use crate::meeting::{
 };
 use crate::ui::theme::{Theme, monospace_font, radius, theme};
 
-/// A pinned section label's height: the label `LABEL_TOP` below its top, then 8px under it.
-const HEADING_HEIGHT: f32 = 28.;
 /// How far one pull with the fingers down has to go on past Home's top before Open calendar
 /// pops out: twice the 60 DIP Chromium waits for before a touchpad overscroll starts.
 const CALENDAR_PULL: f32 = 120.;
@@ -28,6 +26,7 @@ const CALENDAR_PULL: f32 = 120.;
 const CALENDAR_POP: gpui::SpringConfig = gpui::SpringConfig::new(576., 24., 1.);
 const CALENDAR_ROW_HEIGHT: f32 = 40.;
 const LABEL_TOP: f32 = 4.;
+const LABEL_HEIGHT: f32 = 16.;
 /// The space above a section label that follows other rows.
 const SECTION_GAP: f32 = 24.;
 const FADE_HEIGHT: f32 = 28.;
@@ -50,6 +49,7 @@ pub struct LibraryView {
     focus: FocusHandle,
     /// Open calendar shows above Home after a scroll on past its top, until a scroll down.
     shows_calendar: bool,
+    title_row: Option<Pixels>,
     /// How far scrolls have gone on past the top, and where the list's top was last seen.
     pulled: Pixels,
     scroll_top: Pixels,
@@ -248,6 +248,7 @@ impl LibraryView {
             scroll,
             focus: cx.focus_handle(),
             shows_calendar: false,
+            title_row: None,
             pulled: px(0.),
             scroll_top: px(0.),
             touching: None,
@@ -283,6 +284,14 @@ impl LibraryView {
             self.show_folder = show_folder;
             self.show_tags = show_tags;
             self.scroll.remeasure_items(0..self.keys.len());
+            cx.notify();
+        }
+    }
+
+    pub fn set_title_row(&mut self, title_row: Option<Pixels>, cx: &mut Context<Self>) {
+        if self.title_row != title_row {
+            self.title_row = title_row;
+            self.scroll.remeasure_items(0..self.keys.len().min(1));
             cx.notify();
         }
     }
@@ -562,7 +571,7 @@ impl LibraryView {
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
             Some(Row::Section { label, locale }) => {
-                section_label(label.clone(), label_top(row), colors)
+                section_label(label.clone(), self.label_top(row), colors)
                     .id(("timeline-section", row))
                     .a11y_heading(gpui::SharedString::from(label), 2)
                     .a11y_language(locale)
@@ -573,7 +582,7 @@ impl LibraryView {
                 self.upcoming_card(colors, crate::ui::theme::is_dark(window), cx)
             }
             Some(Row::Heading { label, locale }) => {
-                section_label(label.clone(), label_top(row), colors)
+                section_label(label.clone(), self.label_top(row), colors)
                     .id(("timeline-heading", row))
                     .a11y_heading(gpui::SharedString::from(label), 2)
                     .when_some(locale, |heading, locale| heading.a11y_language(locale))
@@ -1284,6 +1293,18 @@ impl LibraryView {
             .into_any_element()
     }
 
+    fn label_top(&self, row: usize) -> f32 {
+        match (row, self.title_row) {
+            (0, Some(title_row)) => (f32::from(title_row) - LABEL_HEIGHT) / 2.,
+            (0, None) => LABEL_TOP,
+            _ => SECTION_GAP,
+        }
+    }
+
+    fn heading_height(&self) -> Pixels {
+        px(self.label_top(0) + LABEL_HEIGHT + 8.)
+    }
+
     /// Shipping's `sticky` bucket heading: one pins at a time, and the next bucket pushes it up
     /// and out of the timeline, which clips it like the scroll container clips CSS sticky. Rows
     /// scrolling up under it fade out instead of being cut.
@@ -1295,7 +1316,7 @@ impl LibraryView {
         let (index, label, end) = self.timeline.sticky(top.item_ix)?;
         // While its own row is the top one, the label covers that row's label until the gap above
         // it scrolls away, and the fade under it comes in as it does.
-        let gap = px(label_top(index) - LABEL_TOP);
+        let gap = px(self.label_top(index) - self.label_top(0));
         let (below, fade_in) = if index == top.item_ix && gap > px(0.) {
             let below = (gap - top.offset_in_item).max(px(0.));
             (below, 1. - below / gap)
@@ -1306,7 +1327,7 @@ impl LibraryView {
         let shift = end
             .and_then(|end| self.scroll.bounds_for_item(end))
             .map_or(px(0.), |bounds| {
-                (bounds.top() - viewport.top() - px(HEADING_HEIGHT)).min(px(0.))
+                (bounds.top() - viewport.top() - self.heading_height()).min(px(0.))
             });
         Some(
             div().absolute().inset_0().overflow_hidden().child(
@@ -1316,7 +1337,7 @@ impl LibraryView {
                     .left_0()
                     .right_0()
                     .child(
-                        section_label(label.clone(), LABEL_TOP, colors)
+                        section_label(label.clone(), self.label_top(0), colors)
                             .bg(colors.card)
                             // A click on the pinned heading must not open the note scrolled
                             // under it; the notes showing through the fade stay clickable.
@@ -1510,7 +1531,7 @@ fn section_label(label: Arc<str>, top: f32, colors: Theme) -> gpui::Div {
         .pt(px(top))
         .pb_2()
         .text_xs()
-        .line_height(px(16.))
+        .line_height(px(LABEL_HEIGHT))
         .font_weight(crate::ui::theme::MEDIUM)
         .text_color(colors.muted_foreground)
         .child(gpui::SharedString::from(label))
@@ -1532,11 +1553,6 @@ fn upcoming_date(date: chrono::NaiveDate, today: chrono::NaiveDate) -> (String, 
         .chain([date.format("%a").to_string()])
         .collect();
     (name, caption)
-}
-
-/// The space above a section label: a gap from the rows before it, unless it starts Home.
-fn label_top(row: usize) -> f32 {
-    if row == 0 { LABEL_TOP } else { SECTION_GAP }
 }
 
 /// Rows fading into the canvas at an edge instead of being cut: downwards from the top edge or a
