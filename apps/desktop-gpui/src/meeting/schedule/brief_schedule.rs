@@ -162,9 +162,7 @@ impl BriefScheduler {
             .meetings
             .iter()
             .filter(|meeting| meeting.eligible())
-            .filter(|meeting| {
-                !self.written.contains(&meeting.id) && !self.skipped.contains(&meeting.id)
-            })
+            .filter(|meeting| !self.settled(&meeting.id))
             .filter(|meeting| {
                 self.retry_after
                     .get(&meeting.id)
@@ -206,15 +204,19 @@ impl BriefScheduler {
                     .insert(event_id.into(), now_ms + RETRY_COOLDOWN_MS);
             }
             BriefAttemptOutcome::Failed => {
-                let failures = self.failures.entry(event_id.into()).or_default();
-                *failures += 1;
-                if *failures >= MAX_FAILED_ATTEMPTS {
-                    self.mark_outcome(event_id, BriefAttemptOutcome::Skipped, now_ms);
-                } else {
-                    self.mark_outcome(event_id, BriefAttemptOutcome::RetryLater, now_ms);
-                }
+                *self.failures.entry(event_id.into()).or_default() += 1;
+                self.mark_outcome(event_id, BriefAttemptOutcome::RetryLater, now_ms);
             }
         }
+    }
+
+    fn settled(&self, event_id: &str) -> bool {
+        self.written.contains(event_id)
+            || self.skipped.contains(event_id)
+            || self
+                .failures
+                .get(event_id)
+                .is_some_and(|failures| *failures >= MAX_FAILED_ATTEMPTS)
     }
 
     /// Clears only unwritten (skipped or cooled-down) in-memory attempts, e.g. after a CRM
@@ -231,7 +233,6 @@ impl BriefScheduler {
         self.written.clear();
         self.skipped.clear();
         self.retry_after.clear();
-        self.failures.clear();
     }
 
     pub fn next_wake(&self, now_ms: i64, lead_minutes: u32) -> Option<Duration> {
@@ -239,7 +240,7 @@ impl BriefScheduler {
         let capped_until = self.capped_until(now_ms);
         let mut earliest: Option<i64> = None;
         for meeting in self.meetings.iter().filter(|meeting| meeting.eligible()) {
-            if self.written.contains(&meeting.id) || self.skipped.contains(&meeting.id) {
+            if self.settled(&meeting.id) {
                 continue;
             }
             let Some(start) = meeting.start_ms() else {
@@ -440,9 +441,18 @@ mod tests {
         assert_eq!(scheduler.next_wake(at, 60), None);
 
         scheduler.reset_skipped_attempts();
+        scheduler.reset_attempts();
+        assert!(scheduler.select_due(at, 60).is_empty());
+        assert_eq!(scheduler.next_wake(at, 60), None);
+
+        scheduler.replace(vec![row(
+            "due",
+            "2026-11-25T10:55:00Z",
+            json!([{"name": "Ada", "email": "ada@acme.com", "is_current_user": false}]),
+            false,
+            false,
+        )]);
         assert_eq!(scheduler.select_due(at, 60).len(), 1);
-        scheduler.mark_outcome("due", BriefAttemptOutcome::Failed, at);
-        assert!(scheduler.select_due(at + RETRY_COOLDOWN_MS, 60).is_empty());
     }
 
     #[test]
