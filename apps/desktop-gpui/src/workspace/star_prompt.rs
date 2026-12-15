@@ -688,56 +688,39 @@ mod tests {
         }
     }
 
-    /// Star on GitHub plays its starring animation before GitHub opens, opens it at once while
-    /// motion is reduced, and a dismissal during the animation keeps GitHub closed.
-    #[gpui::test]
-    fn star_prompt_stars_after_its_animation_unless_dismissed_or_motion_is_reduced(
-        cx: &mut TestAppContext,
-    ) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        // The dismissal first: the test platform keeps the last opened URL.
-        for (reduce_motion, dismiss) in [(false, true), (false, false), (true, false)] {
-            let case = format!("reduce_motion: {reduce_motion}, dismiss: {dismiss}");
-            cx.update(|cx| cx.set_reduce_motion(reduce_motion));
-            let directory = tempfile::tempdir().unwrap();
-            let (runtime, ready) = start(directory.path());
-            for title in ["Standup", "Planning", "Retro"] {
-                finished(&runtime, title);
-            }
-            let (_, cx) = open(cx, &runtime, ready);
-            wait_until(cx.executor(), "the star prompt card", || card(cx));
-            let bounds = cx.debug_bounds("github-star-prompt-star").unwrap();
-            cx.simulate_click(bounds.center(), Modifiers::none());
-            if !reduce_motion {
-                assert!(card(cx), "the card stays while the star animates");
-                assert_eq!(cx.opened_url(), None);
-                if dismiss {
-                    let bounds = cx.debug_bounds("github-star-prompt-dismiss").unwrap();
-                    cx.simulate_click(bounds.center(), Modifiers::none());
-                }
-                finish_starring(cx);
-            }
-            assert!(!card(cx), "{case}");
-            assert_eq!(
-                cx.opened_url().as_deref(),
-                (!dismiss).then_some(REPOSITORY),
-                "{case}"
-            );
-            shut_down(&runtime, cx);
-        }
-    }
-
-    /// Starring or dismissing the card retires it, and a relaunch doesn't bring it back.
+    /// Every answer retires the card, and a relaunch doesn't bring it back. Star on GitHub plays its
+    /// starring animation before GitHub opens, or opens it at once while motion is reduced, and a
+    /// dismissal during the animation keeps GitHub closed.
     #[gpui::test]
     fn star_prompt_stays_answered_after_a_relaunch(cx: &mut TestAppContext) {
         cx.executor().allow_parking();
         cx.update(crate::ui::theme::UiFonts::init);
-        // Dismiss first: the test platform keeps the last opened URL.
-        for (button, opens) in [
-            ("github-star-prompt-dismiss", None),
-            ("github-star-prompt-star", Some(REPOSITORY)),
+        // The cases that open nothing first: the test platform keeps the last opened URL.
+        for (case, button, reduce_motion, dismiss_while_starring, opens) in [
+            ("dismiss", "github-star-prompt-dismiss", false, false, None),
+            (
+                "dismiss while starring",
+                "github-star-prompt-star",
+                false,
+                true,
+                None,
+            ),
+            (
+                "star",
+                "github-star-prompt-star",
+                false,
+                false,
+                Some(REPOSITORY),
+            ),
+            (
+                "star with reduced motion",
+                "github-star-prompt-star",
+                true,
+                false,
+                Some(REPOSITORY),
+            ),
         ] {
+            cx.update(|cx| cx.set_reduce_motion(reduce_motion));
             let directory = tempfile::tempdir().unwrap();
             let (runtime, ready) = start(directory.path());
             for title in ["Standup", "Planning", "Retro"] {
@@ -745,12 +728,20 @@ mod tests {
             }
             {
                 let (_, cx) = open(cx, &runtime, ready);
-                assert!(card(cx), "{button}");
+                assert!(card(cx), "{case}");
                 let bounds = cx.debug_bounds(button).unwrap();
                 cx.simulate_click(bounds.center(), Modifiers::none());
-                finish_starring(cx);
-                assert!(!card(cx), "{button}");
-                assert_eq!(cx.opened_url().as_deref(), opens, "{button}");
+                if button == "github-star-prompt-star" && !reduce_motion {
+                    assert!(card(cx), "{case}: the card stays while the star animates");
+                    assert_eq!(cx.opened_url(), None, "{case}");
+                    if dismiss_while_starring {
+                        let bounds = cx.debug_bounds("github-star-prompt-dismiss").unwrap();
+                        cx.simulate_click(bounds.center(), Modifiers::none());
+                    }
+                    finish_starring(cx);
+                }
+                assert!(!card(cx), "{case}");
+                assert_eq!(cx.opened_url().as_deref(), opens, "{case}");
                 shut_down(&runtime, cx);
             }
             let (runtime, ready) = start(directory.path());
@@ -758,9 +749,9 @@ mod tests {
             assert_eq!(
                 workspace.read_with(cx, |workspace, _| workspace.star_prompt.due),
                 Some(false),
-                "{button}"
+                "{case}"
             );
-            assert!(!card(cx), "{button}");
+            assert!(!card(cx), "{case}");
             shut_down(&runtime, cx);
         }
     }
