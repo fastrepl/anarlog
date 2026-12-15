@@ -682,12 +682,9 @@ mod tests {
 
     #[tokio::test]
     async fn a_blocked_catalog_host_silently_keeps_the_built_in_lists() {
-        let blocked = tokio::net::TcpSocket::new_v4().unwrap();
-        blocked.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-        let port = blocked.local_addr().unwrap().port();
         let dir = tempfile::tempdir().unwrap();
         let remote = Remote::new(
-            format!("http://127.0.0.1:{port}/manifest.json"),
+            "http://127.0.0.1:1/manifest.json".into(),
             dir.path().to_path_buf(),
             Duration::from_secs(5),
         );
