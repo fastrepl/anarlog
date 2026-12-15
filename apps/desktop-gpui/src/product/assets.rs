@@ -188,6 +188,7 @@ brand_images!(
     ("cartesia", "cartesia-mark.svg"),
     ("gladia", "gladia-mark.svg"),
     ("smallestai", "smallestai-mark.svg"),
+    ("scaleway", "scaleway-mark.svg"),
     ("speechmatics", "speechmatics-mark.svg"),
     ("alebex", "alebex-icon.svg"),
     ("meta", "model-icons/meta-logo.svg"),

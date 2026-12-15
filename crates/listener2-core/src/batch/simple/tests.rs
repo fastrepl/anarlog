@@ -1001,7 +1001,11 @@ fn write_stereo_test_wav(path: &Path, samples: usize, mic: f32, system: f32) {
 fn only_downmixing_providers_upload_channels_separately() {
     use owhisper_client::AdapterKind;
 
-    for kind in [AdapterKind::Groq, AdapterKind::Together] {
+    for kind in [
+        AdapterKind::Groq,
+        AdapterKind::Scaleway,
+        AdapterKind::Together,
+    ] {
         assert!(uploads_channels_separately(kind, 2), "{kind} should split");
         assert!(
             !uploads_channels_separately(kind, 1),
