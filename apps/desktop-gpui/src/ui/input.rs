@@ -578,6 +578,10 @@ impl TextInput {
         self.placeholder = placeholder.into();
     }
 
+    pub fn set_label(&mut self, label: impl Into<SharedString>) {
+        self.label = Some(label.into());
+    }
+
     pub fn text_size(mut self, size: Pixels) -> Self {
         self.text_size = size;
         self
