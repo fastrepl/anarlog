@@ -610,33 +610,38 @@ async fn zoom_scribe_fast_does_not_label_a_silent_chunk_as_synthetic_text() {
 }
 
 #[tokio::test]
-async fn zoom_scribe_fast_rejects_display_text_without_segments() {
+async fn zoom_scribe_fast_rejects_display_text_without_timed_words() {
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers::method};
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "duration_sec": 12.5,
-            "result": {"text_display": "Fixture words.", "segments": []}
-        })))
-        .mount(&server)
-        .await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), b"RIFF\0\0\0\0WAVE").unwrap();
-    for channels in [1, 2] {
-        let error = BatchClient::<ZoomScribeAdapter>::builder()
-            .api_base(server.uri())
-            .api_key("test-key")
-            .params(ListenParams {
-                channels,
-                ..Default::default()
-            })
-            .build()
-            .transcribe_file(file.path())
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(error, crate::Error::ProviderFailure { .. }),
-            "{channels} channel(s)"
-        );
+    for segments in [
+        json!([]),
+        json!([{"start": 0.0, "end": 1.0, "text": "", "speaker": "Speaker 1"}]),
+    ] {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "duration_sec": 12.5,
+                "result": {"text_display": "Fixture words.", "segments": segments}
+            })))
+            .mount(&server)
+            .await;
+        for channels in [1, 2] {
+            let error = BatchClient::<ZoomScribeAdapter>::builder()
+                .api_base(server.uri())
+                .api_key("test-key")
+                .params(ListenParams {
+                    channels,
+                    ..Default::default()
+                })
+                .build()
+                .transcribe_file(file.path())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(error, crate::Error::ProviderFailure { .. }),
+                "{channels} channel(s), segments {segments}"
+            );
+        }
     }
 }

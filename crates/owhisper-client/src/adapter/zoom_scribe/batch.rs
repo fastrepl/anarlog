@@ -187,12 +187,6 @@ struct FastWord {
 }
 
 fn convert(response: FastResponse, params: &ListenParams) -> Result<Response, Error> {
-    if response.result.segments.is_empty() && !response.result.text_display.trim().is_empty() {
-        return Err(Error::provider_failure(
-            "Zoom Scribe returned text without segments",
-            false,
-        ));
-    }
     let channels = params.channels;
     let selected_model = super::resolve_model(params.model.as_deref());
     let mut alternatives: Vec<_> = (0..channels)
@@ -236,6 +230,17 @@ fn convert(response: FastResponse, params: &ListenParams) -> Result<Response, Er
             },
             speaker,
         }));
+    }
+    if !response.result.text_display.trim().is_empty()
+        && alternatives
+            .iter()
+            .flat_map(|alternative| &alternative.words)
+            .all(|word| word.word.trim().is_empty())
+    {
+        return Err(Error::provider_failure(
+            "Zoom Scribe returned text without timed words",
+            false,
+        ));
     }
     if channels == 1 && !response.result.text_display.is_empty() {
         alternatives[0].transcript = response.result.text_display;
