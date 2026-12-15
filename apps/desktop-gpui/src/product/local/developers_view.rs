@@ -3,7 +3,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use desktop_runtime::{Result, RuntimeHandle};
+use desktop_runtime::{Result, RuntimeHandle, ServiceError};
 use futures::future::BoxFuture;
 use gpui::{
     Animation, AnimationExt, AnyElement, ClipboardItem, Context, Div, ElementId, Entity,
@@ -27,6 +27,7 @@ use crate::{
         account_view::plan_gate,
         cloud::cloud_api::{CloudApi, CloudApiKey},
         controls,
+        sharing::SharingCloud,
     },
     ui::{
         input::{InputEvent, TextInput},
@@ -93,6 +94,8 @@ enum Tone {
     Error,
 }
 
+const SIGN_IN_FAILED: &str = "cloud-api-sign-in-failed";
+
 pub struct DevelopersView {
     cli: Load<CliStatus>,
     installing: bool,
@@ -104,6 +107,7 @@ pub struct DevelopersView {
     settings: Load<bool>,
     settings_requested: bool,
     toggling: bool,
+    signing_in: bool,
     keys: Vec<CloudApiKey>,
     created_key: Option<String>,
     creating_key: bool,
@@ -155,6 +159,7 @@ impl DevelopersView {
             settings: Load::Pending,
             settings_requested: false,
             toggling: false,
+            signing_in: false,
             keys: Vec::new(),
             created_key: None,
             creating_key: false,
@@ -444,6 +449,50 @@ impl DevelopersView {
                 }
                 Err(error) => this.settings = Load::Failed(error.to_string()),
             },
+            cx,
+        );
+    }
+
+    fn sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            tracing::warn!("sign-in from Cloud API found no cloud service");
+            self.sign_in_failed(cx);
+            return;
+        };
+        self.await_sign_in(cloud.sign_in(), cx);
+    }
+
+    /// Shows Opening… until the browser handoff starts, then lets Sign in be pressed again.
+    fn await_sign_in(&mut self, started: BoxFuture<'static, Result<()>>, cx: &mut Context<Self>) {
+        self.signing_in = true;
+        // Logged here so a failure still shows up after the page has closed.
+        let work = Box::pin(async move {
+            let result = started.await;
+            if !matches!(result, Err(ServiceError::Cancelled | ServiceError::Closed)) {
+                crate::log_err!(&result);
+            }
+            result
+        });
+        self.run(
+            work,
+            |this, result, cx| {
+                this.signing_in = false;
+                if let Err(error) = result
+                    && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
+                {
+                    this.sign_in_failed(cx);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn sign_in_failed(&mut self, cx: &mut Context<Self>) {
+        let failed = i18n::t_resolved("Couldn't open sign-in. Try again.", cx);
+        toasts::show(
+            toasts::Toast::error(failed.text)
+                .id(SIGN_IN_FAILED)
+                .locale(failed.locale),
             cx,
         );
     }
@@ -1147,6 +1196,36 @@ impl DevelopersView {
 
     fn cloud_section(&mut self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let current = account::current(cx);
+        let signed_out = cx
+            .try_global::<account::Account>()
+            .is_some_and(|account| !account.signed_in());
+        if signed_out {
+            let action = i18n::t_resolved(
+                if self.signing_in {
+                    "Opening…"
+                } else {
+                    "Sign in"
+                },
+                cx,
+            );
+            return div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_4()
+                .child(Self::cloud_heading(None, colors, cx))
+                .child(
+                    Button::new("cloud-api-sign-in", ButtonVariant::Outline, colors)
+                        .disabled(self.signing_in)
+                        .a11y_button(action.text)
+                        .a11y_language(action.locale)
+                        .when(!self.signing_in, |button| {
+                            button.on_click(cx.listener(|this, _, _, cx| this.sign_in(cx)))
+                        })
+                        .child(action.text),
+                )
+                .into_any_element();
+        }
         if current.claims.is_none() {
             return div()
                 .flex()
@@ -1547,5 +1626,51 @@ impl Render for DevelopersView {
                     .child(self.advanced_toggle(&colors, cx))
                     .children(advanced),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn sign_in_without_a_cloud_service_says_it_could_not_start(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            toasts::install(cx);
+        });
+        let view = cx.new(DevelopersView::new);
+        view.update(cx, |view, cx| view.sign_in(cx));
+        cx.update(|cx| {
+            assert!(toasts::is_showing(SIGN_IN_FAILED, cx));
+            assert!(!view.read(cx).signing_in);
+        });
+    }
+
+    #[gpui::test]
+    fn a_sign_in_that_fails_to_start_says_so_and_can_be_retried(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            toasts::install(cx);
+        });
+        let view = cx.new(DevelopersView::new);
+        let (fail, failed) = futures::channel::oneshot::channel::<()>();
+        view.update(cx, |view, cx| {
+            view.await_sign_in(
+                Box::pin(async move {
+                    let _ = failed.await;
+                    Err(ServiceError::Failed("no browser".into()))
+                }),
+                cx,
+            )
+        });
+        cx.update(|cx| {
+            assert!(view.read(cx).signing_in);
+            assert!(!toasts::is_showing(SIGN_IN_FAILED, cx));
+        });
+        fail.send(()).unwrap();
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(toasts::is_showing(SIGN_IN_FAILED, cx));
+            assert!(!view.read(cx).signing_in);
+        });
     }
 }

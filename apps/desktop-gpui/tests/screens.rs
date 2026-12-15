@@ -2675,7 +2675,11 @@ fn developers(
         }),
         ..free.clone()
     };
-    for (name, state) in [("developers-free", free), ("developers-pro", pro)] {
+    for (name, state) in [
+        ("developers-signed-out", Account::default()),
+        ("developers-free", free),
+        ("developers-pro", pro),
+    ] {
         cx.update(|cx| account::set(state, cx));
         open(cx, window, Route::Settings("developers".into()));
         capture(cx, window, out, name);

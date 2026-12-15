@@ -2167,17 +2167,12 @@ fn a11y_disabled_language_and_onboarding_localized_root() {
     );
 }
 
-#[test]
-fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
-    use desktop_gpui::{
-        i18n,
-        product::{
-            account::{Account, Claims, User},
-            local::developers_view::DevelopersView,
-        },
-        ui::theme::UiFonts,
-    };
-    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, accesskit, point, px, size};
+fn developers_view_tree(
+    locale: &str,
+    account: desktop_gpui::product::account::Account,
+) -> (gpui::ApplicationHandle, crate::tree::Tree) {
+    use desktop_gpui::{i18n, product::local::developers_view::DevelopersView, ui::theme::UiFonts};
+    use gpui::{AppContext as _, Bounds, WindowBounds, WindowOptions, point, px, size};
 
     let platform = crate::platform::A11yPlatform::new();
     platform.dispatcher.allow_parking();
@@ -2186,19 +2181,8 @@ fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
         .run_embedded(|_| {});
     app.update(|cx| {
         UiFonts::init(cx);
-        cx.set_global(i18n::LocaleState::new("ko"));
-        cx.set_global(Account {
-            user: Some(User {
-                id: "user-pro".into(),
-                email: Some("pro@example.com".into()),
-                created_at: None,
-            }),
-            claims: Some(Claims {
-                entitlements: vec!["hyprnote_pro".into()],
-                ..Claims::default()
-            }),
-            ..Account::default()
-        });
+        cx.set_global(i18n::LocaleState::new(locale));
+        cx.set_global(account);
     });
     let window = app.update(|cx| {
         cx.open_window(
@@ -2231,6 +2215,32 @@ fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
         let state = state.borrow();
         crate::tree::Tree::new(state.tree.as_ref().expect("an accessibility tree update"))
     };
+    (app, tree)
+}
+
+#[test]
+fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
+    use desktop_gpui::{
+        i18n,
+        product::account::{Account, Claims, User},
+    };
+    use gpui::accesskit;
+
+    let (app, tree) = developers_view_tree(
+        "ko",
+        Account {
+            user: Some(User {
+                id: "user-pro".into(),
+                email: Some("pro@example.com".into()),
+                created_at: None,
+            }),
+            claims: Some(Claims {
+                entitlements: vec!["hyprnote_pro".into()],
+                ..Claims::default()
+            }),
+            ..Account::default()
+        },
+    );
 
     let expected = app.update(|cx| i18n::t_resolved("Enable Cloud API & Connectors", cx));
     let switch = tree.find(Role::Switch, expected.text);
@@ -2245,6 +2255,20 @@ fn disabled_cloud_api_switch_preserves_disabled_state_and_language() {
         switch.raw().text_direction(),
         Some(accesskit::TextDirection::LeftToRight)
     );
+}
+
+#[test]
+fn signed_out_cloud_api_offers_sign_in_instead_of_loading_forever() {
+    let (_app, tree) =
+        developers_view_tree("en", desktop_gpui::product::account::Account::default());
+
+    let sign_in = tree.try_find(Role::Button, "Sign in").unwrap_or_else(|| {
+        panic!(
+            "signed-out Cloud API must offer Sign in, not a spinner:\n{}",
+            tree.outline()
+        )
+    });
+    assert!(!sign_in.raw().is_disabled());
 }
 
 #[test]
