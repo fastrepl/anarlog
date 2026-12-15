@@ -1490,6 +1490,14 @@ impl ProviderView {
         if self.download_percent(&model).is_none() {
             cx.emit(DownloadModel(model.clone()));
         }
+        let mut earlier_failure = match self
+            .on_device
+            .as_ref()
+            .and_then(|status| status.stt_downloads.get(&model))
+        {
+            Some(anlg_model_downloader::DownloadStatus::Failed(error)) => Some(error.clone()),
+            _ => None,
+        };
         let pick = cx.default_global::<TranscriptionPicks>().0;
         let on_device = self.services.on_device.clone();
         let runtime = self.services.runtime.clone();
@@ -1520,10 +1528,13 @@ impl ProviderView {
                 let status = on_device().await;
                 let installed = status.installed_stt_models.contains(&model);
                 let failed = match status.stt_downloads.get(&model) {
-                    Some(anlg_model_downloader::DownloadStatus::Failed(error)) => {
+                    Some(anlg_model_downloader::DownloadStatus::Failed(error))
+                        if earlier_failure.as_ref() != Some(error) =>
+                    {
                         Some(error.clone())
                     }
                     Some(anlg_model_downloader::DownloadStatus::Downloading(_)) => {
+                        earlier_failure = None;
                         idle = 0;
                         None
                     }
@@ -6584,6 +6595,65 @@ mod tests {
         fixture.view.read_with(cx, |view, _| {
             assert_eq!(view.downloading.as_deref(), Some("soniqo-parakeet-batch"))
         });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_retry_after_a_failed_download_is_saved_once_it_finishes(cx: &mut TestAppContext) {
+        use anlg_model_downloader::DownloadStatus;
+
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status.stt_downloads.insert(
+            "soniqo-parakeet-batch".into(),
+            DownloadStatus::Failed("connection reset".into()),
+        );
+        fixture.set_on_device(status.clone(), cx);
+        let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = requested.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&fixture.view, move |_, DownloadModel(model), _| {
+                recorded.lock().unwrap().push(model.clone())
+            })
+        });
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+        assert_eq!(*requested.lock().unwrap(), ["soniqo-parakeet-batch"]);
+
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(view.downloading.as_deref(), Some("soniqo-parakeet-batch"));
+            assert!(view.status.is_empty(), "{}", view.status);
+        });
+
+        status.stt_downloads.insert(
+            "soniqo-parakeet-batch".into(),
+            DownloadStatus::Downloading(10),
+        );
+        *fixture.on_device.lock().unwrap() = status.clone();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        status
+            .stt_downloads
+            .insert("soniqo-parakeet-batch".into(), DownloadStatus::Completed);
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        *fixture.on_device.lock().unwrap() = status;
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
+        );
         fixture.shutdown();
     }
 
