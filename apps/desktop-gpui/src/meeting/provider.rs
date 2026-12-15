@@ -1343,9 +1343,9 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let client = reqwest::Client::new();
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed = tokio::net::TcpSocket::new_v4().unwrap();
+        closed.bind("127.0.0.1:0".parse().unwrap()).unwrap();
         let refused_url = format!("http://{}/", closed.local_addr().unwrap());
-        drop(closed);
         let refused = client.get(refused_url).send().await.unwrap_err();
         assert!(retryable_send_error(&refused));
 
