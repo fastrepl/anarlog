@@ -51,6 +51,7 @@ jobs:
       - run: |
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --require-hashes -r scripts/desktop-e2e-linux/requirements.txt
+          "$RUNNER_TEMP/venv/bin/python" -m unittest discover -s scripts/desktop-e2e-linux
       - run: |
           scripts/desktop-e2e-linux/session.sh "$RUNNER_TEMP/e2e" \
             "$RUNNER_TEMP/venv/bin/python" scripts/desktop-e2e-linux/journey.py \
