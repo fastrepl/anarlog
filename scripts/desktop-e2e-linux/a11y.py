@@ -12,6 +12,17 @@ import xa11y
 
 xa11y.set_default_timeout(20)
 
+STALE_ATTEMPTS = 5
+
+
+def settled(read):
+    for _ in range(STALE_ATTEMPTS - 1):
+        try:
+            return read()
+        except xa11y.ElementStaleError:
+            time.sleep(0.1)
+    return read()
+
 
 class Driver:
     def __init__(self, pid, timeout=90):
@@ -33,22 +44,27 @@ class Driver:
         return self.app.dump()
 
     def window(self):
-        return self.locator("window").first().element().bounds
+        return settled(lambda: self.locator("window").first().element().bounds)
 
     def wait(self, selector, timeout=30):
-        return self.locator(selector).first().wait_attached(timeout=timeout)
+        return settled(
+            lambda: self.locator(selector).first().wait_attached(timeout=timeout)
+        )
 
     def wait_gone(self, selector, timeout=30):
-        self.locator(selector).wait_detached(timeout=timeout)
+        settled(lambda: self.locator(selector).wait_detached(timeout=timeout))
 
     def exists(self, selector):
-        return self.locator(selector).count() > 0
+        return settled(lambda: self.locator(selector).count() > 0)
 
     def wait_until(self, describe, check, timeout=30, interval=0.5):
         deadline = time.monotonic() + timeout
         last = None
         while time.monotonic() < deadline:
-            last = check()
+            try:
+                last = check()
+            except xa11y.ElementStaleError:
+                last = None
             if last:
                 return last
             time.sleep(interval)
@@ -92,13 +108,20 @@ class Driver:
         raise TimeoutError(f"could not scroll {selector} into view")
 
     def press(self, selector):
-        self.reveal(selector)
-        self.locator(selector).first().press()
+        def act():
+            self.reveal(selector)
+            self.locator(selector).first().press()
+
+        settled(act)
 
     def type_into(self, selector, text):
         """Replace a text field's contents the way a user would, then press Return."""
-        self.reveal(selector)
-        self.locator(selector).first().focus()
+
+        def act():
+            self.reveal(selector)
+            self.locator(selector).first().focus()
+
+        settled(act)
         time.sleep(0.2)
         self.input.chord("a", ["Ctrl"])
         self.input.type_text(text)
