@@ -90,21 +90,56 @@ impl EditorPane {
 
     /// Version history's Restore and the banner's "Use the other version": the note becomes
     /// `body` in one undoable edit, and the task ends once that edit is saved (shipping awaits
-    /// the write), so a conflict is only dismissed for content that is stored.
+    /// the write), so a conflict is only dismissed for content that is stored. The body it
+    /// replaces is saved and kept in version history first: the history keeps one version per
+    /// ten-minute editing session, so the latest edits would otherwise be lost.
     pub fn restore(
         &mut self,
         body: Arc<str>,
         format: Arc<str>,
         cx: &mut Context<Self>,
     ) -> Task<Result<(), String>> {
+        let Some(model) = &self.model else {
+            return Task::ready(Err("The note is still loading.".into()));
+        };
+        if model.composing() {
+            return Task::ready(Err("Finish composition before restoring.".into()));
+        }
+        let revision = model.revision;
         let job = self.parse_stored(body, format, cx);
+        let current = self.flush();
+        let runtime = self.context.runtime.clone();
+        let document_id = self.init.document.id.clone();
         cx.spawn(async move |this, cx| {
             let document = job.await?;
+            current
+                .await
+                .map_err(|_| "The note was closed.".to_string())?
+                .map_err(|error| format!("The note was not saved before restoring: {error}"))?;
+            async {
+                runtime
+                    .submit(move |services| async move {
+                        let failed =
+                            |error: sqlx::Error| ServiceError::Failed(error.to_string().into());
+                        let mut connection = services.db.pool().acquire().await.map_err(failed)?;
+                        anlg_db_app::keep_session_document_version(&mut connection, &document_id.0)
+                            .await
+                            .map_err(failed)?;
+                        Ok(())
+                    })?
+                    .receive()
+                    .await
+            }
+            .await
+            .map_err(|error| format!("The current version was not kept: {error}"))?;
             let saved = this
                 .update(cx, |this, cx| {
                     let model = this.model.as_mut().ok_or("The note is still loading.")?;
                     if model.composing() {
                         return Err("Finish composition before restoring.".to_string());
+                    }
+                    if model.revision != revision {
+                        return Err("The note changed while restoring. Try again.".to_string());
                     }
                     let before = model.revision;
                     let result = model.replace_all(document);
@@ -355,6 +390,47 @@ mod tests {
                 !editor.is_dirty() && !editor.save_conflict()
             })
         });
+
+        // Version history keeps one body per ten-minute editing session, so a restore once
+        // replaced the session's latest edits without keeping them anywhere.
+        let kept = || {
+            execute(
+                &runtime,
+                "SELECT body FROM session_document_versions WHERE document_id = 's'",
+                vec![],
+            )
+            .iter()
+            .map(|row| row["body"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+        };
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            let before = model.revision;
+            let result = Document::parse(paragraph("Latest edit").into())
+                .and_then(|document| model.replace_all(document));
+            editor.edited(before, result, cx);
+        });
+        let flush = editor.update(cx, |editor, _| editor.flush());
+        block_on(flush).unwrap().unwrap();
+        assert!(!kept().iter().any(|body| body.contains("Latest edit")));
+        let restore = editor.update(cx, |editor, cx| {
+            editor.restore(
+                paragraph("Theirs four").into(),
+                "prosemirror_json".into(),
+                cx,
+            )
+        });
+        let result = restored.clone();
+        cx.spawn(|_| async move { *result.borrow_mut() = Some(restore.await) })
+            .detach();
+        wait(cx, "restore with history", |_| restored.borrow().is_some());
+        restored.borrow_mut().take().unwrap().unwrap();
+        assert!(body().contains("Theirs four"));
+        assert!(
+            kept().iter().any(|body| body.contains("Latest edit")),
+            "{:?}",
+            kept()
+        );
         drop(editor);
         cx.update(|cx| {
             window
