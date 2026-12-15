@@ -556,6 +556,7 @@ impl ProductPane {
                     .when(!signed_in, |view| {
                         view.child(self.account(&account, colors, cx))
                     })
+                    .when(signed_in, |view| view.children(self.error_notice(colors)))
                     .child(self.billing(&account, colors, cx))
                     .when(referrals, |view| {
                         view.child(self.page_links(
