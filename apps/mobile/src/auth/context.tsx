@@ -97,8 +97,6 @@ const isFatalSessionError = (error: unknown): boolean => {
   return false;
 };
 
-// Offline fallback: a retryable getSession error must not lock a Pro user out
-// of their local data — fall back to the persisted session.
 async function readPersistedSession(): Promise<Session | null> {
   try {
     const raw = await AsyncStorage.getItem(authStorageKey);
@@ -147,7 +145,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const reportedUndecodableUserIdRef = useRef<string | null>(null);
   const billingRefreshRef = useRef<Promise<boolean> | null>(null);
   const operationsRef = useRef<AuthSessionOperations | null>(null);
-  // Prevents double init in React StrictMode (refresh token races)
   const initStartedRef = useRef(false);
 
   const syncSideEffectsForState = useCallback((nextState: AuthSessionState) => {
@@ -548,10 +545,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const status: AuthState["status"] = bypass
     ? "signed_in"
     : machineState.status;
-  // `payload` is derived from the session in the same render, so it is only ever
-  // null here because the token failed to decode. Gating on it would wedge the
-  // app on a loading spinner with no way out, so an undecodable token resolves
-  // as ready without entitlement instead.
   const billingReady = bypass || status !== "loading";
 
   const value = useMemo<AuthState>(

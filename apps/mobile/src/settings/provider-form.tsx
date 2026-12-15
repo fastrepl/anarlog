@@ -75,8 +75,6 @@ export function ProviderSettings({ kind }: { kind: ProviderKind }) {
   );
 }
 
-// The form keeps the picked provider in state, so Pro access is part of its key:
-// losing or gaining Pro changes the effective transcription provider.
 function ProviderForm({
   kind,
   account,

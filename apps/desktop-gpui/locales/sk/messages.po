@@ -76,6 +76,14 @@ msgstr ""
 msgid "{0} pending edits"
 msgstr ""
 
+#: src/product/cloud/sync_view.rs
+msgid "{0} records are too large to apply"
+msgstr ""
+
+#: src/product/cloud/sync_view.rs
+msgid "{0} records are waiting for an app update"
+msgstr ""
+
 #. placeholder {0}: Math.round((percentage ?? 0) * 100)
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "{0}% complete"
@@ -488,6 +496,10 @@ msgstr ""
 
 #: src/settings/team/index.tsx
 msgid "Already taken"
+msgstr ""
+
+#: src/workspace/open_note/versions.rs
+msgid "Also edited on another device"
 msgstr ""
 
 #: src/session/components/outer-header/overflow/always-on-top.tsx
@@ -5021,6 +5033,10 @@ msgstr ""
 msgid "Tip: The Anarlog team loves our users!"
 msgstr ""
 
+#: src/workspace/open_note/versions.rs
+msgid "Title"
+msgstr ""
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "Today"
 msgstr ""
@@ -5330,6 +5346,10 @@ msgstr ""
 msgid "Use this domain for links shared from this workspace."
 msgstr ""
 
+#: src/workspace/open_note/versions.rs
+msgid "Use this title"
+msgstr ""
+
 #: src/lock/screen.tsx
 msgid "Use Touch ID or enter your password to view."
 msgstr ""
@@ -5344,6 +5364,10 @@ msgstr ""
 
 #: src/settings/team/index.tsx
 msgid "Verify domain"
+msgstr ""
+
+#: src/workspace/open_note/versions.rs
+msgid "Version from another device"
 msgstr ""
 
 #: src/session/components/outer-header/overflow/index.tsx
@@ -5639,6 +5663,10 @@ msgstr ""
 
 #: src/settings/referrals.tsx
 msgid "Your trial or paid subscription is extended by one month. No payment from your friend is required."
+msgstr ""
+
+#: src/workspace/open_note/versions.rs
+msgid "Your version from this device"
 msgstr ""
 
 #: src/settings/stats/insights.tsx

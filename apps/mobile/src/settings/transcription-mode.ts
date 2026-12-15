@@ -1,4 +1,3 @@
-// Keep remote model modes in step with crates/listener-core/src/actors/session/types.rs and crates/owhisper-client.
 export function supportsLiveTranscription(provider: string, model: string) {
   if (!model) return false;
   switch (provider) {
