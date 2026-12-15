@@ -887,6 +887,7 @@ fn settings_pages(
             capture(cx, window, out, "settings-shortcuts-scrolled");
             scroll_content(cx, window, -1200.);
             capture(cx, window, out, "settings-shortcuts-end");
+            scroll_content(cx, window, 1800.);
         }
         if page == "meetings" {
             click(cx, window, 100., chrome + 75.);

@@ -1371,6 +1371,10 @@ msgstr ""
 msgid "Cleaning up..."
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Clear recording shortcut"
+msgstr ""
+
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
 #: src/folders/sidebar.tsx
@@ -2927,6 +2931,10 @@ msgstr ""
 
 #: src/product/navigation.rs
 msgid "Global shortcut"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Global shortcut to start a new meeting recording."
 msgstr ""
 
 #: src/sidebar/timeline/index.tsx
@@ -4938,6 +4946,10 @@ msgstr ""
 
 #: src/dictation/recovery.tsx
 msgid "Recording not transcribed yet."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Recording shortcut"
 msgstr ""
 
 #: src/settings/general/notification.tsx

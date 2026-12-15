@@ -2126,7 +2126,7 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
-                    .child(self.dictation_shortcut_control(false, &colors, cx))
+                    .child(self.dictation_shortcut_control(&colors, cx))
                     .child(self.microphone_row(window, cx))
                     .child(self.gated_switch_row(
                         "dictation_live_preview",
@@ -2202,14 +2202,9 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// The dictation shortcut's recorder, on Dictation and on Shortcuts; `presets` adds the macOS
-    /// Fn / Globe and Right Command picks.
-    fn dictation_shortcut_control(
-        &self,
-        presets: bool,
-        colors: &Theme,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    /// The dictation shortcut's recorder with the macOS Fn / Globe and Right Command picks, on
+    /// Dictation and on Shortcuts.
+    fn dictation_shortcut_control(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
             .and_then(|status| status.read(cx).assigned_shortcut.clone());
         let keys = match assigned_shortcut.as_deref() {
@@ -2291,7 +2286,7 @@ impl PreferencesView {
                         .child(error),
                 ))
             })
-            .when(presets && cfg!(target_os = "macos"), |view| {
+            .when(cfg!(target_os = "macos"), |view| {
                 view.child(
                     div().flex().gap_2().children(
                         [
@@ -2343,7 +2338,7 @@ impl PreferencesView {
                             .gap_6()
                             .child(plan_gate(
                                 pro,
-                                self.dictation_shortcut_control(true, &colors, cx),
+                                self.dictation_shortcut_control(&colors, cx),
                                 cx,
                             ))
                             .child(self.recording_shortcut_row(window, cx)),

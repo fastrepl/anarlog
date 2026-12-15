@@ -1431,6 +1431,10 @@ msgstr "Clean up legacy files?"
 msgid "Cleaning up..."
 msgstr "Cleaning up..."
 
+#: src/product/pages.rs
+msgid "Clear recording shortcut"
+msgstr "Clear recording shortcut"
+
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
 #: src/folders/sidebar.tsx
@@ -2992,6 +2996,10 @@ msgstr "Get started"
 #: src/product/navigation.rs
 msgid "Global shortcut"
 msgstr "Global shortcut"
+
+#: src/product/pages.rs
+msgid "Global shortcut to start a new meeting recording."
+msgstr "Global shortcut to start a new meeting recording."
 
 #: src/sidebar/timeline/index.tsx
 msgid "Go back to now"
@@ -5076,6 +5084,10 @@ msgstr "Recording not transcribed yet."
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Recording reminders"
+
+#: src/product/pages.rs
+msgid "Recording shortcut"
+msgstr "Recording shortcut"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
