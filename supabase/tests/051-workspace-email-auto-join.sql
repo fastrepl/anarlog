@@ -333,6 +333,26 @@ select throws_ok(
   'A verified domain cannot be removed while Require SSO is on'
 );
 select * from public.claim_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'third-join-company.test');
+reset role;
+create extension if not exists dblink with schema extensions;
+select extensions.dblink_connect('domain_verification', format(
+  'hostaddr=%s user=postgres password=postgres dbname=%s', inet_server_addr(), current_database()));
+select extensions.dblink_exec('domain_verification', 'BEGIN');
+select * from extensions.dblink('domain_verification',
+  $$select pg_advisory_xact_lock(hashtextextended('workspace_verified_domains:third-join-company.test', 0))::text$$
+) as verifying(lock text);
+select tests.authenticate_as('join_invited');
+set local lock_timeout = '200ms';
+select throws_ok(
+  $$ select public.remove_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'third-join-company.test') $$,
+  '55P03', null,
+  'Removing a domain waits for its verification to finish'
+);
+set local lock_timeout = 0;
+reset role;
+select extensions.dblink_exec('domain_verification', 'ROLLBACK');
+select extensions.dblink_disconnect('domain_verification');
+select tests.authenticate_as('join_invited');
 select lives_ok(
   $$ select public.remove_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'third-join-company.test') $$,
   'An unverified domain can be removed while Require SSO is on'
