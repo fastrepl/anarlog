@@ -416,27 +416,9 @@ impl TemplatesView {
         });
         for (index, description) in missing {
             let editor = self.prompt_editor(&description, Some(placeholder), window, cx);
-            let subscription =
-                cx.subscribe(&editor, |this, editor, _: &EditorExternalEvent, cx| {
-                    let Some(text) = editor.read(cx).document_value() else {
-                        return;
-                    };
-                    let text = template_text::text(&text);
-                    let Some(section) = this.form.as_mut().and_then(|form| {
-                        form.sections.iter_mut().find(|section| {
-                            section
-                                .editor
-                                .as_ref()
-                                .is_some_and(|(open, _)| *open == editor)
-                        })
-                    }) else {
-                        return;
-                    };
-                    if *section.description != text {
-                        section.description = text.into();
-                        this.sections_changed(cx);
-                    }
-                });
+            let subscription = cx.subscribe(&editor, |this, _, _: &EditorExternalEvent, cx| {
+                this.read_editors(cx)
+            });
             if let Some(section) = self
                 .form
                 .as_mut()
@@ -444,6 +426,36 @@ impl TemplatesView {
             {
                 section.editor = Some((editor, subscription));
             }
+        }
+    }
+
+    /// Takes Auto's and the sections' text from their open editors. An editor reports an edit
+    /// only once its IME composition ends, so a save reads the composed text here.
+    fn read_editors(&mut self, cx: &mut Context<Self>) {
+        let text = |editor: &Entity<EditorPane>, cx: &gpui::App| {
+            let editor = editor.read(cx);
+            let document = editor.document_value().filter(|_| !editor.is_read_only())?;
+            Some(template_text::text(&document))
+        };
+        if let Some(auto) = &mut self.auto
+            && let Some(text) = text(&auto.editor, cx)
+            && auto.text != text
+        {
+            auto.text = text;
+            cx.notify();
+        }
+        let mut changed = false;
+        for section in self.form.iter_mut().flat_map(|form| &mut form.sections) {
+            if let Some((editor, _)) = &section.editor
+                && let Some(text) = text(editor, cx)
+                && *section.description != text
+            {
+                section.description = text.into();
+                changed = true;
+            }
+        }
+        if changed {
+            self.sections_changed(cx);
         }
     }
 
@@ -490,6 +502,7 @@ impl TemplatesView {
     /// Saves the form's pending edits now, with those still saving. Quitting awaits it; a
     /// failed save keeps the edits for the next one.
     pub(super) fn flush(&mut self, cx: &mut Context<Self>) -> Task<desktop_runtime::Result<()>> {
+        self.read_editors(cx);
         let Some(form) = &mut self.form else {
             return Task::ready(Ok(()));
         };
@@ -660,12 +673,8 @@ impl TemplatesView {
         }
         let initial = templates::auto_format(&stored, Self::default_format());
         let editor = self.prompt_editor(&initial, None, window, cx);
-        let subscription = cx.subscribe(&editor, |this, editor, _: &EditorExternalEvent, cx| {
-            let text = editor.read(cx).document_value();
-            if let (Some(auto), Some(text)) = (&mut this.auto, text) {
-                auto.text = template_text::text(&text);
-                cx.notify();
-            }
+        let subscription = cx.subscribe(&editor, |this, _, _: &EditorExternalEvent, cx| {
+            this.read_editors(cx)
         });
         self.auto = Some(AutoEditor {
             stored,
@@ -2040,6 +2049,7 @@ impl TemplatesView {
                                                                 .cursor_pointer()
                                                                 .hover(|style| style.bg(colors.primary.opacity(0.9)))
                                                                 .on_click(cx.listener(move |this, _, _, cx| {
+                                                                    this.read_editors(cx);
                                                                     let source = this
                                                                         .auto
                                                                         .as_ref()
@@ -2390,9 +2400,18 @@ mod tests {
         });
         cx.simulate_input("Owners");
         draw(cx);
-        let flush = view.update(cx, |view, cx| view.flush(cx));
+        // An editor reports a composition only once it ends, and leaving the template drops it.
+        cx.update(|window, cx| {
+            let form = view.read(cx).form.as_ref().unwrap();
+            let editor = form.sections[1].editor.as_ref().unwrap().0.clone();
+            editor.update(cx, |editor, cx| {
+                gpui::EntityInputHandler::replace_and_mark_text_in_range(
+                    editor, None, " 会議", None, window, cx,
+                )
+            });
+        });
+        view.update(cx, |view, cx| view.select(Selection::Auto, cx));
         settle(cx);
-        assert!(flush.now_or_never().expect("the save finished").is_ok());
         let saved = sql("SELECT sections_json FROM templates WHERE id='t'", vec![]);
         assert_eq!(
             templates::decode_sections(saved[0]["sections_json"].as_str().unwrap()).unwrap(),
@@ -2403,7 +2422,7 @@ mod tests {
                 },
                 Section {
                     title: "Legacy".into(),
-                    description: "Owners".into(),
+                    description: "Owners 会議".into(),
                 },
             ]
         );
