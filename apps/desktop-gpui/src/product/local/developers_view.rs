@@ -94,6 +94,8 @@ enum Tone {
     Error,
 }
 
+const SIGN_IN_FAILED: &str = "cloud-api-sign-in-failed";
+
 pub struct DevelopersView {
     cli: Load<CliStatus>,
     installing: bool,
@@ -453,6 +455,8 @@ impl DevelopersView {
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {
         let Some(cloud) = cx.try_global::<SharingCloud>().map(|cloud| cloud.0.clone()) else {
+            tracing::warn!("sign-in from Cloud API found no cloud service");
+            self.sign_in_failed(cx);
             return;
         };
         self.signing_in = true;
@@ -474,10 +478,19 @@ impl DevelopersView {
                 if let Err(error) = result
                     && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
                 {
-                    let failed = i18n::t_resolved("Couldn't open sign-in. Try again.", cx);
-                    this.toast_resolved(Tone::Error, failed.text, failed.locale, cx);
+                    this.sign_in_failed(cx);
                 }
             },
+            cx,
+        );
+    }
+
+    fn sign_in_failed(&mut self, cx: &mut Context<Self>) {
+        let failed = i18n::t_resolved("Couldn't open sign-in. Try again.", cx);
+        toasts::show(
+            toasts::Toast::error(failed.text)
+                .id(SIGN_IN_FAILED)
+                .locale(failed.locale),
             cx,
         );
     }
@@ -1611,5 +1624,23 @@ impl Render for DevelopersView {
                     .child(self.advanced_toggle(&colors, cx))
                     .children(advanced),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[gpui::test]
+    fn sign_in_without_a_cloud_service_says_it_could_not_start(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            toasts::install(cx);
+        });
+        let view = cx.new(DevelopersView::new);
+        view.update(cx, |view, cx| view.sign_in(cx));
+        cx.update(|cx| {
+            assert!(toasts::is_showing(SIGN_IN_FAILED, cx));
+            assert!(!view.read(cx).signing_in);
+        });
     }
 }
