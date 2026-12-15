@@ -33,6 +33,7 @@ mod shell;
 mod sidebar;
 mod star_prompt;
 pub mod task;
+mod template_text;
 pub mod templates;
 pub mod templates_view;
 mod timeline;
