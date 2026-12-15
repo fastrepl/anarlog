@@ -1,8 +1,15 @@
-# Diagnostic only (diag/recovery-hang-windows, ANAR-125): reproduces startup recovery of an
-# interrupted recording on Windows. Builds the desktop app in release for each ref, seeds a pending
-# capture marker with a 60 s stereo chunk, points transcription at a loopback endpoint that either
-# answers with unlabeled words (so on-device diarization runs) or never answers, then opens Settings,
-# kills and relaunches. Also times listener2-core's on-device diarization tests with DirectML.
+# Diagnostic only (diag/recovery-hang-windows, ANAR-125): on Windows, starts a recording against a
+# loopback transcription endpoint, kills the app mid-recording, relaunches it, opens Settings and
+# checks that a new recording starts, once with an endpoint that never answers the interrupted
+# recording's transcription (stall) and once with one that answers with unlabeled words, so
+# on-device diarization runs (words). A virtual sound card lets the runner record.
+#
+# Each entry in .github/diag/recovery-windows/targets.json is one job:
+#   {"side": "fix", "ref": "<branch, tag or sha>", "expect": "pass"}      builds that ref
+#   {"side": "rc", "run_id": "<desktop_cd run>", "channel": "stable", "version": "2.0.18",
+#    "expect": "pass"}                                                    installs that run's setup.exe
+# Edit targets.json and push this branch to run it. A job whose entry expects "pass" fails when
+# Settings, the new recording or leftover temp files fail their check; see the job summary.
 # No secrets, no signing; it uploads only screenshots, UI trees, folder listings and logs.
 name: diag_windows_recovery
 on:
@@ -11,41 +18,30 @@ on:
     paths: [.github/workflows/diag_windows_recovery.yaml, .github/diag/recovery-windows/**]
 permissions:
   contents: read
-env:
-  CONTROL_REF: b1fab836909b55b4b5067545138e369bc303015c
 jobs:
-  diarize:
-    runs-on: windows-latest
-    timeout-minutes: 120
-    defaults:
-      run:
-        shell: bash
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.read.outputs.targets }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ env.CONTROL_REF }}
           persist-credentials: false
-      - uses: $/.github/actions/rust_install
-        with:
-          platform: windows
-      - run: cargo test --locked -p listener2-core --features directml --lib --no-run
-      - name: diarize with DirectML
-        run: |
-          start=$(date +%s)
-          timeout 1200 cargo test --locked -p listener2-core --features directml --lib batch::diarize -- --test-threads=1 --nocapture 2>&1 | tail -60
-          echo "exit ${PIPESTATUS[0]} after $(( $(date +%s) - start ))s"
-      - name: diarize on CPU
-        run: |
-          start=$(date +%s)
-          timeout 1200 cargo test --locked -p listener2-core --lib batch::diarize -- --test-threads=1 2>&1 | tail -30
-          echo "exit ${PIPESTATUS[0]} after $(( $(date +%s) - start ))s"
+          sparse-checkout: .github/diag/recovery-windows
+      - id: read
+        run: echo "targets=$(jq -c . .github/diag/recovery-windows/targets.json)" >> "$GITHUB_OUTPUT"
   repro:
+    needs: plan
+    name: repro (${{ matrix.side }})
     strategy:
       fail-fast: false
       matrix:
-        side: [control]
+        include: ${{ fromJSON(needs.plan.outputs.targets) }}
     runs-on: windows-latest
     timeout-minutes: 150
+    permissions:
+      actions: read
+      contents: read
     defaults:
       run:
         shell: bash
@@ -53,10 +49,11 @@ jobs:
       SIDE: ${{ matrix.side }}
       TARGET: x86_64-pc-windows-msvc
     steps:
-      - id: ref
+      - if: ${{ matrix.ref }}
+        id: ref
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || matrix.side }}
+          REF: ${{ matrix.ref }}
         run: |
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
           if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -66,7 +63,8 @@ jobs:
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/out"
           echo "$REF -> $sha" > "$RUNNER_TEMP/out/build.txt"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: ${{ matrix.ref }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.ref.outputs.sha }}
           persist-credentials: false
@@ -74,32 +72,79 @@ jobs:
         with:
           path: .diag
           persist-credentials: false
-          sparse-checkout: .github/diag/recovery-windows
-      - uses: $/.github/actions/rust_install
+          sparse-checkout: |
+            .github/diag/recovery-windows
+            scripts/desktop-e2e-linux
+            crates/data/src/english_1
+      - shell: pwsh
+        run: |
+          $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
+          $block = 'us.i.posthog.com', 'eu.i.posthog.com', 'i.posthog.com', 'app.posthog.com'
+          Add-Content -Path $hosts -Value ("`r`n" + (($block | ForEach-Object { "0.0.0.0 $_" }) -join "`r`n"))
+          ipconfig /flushdns | Out-Null
+      - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a # main 2026-11-30
+      - if: ${{ matrix.ref }}
+        uses: $/.github/actions/rust_install
         with:
           platform: windows
-      - working-directory: apps/desktop-gpui
-        run: |
-          rustup toolchain install
-          rustup target add "$TARGET"
-          cargo fetch --locked
-      - working-directory: apps/desktop-gpui
+      - if: ${{ matrix.ref }}
+        working-directory: apps/desktop-gpui
         env:
           ANARLOG_CHANNEL: staging
           VITE_APP_URL: https://anarlog.so
           VITE_API_URL: https://api.anarlog.so
         run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
           cargo build --locked --release --target "$TARGET" 2>&1 | tee "$RUNNER_TEMP/out/build.log" | grep -E "^error|Finished" || true
           test -f "target/$TARGET/release/desktop-gpui.exe"
+          echo "EXE=$(cygpath -w "$PWD/target/$TARGET/release/desktop-gpui.exe")" >> "$GITHUB_ENV"
+      - if: ${{ matrix.run_id }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: anarlog-gpui-${{ matrix.channel }}-windows-x64
+          run-id: ${{ matrix.run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/installer
+      - if: ${{ matrix.run_id }}
+        shell: pwsh
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/out" | Out-Null
+          $setup = @(Get-ChildItem "$env:RUNNER_TEMP\installer" -Recurse -File -Filter '*-setup.exe')
+          if ($setup.Count -ne 1) { throw "Expected one installer, found $($setup.Count)" }
+          $install = Start-Process $setup[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "installer exited with $($install.ExitCode)" }
+          $product = if ($env:CHANNEL -eq 'stable') { 'Anarlog' } else { "Anarlog $((Get-Culture).TextInfo.ToTitleCase($env:CHANNEL))" }
+          $exeName = if ($env:CHANNEL -eq 'stable') { 'anarlog' } else { "anarlog-$env:CHANNEL" }
+          $exe = Join-Path (Join-Path $env:LOCALAPPDATA $product) "$exeName.exe"
+          if (-not (Test-Path $exe)) { throw "installer did not create $exe" }
+          Start-Process $exe -ArgumentList '--print-package' -Wait -NoNewWindow -RedirectStandardOutput "$env:RUNNER_TEMP/out/package.txt"
+          "$($setup[0].Name) (expected $env:VERSION)" | Set-Content "$env:RUNNER_TEMP/out/build.txt"
+          Get-Content "$env:RUNNER_TEMP/out/package.txt"
+          "EXE=$exe" >> $env:GITHUB_ENV
       - shell: pwsh
         run: |
-          $exe = "apps/desktop-gpui/target/$env:TARGET/release/desktop-gpui.exe"
-          $audio = "crates/data/src/english_1/audio.wav"
-          foreach ($mode in @('words', 'stall')) {
-            & .diag/.github/diag/recovery-windows/repro.ps1 -Exe $exe -Out "$env:RUNNER_TEMP/out/$mode" -Audio $audio -Mode $mode
+          $audio = '.diag/crates/data/src/english_1/audio.wav'
+          foreach ($mode in @('stall', 'words')) {
+            & .diag/.github/diag/recovery-windows/repro.ps1 -Exe $env:EXE -Out "$env:RUNNER_TEMP/out/$mode" -Audio $audio -Mode $mode -Providers .diag/scripts/desktop-e2e-linux
+            Get-Process | Where-Object { $_.Path -eq $env:EXE } | Stop-Process -Force -ErrorAction SilentlyContinue
             $db = Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter 'app.db' -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($db) { Remove-Item -Recurse -Force $db.Directory.FullName -ErrorAction SilentlyContinue }
           }
+      - if: ${{ !cancelled() }}
+        env:
+          EXPECT: ${{ matrix.expect }}
+        run: |
+          for mode in stall words; do
+            echo "### $SIDE, $mode" >> "$GITHUB_STEP_SUMMARY"
+            sed 's/^/- /' "$RUNNER_TEMP/out/$mode/checks.txt" >> "$GITHUB_STEP_SUMMARY" || echo "- no checks recorded" >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [[ "$EXPECT" == pass ]] && grep -h -E "^FAIL (settings|record-after-relaunch|temp-files)" "$RUNNER_TEMP"/out/*/checks.txt; then
+            exit 1
+          fi
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

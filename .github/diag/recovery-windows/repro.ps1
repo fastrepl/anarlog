@@ -1,10 +1,10 @@
-# Diagnostic only (ANAR-125): seeds an interrupted recording (pending marker + 60 s stereo chunk) the
-# way a force quit leaves it, starts the app against a loopback transcription endpoint, opens
-# Settings and records what startup recovery does: screenshots, UI tree, the audio-recovery folder
-# and the app's log, before and after a kill and relaunch.
+# Diagnostic only (ANAR-125): starts a recording against a loopback transcription endpoint, kills
+# the app mid-recording, relaunches it, opens Settings and checks that a new recording starts.
+# When the runner can't record, it seeds the interrupted recording (pending marker + 60 s stereo
+# chunk) a kill leaves instead. Saves screenshots, UI trees, the audio-recovery folder and logs.
 #
-#   repro.ps1 <exe> <out-dir> <audio.wav> <mode: words|stall>
-param([string]$Exe, [string]$Out, [string]$Audio, [string]$Mode)
+#   repro.ps1 <exe> <out-dir> <audio.wav> <mode: words|stall> <fake_providers dir>
+param([string]$Exe, [string]$Out, [string]$Audio, [string]$Mode, [string]$Providers)
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $log = Join-Path $Out 'log.txt'
@@ -107,53 +107,89 @@ function SettingsState($names) {
   return 'other'
 }
 
+function RecordStarts($tag) {
+  $new = Press 'New'
+  Note "press New: $new"
+  Start-Sleep -Seconds 3
+  $record = Press 'Record'
+  Note "press Record: $record"
+  $deadline = (Get-Date).AddSeconds(30)
+  while ((Get-Date) -lt $deadline) {
+    if ((Names) -contains 'Stop') { Shot "record-$tag"; Dump "record-$tag" | Out-Null; return $true }
+    Start-Sleep -Seconds 2
+  }
+  Shot "record-$tag"
+  Dump "record-$tag" | Out-Null
+  return $false
+}
+function Seed() { python -I (Join-Path $here 'seed.py') @args 2>&1 | Tee-Object -Append -FilePath (Join-Path $Out 'seed.txt') | Out-Host; return $LASTEXITCODE }
+
 $exeInfo = Get-Item $Exe
 Note "exe $($exeInfo.FullName) $($exeInfo.Length) bytes, mode $Mode"
+Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue | ForEach-Object { Note "sound device: $($_.Name) ($($_.Status))" }
 if (Launch 'first') { Start-Sleep -Seconds 12; Shot '00-first-launch' }
 Kill
 $db = Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter 'app.db' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $db) { Check 'seed' 'FAIL' 'no app.db after the first launch'; exit 1 }
 Note "db=$($db.FullName)"
-python -I (Join-Path $here 'seed.py') $db.FullName $Audio 18089 $Out 2>&1 | Tee-Object -FilePath (Join-Path $Out 'seed.txt')
-$mock = Start-Process -FilePath python -ArgumentList @('-I', (Join-Path $here 'mock_stt.py'), '18089', (Join-Path $Out 'mock.log'), $Mode) -PassThru -WindowStyle Hidden
+Seed settings $db.FullName 18089 | Out-Null
+$mock = Start-Process -FilePath python -ArgumentList @('-I', (Join-Path $here 'mock_stt.py'), $Providers, '18089', (Join-Path $Out 'mock.log'), $Mode) -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 2
-Recovery 'seeded' | Out-Null
+
+$recorded = $false
+if (Launch 'record') {
+  Start-Sleep -Seconds 6
+  Shot '01-before-record'
+  $recorded = RecordStarts 'baseline'
+  if ($recorded) { Start-Sleep -Seconds 75; Shot '02-recording' }
+}
+Kill
+if ($recorded) { Check 'baseline-record' 'PASS' 'a recording started on a clean launch' } else { Check 'baseline-record' 'FAIL' 'a recording did not start on a clean launch, so record checks are inconclusive' }
+if ((Seed pending $db.FullName $Out) -eq 0) {
+  Note 'interrupted recording: real'
+} else {
+  Seed interrupted $db.FullName $Audio $Out | Out-Null
+  Note 'interrupted recording: seeded'
+}
+Recovery 'killed' | Out-Null
 
 if (-not (Launch 'recover-1')) { Check 'launch' 'FAIL' 'no main window'; exit 1 }
 Start-Sleep -Seconds 4
-Shot '01-home'
+Shot '03-relaunch'
 $pressed = Press 'Settings'
 Note "press Settings: $pressed"
 if ($pressed -notlike 'invoked*') { [System.Windows.Forms.SendKeys]::SendWait('^,'); Note 'sent Ctrl+,' }
 Start-Sleep -Seconds 4
-Shot '02-settings-early'
+Shot '04-settings-early'
 $early = SettingsState (Dump 'settings-early')
 Recovery 'early' | Out-Null
 while ((Elapsed) -lt 50) { Start-Sleep -Seconds 2 }
-Shot '03-settings-50s'
+Shot '05-settings-50s'
 $mid = SettingsState (Dump 'settings-50s')
 while ((Elapsed) -lt 80) { Start-Sleep -Seconds 2 }
-Shot '04-settings-80s'
+Shot '06-settings-80s'
 $late = SettingsState (Dump 'settings-80s')
-$during = Recovery 'running'
+Recovery 'running' | Out-Null
 Note "settings states: early=$early 50s=$mid 80s=$late"
 if ($mid -eq 'loading' -or $late -ne 'other') { Check 'settings' 'FAIL' "Settings did not load (early=$early, 50s=$mid, 80s=$late)" } else { Check 'settings' 'PASS' "Settings loaded (early=$early, 50s=$mid, 80s=$late)" }
+$again = RecordStarts 'after-relaunch'
+if ($again) { Check 'record-after-relaunch' 'PASS' 'a new recording started after the relaunch' }
+elseif ($recorded) { Check 'record-after-relaunch' 'FAIL' 'a new recording did not start after the relaunch' }
+else { Check 'record-after-relaunch' 'INCONCLUSIVE' 'no recording started on this runner, even on a clean launch' }
 Kill
 $afterKill = Recovery 'after-kill'
-$channelFiles = @($afterKill | Where-Object { $_.Name -like 'anarlog_channel*' })
-Note "after kill: $($channelFiles.Count) anarlog_channel files"
+Note "after kill: $(@($afterKill | Where-Object { $_.Name -like 'anarlog_channel*' }).Count) anarlog_channel files"
 
 if (Launch 'recover-2') {
-  Start-Sleep -Seconds 40
-  Shot '05-relaunch-40s'
-  Dump 'relaunch-40s' | Out-Null
+  Start-Sleep -Seconds 90
+  Shot '07-relaunch-90s'
+  Dump 'relaunch-90s' | Out-Null
   Kill
 }
 $final = Recovery 'final'
 $leaked = @($final | Where-Object { $_.Name -like 'anarlog_channel*' })
-$chunks = @($final | Where-Object { $_.Name -like '*.mp3' })
 if ($leaked.Count -gt 0) { Check 'temp-files' 'FAIL' "$($leaked.Count) anarlog_channel files left in audio-recovery" } else { Check 'temp-files' 'PASS' 'no anarlog_channel files left' }
-Note "chunks left: $($chunks.Count)"
+Note "audio-recovery files left: $(@($final).Count)"
 Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue
 Get-Content $checks
 exit 0

@@ -1,15 +1,19 @@
-"""A Deepgram-compatible batch endpoint on loopback for the repro.
+"""Loopback transcription for the repro: the live WebSocket from the Linux journey's fake
+providers, so recordings start and stream, plus a prerecorded endpoint that either answers with
+unlabeled words (so on-device diarization runs) or never answers.
 
-  mock_stt.py <port> <log> <mode>   mode: words (answers with unlabeled words) | stall (never answers)
+  mock_stt.py <fake_providers dir> <port> <log> <mode: words|stall>
 """
 
-import http.server
 import json
 import sys
 import time
+from http.server import ThreadingHTTPServer
 
+sys.path.insert(0, sys.argv[1])
+import fake_providers  # noqa: E402
 
-PORT, LOG, MODE = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+PORT, LOG, MODE = int(sys.argv[2]), sys.argv[3], sys.argv[4]
 
 
 def note(line):
@@ -26,8 +30,15 @@ def words(channel):
     ]
 
 
-class Handler(http.server.BaseHTTPRequestHandler):
+class Handler(fake_providers.Handler):
+    def do_GET(self):
+        note(f"GET {self.path}")
+        super().do_GET()
+
     def do_POST(self):
+        if not self.path.split("?")[0].rstrip("/").endswith("/listen"):
+            super().do_POST()
+            return
         length = int(self.headers.get("content-length") or 0)
         self.rfile.read(length)
         note(f"POST {self.path} {length} bytes ({MODE})")
@@ -60,13 +71,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
         note("answered")
 
-    def do_GET(self):
-        note(f"GET {self.path}")
-        self.send_response(404)
-        self.end_headers()
 
-    def log_message(self, *args):
-        pass
-
-
-http.server.ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+fake_providers.state_path = LOG + ".state.json"
+fake_providers.save_state()
+server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+server.daemon_threads = True
+server.serve_forever()
