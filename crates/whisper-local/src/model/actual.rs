@@ -1,3 +1,5 @@
+// https://github.com/tazz4843/whisper-rs/blob/master/examples/audio_transcription.rs
+
 use lazy_static::lazy_static;
 use regex::Regex;
 
