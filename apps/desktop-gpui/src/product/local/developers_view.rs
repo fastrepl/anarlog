@@ -19,7 +19,7 @@ use super::{
 };
 use crate::i18n;
 use crate::ui::a11y::Accessible;
-use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::components::{Button, ButtonVariant, floating};
 use crate::{
     application::toasts,
     product::{
@@ -1048,65 +1048,47 @@ impl DevelopersView {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(radius::FULL)
+                .rounded(floating::inner_radius(floating::MENU_PADDING))
                 .text_sm()
                 .line_height(px(20.))
                 .when(!enabled, |item| item.opacity(0.5))
                 .when(enabled, |item| item.hover(move |style| style.bg(accent)))
         };
         let all_enabled = !detected.is_empty();
-        div()
-            .mt_1()
-            .w(px(208.))
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
-            .text_color(colors.popover_foreground)
-            .shadow_lg()
-            .occlude()
-            .child(
-                div()
-                    .p(px(6.))
-                    .rounded(radius::LG)
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
-                    .flex()
-                    .flex_col()
-                    .child(
-                        item("skill-all".into(), all_enabled)
-                            .child(i18n::t("Install to all agents", cx))
-                            .when(all_enabled, |item| {
-                                item.on_click(cx.listener(move |this, _, _, cx| {
-                                    this.add_skill(detected.clone(), cx)
-                                }))
-                            }),
+        floating::ring(*colors).mt_1().w(px(208.)).occlude().child(
+            floating::menu(*colors)
+                .child(
+                    item("skill-all".into(), all_enabled)
+                        .child(i18n::t("Install to all agents", cx))
+                        .when(all_enabled, |item| {
+                            item.on_click(cx.listener(move |this, _, _, cx| {
+                                this.add_skill(detected.clone(), cx)
+                            }))
+                        }),
+                )
+                .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.muted))
+                .children(self.agents.iter().map(|status| {
+                    let agent = status.agent;
+                    item(
+                        SharedString::from(format!("skill-{agent:?}")).into(),
+                        status.detected,
                     )
-                    .child(div().mx(px(-4.)).my_1().h(px(1.)).bg(colors.muted))
-                    .children(self.agents.iter().map(|status| {
-                        let agent = status.agent;
-                        item(
-                            SharedString::from(format!("skill-{agent:?}")).into(),
-                            status.detected,
+                    .child(agent_icon(agent, dark, colors))
+                    .child(div().flex_1().child(agent.display_name()))
+                    .when(status.installed, |item| {
+                        item.child(controls::icon(
+                            "product/CheckIcon.svg",
+                            14.,
+                            colors.popover_foreground,
+                        ))
+                    })
+                    .when(status.detected, |item| {
+                        item.on_click(
+                            cx.listener(move |this, _, _, cx| this.add_skill(vec![agent], cx)),
                         )
-                        .child(agent_icon(agent, dark, colors))
-                        .child(div().flex_1().child(agent.display_name()))
-                        .when(status.installed, |item| {
-                            item.child(controls::icon(
-                                "product/CheckIcon.svg",
-                                14.,
-                                colors.popover_foreground,
-                            ))
-                        })
-                        .when(status.detected, |item| {
-                            item.on_click(
-                                cx.listener(move |this, _, _, cx| this.add_skill(vec![agent], cx)),
-                            )
-                        })
-                    })),
-            )
+                    })
+                })),
+        )
     }
 
     fn cloud_heading(error: Option<String>, colors: &Theme, cx: &gpui::App) -> Div {

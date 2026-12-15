@@ -12,10 +12,7 @@ use gpui::{
 
 use super::{
     icon_picker::{IconPicker, IconPickerEvent},
-    resource_list::{
-        self as list, Glyph, MenuOwner, dropdown, floating_menu, floating_menu_body,
-        ghost_icon_button, icon, menu_item,
-    },
+    resource_list::{self as list, Glyph, MenuOwner, dropdown, ghost_icon_button, icon, menu_item},
     template_text,
     templates::{self, Changes, Library, Section, Selection, Sort},
 };
@@ -32,6 +29,7 @@ use crate::{
         },
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{Theme, is_dark, radius, theme},
     },
@@ -1083,8 +1081,8 @@ impl TemplatesView {
         };
         dropdown(
             Anchor::TopRight,
-            floating_menu(128., colors).child(
-                floating_menu_body(colors)
+            floating::ring(colors).w(px(128.)).child(
+                floating::menu(colors)
                     .child(option("A to Z", Sort::AToZ, cx))
                     .child(option("Z to A", Sort::ZToA, cx)),
             ),
@@ -1685,8 +1683,8 @@ impl TemplatesView {
         };
         dropdown(
             Anchor::TopRight,
-            floating_menu(160., colors).child(
-                floating_menu_body(colors)
+            floating::ring(colors).w(px(160.)).child(
+                floating::menu(colors)
                     .child(item("insert-above", "Insert above", false, false).on_click(
                         cx.listener(move |this, _, _, cx| this.insert_section(index, cx)),
                     ))
@@ -1743,8 +1741,8 @@ impl TemplatesView {
         let duplicate = id.clone();
         dropdown(
             Anchor::TopRight,
-            floating_menu(128., colors).child(
-                floating_menu_body(colors)
+            floating::ring(colors).w(px(128.)).child(
+                floating::menu(colors)
                     .child(
                         menu_item(
                             "duplicate",
@@ -1888,8 +1886,8 @@ impl TemplatesView {
                                     .when(menu_open, |button| {
                                         button.child(dropdown(
                                             Anchor::TopRight,
-                                            floating_menu(224., colors).child(
-                                                floating_menu_body(colors).child(
+                                            floating::ring(colors).w(px(224.)).child(
+                                                floating::menu(colors).child(
                                                     menu_item(
                                                         "reset-format",
                                                         crate::i18n::t(

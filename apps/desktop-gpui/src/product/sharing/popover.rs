@@ -28,7 +28,7 @@ use super::{
 };
 use crate::i18n;
 use crate::ui::a11y::Accessible;
-use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::components::{Button, ButtonVariant, floating};
 use crate::{
     contracts::ProductRoute,
     product::{
@@ -959,25 +959,13 @@ pub(super) fn icon(path: &'static str, size: f32, color: Hsla) -> gpui::Svg {
 pub(super) fn floating(width: f32, colors: Theme, window: &Window) -> (Div, Div) {
     let max = (f32::from(window.viewport_size().height) - 74.).min(530.);
     (
-        div()
-            .w(px(width))
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
-            .shadow_lg()
-            .overflow_hidden(),
-        div()
+        floating::ring(colors).w(px(width)).overflow_hidden(),
+        floating::panel(colors)
             .relative()
             .max_h(px(max))
             .flex()
             .flex_col()
-            .overflow_hidden()
-            .rounded(radius::LG)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_panel),
+            .overflow_hidden(),
     )
 }
 
@@ -1160,20 +1148,8 @@ impl SharePopover {
 
     fn upgrade(&mut self, colors: Theme, cx: &mut Context<Self>) -> impl IntoElement {
         let (chrome, panel) = (
-            div()
-                .w(px(440.))
-                .p(px(2.))
-                .rounded(radius::XL)
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_chrome)
-                .shadow_lg()
-                .overflow_hidden(),
-            div()
-                .rounded(radius::LG)
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_panel),
+            floating::ring(colors).w(px(440.)).overflow_hidden(),
+            floating::panel(colors),
         );
         let upgrade = i18n::t_resolved("Upgrade to Pro", cx);
         chrome.child(
@@ -2529,7 +2505,7 @@ impl SharePopover {
                 .flex()
                 .items_center()
                 .gap_2()
-                .rounded(radius::FULL)
+                .rounded(floating::inner_radius(floating::MENU_PADDING))
                 .text_sm()
                 .line_height(px(20.))
                 .cursor_pointer()
@@ -2537,41 +2513,25 @@ impl SharePopover {
                 .child(glyph)
                 .child(label)
         };
-        div()
-            .min_w(px(128.))
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
-            .shadow_lg()
-            .child(
-                div()
-                    .p(px(6.))
-                    .flex()
-                    .flex_col()
-                    .rounded(radius::LG)
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
-                    .text_color(colors.popover_foreground)
-                    // Slack recaps stay hidden until its connection, channels and send are
-                    // ported from shipping's delivery panel.
-                    .child(
-                        item(
-                            "share-recap-email",
-                            i18n::t_shared("Email", cx),
-                            icon("sharing/Mail02Icon.svg", 16., colors.popover_foreground)
-                                .into_any_element(),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.mode = Mode::Email;
-                            this.menu = None;
-                            this.forget_recap_lookup();
-                            cx.notify();
-                        })),
-                    ),
-            )
+        floating::ring(colors).min_w(px(128.)).child(
+            floating::menu(colors)
+                // Slack recaps stay hidden until its connection, channels and send are
+                // ported from shipping's delivery panel.
+                .child(
+                    item(
+                        "share-recap-email",
+                        i18n::t_shared("Email", cx),
+                        icon("sharing/Mail02Icon.svg", 16., colors.popover_foreground)
+                            .into_any_element(),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.mode = Mode::Email;
+                        this.menu = None;
+                        this.forget_recap_lookup();
+                        cx.notify();
+                    })),
+                ),
+        )
     }
 }
 
