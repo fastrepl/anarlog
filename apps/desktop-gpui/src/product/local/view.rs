@@ -25,8 +25,8 @@ enum LoadState {
 /// model.
 pub struct ModelsChanged;
 
-/// On AI's tabs the Models surface lists one tab's on-device models: those on disk, running or
-/// downloading, and the one picked in Add model.
+/// On Voice and Intelligence the Models surface lists that page's on-device models: those on
+/// disk, running or downloading, and the one picked in Add model.
 struct ModelTab {
     language: bool,
     draft: Option<Arc<str>>,
@@ -141,7 +141,7 @@ impl LocalSettingsView {
         self.load(LoadState::Foreground, cx);
     }
 
-    /// Lists only one AI tab's on-device models, Intelligence's when `language`. Changing tabs
+    /// Lists only one AI page's on-device models, Intelligence's when `language`. Changing pages
     /// drops a model picked in Add model and a confirmation for a model no longer listed.
     pub fn show_models(&mut self, language: bool, cx: &mut Context<Self>) {
         if self
@@ -159,7 +159,7 @@ impl LocalSettingsView {
         cx.notify();
     }
 
-    /// The tab's models Add model offers: those that can download and aren't listed.
+    /// The page's models Add model offers: those that can download and aren't listed.
     pub fn addable_models(&self) -> Vec<Row> {
         let (Some(tab), Some(panel)) = (&self.model_tab, &self.panel) else {
             return Vec::new();
@@ -180,7 +180,7 @@ impl LocalSettingsView {
             .collect()
     }
 
-    /// Whether AI's tab has no on-device model, error or confirmation to show.
+    /// Whether the AI page has no on-device model, error or confirmation to show.
     pub fn shows_nothing(&self) -> bool {
         self.error.is_empty()
             && self.confirmation.is_none()

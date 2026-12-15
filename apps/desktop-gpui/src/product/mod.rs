@@ -79,12 +79,11 @@ pub struct ProductPane {
     service: Option<Entity<SurfaceView>>,
     /// The Permissions surface shown at the end of Privacy and data.
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
-    /// The on-device models listed on AI's open tab.
+    /// The on-device models listed on the open AI page.
     local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
     /// AI's Add model dialog is open.
     add_model: bool,
     active: navigation::Page,
-    ai_tab: navigation::AiTab,
     account_ui: account_view::AccountUi,
     profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
     onboarding: Option<Entity<OnboardingView>>,
@@ -191,7 +190,6 @@ impl ProductPane {
             local_models: None,
             add_model: false,
             active: navigation::page("app"),
-            ai_tab: navigation::AiTab::default(),
             account_ui: Default::default(),
             profile: None,
             onboarding: None,
@@ -268,14 +266,8 @@ impl ProductPane {
         self.onboarding_root = None;
         let (page, surface) = match route {
             ProductRoute::Settings => ("app", None),
-            ProductRoute::Transcription => {
-                self.set_ai_tab(navigation::AiTab::Transcription, cx);
-                ("ai", None)
-            }
-            ProductRoute::Intelligence => {
-                self.set_ai_tab(navigation::AiTab::Intelligence, cx);
-                ("ai", None)
-            }
+            ProductRoute::Transcription => ("transcription", None),
+            ProductRoute::Intelligence => ("intelligence", None),
             ProductRoute::Account => ("account", None),
             ProductRoute::Billing => ("account", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
@@ -283,10 +275,7 @@ impl ProductPane {
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
-            ProductRoute::Models => {
-                self.set_ai_tab(navigation::AiTab::Transcription, cx);
-                ("ai", None)
-            }
+            ProductRoute::Models => ("transcription", None),
             ProductRoute::Integrations => ("developers", Some(Surface::Developers)),
             ProductRoute::Calendar => ("calendar", Some(Surface::Calendar)),
             ProductRoute::Onboarding => {
@@ -362,7 +351,7 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
-        if surface.is_some() || self.active.id != "ai" {
+        if surface.is_some() || navigation::AiPage::of(self.active).is_none() {
             self.hide_model_lists(cx);
         }
         if let Some(previous) = self.service.take() {
@@ -404,7 +393,7 @@ impl ProductPane {
             }));
             self.service = Some(view);
         } else {
-            if self.active.id == "ai" {
+            if navigation::AiPage::of(self.active).is_some() {
                 let kinds = [
                     crate::meeting::config::ProviderKind::Stt,
                     crate::meeting::config::ProviderKind::Llm,
@@ -471,28 +460,14 @@ impl ProductPane {
         cx.notify();
     }
 
-    fn set_ai_tab(&mut self, tab: navigation::AiTab, cx: &mut Context<Self>) {
-        if tab != self.ai_tab {
-            self.drop_drafts(cx);
-        }
-        self.ai_tab = tab;
-        if let Some((view, _)) = &self.local_models {
-            view.update(cx, |view, cx| {
-                view.show_models(tab == navigation::AiTab::Intelligence, cx)
-            });
-        }
-        cx.notify();
-    }
-
-    /// The open AI tab's provider list.
+    /// The open AI page's provider list.
     fn ai_providers(&self) -> Option<&Entity<providers::ProviderView>> {
-        let index = navigation::AiTab::ALL
-            .iter()
-            .position(|tab| *tab == self.ai_tab)?;
+        let page = navigation::AiPage::of(self.active)?;
+        let index = navigation::AiPage::ALL.iter().position(|ai| *ai == page)?;
         self.providers.get(index)
     }
 
-    /// Drops the provider or on-device model being added on AI's open tab.
+    /// Drops the provider or on-device model being added on the open AI page.
     fn drop_drafts(&mut self, cx: &mut Context<Self>) {
         self.add_model = false;
         if let Some(view) = self.ai_providers() {
@@ -510,11 +485,18 @@ impl ProductPane {
         cx.notify();
     }
 
-    /// Mounts the on-device models list while the AI page is open, and suspends it otherwise so
-    /// it stops checking on downloads.
+    /// Mounts the on-device models list while an AI page is open, listing that page's models,
+    /// and suspends it otherwise so it stops checking on downloads.
     fn show_local_models(&mut self, cx: &mut Context<Self>) {
-        let shown = self.active.id == "ai" && self.service.is_none();
-        if shown == self.local_models.is_some() {
+        let page = navigation::AiPage::of(self.active).filter(|_| self.service.is_none());
+        let language = page == Some(navigation::AiPage::Intelligence);
+        if page.is_some()
+            && let Some((view, _)) = &self.local_models
+        {
+            view.update(cx, |view, cx| view.show_models(language, cx));
+            return;
+        }
+        if page.is_some() == self.local_models.is_some() {
             return;
         }
         self.add_model = false;
@@ -522,7 +504,6 @@ impl ProductPane {
             view.update(cx, |view, _| view.suspend());
             return;
         }
-        let language = self.ai_tab == navigation::AiTab::Intelligence;
         let view = cx.new(|cx| {
             let mut view = local::view::LocalSettingsView::new(
                 self.services.clone(),
@@ -595,7 +576,7 @@ impl ProductPane {
                 .is_some_and(|(view, _)| view.read(cx).has_unsaved())
     }
 
-    /// Whether a provider has unsaved edits, opening its AI tab so they're on screen.
+    /// Whether a provider has unsaved edits, opening its page so they're on screen.
     fn show_unsaved_provider(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(index) = self
             .providers
@@ -604,8 +585,13 @@ impl ProductPane {
         else {
             return false;
         };
-        if self.active.id == "ai" {
-            self.set_ai_tab(navigation::AiTab::ALL[index], cx);
+        if navigation::AiPage::of(self.active).is_some() {
+            let id = navigation::AiPage::ALL[index].id();
+            self.active = navigation::page(id);
+            if let Some(view) = &self.preferences {
+                view.update(cx, |view, cx| view.select(id, cx));
+            }
+            self.show_local_models(cx);
         }
         true
     }
@@ -658,18 +644,12 @@ impl ProductPane {
         self.open_search_match(cx);
     }
 
-    /// Shows the row the settings search names on the open page: AI's tab holding it, or the
-    /// page's expanded Advanced group.
+    /// Shows the row the settings search names on the open page: the page's expanded Advanced
+    /// group.
     fn open_search_match(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).buffer.text.clone();
         let page = self.active;
         let locale = crate::i18n::current_locale(cx);
-        if page.id == "ai"
-            && navigation::matches(page, &query, locale)
-            && let Some(tab) = navigation::ai_tab(&query, locale)
-        {
-            self.set_ai_tab(tab, cx);
-        }
         if !navigation::opens_advanced(page, &query, locale) {
             return;
         }
@@ -746,17 +726,18 @@ impl ProductPane {
             }
         }
         let muted = colors.muted_foreground;
-        let hover = colors.sidebar_accent.opacity(0.5);
         let go_home = crate::i18n::t_resolved("Go home", cx);
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
         let no_results = crate::i18n::t_resolved("No results found.", cx);
         let requires_pro = crate::i18n::t_resolved("Requires Anarlog Pro", cx);
         let settings_nav_label = crate::i18n::t_resolved("Settings", cx);
+        // The pane's 4px left padding comes first, so the arrow sits where the workspace's
+        // sidebar toggle does.
         let header = div()
             .h(px(48.))
             .flex_shrink_0()
             .pt(crate::zoom::window_controls_top(cx))
-            .pl(crate::zoom::window_controls_gutter(cx))
+            .pl(crate::zoom::window_controls_gutter(cx) - px(4.))
             .pr_1()
             .flex()
             .items_start()
@@ -787,9 +768,13 @@ impl ProductPane {
                     ),
             )
             .child(crate::platform::windows::title_area());
+        // As compact as the workspace sidebar's rows, which the nav's rows below reuse.
         let search = div().pb_2().flex_shrink_0().child(
             controls::search_field(focused, self.search.clone(), colors)
                 .w_full()
+                .h(px(28.))
+                .px_2()
+                .text_size(px(13.))
                 .when(searching, |view| {
                     view.child(
                         div()
@@ -848,7 +833,7 @@ impl ProductPane {
                     .gap(px(2.))
                     .child(
                         div()
-                            .px_3()
+                            .px_2()
                             .pb_1()
                             .text_size(px(11.))
                             .line_height(px(16.5))
@@ -862,8 +847,7 @@ impl ProductPane {
                         let tint = if active { colors.foreground } else { muted };
                         let group = SharedString::from(format!("settings-nav-{}", page.id));
                         let page_label = crate::i18n::t_resolved(page.label, cx);
-                        div()
-                            .id(page.id)
+                        crate::workspace::nav_item(page.id, active, *colors)
                             .a11y_row(
                                 if locked {
                                     format!("{}, {}", page_label.text, requires_pro.text)
@@ -874,27 +858,9 @@ impl ProductPane {
                             )
                             .a11y_language(page_label.locale)
                             .group(group.clone())
-                            .w_full()
-                            .px_3()
-                            .py_2()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .rounded(radius::FULL)
-                            .text_sm()
-                            .line_height(px(20.))
-                            .cursor_pointer()
-                            .text_color(tint)
-                            .when(active, |view| {
-                                view.bg(colors.sidebar_accent)
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                            })
-                            .when(!active, |view| {
-                                view.hover(|style| style.bg(hover).text_color(colors.foreground))
-                            })
                             .on_click(cx.listener(move |this, _, _, cx| this.select_page(page, cx)))
                             .child(
-                                controls::icon(page.icon, 15., tint)
+                                controls::icon(page.icon, 16., tint)
                                     .group_hover(group.clone(), |style| {
                                         style.text_color(colors.foreground)
                                     }),
@@ -947,8 +913,25 @@ impl ProductPane {
     /// sidebar's back arrow. Its empty space is `title_area`, so on macOS it drags the window.
     fn header(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let title = crate::i18n::t_resolved(self.title(cx), cx);
-        let action = (self.active.id == "imports" && self.service.is_none())
-            .then(|| local::imports_view::documentation_button(colors, cx));
+        let add = crate::i18n::t_resolved("Add model", cx);
+        let action = if navigation::AiPage::of(self.active).is_some() && self.service.is_none() {
+            Some(
+                Button::new("add-model", ButtonVariant::Outline, colors)
+                    .child(controls::icon(
+                        "editor/PlusIcon.svg",
+                        14.,
+                        colors.foreground,
+                    ))
+                    .label(add.text)
+                    .a11y_language(add.locale)
+                    .debug_selector(|| "add-model".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.open_add_model(cx)))
+                    .into_any_element(),
+            )
+        } else {
+            (self.active.id == "imports" && self.service.is_none())
+                .then(|| local::imports_view::documentation_button(colors, cx).into_any_element())
+        };
         // The sidebar's header: 48px, its 28px controls `window_controls_top` down.
         let inset = crate::zoom::window_controls_top(cx);
         div()
@@ -1011,94 +994,59 @@ impl ProductPane {
             .gap_6()
             .children(self.notice(colors))
             .when_some(self.service.clone(), |view, service| view.child(service))
-            .when(self.active.id == "ai" && self.service.is_none(), |view| {
-                let label = crate::i18n::t_resolved("AI", cx);
-                let tabs = navigation::AiTab::ALL.map(|tab| {
-                    let tab_label = crate::i18n::t_resolved(tab.label(), cx);
-                    controls::tab(
-                        tab.id(),
-                        tab.icon(),
-                        tab_label.text,
-                        tab == self.ai_tab,
-                        colors,
-                    )
-                    .a11y_language(tab_label.locale)
-                    .debug_selector(move || tab.id().into())
-                    .tooltip(crate::ui::tooltip::Tooltip::text(
-                        crate::i18n::t_resolved(tab.tooltip(), cx).text,
-                    ))
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_ai_tab(tab, cx)))
-                });
-                let local_models = self
-                    .local_models
-                    .as_ref()
-                    .map(|(view, _)| view.clone())
-                    .filter(|view| !view.read(cx).shows_nothing());
-                let content = match self.ai_tab {
-                    navigation::AiTab::Transcription => {
-                        let vocabulary = self
-                            .preferences_root
-                            .clone()
-                            .map(|root| root.into_any_element())
-                            .or_else(|| {
-                                self.preferences.clone().map(|view| view.into_any_element())
-                            });
-                        div()
+            .when_some(
+                navigation::AiPage::of(self.active).filter(|_| self.service.is_none()),
+                |view, page| {
+                    let subtitle = crate::i18n::t_resolved(page.subtitle(), cx);
+                    let local_models = self
+                        .local_models
+                        .as_ref()
+                        .map(|(view, _)| view.clone())
+                        .filter(|view| !view.read(cx).shows_nothing());
+                    let content = match page {
+                        navigation::AiPage::Voice => {
+                            let vocabulary = self
+                                .preferences_root
+                                .clone()
+                                .map(|root| root.into_any_element())
+                                .or_else(|| {
+                                    self.preferences.clone().map(|view| view.into_any_element())
+                                });
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_10()
+                                .children(self.providers.first().cloned())
+                                .children(local_models)
+                                .children(vocabulary)
+                        }
+                        navigation::AiPage::Intelligence => div()
                             .flex()
                             .flex_col()
                             .gap_10()
-                            .children(self.providers.first().cloned())
-                            .children(local_models)
-                            .children(vocabulary)
-                    }
-                    navigation::AiTab::Intelligence => div()
-                        .flex()
-                        .flex_col()
-                        .gap_10()
-                        .children(self.providers.get(1).cloned())
-                        .children(local_models),
-                };
-                let add = crate::i18n::t_resolved("Add model", cx);
-                view.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .child(
-                            controls::tabs("ai-tabs", label.text, tabs, colors)
-                                .a11y_language(label.locale),
-                        )
-                        .child(
-                            Button::new("add-model", ButtonVariant::Outline, colors)
-                                .child(controls::icon(
-                                    "editor/PlusIcon.svg",
-                                    14.,
-                                    colors.foreground,
-                                ))
-                                .label(add.text)
-                                .a11y_language(add.locale)
-                                .debug_selector(|| "add-model".into())
-                                .on_click(cx.listener(|this, _, _, cx| this.open_add_model(cx))),
-                        ),
-                )
-                .child(content)
-            })
+                            .children(self.providers.get(1).cloned())
+                            .children(local_models),
+                    };
+                    view.child(
+                        controls::description(subtitle.text, colors).a11y_language(subtitle.locale),
+                    )
+                    .child(content)
+                },
+            )
     }
 }
 
 impl ProductPane {
-    /// Add model: the providers not yet in the open AI tab's list and its on-device models.
-    /// Picking one adds it to the tab's list to finish there.
+    /// Add model: the providers not yet in the open AI page's list and its on-device models.
+    /// Picking one adds it to the page's list to finish there.
     fn add_model_dialog(
         &self,
         colors: &Theme,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        if !self.add_model || self.active.id != "ai" || self.service.is_some() {
-            return None;
-        }
+        let page = navigation::AiPage::of(self.active)
+            .filter(|_| self.add_model && self.service.is_none())?;
         let providers = self
             .ai_providers()
             .map(|view| view.read(cx).addable())
@@ -1194,13 +1142,14 @@ impl ProductPane {
                             .child(title.text),
                     )
                     .child(controls::description(
-                        crate::i18n::t(self.ai_tab.tooltip(), cx).to_owned(),
+                        crate::i18n::t(page.subtitle(), cx).to_owned(),
                         colors,
                     )),
             )
             .child(
                 div()
                     .id("add-model-options")
+                    .debug_selector(|| "add-model-options".into())
                     .max_h(px(320.))
                     .overflow_y_scroll()
                     .flex()
@@ -1338,257 +1287,29 @@ mod tests {
             cx.run_until_parked();
         }
 
+        // The header titles the page on the back arrow's line, and the arrow takes the
+        // workspace's sidebar toggle's place at the gutter.
+        let back = cx.debug_bounds("settings-back").expect("the back arrow");
+        let title = cx
+            .debug_bounds("settings-title")
+            .expect("the header's title");
+        assert_eq!(
+            title.center().y,
+            back.center().y,
+            "{title:?} beside {back:?}"
+        );
+        assert!(title.left() > back.right());
+        assert_eq!(
+            back.left(),
+            cx.update(|_, cx| crate::zoom::window_controls_gutter(cx))
+        );
+
         let button = cx
             .debug_bounds("settings-whats-new")
             .expect("About's What's new button");
         cx.simulate_click(button.center(), Modifiers::none());
         cx.run_until_parked();
         assert_eq!(*opened.lock().unwrap(), vec!["changelog"]);
-
-        drop(pane);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
-    #[gpui::test]
-    fn the_header_titles_the_open_page_on_the_back_arrows_line_and_models_open_on_ai(
-        cx: &mut TestAppContext,
-    ) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::new(
-                LaneContext {
-                    runtime: runtime.clone(),
-                },
-                ProductRoute::Models,
-                window,
-                cx,
-            )
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        let home = cx.debug_bounds("settings-back").expect("the back arrow");
-        let title = cx
-            .debug_bounds("settings-title")
-            .expect("the header's title");
-        assert_eq!(
-            title.center().y,
-            home.center().y,
-            "{title:?} beside {home:?}"
-        );
-        assert!(title.left() > home.right());
-        assert_eq!(pane.read_with(cx, |pane, cx| pane.title(cx)), "AI");
-        let open = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
-            pane.read_with(cx, |pane, _| {
-                (pane.ai_tab, pane.local_models.is_some(), pane.add_model)
-            })
-        };
-        assert_eq!(
-            open(&pane, cx),
-            (navigation::AiTab::Transcription, true, false)
-        );
-
-        let add = cx.debug_bounds("add-model").expect("Add model");
-        let tabs = cx.debug_bounds("ai-tab-intelligence").expect("AI's tabs");
-        assert_eq!(add.center().y, tabs.center().y, "{add:?} beside {tabs:?}");
-        cx.simulate_click(add.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(
-            open(&pane, cx),
-            (navigation::AiTab::Transcription, true, true)
-        );
-
-        pane.update(cx, |pane, cx| {
-            pane.set_ai_tab(navigation::AiTab::Intelligence, cx)
-        });
-        assert_eq!(
-            open(&pane, cx),
-            (navigation::AiTab::Intelligence, true, false)
-        );
-        pane.update(cx, |pane, cx| pane.select_page(navigation::page("app"), cx));
-        assert!(!pane.read_with(cx, |pane, _| pane.local_models.is_some()));
-
-        drop(pane);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
-    #[gpui::test]
-    fn ai_tabs_open_by_click_and_by_settings_search(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::new(
-                LaneContext {
-                    runtime: runtime.clone(),
-                },
-                ProductRoute::Intelligence,
-                window,
-                cx,
-            )
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        let tab = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
-            pane.read_with(cx, |pane, _| pane.ai_tab)
-        };
-        assert_eq!(tab(&pane, cx), navigation::AiTab::Intelligence);
-
-        let transcription = cx
-            .debug_bounds("ai-tab-transcription")
-            .expect("AI's Transcription tab");
-        cx.simulate_click(transcription.center(), Modifiers::none());
-        cx.run_until_parked();
-        assert_eq!(tab(&pane, cx), navigation::AiTab::Transcription);
-
-        for (query, expected) in [
-            ("reasoning effort", navigation::AiTab::Intelligence),
-            ("vocabulary", navigation::AiTab::Transcription),
-            // The tab's earlier name still finds it.
-            ("summaries", navigation::AiTab::Intelligence),
-            ("vocabulary", navigation::AiTab::Transcription),
-            ("chat", navigation::AiTab::Intelligence),
-        ] {
-            pane.update(cx, |pane, cx| {
-                pane.search
-                    .update(cx, |search, cx| search.set_text(query.into(), cx));
-                pane.open_search_match(cx);
-            });
-            assert_eq!(tab(&pane, cx), expected, "searching {query:?}");
-        }
-
-        drop(pane);
-        futures::executor::block_on(runtime.shutdown()).unwrap();
-    }
-
-    /// The Models surface with one transcription model that isn't downloaded.
-    struct ModelToDownload;
-
-    impl ProductServices for ModelToDownload {
-        fn load(
-            &self,
-            _: Surface,
-            _: services::Request,
-        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<services::Panel>> {
-            Box::pin(async move {
-                Ok(services::Panel {
-                    scope: Scope::default(),
-                    status: "".into(),
-                    rows: Arc::from([services::Row {
-                        id: "parakeet".into(),
-                        title: "Parakeet".into(),
-                        detail: "Not downloaded".into(),
-                    }]),
-                    fields: Arc::from([]),
-                    operations: Arc::from([local::operation(
-                        "parakeet:download",
-                        "Download",
-                        services::Action::DownloadModel,
-                        Some("parakeet"),
-                    )]),
-                    permissions_ready: true,
-                })
-            })
-        }
-
-        fn perform(
-            &self,
-            _: Surface,
-            _: services::Request,
-            _: services::Mutation,
-        ) -> futures::future::BoxFuture<'static, desktop_runtime::Result<services::Outcome>>
-        {
-            Box::pin(async { Ok(services::Outcome::Refresh) })
-        }
-    }
-
-    #[gpui::test]
-    fn an_on_device_model_picked_in_add_model_is_listed_until_left(cx: &mut TestAppContext) {
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(Profile {
-            database: directory.path().join("library.sqlite"),
-        })
-        .unwrap();
-        futures::executor::block_on(ready.receive()).unwrap();
-        let services = Arc::new(ModelToDownload);
-
-        let (pane, cx) = cx.add_window_view(|window, cx| {
-            ProductPane::with_services(
-                LaneContext {
-                    runtime: runtime.clone(),
-                },
-                ProductRoute::Transcription,
-                services,
-                None,
-                Scope::default(),
-                window,
-                cx,
-            )
-        });
-        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
-        let listed = |pane: &Entity<ProductPane>, cx: &mut gpui::VisualTestContext| {
-            pane.read_with(cx, |pane, cx| {
-                !pane
-                    .local_models
-                    .as_ref()
-                    .unwrap()
-                    .0
-                    .read(cx)
-                    .shows_nothing()
-            })
-        };
-        assert!(!listed(&pane, cx));
-
-        let add = |cx: &mut gpui::VisualTestContext| {
-            let button = cx.debug_bounds("add-model").expect("Add model");
-            cx.simulate_click(button.center(), Modifiers::none());
-            cx.update(|window, cx| window.draw(cx).clear(cx));
-            let model = cx
-                .debug_bounds("add-model-parakeet")
-                .expect("the transcription model in Add model");
-            cx.simulate_click(model.center(), Modifiers::none());
-            cx.run_until_parked();
-        };
-        add(cx);
-        assert!(listed(&pane, cx));
-        assert!(!pane.read_with(cx, |pane, _| pane.add_model));
-
-        // Reopening Add model drops it, and so does leaving its tab.
-        pane.update(cx, |pane, cx| pane.open_add_model(cx));
-        assert!(!listed(&pane, cx));
-        pane.update(cx, |pane, cx| {
-            pane.add_model = false;
-            cx.notify();
-        });
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        add(cx);
-        assert!(listed(&pane, cx));
-        for tab in [
-            navigation::AiTab::Intelligence,
-            navigation::AiTab::Transcription,
-        ] {
-            pane.update(cx, |pane, cx| pane.set_ai_tab(tab, cx));
-        }
-        assert!(!listed(&pane, cx));
 
         drop(pane);
         futures::executor::block_on(runtime.shutdown()).unwrap();

@@ -264,7 +264,7 @@ mod tests {
     fn provider_and_capture_errors_map_to_enumerated_reasons() {
         let cases = [
             (
-                "Provider returned HTTP 401. Reconnect ChatGPT in Settings → AI → Intelligence.",
+                "Provider returned HTTP 401. Reconnect ChatGPT in Settings → Intelligence.",
                 "provider_auth",
             ),
             ("Provider returned HTTP 429.", "rate_limited"),

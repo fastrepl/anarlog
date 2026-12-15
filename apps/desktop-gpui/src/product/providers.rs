@@ -422,9 +422,7 @@ impl Snapshot {
             return Err(failure("Enter a provider ID and model name."));
         }
         if provider == "local" {
-            return Err(failure(
-                "Start local models in Settings > AI > Intelligence.",
-            ));
+            return Err(failure("Start local models in Settings > Intelligence."));
         }
         if provider == "local_file" && model == "local-file" {
             return Err(failure("Choose a .bin model"));
@@ -5896,7 +5894,7 @@ mod tests {
         assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "custom");
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "ollama");
 
-        for page in ["app", "ai"] {
+        for page in ["app", "intelligence"] {
             pane.update(cx, |pane, cx| {
                 pane.select_page(super::super::navigation::page(page), cx)
             });
@@ -6849,6 +6847,146 @@ mod tests {
             )),
             ("deepgram".to_owned(), "typed-key".to_owned())
         );
+
+        drop(pane);
+        fixture.shutdown();
+    }
+
+    /// The Models surface with one transcription model that isn't downloaded.
+    struct ModelToDownload;
+
+    impl super::super::services::ProductServices for ModelToDownload {
+        fn load(
+            &self,
+            _: super::super::services::Surface,
+            _: super::super::services::Request,
+        ) -> futures::future::BoxFuture<'static, Result<super::super::services::Panel>> {
+            use super::super::services::{Action, Panel, Row, Scope};
+            Box::pin(async move {
+                Ok(Panel {
+                    scope: Scope::default(),
+                    status: "".into(),
+                    rows: Arc::from([Row {
+                        id: "parakeet".into(),
+                        title: "Parakeet".into(),
+                        detail: "Not downloaded".into(),
+                    }]),
+                    fields: Arc::from([]),
+                    operations: Arc::from([super::super::local::operation(
+                        "parakeet:download",
+                        "Download",
+                        Action::DownloadModel,
+                        Some("parakeet"),
+                    )]),
+                    permissions_ready: true,
+                })
+            })
+        }
+
+        fn perform(
+            &self,
+            _: super::super::services::Surface,
+            _: super::super::services::Request,
+            _: super::super::services::Mutation,
+        ) -> futures::future::BoxFuture<'static, Result<super::super::services::Outcome>> {
+            Box::pin(async { Ok(super::super::services::Outcome::Refresh) })
+        }
+    }
+
+    #[gpui::test]
+    fn an_on_device_model_picked_in_add_model_is_listed_until_left(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        cx.update(|cx| cx.set_global(services));
+        let runtime = fixture.runtime.clone();
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            super::super::ProductPane::with_services(
+                super::super::LaneContext { runtime },
+                super::super::ProductRoute::Models,
+                Arc::new(ModelToDownload),
+                None,
+                Default::default(),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        // The Models route opens Voice, whose header holds Add model on the back arrow's line.
+        assert_eq!(
+            pane.read_with(cx, |pane, _| pane.active.id),
+            "transcription"
+        );
+        let back = cx.debug_bounds("settings-back").expect("the back arrow");
+        let button = cx
+            .debug_bounds("add-model")
+            .expect("Add model in the header");
+        assert_eq!(
+            button.center().y,
+            back.center().y,
+            "{button:?} beside {back:?}"
+        );
+        let listed = |pane: &gpui::Entity<super::super::ProductPane>,
+                      cx: &mut gpui::VisualTestContext| {
+            pane.read_with(cx, |pane, cx| {
+                !pane
+                    .local_models
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .read(cx)
+                    .shows_nothing()
+            })
+        };
+        assert!(!listed(&pane, cx));
+
+        let add = |cx: &mut gpui::VisualTestContext| {
+            let button = cx.debug_bounds("add-model").expect("Add model");
+            cx.simulate_click(button.center(), gpui::Modifiers::none());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            // On-device models follow the providers, below the list's fold.
+            let list = cx
+                .debug_bounds("add-model-options")
+                .expect("the Add model list");
+            cx.simulate_event(gpui::ScrollEvent {
+                position: list.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10_000.))),
+                ..Default::default()
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let model = cx
+                .debug_bounds("add-model-parakeet")
+                .expect("the transcription model in Add model");
+            cx.simulate_click(model.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        add(cx);
+        assert!(listed(&pane, cx));
+        assert!(!pane.read_with(cx, |pane, _| pane.add_model));
+
+        // Reopening Add model drops it, and so does leaving its page.
+        pane.update(cx, |pane, cx| pane.open_add_model(cx));
+        assert!(!listed(&pane, cx));
+        pane.update(cx, |pane, cx| {
+            pane.add_model = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        add(cx);
+        assert!(listed(&pane, cx));
+        for page in ["intelligence", "transcription"] {
+            pane.update(cx, |pane, cx| {
+                pane.select_page(super::super::navigation::page(page), cx)
+            });
+        }
+        assert!(!listed(&pane, cx));
+        // Leaving AI's pages suspends the on-device list.
+        pane.update(cx, |pane, cx| {
+            pane.select_page(super::super::navigation::page("app"), cx)
+        });
+        assert!(pane.read_with(cx, |pane, _| pane.local_models.is_none()));
 
         drop(pane);
         fixture.shutdown();
