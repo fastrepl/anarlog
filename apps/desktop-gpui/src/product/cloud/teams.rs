@@ -356,9 +356,12 @@ pub mod client {
     pub struct AutoJoin {
         pub domain: Option<Arc<str>>,
         pub enabled: bool,
-        /// Whether the workspace has proven it owns `domain`; joining waits for it.
-        /// `None` from a server that predates the flag.
-        pub verified: Option<bool>,
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Domain {
+        pub domain: Arc<str>,
+        pub verified: bool,
     }
 
     /// A claimed email domain and the DNS TXT record that proves it.
@@ -609,8 +612,25 @@ pub mod client {
         Ok(AutoJoin {
             domain: optional(&row["domain"]),
             enabled: row["enabled"] == true,
-            verified: row["verified"].as_bool(),
         })
+    }
+
+    pub async fn domains(calls: &dyn CloudCalls, workspace: &str) -> Result<Vec<Domain>> {
+        let value = calls
+            .rpc(
+                "list_workspace_domains",
+                json!({"p_workspace_id": uuid(workspace)?}),
+            )
+            .await?;
+        rows(&value)?
+            .iter()
+            .map(|row| {
+                Ok(Domain {
+                    domain: text(row, "domain")?.into(),
+                    verified: row["status"] == "verified",
+                })
+            })
+            .collect()
     }
 
     pub async fn slug_availability(
@@ -773,8 +793,6 @@ mod tests {
         client,
     };
 
-    /// Creates invitations, but neither email nor the clipboard works. Its auto-join setting
-    /// comes from a server that predates the `verified` flag.
     #[derive(Default)]
     struct Offline {
         revoked: Mutex<Vec<Value>>,
@@ -791,9 +809,11 @@ mod tests {
                     self.revoked.lock().unwrap().push(body);
                     json!(null)
                 }
-                "get_workspace_email_auto_join" => {
-                    json!([{"domain": "northwind.example", "enabled": true}])
-                }
+                "list_workspace_domains" => json!([
+                    {"domain": "northwind.example", "status": "verified"},
+                    {"domain": "northwind.test", "status": "pending_review"},
+                    {"domain": "fabrikam.example", "status": "unverified"},
+                ]),
                 _ => json!([]),
             };
             Box::pin(async move { Ok(value) })
@@ -860,12 +880,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn auto_join_from_a_server_without_the_flag_is_not_reported_unverified() {
-        let setting =
-            client::auto_join(&Offline::default(), "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d")
-                .await
-                .unwrap();
-        assert!(setting.enabled);
-        assert_eq!(setting.verified, None);
+    async fn only_verified_domains_are_reported_verified() {
+        let domains = client::domains(&Offline::default(), "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d")
+            .await
+            .unwrap();
+        let verified = domains
+            .iter()
+            .map(|domain| (domain.domain.as_ref(), domain.verified))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            verified,
+            [
+                ("northwind.example", true),
+                ("northwind.test", false),
+                ("fabrikam.example", false),
+            ]
+        );
     }
 }

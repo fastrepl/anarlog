@@ -74,7 +74,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, radius, theme},
+        theme::{TITLE_SIZE, Theme, radius, theme},
     },
 };
 use export_modal::{ExportEvent, ExportModal};
@@ -767,6 +767,7 @@ impl NoteView {
             TextInput::new(title_placeholder, cx)
                 .inline()
                 .breadcrumb()
+                .text_size(TITLE_SIZE)
                 .label(title_label)
         });
         let input = cx.subscribe_in(&title, window, |this, _, event, window, cx| {
@@ -829,6 +830,7 @@ impl NoteView {
                     if this.session_id() == Some(session) && this.view != Some(NoteTab::Transcript)
                     {
                         this.view = None;
+                        this.close_kept_version(cx);
                         cx.notify();
                     }
                 }
@@ -2938,6 +2940,7 @@ impl NoteView {
     fn select_tab(&mut self, tab: NoteTab, cx: &mut Context<Self>) {
         if self.view.as_ref() != Some(&tab) {
             self.find.update(cx, |find, cx| find.close(cx));
+            self.close_kept_version(cx);
         }
         self.view = Some(tab);
         cx.notify();
@@ -2949,7 +2952,9 @@ impl NoteView {
             self.mode == SessionMode::Active,
             &self.tabs(),
         );
-        self.current.is_some() && self.find_target(&tab).is_some()
+        self.current.is_some()
+            && !(tab == NoteTab::Memos && self.is_viewing_kept_version())
+            && self.find_target(&tab).is_some()
     }
 
     /// Shipping's note search keys (`note-input/search/context.tsx`): ⌘F toggles the find bar
@@ -3773,8 +3778,8 @@ impl NoteView {
         self.title
             .update(cx, |title, _| title.set_editor_keys(breadcrumb));
         // The title is `w-fit` over itself and its placeholder, uncapped so a long title fills the
-        // room up to the tabs and actions before it ends in an ellipsis; the input draws 14px
-        // semibold text.
+        // room up to the tabs and actions before it ends in an ellipsis; the input draws semibold
+        // `TITLE_SIZE` text.
         let title_width = {
             let font = gpui::Font {
                 weight: gpui::FontWeight::SEMIBOLD,
@@ -3791,7 +3796,7 @@ impl NoteView {
                 };
                 window
                     .text_system()
-                    .shape_line(text.to_owned().into(), px(14.), &[run], None)
+                    .shape_line(text.to_owned().into(), TITLE_SIZE, &[run], None)
                     .width
             };
             let title = self.title.read(cx).buffer.text.clone();
@@ -4493,7 +4498,13 @@ impl Render for NoteView {
             ),
             (body, _) => body,
         };
-        let target = ready.then(|| self.find_target(&current)).flatten();
+        let kept_version = (ready && current == NoteTab::Memos)
+            .then(|| self.kept_version_view(colors, cx))
+            .flatten();
+        let target = (ready && kept_version.is_none())
+            .then(|| self.find_target(&current))
+            .flatten();
+        let body = kept_version.or(body);
         let searchable = target.is_some();
         self.find.update(cx, |find, cx| {
             let replace = target.as_ref().is_some_and(|(_, replace)| *replace);
@@ -5192,13 +5203,18 @@ mod tests {
                 .unwrap()
         };
         let filed = create("Pricing review").summary.id;
-        futures::executor::block_on(super::super::folder_picker::move_notes(
-            &runtime,
-            vec![filed].into(),
-            "Clients".into(),
-            true,
-        ))
-        .unwrap();
+        for folder in (1..=12)
+            .map(|n| format!("Team {n:02}"))
+            .chain(["Clients".into()])
+        {
+            futures::executor::block_on(super::super::folder_picker::move_notes(
+                &runtime,
+                vec![filed.clone()].into(),
+                folder.into(),
+                true,
+            ))
+            .unwrap();
+        }
         let id = create("Quarterly planning").summary.id;
         cx.update(crate::ui::theme::UiFonts::init);
         let (note, cx) =
@@ -5242,6 +5258,14 @@ mod tests {
         );
         // The picker's search has focus; its folder list loads before Clients is chosen from it.
         settle(cx, |cx| cx.debug_bounds("folder-picker:Clients").is_some());
+        assert_eq!(
+            cx.debug_bounds("folder-picker:Clients")
+                .unwrap()
+                .size
+                .height,
+            px(28.),
+            "a list longer than the picker scrolls instead of squeezing its rows"
+        );
         cx.simulate_input("Clients");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();

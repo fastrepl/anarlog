@@ -3062,6 +3062,42 @@ fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attac
 }
 
 #[gpui::test]
+fn external_editors_leave_dropped_recordings_alone(cx: &mut TestAppContext) {
+    cx.update(crate::ui::theme::UiFonts::init);
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("external.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let doc = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Prompt")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let context = LaneContext {
+        runtime: runtime.clone(),
+    };
+    let (editor, cx) = cx.add_window_view(|window, cx| {
+        EditorPane::external(context, doc, false, cx.focus_handle(), window, cx)
+    });
+    let recording = directory.path().join("call.m4a");
+    std::fs::write(&recording, b"audio").unwrap();
+    let photo = directory.path().join("photo.png");
+    std::fs::write(&photo, b"\x89PNG\r\n\x1a\n").unwrap();
+    editor.update_in(cx, |editor, window, cx| {
+        editor.drop_files(&[photo, recording], window, cx)
+    });
+    cx.run_until_parked();
+    let session = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let uploads = cx.update(|_, cx| crate::meeting::upload::Uploads::global(cx));
+    assert!(uploads.read_with(cx, |uploads, _| uploads.job(&session).is_none()));
+    drop(editor);
+    block_on(runtime.shutdown()).unwrap();
+}
+
+#[gpui::test]
 fn external_backend_supports_read_only_and_editable_modes_without_journal(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     cx.update(crate::ui::theme::UiFonts::init);
