@@ -216,6 +216,7 @@ impl NoteWindow {
                 let editor = cx.new(|cx| {
                     let mut editor = EditorPane::new(LaneContext { runtime }, init, window, cx);
                     editor.configure_attachments(vault, cx);
+                    editor.take_remote_revisions_when_blank();
                     if paused {
                         editor.lock_read_only(EditorReadOnlyReason::WritersPaused, cx);
                     }

@@ -5087,7 +5087,13 @@ impl EditorPane {
     }
 
     fn defers_external_revision(&self) -> bool {
-        (self.focused && !(self.takes_remote_when_blank && self.is_pristine()))
+        (self.focused
+            && !(self.takes_remote_when_blank
+                && self.is_pristine()
+                && self
+                    .model
+                    .as_ref()
+                    .is_some_and(|model| !model.has_history())))
             || self.is_dirty()
             || self.link_input.is_some()
             || self.model.as_ref().is_some_and(EditorModel::composing)
