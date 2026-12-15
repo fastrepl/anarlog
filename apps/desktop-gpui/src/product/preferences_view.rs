@@ -1350,6 +1350,7 @@ impl Render for PreferencesView {
         let page = match self.section {
             "app" => self.general(window, cx),
             "notifications" => self.notifications(window, cx),
+            "shortcuts" => self.shortcuts(window, cx),
             "meetings" => self.meetings(window, cx),
             "privacy" => self.privacy(window, cx),
             "dictation" => self.dictation(window, cx),

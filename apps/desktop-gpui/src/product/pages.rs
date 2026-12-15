@@ -1730,8 +1730,7 @@ impl PreferencesView {
                         true,
                         &colors,
                         cx,
-                    ))
-                    .child(self.recording_shortcut_row(window, cx)),
+                    )),
             )
             .child(
                 div()
@@ -2111,17 +2110,6 @@ impl PreferencesView {
     pub(super) fn dictation(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
-        let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
-            .and_then(|status| status.read(cx).assigned_shortcut.clone());
-        let keys = match assigned_shortcut.as_deref() {
-            Some(assigned) if !assigned.is_empty() => {
-                super::dictation_shortcut::portal_labels(assigned)
-            }
-            _ => super::dictation_shortcut::labels(&self.text("dictation_shortcut")),
-        };
-        let capturing = self.shortcut_capture == Some(ShortcutCapture::Dictation);
-        let shortcut_label = i18n::t_resolved("Dictation shortcut", cx);
-        let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
         page(32.)
             .child(plan_gate(
                 pro,
@@ -2138,132 +2126,7 @@ impl PreferencesView {
                         &colors,
                         cx,
                     ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap_4()
-                                    .child(
-                                        div()
-                                            .text_sm()
-                                            .font_weight(crate::ui::theme::MEDIUM)
-                                            .child(shortcut_label.text),
-                                    )
-                                    .child(
-                                        div()
-                                            .id("dictation-shortcut")
-                                            .a11y_button(if capturing {
-                                                press_shortcut.text.to_owned()
-                                            } else {
-                                                format!(
-                                                    "{}, {}",
-                                                    shortcut_label.text,
-                                                    keys.join(" ")
-                                                )
-                                            })
-                                            .a11y_language(if capturing {
-                                                press_shortcut.locale
-                                            } else {
-                                                shortcut_label.locale
-                                            })
-                                            .track_focus(&self.dictation_shortcut_focus)
-                                            .h(px(36.))
-                                            .px_4()
-                                            .flex()
-                                            .items_center()
-                                            .gap_1()
-                                            .rounded(radius::FULL)
-                                            .border_1()
-                                            .border_color(colors.input)
-                                            .bg(colors.background)
-                                            .text_sm()
-                                            .font_weight(crate::ui::theme::MEDIUM)
-                                            .shadow_xs()
-                                            .cursor_pointer()
-                                            .hover(|style| style.bg(colors.accent))
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.toggle_shortcut_capture(
-                                                    ShortcutCapture::Dictation,
-                                                    window,
-                                                    cx,
-                                                )
-                                            }))
-                                            .on_key_down(cx.listener(
-                                                |this, event: &KeyDownEvent, _, cx| {
-                                                    this.record_shortcut(
-                                                        ShortcutCapture::Dictation,
-                                                        event,
-                                                        cx,
-                                                    )
-                                                },
-                                            ))
-                                            .when(capturing, |view| view.child(press_shortcut.text))
-                                            .when(!capturing, |view| {
-                                                view.children(
-                                                    keys.into_iter()
-                                                        .map(|label| shortcut_chip(label, &colors)),
-                                                )
-                                            }),
-                                    ),
-                            )
-                            .when_some(self.dictation_shortcut_error.clone(), |view, error| {
-                                view.child(i18n::locale_scope(
-                                    "locale:shortcut-error",
-                                    i18n::SOURCE_LOCALE,
-                                    div()
-                                        .id("shortcut-error")
-                                        .a11y_status(error.clone(), true)
-                                        .text_sm()
-                                        .text_color(colors.destructive)
-                                        .child(error),
-                                ))
-                            })
-                            .when(cfg!(target_os = "macos"), |view| {
-                                view.child(
-                                    div().flex().gap_2().children(
-                                        [
-                                            ("Fn", i18n::t_resolved("Fn / Globe", cx)),
-                                            ("RightCommand", i18n::t_resolved("Right Command", cx)),
-                                        ]
-                                        .into_iter()
-                                        .map(
-                                            |(value, label)| {
-                                                div()
-                                                    .id(value)
-                                                    .a11y_button(label.text)
-                                                    .a11y_language(label.locale)
-                                                    .h(px(28.))
-                                                    .px_3()
-                                                    .flex()
-                                                    .items_center()
-                                                    .rounded(radius::FULL)
-                                                    .border_1()
-                                                    .border_color(colors.input)
-                                                    .bg(colors.background)
-                                                    .shadow_xs()
-                                                    .text_xs()
-                                                    .font_weight(crate::ui::theme::MEDIUM)
-                                                    .cursor_pointer()
-                                                    .hover(|style| style.bg(colors.accent))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.save_dictation_shortcut(
-                                                            value.into(),
-                                                            cx,
-                                                        )
-                                                    }))
-                                                    .child(label.text)
-                                            },
-                                        ),
-                                    ),
-                                )
-                            }),
-                    )
+                    .child(self.dictation_shortcut_control(false, &colors, cx))
                     .child(self.microphone_row(window, cx))
                     .child(self.gated_switch_row(
                         "dictation_live_preview",
@@ -2336,6 +2199,180 @@ impl PreferencesView {
                     .children(self.last_dictation(&colors, cx)),
                 cx,
             ))
+            .into_any_element()
+    }
+
+    /// The dictation shortcut's recorder, on Dictation and on Shortcuts; `presets` adds the macOS
+    /// Fn / Globe and Right Command picks.
+    fn dictation_shortcut_control(
+        &self,
+        presets: bool,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
+            .and_then(|status| status.read(cx).assigned_shortcut.clone());
+        let keys = match assigned_shortcut.as_deref() {
+            Some(assigned) if !assigned.is_empty() => {
+                super::dictation_shortcut::portal_labels(assigned)
+            }
+            _ => super::dictation_shortcut::labels(&self.text("dictation_shortcut")),
+        };
+        let capturing = self.shortcut_capture == Some(ShortcutCapture::Dictation);
+        let shortcut_label = i18n::t_resolved("Dictation shortcut", cx);
+        let press_shortcut = i18n::t_resolved("Press shortcut…", cx);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .child(shortcut_label.text),
+                    )
+                    .child(
+                        div()
+                            .id("dictation-shortcut")
+                            .a11y_button(if capturing {
+                                press_shortcut.text.to_owned()
+                            } else {
+                                format!("{}, {}", shortcut_label.text, keys.join(" "))
+                            })
+                            .a11y_language(if capturing {
+                                press_shortcut.locale
+                            } else {
+                                shortcut_label.locale
+                            })
+                            .track_focus(&self.dictation_shortcut_focus)
+                            .h(px(36.))
+                            .px_4()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .rounded(radius::FULL)
+                            .border_1()
+                            .border_color(colors.input)
+                            .bg(colors.background)
+                            .text_sm()
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .shadow_xs()
+                            .cursor_pointer()
+                            .hover(|style| style.bg(colors.accent))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_shortcut_capture(ShortcutCapture::Dictation, window, cx)
+                            }))
+                            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                this.record_shortcut(ShortcutCapture::Dictation, event, cx)
+                            }))
+                            .when(capturing, |view| view.child(press_shortcut.text))
+                            .when(!capturing, |view| {
+                                view.children(
+                                    keys.into_iter().map(|label| shortcut_chip(label, colors)),
+                                )
+                            }),
+                    ),
+            )
+            .when_some(self.dictation_shortcut_error.clone(), |view, error| {
+                view.child(i18n::locale_scope(
+                    "locale:shortcut-error",
+                    i18n::SOURCE_LOCALE,
+                    div()
+                        .id("shortcut-error")
+                        .a11y_status(error.clone(), true)
+                        .text_sm()
+                        .text_color(colors.destructive)
+                        .child(error),
+                ))
+            })
+            .when(presets && cfg!(target_os = "macos"), |view| {
+                view.child(
+                    div().flex().gap_2().children(
+                        [
+                            ("Fn", i18n::t_resolved("Fn / Globe", cx)),
+                            ("RightCommand", i18n::t_resolved("Right Command", cx)),
+                        ]
+                        .into_iter()
+                        .map(|(value, label)| {
+                            div()
+                                .id(value)
+                                .a11y_button(label.text)
+                                .a11y_language(label.locale)
+                                .h(px(28.))
+                                .px_3()
+                                .flex()
+                                .items_center()
+                                .rounded(radius::FULL)
+                                .border_1()
+                                .border_color(colors.input)
+                                .bg(colors.background)
+                                .shadow_xs()
+                                .text_xs()
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .cursor_pointer()
+                                .hover(|style| style.bg(colors.accent))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.save_dictation_shortcut(value.into(), cx)
+                                }))
+                                .child(label.text)
+                        }),
+                    ),
+                )
+            })
+    }
+
+    /// Every keyboard shortcut in one place: the two that work in any app, which can be changed
+    /// here, then the app's fixed keys.
+    pub(super) fn shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let colors = theme(window);
+        let pro = super::account::is_pro(cx);
+        page(32.)
+            .child(
+                div()
+                    .child(section_title(i18n::t_resolved("In any app", cx)).mb_4())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_6()
+                            .child(plan_gate(
+                                pro,
+                                self.dictation_shortcut_control(true, &colors, cx),
+                                cx,
+                            ))
+                            .child(self.recording_shortcut_row(window, cx)),
+                    ),
+            )
+            .children(FIXED_SHORTCUTS.iter().map(|(title, rows)| {
+                div()
+                    .child(section_title(i18n::t_resolved(title, cx)).mb_4())
+                    .child(div().flex().flex_col().gap_3().children(rows.iter().map(
+                        |(label, modifiers, key)| {
+                            let keys = fixed_keys(*modifiers, key);
+                            setting_row(
+                                i18n::t_resolved(label, cx),
+                                None,
+                                false,
+                                div()
+                                    .id(SharedString::from(format!("shortcut-keys:{label}")))
+                                    .a11y_text(keys.join(" "))
+                                    .flex()
+                                    .items_center()
+                                    .gap_1()
+                                    .children(
+                                        keys.into_iter().map(|key| shortcut_chip(key, &colors)),
+                                    ),
+                                &colors,
+                            )
+                        },
+                    )))
+            }))
             .into_any_element()
     }
 
@@ -2799,6 +2836,89 @@ impl PreferencesView {
         self.dictionary_input
             .update(cx, |input, cx| input.set_text(String::new(), cx));
     }
+}
+
+const SHIFT: u8 = 1;
+const ALT: u8 = 2;
+/// ⌘ on macOS and Ctrl elsewhere, like GPUI's `secondary` modifier.
+const SECONDARY: u8 = 4;
+
+/// A built-in shortcut: what it does, its modifiers and its key.
+type FixedShortcut = (&'static str, u8, &'static str);
+
+/// The app's built-in shortcuts by where they work, for Settings › Shortcuts. Keep these in step
+/// with the workspace bindings in `native_events.rs`, the note's keys in `workspace/shell.rs`
+/// and the editor's in `editor/input.rs`.
+const FIXED_SHORTCUTS: [(&str, &[FixedShortcut]); 3] = [
+    (
+        "In Anarlog",
+        &[
+            ("New note", SECONDARY, "N"),
+            ("New note and start recording", SECONDARY | SHIFT, "N"),
+            ("Search", SECONDARY, "K"),
+            ("Show or hide chat", SECONDARY, "J"),
+            ("Settings", SECONDARY, ","),
+            ("Show or hide the sidebar", SECONDARY, "\\"),
+            ("Back", SECONDARY, "["),
+            ("Forward", SECONDARY, "]"),
+            ("Zoom in", SECONDARY, "+"),
+            ("Zoom out", SECONDARY, "-"),
+            ("Actual size", SECONDARY, "0"),
+        ],
+    ),
+    (
+        "In a note",
+        &[
+            ("Find", SECONDARY, "F"),
+            ("Find and replace", SECONDARY, "H"),
+            ("Previous or next tab", SECONDARY | ALT, "← →"),
+            ("Play or pause the recording in Transcript", 0, "Space"),
+        ],
+    ),
+    (
+        "Formatting",
+        &[
+            ("Bold", SECONDARY, "B"),
+            ("Italic", SECONDARY, "I"),
+            ("Strikethrough", SECONDARY | SHIFT, "X"),
+            ("Highlight", SECONDARY | SHIFT, "H"),
+            ("Inline code", SECONDARY, "`"),
+            ("Heading 1–6", SECONDARY | ALT, "1–6"),
+            ("Body text", SECONDARY | ALT, "0"),
+            ("Bulleted list", SECONDARY | SHIFT, "8"),
+            ("Numbered list", SECONDARY | SHIFT, "7"),
+            ("Checklist", SECONDARY | SHIFT, "9"),
+            ("Quote", SECONDARY | SHIFT, "B"),
+            ("Code block", SECONDARY | ALT, "C"),
+        ],
+    ),
+];
+
+/// Key caps for a fixed shortcut in the platform's modifier order: ⌥⇧⌘ on macOS, Ctrl+Alt+Shift
+/// elsewhere.
+fn fixed_keys(modifiers: u8, key: &str) -> Vec<String> {
+    let mac = cfg!(target_os = "macos");
+    let order = if mac {
+        [ALT, SHIFT, SECONDARY]
+    } else {
+        [SECONDARY, ALT, SHIFT]
+    };
+    order
+        .into_iter()
+        .filter(|modifier| modifiers & modifier != 0)
+        .map(|modifier| {
+            match (modifier, mac) {
+                (SECONDARY, true) => "⌘",
+                (SECONDARY, false) => "Ctrl",
+                (ALT, true) => "⌥",
+                (ALT, false) => "Alt",
+                (_, true) => "⇧",
+                (_, false) => "Shift",
+            }
+            .to_owned()
+        })
+        .chain([key.to_owned()])
+        .collect()
 }
 
 fn shortcut_chip(label: String, colors: &Theme) -> Div {

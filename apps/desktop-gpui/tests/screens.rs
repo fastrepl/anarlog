@@ -869,6 +869,7 @@ fn settings_pages(
         "sync",
         "appearance",
         "notifications",
+        "shortcuts",
         "transcription",
         "intelligence",
         "dictation",
@@ -881,6 +882,12 @@ fn settings_pages(
     ] {
         open(cx, window, Route::Settings(page.into()));
         capture(cx, window, out, &format!("settings-{page}"));
+        if page == "shortcuts" {
+            scroll_content(cx, window, -600.);
+            capture(cx, window, out, "settings-shortcuts-scrolled");
+            scroll_content(cx, window, -1200.);
+            capture(cx, window, out, "settings-shortcuts-end");
+        }
         if page == "meetings" {
             click(cx, window, 100., chrome + 75.);
             capture(cx, window, out, "settings-search-focused");

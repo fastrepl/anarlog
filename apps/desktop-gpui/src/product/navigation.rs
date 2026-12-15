@@ -102,6 +102,36 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
+        "shortcuts",
+        "App",
+        "Shortcuts",
+        "product/KeyboardIcon.svg",
+        &[
+            "Keyboard shortcuts",
+            "In any app",
+            "Global shortcut",
+            "Dictation shortcut",
+            "Fn / Globe",
+            "Right Command",
+            "Recording shortcut",
+            "In Anarlog",
+            "New note",
+            "Search",
+            "Show or hide chat",
+            "Show or hide the sidebar",
+            "Zoom in",
+            "Zoom out",
+            "In a note",
+            "Find",
+            "Find and replace",
+            "Formatting",
+            "Bold",
+            "Italic",
+            "Heading",
+        ],
+        false,
+    ),
+    page_entry(
         "meetings",
         "Recording",
         "Meetings",
@@ -125,7 +155,6 @@ pub const PAGES: &[Page] = &[
             "Capture shared screens in Memos",
             "Show the floating recording bar",
             "Show floating bar",
-            "Recording shortcut",
             "Microphone",
             "Ask after the microphone is in use for",
             "Detection delay",
@@ -518,6 +547,7 @@ pub fn page(id: &str) -> Page {
         "permissions" => "privacy",
         "account" => "profile",
         "billing" => "plan",
+        "keyboard" | "hotkeys" => "shortcuts",
         id => id,
     };
     let find = |id: &str| PAGES.iter().find(|page| page.id == id).copied();
@@ -600,6 +630,7 @@ mod tests {
             ("permissions", "privacy"),
             ("account", "profile"),
             ("billing", "plan"),
+            ("keyboard", "shortcuts"),
         ] {
             assert_eq!(page(alias), page(canonical));
         }
@@ -620,6 +651,9 @@ mod tests {
         assert_eq!(found("teams"), ["team"]);
         assert_eq!(found("sign out"), ["profile"]);
         assert_eq!(found("manage billing"), ["plan"]);
+        assert_eq!(found("global shortcut"), ["shortcuts"]);
+        assert_eq!(found("recording shortcut").first(), Some(&"shortcuts"));
+        assert_eq!(found("dictation shortcut"), ["shortcuts", "dictation"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);

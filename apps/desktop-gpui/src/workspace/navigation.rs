@@ -42,7 +42,9 @@ impl Route {
             "account" | "billing" | "profile" | "plan" | "stats" | "insights" | "app"
             | "meetings" | "appearance" | "sync" | "team" | "notifications" | "imports"
             | "developers" | "privacy" | "permissions" | "transcription" | "intelligence"
-            | "dictation" | "todo" | "referrals" | "crm" => Self::Settings(section.into()),
+            | "dictation" | "shortcuts" | "todo" | "referrals" | "crm" => {
+                Self::Settings(section.into())
+            }
             _ => Self::Settings("app".into()),
         }
     }

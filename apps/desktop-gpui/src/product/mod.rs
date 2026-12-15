@@ -1066,7 +1066,13 @@ impl ProductPane {
         let preferences = self.service.is_none()
             && matches!(
                 self.active.id,
-                "app" | "notifications" | "meetings" | "privacy" | "dictation" | "todo"
+                "app"
+                    | "notifications"
+                    | "shortcuts"
+                    | "meetings"
+                    | "privacy"
+                    | "dictation"
+                    | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
             let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
