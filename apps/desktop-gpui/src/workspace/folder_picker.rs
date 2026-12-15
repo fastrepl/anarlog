@@ -334,6 +334,7 @@ impl FolderPicker {
             .id(id.clone())
             .debug_selector(move || id.to_string())
             .h(px(28.))
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap_2()

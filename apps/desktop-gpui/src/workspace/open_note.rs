@@ -5192,13 +5192,18 @@ mod tests {
                 .unwrap()
         };
         let filed = create("Pricing review").summary.id;
-        futures::executor::block_on(super::super::folder_picker::move_notes(
-            &runtime,
-            vec![filed].into(),
-            "Clients".into(),
-            true,
-        ))
-        .unwrap();
+        for folder in (1..=12)
+            .map(|n| format!("Team {n:02}"))
+            .chain(["Clients".into()])
+        {
+            futures::executor::block_on(super::super::folder_picker::move_notes(
+                &runtime,
+                vec![filed.clone()].into(),
+                folder.into(),
+                true,
+            ))
+            .unwrap();
+        }
         let id = create("Quarterly planning").summary.id;
         cx.update(crate::ui::theme::UiFonts::init);
         let (note, cx) =
@@ -5242,6 +5247,14 @@ mod tests {
         );
         // The picker's search has focus; its folder list loads before Clients is chosen from it.
         settle(cx, |cx| cx.debug_bounds("folder-picker:Clients").is_some());
+        assert_eq!(
+            cx.debug_bounds("folder-picker:Clients")
+                .unwrap()
+                .size
+                .height,
+            px(28.),
+            "a list longer than the picker scrolls instead of squeezing its rows"
+        );
         cx.simulate_input("Clients");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
