@@ -579,7 +579,6 @@ impl ProductPane {
             }
         }
         let muted = colors.muted_foreground;
-        let hover = colors.sidebar_accent.opacity(0.5);
         let go_home = crate::i18n::t_resolved("Go home", cx);
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
         let no_results = crate::i18n::t_resolved("No results found.", cx);
@@ -620,9 +619,13 @@ impl ProductPane {
                     ),
             )
             .child(crate::platform::windows::title_area());
+        // As compact as the workspace sidebar's rows, which the nav's rows below reuse.
         let search = div().pb_2().flex_shrink_0().child(
             controls::search_field(focused, self.search.clone(), colors)
                 .w_full()
+                .h(px(28.))
+                .px_2()
+                .text_size(px(13.))
                 .when(searching, |view| {
                     view.child(
                         div()
@@ -681,7 +684,7 @@ impl ProductPane {
                     .gap(px(2.))
                     .child(
                         div()
-                            .px_3()
+                            .px_2()
                             .pb_1()
                             .text_size(px(11.))
                             .line_height(px(16.5))
@@ -695,8 +698,7 @@ impl ProductPane {
                         let tint = if active { colors.foreground } else { muted };
                         let group = SharedString::from(format!("settings-nav-{}", page.id));
                         let page_label = crate::i18n::t_resolved(page.label, cx);
-                        div()
-                            .id(page.id)
+                        crate::workspace::nav_item(page.id, active, *colors)
                             .a11y_row(
                                 if locked {
                                     format!("{}, {}", page_label.text, requires_pro.text)
@@ -707,27 +709,9 @@ impl ProductPane {
                             )
                             .a11y_language(page_label.locale)
                             .group(group.clone())
-                            .w_full()
-                            .px_3()
-                            .py_2()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .rounded(radius::FULL)
-                            .text_sm()
-                            .line_height(px(20.))
-                            .cursor_pointer()
-                            .text_color(tint)
-                            .when(active, |view| {
-                                view.bg(colors.sidebar_accent)
-                                    .font_weight(crate::ui::theme::MEDIUM)
-                            })
-                            .when(!active, |view| {
-                                view.hover(|style| style.bg(hover).text_color(colors.foreground))
-                            })
                             .on_click(cx.listener(move |this, _, _, cx| this.select_page(page, cx)))
                             .child(
-                                controls::icon(page.icon, 15., tint)
+                                controls::icon(page.icon, 16., tint)
                                     .group_hover(group.clone(), |style| {
                                         style.text_color(colors.foreground)
                                     }),
