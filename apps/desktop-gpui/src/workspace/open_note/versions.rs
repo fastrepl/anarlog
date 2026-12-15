@@ -122,7 +122,7 @@ impl VersionOperation {
 /// dialog.
 #[derive(Default)]
 pub(super) struct Versions {
-    /// Newest first.
+    /// Newest edit first.
     conflicts: Vec<Conflict>,
     viewing: Option<Viewing>,
     cancel: CancellationToken,
@@ -239,7 +239,9 @@ impl NoteView {
             cx,
             |this, rows, cx| {
                 if let Ok(rows) = rows {
-                    this.versions.conflicts = rows.iter().filter_map(conflict).collect();
+                    let mut conflicts: Vec<_> = rows.iter().filter_map(conflict).collect();
+                    conflicts.sort_by_key(|conflict| std::cmp::Reverse(conflict.at_ms));
+                    this.versions.conflicts = conflicts;
                     this.refresh_history(cx);
                     cx.notify();
                 }

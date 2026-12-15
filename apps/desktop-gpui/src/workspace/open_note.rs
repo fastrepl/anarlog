@@ -829,6 +829,7 @@ impl NoteView {
                     if this.session_id() == Some(session) && this.view != Some(NoteTab::Transcript)
                     {
                         this.view = None;
+                        this.close_kept_version(cx);
                         cx.notify();
                     }
                 }
@@ -2951,7 +2952,7 @@ impl NoteView {
             &self.tabs(),
         );
         self.current.is_some()
-            && !self.is_viewing_kept_version()
+            && !(tab == NoteTab::Memos && self.is_viewing_kept_version())
             && self.find_target(&tab).is_some()
     }
 
