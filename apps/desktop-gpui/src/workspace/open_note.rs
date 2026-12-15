@@ -74,7 +74,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, radius, theme},
+        theme::{TITLE_SIZE, Theme, radius, theme},
     },
 };
 use export_modal::{ExportEvent, ExportModal};
@@ -767,6 +767,7 @@ impl NoteView {
             TextInput::new(title_placeholder, cx)
                 .inline()
                 .breadcrumb()
+                .text_size(TITLE_SIZE)
                 .label(title_label)
         });
         let input = cx.subscribe_in(&title, window, |this, _, event, window, cx| {
@@ -3773,8 +3774,8 @@ impl NoteView {
         self.title
             .update(cx, |title, _| title.set_editor_keys(breadcrumb));
         // The title is `w-fit` over itself and its placeholder, uncapped so a long title fills the
-        // room up to the tabs and actions before it ends in an ellipsis; the input draws 14px
-        // semibold text.
+        // room up to the tabs and actions before it ends in an ellipsis; the input draws semibold
+        // `TITLE_SIZE` text.
         let title_width = {
             let font = gpui::Font {
                 weight: gpui::FontWeight::SEMIBOLD,
@@ -3791,7 +3792,7 @@ impl NoteView {
                 };
                 window
                     .text_system()
-                    .shape_line(text.to_owned().into(), px(14.), &[run], None)
+                    .shape_line(text.to_owned().into(), TITLE_SIZE, &[run], None)
                     .width
             };
             let title = self.title.read(cx).buffer.text.clone();
