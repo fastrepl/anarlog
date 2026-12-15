@@ -370,6 +370,7 @@ impl Render for SharedLibrary {
                 let pick = resource.clone();
                 list_row(
                     SharedString::from(format!("shared-resource-{}", resource.share_id)),
+                    format!("{}, {detail}", resource.title),
                     false,
                     true,
                     colors,

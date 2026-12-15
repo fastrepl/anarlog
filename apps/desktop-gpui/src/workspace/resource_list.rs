@@ -324,15 +324,17 @@ pub fn list_rows() -> gpui::Div {
     div().px_2().py_2().flex().flex_col().gap(px(2.))
 }
 
-/// A list sidebar's row: the main sidebar's `nav_item`, grown to fit a `row_label` with a second
-/// line. Callers name it with `a11y_row`.
+/// A list sidebar's row, named `label` for assistive technology: the main sidebar's `nav_item`,
+/// grown to fit a `row_label` with a second line.
 pub fn list_row(
     id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
     selected: bool,
     two_lines: bool,
     colors: Theme,
 ) -> Stateful<gpui::Div> {
     super::nav_item(id, selected, colors)
+        .a11y_row(label, selected)
         .when(two_lines, |row| row.h_auto().py_1().rounded(radius::MD))
 }
 

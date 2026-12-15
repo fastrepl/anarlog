@@ -806,11 +806,11 @@ impl FoldersView {
                                         let glyph = self.icon(&path);
                                         list::list_row(
                                             SharedString::from(format!("folder-{path}")),
+                                            path.clone(),
                                             selected,
                                             false,
                                             colors,
                                         )
-                                        .a11y_row(path.clone(), selected)
                                         .on_click(cx.listener({
                                             let path = path.clone();
                                             move |this, _, window, cx| {

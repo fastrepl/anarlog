@@ -960,14 +960,11 @@ impl TemplatesView {
             Selection::Mine(id) => Some(id.clone()),
             Selection::Auto => None,
         };
-        list::list_row(key, selected, subtitle.is_some(), colors)
-            .a11y_row(
-                match subtitle {
-                    Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                    None => title.clone(),
-                },
-                selected,
-            )
+        let label = match subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(key, label, selected, subtitle.is_some(), colors)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.select(item.clone(), cx);

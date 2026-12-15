@@ -54,7 +54,7 @@ struct Dragged {
 
 impl Render for Dragged {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        list::list_row("dragged-contact", true, false, theme(window)).child(self.label.clone())
+        crate::workspace::nav_item("dragged-contact", true, theme(window)).child(self.label.clone())
     }
 }
 
@@ -242,14 +242,11 @@ impl ContactsList {
         } else {
             colors.muted_foreground.opacity(0.7)
         };
-        list::list_row(group.clone(), active, subtitle.is_some(), colors)
-            .a11y_row(
-                match &subtitle {
-                    Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                    None => title.clone(),
-                },
-                active,
-            )
+        let label = match &subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(group.clone(), label, active, subtitle.is_some(), colors)
             .group(group.clone())
             .relative()
             .overflow_hidden()

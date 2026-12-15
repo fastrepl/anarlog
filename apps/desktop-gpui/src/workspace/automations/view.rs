@@ -973,14 +973,11 @@ impl AutomationsView {
             }
         };
         let (click, menu) = (item.clone(), item.clone());
-        list::list_row(key, selected, subtitle.is_some(), colors)
-            .a11y_row(
-                match &subtitle {
-                    Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
-                    None => title.clone(),
-                },
-                selected,
-            )
+        let label = match &subtitle {
+            Some(subtitle) => SharedString::from(format!("{title}, {subtitle}")),
+            None => title.clone(),
+        };
+        list::list_row(key, label, selected, subtitle.is_some(), colors)
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.focus.focus(window, cx);
                 this.select(click.clone(), cx);
