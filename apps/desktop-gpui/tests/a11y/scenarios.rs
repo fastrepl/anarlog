@@ -1167,7 +1167,7 @@ fn settings_navigation_and_controls_are_named() {
             "Voice",
             "Intelligence",
             "Privacy and data",
-            "Notes and sync, Requires Anarlog Pro",
+            "Sync, Requires Anarlog Pro",
             "Integrations",
             "Folders",
             "Calendar",

@@ -575,6 +575,10 @@ msgstr ""
 msgid "All time"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Allow Accessibility access so dictation can type into other apps."
+msgstr ""
+
 #: src/settings/team/index.tsx
 msgid "Allow anyone-with-the-link sharing"
 msgstr ""
@@ -583,12 +587,24 @@ msgstr ""
 msgid "Allow camera"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Allow microphone access to dictate."
+msgstr ""
+
 #: src/settings/team/index.tsx
 msgid "Allow public indexing"
 msgstr ""
 
 #: src/settings/team/index.tsx
 msgid "Already taken"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Also used for dictation."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Also used for meetings."
 msgstr ""
 
 #: src/workspace/open_note/versions.rs
@@ -1157,6 +1173,10 @@ msgstr ""
 
 #: src/settings/stats/badge-collection.tsx
 msgid "Capture your first conversation. Every collection starts somewhere."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Change"
 msgstr ""
 
 #: src/calendar/components/event-chip.tsx
@@ -2347,8 +2367,16 @@ msgstr ""
 msgid "Dictation"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Dictation needs microphone access"
+msgstr ""
+
 #: src/settings/dictation-shortcut.tsx
 msgid "Dictation shortcut"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts may fall back to Pro cloud transcription."
 msgstr ""
 
 #: src/settings/dictation.tsx
@@ -4294,6 +4322,10 @@ msgstr ""
 msgid "not receiving events"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Not set up"
+msgstr ""
+
 #: src/resource-sharing/share-dialog.tsx
 msgid "Not shared with a Team"
 msgstr ""
@@ -4467,6 +4499,10 @@ msgstr ""
 
 #: src/task/resource-view.tsx
 msgid "Open on GitHub"
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Open Permissions"
 msgstr ""
 
 #: src/crm/enrich-contact.tsx
@@ -6052,6 +6088,10 @@ msgstr ""
 msgid "Sparkle"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Speech-to-text"
+msgstr ""
+
 #: src/settings/general/storage/legacy-cleanup.tsx
 msgid "SQLite migration verification is incomplete"
 msgstr ""
@@ -6338,6 +6378,10 @@ msgstr ""
 
 #: src/onboarding/permissions.tsx
 msgid "System audio enabled"
+msgstr ""
+
+#: src/product/local/view.rs
+msgid "System permissions"
 msgstr ""
 
 #: src/settings/appearance/sidebar-item-fields.tsx
@@ -6664,6 +6708,10 @@ msgstr ""
 
 #: src/calendar/components/apple/permission.tsx
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
+msgstr ""
+
+#: src/product/pages.rs
+msgid "Turn on notifications in Notifications to get this prompt."
 msgstr ""
 
 #: src/settings/dictionary/replacements.tsx

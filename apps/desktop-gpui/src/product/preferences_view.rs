@@ -99,6 +99,7 @@ pub struct PreferencesView {
     status: Option<String>,
     active: bool,
     pub(super) lock_available: bool,
+    pub(super) dictation_access_missing: Vec<crate::platform::permissions::Permission>,
     pub(super) authenticating: bool,
     pub(super) microphones: Vec<String>,
     pub(super) shortcut_capture: Option<ShortcutCapture>,
@@ -218,6 +219,7 @@ impl PreferencesView {
             status: None,
             active: true,
             lock_available: false,
+            dictation_access_missing: Vec::new(),
             authenticating: false,
             microphones: Vec::new(),
             shortcut_capture: None,
@@ -568,6 +570,9 @@ impl PreferencesView {
         }
         if section == "privacy" {
             self.lock_available = crate::platform::device_auth::available(cx);
+        }
+        if section == "dictation" {
+            self.dictation_access_missing = missing_dictation_access();
         }
         if section == "todo" {
             self.load_ticket(cx);
@@ -1336,6 +1341,21 @@ fn camera_background_from_value(value: &str) -> CameraBackground {
         },
         _ => CameraBackground::None,
     }
+}
+
+#[cfg(target_os = "macos")]
+fn missing_dictation_access() -> Vec<crate::platform::permissions::Permission> {
+    use crate::platform::permissions::{NativePermissions, Permission, Status};
+    let permissions = NativePermissions::new(std::sync::Arc::new(anlg_audio_actual::ActualAudio));
+    [Permission::Microphone, Permission::Accessibility]
+        .into_iter()
+        .filter(|permission| matches!(permissions.check(*permission), Status::Denied(_)))
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn missing_dictation_access() -> Vec<crate::platform::permissions::Permission> {
+    Vec::new()
 }
 
 impl Drop for PreferencesView {

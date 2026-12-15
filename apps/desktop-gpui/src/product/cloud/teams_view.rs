@@ -3181,7 +3181,7 @@ impl TeamsView {
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         // Upcoming bot attendance needs an enterprise capture server, which the native app
-        // has no configuration for, so it never counts towards the Admin section.
+        // has no configuration for, so it never counts towards the Policies section.
         if !(caps.manage_policies || caps.custom_subdomain || caps.view_usage) {
             return None;
         }
@@ -3284,7 +3284,6 @@ impl TeamsView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(small("Policies", cx))
                         .child(note("These rules apply to every member. Sharing changes fail closed on the server.", cx)),
                 )
                 .child(controls::setting_row(
@@ -3469,7 +3468,7 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_8()
-                .child(controls::section_title(i18n::t("Admin", cx)))
+                .child(controls::section_title(i18n::t("Policies", cx)))
                 .children(policy)
                 .children(domain)
                 .children(usage),
