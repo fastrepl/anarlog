@@ -2202,8 +2202,6 @@ impl PreferencesView {
             .into_any_element()
     }
 
-    /// The dictation shortcut's recorder with the macOS Fn / Globe and Right Command picks, on
-    /// Dictation and on Shortcuts.
     fn dictation_shortcut_control(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let assigned_shortcut = crate::dictation::DictationStatus::global(cx)
             .and_then(|status| status.read(cx).assigned_shortcut.clone());
@@ -2322,8 +2320,6 @@ impl PreferencesView {
             })
     }
 
-    /// Every keyboard shortcut in one place: the two that work in any app, which can be changed
-    /// here, then the app's fixed keys.
     pub(super) fn shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let colors = theme(window);
         let pro = super::account::is_pro(cx);
@@ -2835,15 +2831,10 @@ impl PreferencesView {
 
 const SHIFT: u8 = 1;
 const ALT: u8 = 2;
-/// ⌘ on macOS and Ctrl elsewhere, like GPUI's `secondary` modifier.
 const SECONDARY: u8 = 4;
 
-/// A built-in shortcut: what it does, its modifiers and its key.
 type FixedShortcut = (&'static str, u8, &'static str);
 
-/// The app's built-in shortcuts by where they work, for Settings › Shortcuts. Keep these in step
-/// with the workspace bindings in `native_events.rs`, the note's keys in `workspace/shell.rs`
-/// and the editor's in `editor/input.rs`.
 const FIXED_SHORTCUTS: [(&str, &[FixedShortcut]); 3] = [
     (
         "In Anarlog",
@@ -2890,8 +2881,6 @@ const FIXED_SHORTCUTS: [(&str, &[FixedShortcut]); 3] = [
     ),
 ];
 
-/// Key caps for a fixed shortcut in the platform's modifier order: ⌥⇧⌘ on macOS, Ctrl+Alt+Shift
-/// elsewhere.
 fn fixed_keys(modifiers: u8, key: &str) -> Vec<String> {
     let mac = cfg!(target_os = "macos");
     let order = if mac {
