@@ -33,6 +33,8 @@ use gpui::{
 };
 
 const WINDOW: (f32, f32) = (910., 600.);
+/// The star leading Home's Star on GitHub button.
+const STAR_PROMPT_STAR: (f32, f32) = (710., 79.);
 
 fn main() {
     let Some(out) = std::env::var_os("ANLG_SCREENS_DIR").map(PathBuf::from) else {
@@ -196,6 +198,10 @@ fn main() {
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("sync-versions") {
         sync_versions(&mut cx, window, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("star-prompt") {
+        star_prompt(&mut cx, window, &out);
         return;
     }
 
@@ -509,6 +515,64 @@ fn language_chips(
 /// A note header with view tabs: the title keeps its place on every tab, and a long title ends
 /// in an ellipsis before the tabs or actions give way, beside the docked chat and at the
 /// windows' minimum widths.
+/// Home's GitHub star card, which the fictional library's three finished meetings bring up:
+/// Star on GitHub at rest, then frame by frame its star filling in under the pointer and the
+/// starring pop with small stars, up to GitHub opening and the card leaving.
+fn star_prompt(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    let frame = |cx: &mut HeadlessAppContext, event: PlatformInput| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            window.dispatch_event(event, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    let step = Duration::from_millis(40);
+    capture(cx, window, out, "star-prompt-rest");
+    frame(
+        cx,
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position: point(px(STAR_PROMPT_STAR.0), px(STAR_PROMPT_STAR.1)),
+            pressed_button: None,
+            modifiers: Modifiers::default(),
+        }),
+    );
+    for at in (0..=320).step_by(40) {
+        capture(cx, window, out, &format!("star-prompt-hover-{at:03}ms"));
+        cx.advance_clock(step);
+        cx.run_until_parked();
+    }
+    let position = point(px(STAR_PROMPT_STAR.0), px(STAR_PROMPT_STAR.1));
+    frame(
+        cx,
+        PlatformInput::MouseDown(MouseDownEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+            first_mouse: false,
+        }),
+    );
+    frame(
+        cx,
+        PlatformInput::MouseUp(MouseUpEvent {
+            button: MouseButton::Left,
+            position,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }),
+    );
+    for at in (0..=480).step_by(40) {
+        capture(cx, window, out, &format!("star-prompt-click-{at:03}ms"));
+        cx.advance_clock(step);
+        cx.run_until_parked();
+    }
+}
+
 fn header_tabs(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -3107,12 +3171,14 @@ fn finish_onboarding(runtime: &RuntimeHandle) {
             .execute(services.db.pool())
             .await
             .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
-            sqlx::query(
-                "INSERT INTO app_settings (id, value_json) VALUES ('github_star_prompt_answered', 'true')",
-            )
-            .execute(services.db.pool())
-            .await
-            .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            if std::env::var("ANLG_SCREENS_ONLY").as_deref() != Ok("star-prompt") {
+                sqlx::query(
+                    "INSERT INTO app_settings (id, value_json) VALUES ('github_star_prompt_answered', 'true')",
+                )
+                .execute(services.db.pool())
+                .await
+                .map_err(|error| ServiceError::Failed(error.to_string().into()))?;
+            }
             Ok(())
         })
         .unwrap();

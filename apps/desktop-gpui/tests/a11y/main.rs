@@ -521,11 +521,17 @@ impl Harness {
 
     /// A pointer wheel at `position`; negative `y` moves the content up.
     pub fn wheel(&self, position: gpui::Point<gpui::Pixels>, y: f32) {
+        self.swipe(position, y, gpui::TouchPhase::Moved);
+    }
+
+    /// A trackpad scroll in one phase of a gesture: Started and Ended bracket the fingers being
+    /// down, and macOS sends a flick's coast as Moved after Ended.
+    pub fn swipe(&self, position: gpui::Point<gpui::Pixels>, y: f32, phase: gpui::TouchPhase) {
         self.pointer([gpui::PlatformInput::Scroll(gpui::ScrollEvent {
             position,
             delta: gpui::ScrollDelta::Pixels(point(px(0.), px(y))),
             modifiers: gpui::Modifiers::default(),
-            touch_phase: gpui::TouchPhase::Moved,
+            touch_phase: phase,
             source: gpui::ScrollSource::Pointer,
         })]);
     }

@@ -109,6 +109,9 @@ pub struct WorkspaceView {
     /// A New note waiting for the open note's title to save, with whether it records and who
     /// waits for it; newer navigation replaces it.
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>)>,
+    /// New's microphone read before it makes the note: a newer note drops it, and it makes none
+    /// once the page has changed.
+    dock_create: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
     pub(super) dirty: HashSet<SessionId>,
@@ -628,6 +631,7 @@ impl WorkspaceView {
             resizing: false,
             pending: None,
             pending_create: None,
+            dock_create: None,
             titles: HashMap::new(),
             title_order: VecDeque::new(),
             dirty: HashSet::new(),
@@ -1586,6 +1590,34 @@ impl WorkspaceView {
         self.create_note(listen, None, cx);
     }
 
+    /// The dock's New: records when meeting detection sees another app on the microphone as it
+    /// is clicked, as in a call, and otherwise only makes the note.
+    pub fn create_from_dock(&mut self, cx: &mut Context<Self>) {
+        let policy = crate::meeting::automation::MeetingAutomation::global(cx)
+            .map(|automation| automation.read(cx).prefs().detection())
+            .filter(|policy| policy.enabled);
+        let Some((policy, apps)) = policy.zip(crate::meeting::schedule::apps::installed(cx)) else {
+            return self.create(false, cx);
+        };
+        let route = self.current_route();
+        let on_mic = cx.background_spawn(async move { apps.mic_apps().await });
+        self.dock_create = Some(cx.spawn(async move |this, cx| {
+            let listen = match on_mic.await {
+                Ok(apps) => apps.iter().any(|app| policy.tracks(&app.id)),
+                Err(error) => {
+                    tracing::warn!(%error, "failed to read microphone usage");
+                    false
+                }
+            };
+            this.update(cx, |this, cx| {
+                if this.current_route() == route {
+                    this.create(listen, cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
     /// Makes a note that records, answering with it once it is created and asked to record.
     pub fn create_meeting(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<SessionId> {
         let (created, answer) = oneshot::channel();
@@ -1602,6 +1634,7 @@ impl WorkspaceView {
         if !self.ready {
             return;
         }
+        self.dock_create = None;
         // A title not yet committed is saved first, as leaving the note does.
         if !self.creating
             && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
