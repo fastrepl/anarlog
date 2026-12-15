@@ -460,7 +460,7 @@ pub fn save_failed(value: &Value, cx: &mut App) {
 }
 
 pub fn lock_app(cx: &mut App) {
-    super::toasts::stop_countdowns(cx);
+    super::toasts::hide_for_lock(cx);
     let (revealed, locked_notes) = update(cx, |lock| {
         lock.on(Event::Lock);
         let locked_notes = lock.locked_notes.clone();

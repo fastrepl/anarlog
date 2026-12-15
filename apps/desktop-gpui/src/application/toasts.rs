@@ -561,17 +561,14 @@ impl Toasts {
     }
 }
 
-/// Stops every running countdown at once. The app lock calls it: a window it hides may not draw
-/// again to hide the stack, and a countdown must not act behind the lock.
-pub(crate) fn stop_countdowns(cx: &mut App) {
+/// Hides the app's stack at once, as the main window does behind its lock gate when it next
+/// draws. A window the lock hides may not draw again, and nothing may time out or count down
+/// behind the lock.
+pub(crate) fn hide_for_lock(cx: &mut App) {
     let Some(store) = cx.try_global::<ToastStore>().map(|store| store.0.clone()) else {
         return;
     };
-    store.update(cx, |toasts, cx| {
-        toasts.stop_countdowns();
-        toasts.run_timers(Instant::now());
-        cx.notify();
-    });
+    store.update(cx, |toasts, cx| toasts.set_hidden(true, cx));
 }
 
 /// What's left of a showing toast's timer, held while the pointer rests on the stack.
@@ -1173,7 +1170,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn locking_the_app_stops_a_countdown_without_a_redraw(cx: &mut gpui::TestAppContext) {
+    fn locking_the_app_holds_the_toasts_without_a_redraw(cx: &mut gpui::TestAppContext) {
         let start = cx.executor().now();
         let store = cx.update(|cx| {
             let store = install(cx);
@@ -1196,12 +1193,14 @@ mod tests {
 
         cx.update(crate::application::lock::lock_app);
 
-        let acted = cx.update(|cx| {
+        // Neither the countdown nor the toast's own timeout runs out behind the lock.
+        let (acted, showing) = cx.update(|cx| {
             store.update(cx, |toasts, _| {
-                toasts.expire(start + Duration::from_secs(3)).len()
+                let acted = toasts.expire(start + Duration::from_secs(10)).len();
+                (acted, toasts.showing("update"))
             })
         });
-        assert_eq!(acted, 0);
+        assert_eq!((acted, showing), (0, true));
     }
 
     #[test]
