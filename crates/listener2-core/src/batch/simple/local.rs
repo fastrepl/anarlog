@@ -33,12 +33,25 @@ pub(super) const MAX_LOCAL_BATCH_CHANNELS: usize = 8;
 const SONIQO_SPEECH_REDEMPTION_TIME: Duration = Duration::from_millis(150);
 /// About −80 dBFS: digital silence or dither, with no speech for VAD to find.
 const SILENT_WINDOW_MAX_RMS: f64 = 0.0001;
+/// Same −80 dBFS line for a whole channel's loudest sample: below it the
+/// channel never left digital silence or dither.
+const SILENT_CHANNEL_MAX_PEAK: f32 = 0.0001;
 pub(super) const LOCAL_BATCH_CANCELLED: &str = "Local transcription was cancelled.";
 
 #[derive(Debug)]
 pub(in crate::batch) struct ResampledChannelFile {
     pub(in crate::batch) file: tempfile::NamedTempFile,
     pub(in crate::batch) sample_count: usize,
+    /// Largest absolute sample after resampling.
+    pub(in crate::batch) peak_amplitude: f32,
+}
+
+impl ResampledChannelFile {
+    /// No sample rises above digital silence or dither, so the channel holds
+    /// nothing a speech model could transcribe.
+    pub(in crate::batch) fn is_digital_silence(&self) -> bool {
+        self.peak_amplitude < SILENT_CHANNEL_MAX_PEAK
+    }
 }
 
 #[cfg(test)]
@@ -126,6 +139,7 @@ where
         .map_err(|e: anlg_audio_utils::Error| e.to_string())?;
     let mut stereo_difference = 0.0f64;
     let mut stereo_samples = 0usize;
+    let mut peaks = vec![0.0f32; channel_count];
 
     let info = anlg_audio_utils::for_each_resampled_channel_block::<_, anlg_audio_utils::Error>(
         source,
@@ -134,9 +148,10 @@ where
             if is_cancelled() {
                 return Err(std::io::Error::other(LOCAL_BATCH_CANCELLED).into());
             }
-            for (writer, channel) in writers.iter_mut().zip(channels) {
+            for ((writer, peak), channel) in writers.iter_mut().zip(&mut peaks).zip(channels) {
                 for sample in *channel {
                     writer.write_sample(*sample)?;
+                    *peak = peak.max(sample.abs());
                 }
             }
             if channels.len() == 2 {
@@ -175,9 +190,11 @@ where
 
     Ok(files
         .into_iter()
-        .map(|file| ResampledChannelFile {
+        .zip(peaks)
+        .map(|(file, peak_amplitude)| ResampledChannelFile {
             file,
             sample_count: info.frame_count,
+            peak_amplitude,
         })
         .collect())
 }
@@ -1275,6 +1292,7 @@ mod cancellation_tests {
             channel: ResampledChannelFile {
                 file,
                 sample_count: 3,
+                peak_amplitude: 1.0,
             },
         };
         let mut calls = 0usize;
@@ -1356,6 +1374,7 @@ mod empty_on_speech_tests {
             channel: ResampledChannelFile {
                 file,
                 sample_count: samples.len(),
+                peak_amplitude: 1.0,
             },
         };
         let mut coverage = CoverageCounts::default();

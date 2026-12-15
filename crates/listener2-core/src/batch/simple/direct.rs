@@ -339,6 +339,16 @@ pub(super) async fn run_channel_split_batch<A: BatchSttAdapter>(
             }
             .into());
         }
+        // Whisper answers pure silence with invented words ("you", "Thank
+        // you"), so a channel nobody spoke on (a muted mic, an in-person
+        // meeting's system audio) is not uploaded and stays empty.
+        if channel_file.is_digital_silence() {
+            responses.push(Response {
+                metadata: serde_json::Value::Null,
+                results: Results { channels: vec![] },
+            });
+            continue;
+        }
         let mut channel_params = params.clone();
         channel_params.file_path = channel_file.file.path().to_string_lossy().into_owned();
         let output =

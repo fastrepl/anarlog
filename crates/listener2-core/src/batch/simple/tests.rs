@@ -1235,6 +1235,55 @@ async fn stereo_recording_is_uploaded_one_channel_at_a_time() {
 }
 
 #[tokio::test]
+async fn channel_split_skips_a_digitally_silent_channel() {
+    let upload_key = "channel-split-skips-silent-channel";
+    let _ = take_channel_uploads(upload_key);
+    let source = tempfile::Builder::new().suffix(".wav").tempfile().unwrap();
+    // Speech on the mic, nothing on system audio (an in-person meeting).
+    write_stereo_test_wav(source.path(), TARGET_SAMPLE_RATE as usize, 0.25, 0.0);
+
+    let params = BatchParams {
+        session_id: "channel-split-silent-test".to_string(),
+        provider: super::super::BatchProvider::Groq,
+        file_path: source.path().to_string_lossy().into_owned(),
+        model: None,
+        base_url: "https://api.groq.com/openai/v1".to_string(),
+        api_key: upload_key.to_string(),
+        languages: vec![anlg_language::ISO639::En.into()],
+        keywords: vec![],
+        num_speakers: None,
+        min_speakers: None,
+        max_speakers: None,
+        known_speakers: vec![],
+    };
+    let listen_params = owhisper_interface::ListenParams {
+        channels: 2,
+        ..Default::default()
+    };
+
+    let output = run_channel_split_batch::<ChannelLevelAdapter>(
+        Arc::new(super::super::test_fixtures::NeverCancelled),
+        "channel-level",
+        params,
+        listen_params,
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        take_channel_uploads(upload_key).len(),
+        1,
+        "the silent channel is not uploaded"
+    );
+    let channels = &output.response.results.channels;
+    assert_eq!(channels.len(), 2, "the silent channel keeps its index");
+    assert_eq!(channels[0].alternatives[0].transcript, "mic");
+    assert!(channels[1].alternatives[0].words.is_empty());
+    assert!(channels[1].alternatives[0].transcript.is_empty());
+}
+
+#[tokio::test]
 async fn channel_split_stops_before_uploading_when_cancelled() {
     struct AlwaysCancelled;
     impl crate::BatchRuntime for AlwaysCancelled {
