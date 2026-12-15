@@ -273,6 +273,7 @@ pub const PAGES: &[Page] = &[
         "Sync",
         "product/RefreshIcon.svg",
         &[
+            "Notes and sync",
             "Cloud sync",
             "Devices",
             "Sync now",
@@ -353,7 +354,12 @@ pub const PAGES: &[Page] = &[
         "Account",
         "Team",
         "product/UserGroupIcon.svg",
-        &["Teams", "Members", "Join automatically with a work email"],
+        &[
+            "Teams",
+            "Members",
+            "Join automatically with a work email",
+            "Policies",
+        ],
         true,
     ),
     page_entry(
@@ -664,6 +670,8 @@ mod tests {
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("data location"), ["privacy"]);
         assert_eq!(found("speech-to-text"), ["dictation"]);
+        assert_eq!(found("notes and sync"), ["sync"]);
+        assert_eq!(found("policies"), ["team"]);
         assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
