@@ -219,11 +219,7 @@ struct Panel {
     auto_join: Load<AutoJoin>,
     auto_join_error: Option<String>,
     domains: Load<Arc<[client::Domain]>>,
-    /// Counts domain list loads; only the latest applies, so a load that started before a
-    /// change cannot undo it.
     domain_loads: u64,
-    /// TXT records from Add domain, Verify and Check again, so a row waiting on DNS keeps
-    /// showing what to publish.
     records: Vec<client::DomainClaim>,
     new_domain: Entity<TextInput>,
     name: Entity<TextInput>,
@@ -240,8 +236,6 @@ struct Panel {
 }
 
 impl Panel {
-    /// Keeps a claim's TXT record, and shows the claim's domain and status before the list
-    /// reloads.
     fn keep_record(&mut self, claim: client::DomainClaim) {
         if let Some(Ok(domains)) = &self.domains {
             let claimed = client::Domain {
@@ -348,7 +342,6 @@ impl TeamsView {
         this
     }
 
-    /// Expands the Advanced group, as a settings search naming a row in it does.
     pub fn open_advanced(&mut self, cx: &mut Context<Self>) {
         if !self.advanced {
             self.advanced = true;
@@ -1000,7 +993,6 @@ impl TeamsView {
         self.mutate(Busy::Billing, open, |_, (), _| {}, cx);
     }
 
-    /// Runs an auto-join change: its error shows in that section, and the panel reloads.
     fn auto_join_task<T: 'static>(
         &mut self,
         busy: Busy,
@@ -1037,7 +1029,6 @@ impl TeamsView {
         let Some(panel) = &self.panel else {
             return;
         };
-        // Turning it on with no domains yet starts with the owner's work email domain.
         let no_domains = panel
             .domains
             .as_ref()
@@ -1074,7 +1065,6 @@ impl TeamsView {
         );
     }
 
-    /// Claims a domain, or checks a claimed one, through the API's DNS TXT lookup.
     fn verify_auto_join_domain(&mut self, domain: Arc<str>, cx: &mut Context<Self>) {
         let Some(panel) = &self.panel else {
             return;
@@ -1104,7 +1094,6 @@ impl TeamsView {
             Busy::Domain,
             async move { client::verify_domain(&*calls, &id, &domain).await },
             move |panel, claim, cx| {
-                // A domain typed while this one was being added stays in the field.
                 panel.new_domain.update(cx, |input, cx| {
                     if input.buffer.text.trim().to_lowercase() == submitted {
                         input.set_text(String::new(), cx);
@@ -1519,8 +1508,6 @@ pub(super) fn button(
         })
 }
 
-/// The TXT record a domain row still waits on. The list decides the row's status, so a
-/// cached record from an earlier verification never marks a reclaimed domain verified.
 fn waiting_record<'a>(
     domain: &client::Domain,
     records: &'a [client::DomainClaim],
@@ -2421,7 +2408,6 @@ impl TeamsView {
         .into_any_element()
     }
 
-    /// Email auto-join: the switch, then the domains it covers, each with its verification.
     fn render_auto_join(
         &self,
         panel: &Panel,
@@ -3708,7 +3694,6 @@ mod tests {
     const WORKSPACE: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
     const VIEWER: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
 
-    /// A Team workspace the viewer owns. Calls named in `hold` wait until the test answers.
     struct Cloud {
         hold: &'static [&'static str],
         held: Mutex<Vec<(&'static str, oneshot::Sender<Value>)>>,
@@ -3735,7 +3720,6 @@ mod tests {
             })
         }
 
-        /// Takes the oldest waiting call to `name`.
         fn take(&self, name: &str) -> oneshot::Sender<Value> {
             let mut held = self.held.lock().unwrap();
             let index = held

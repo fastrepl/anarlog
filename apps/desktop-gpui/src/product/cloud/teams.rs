@@ -352,15 +352,12 @@ pub mod client {
         pub require_sso: bool,
     }
 
-    /// Whether email auto-join is on, and the owner's work email domain, which is offered as the
-    /// first domain to verify.
     #[derive(Clone, Debug, PartialEq)]
     pub struct AutoJoin {
         pub domain: Option<Arc<str>>,
         pub enabled: bool,
     }
 
-    /// An email domain the workspace has claimed. Auto-join only uses verified ones.
     #[derive(Clone, Debug, PartialEq)]
     pub struct Domain {
         pub domain: Arc<str>,
@@ -796,7 +793,6 @@ mod tests {
         client,
     };
 
-    /// Creates invitations, but neither email nor the clipboard works.
     #[derive(Default)]
     struct Offline {
         revoked: Mutex<Vec<Value>>,

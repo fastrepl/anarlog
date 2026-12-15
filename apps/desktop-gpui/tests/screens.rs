@@ -4265,7 +4265,6 @@ fn teams_and_sync(
     click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
     capture(cx, window, out, "settings-team-domain-verified");
 
-    // On Pro, automatic joining sits under Advanced: off, then on with its domains in each state.
     let access = format!("get_workspace_access:{northwind}");
     let auto_join = format!("get_workspace_email_auto_join:{northwind}");
     let domains = format!("list_workspace_domains:{northwind}");
@@ -4423,7 +4422,6 @@ const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("cancel-invitation", 453., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
-/// From the bottom of the page: the Advanced toggle, then an unverified domain's Verify button.
 const TEAMS_ADVANCED: Point = (275., 478.);
 const TEAMS_AUTO_JOIN_VERIFY: Point = (756., 408.);
 /// Scroll, then the email domain field and its Verify domain button.
