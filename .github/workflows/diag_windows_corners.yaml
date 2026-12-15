@@ -1,0 +1,91 @@
+# Diagnostic only (diag/corner-renders, ANAR-116): builds the Windows desktop app in release, which
+# compiles GPUI's HLSL with fxc, for main and for the concentric branch with GPUI's corner smoothing
+# patch, then runs each build on the runner and shoots Home and the note menus in light and dark.
+# No secrets, no signing; it uploads only the renders.
+name: diag_windows_corners
+on:
+  push:
+    branches: [diag/corner-renders]
+    paths: [.github/workflows/diag_windows_corners.yaml, .github/diag/corners-windows/**]
+permissions:
+  contents: read
+env:
+  # main at the 2.0.17 freeze.
+  CONTROL_REF: b1fab836909b55b4b5067545138e369bc303015c
+  # proto/concentric-squircle: fix/concentric-corners plus cx.set_corner_smoothing(0.6).
+  SQUIRCLE_REF: 5c423e73342f623457a86cac59b9616a92856fcd
+jobs:
+  shots:
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [control, squircle]
+    runs-on: windows-latest
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    env:
+      SIDE: ${{ matrix.side }}
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - id: ref
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || env.SQUIRCLE_REF }}
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::$SIDE ref '$REF' does not resolve to a commit"
+            exit 1
+          fi
+          echo "$SIDE: $REF -> $sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/out"
+          echo "$REF -> $sha" > "$RUNNER_TEMP/out/build.txt"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.ref.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .diag
+          persist-credentials: false
+          sparse-checkout: |
+            .github/diag/corners
+            .github/diag/corners-windows
+      - uses: $/.github/actions/rust_install
+        with:
+          platform: windows
+      - working-directory: apps/desktop-gpui
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          cargo fetch --locked
+      - if: ${{ matrix.side == 'squircle' }}
+        working-directory: apps/desktop-gpui
+        run: |
+          checkout=$(ls -d "${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/zed-*/053d91c*)
+          patch="$GITHUB_WORKSPACE/.diag/.github/diag/corners/gpui-corner-smoothing.patch"
+          git -C "$checkout" apply "$patch" || git -C "$checkout" apply --ignore-whitespace "$patch"
+          git -C "$checkout" diff --stat
+          grep -c corner_smoothing "$checkout/crates/gpui_windows/src/shaders.hlsl"
+      - working-directory: apps/desktop-gpui
+        env:
+          ANARLOG_CHANNEL: staging
+          VITE_APP_URL: https://anarlog.so
+          VITE_API_URL: https://api.anarlog.so
+        run: cargo build --locked --release --target "$TARGET" 2>&1 | tee "$RUNNER_TEMP/out/build.log" | grep -E "gpui_windows|fxc|shader|warning: gpui|error|Finished" || true; test -f "target/$TARGET/release/desktop-gpui.exe"
+      - shell: pwsh
+        run: |
+          & .diag/.github/diag/corners-windows/windows-shots.ps1 `
+            -Exe "apps/desktop-gpui/target/$env:TARGET/release/desktop-gpui.exe" `
+            -Out "$env:RUNNER_TEMP/out" `
+            -Fixtures "apps/desktop-gpui/tests/screens" `
+            -Seed ".diag/.github/diag/corners/macos/seed_home.py"
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diag-corners-windows-${{ matrix.side }}
+          path: ${{ runner.temp }}/out
+          retention-days: 3
