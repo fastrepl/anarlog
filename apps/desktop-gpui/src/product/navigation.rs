@@ -154,6 +154,7 @@ pub const PAGES: &[Page] = &[
         &[
             "Who can open new meeting notes",
             "Default sharing",
+            "Prepare a brief before meetings",
             "Record scheduled meetings automatically",
             "Start when meeting begins",
             "Open the meeting link when recording starts",
@@ -669,6 +670,7 @@ mod tests {
         assert_eq!(found("global shortcut"), ["shortcuts"]);
         assert_eq!(found("recording shortcut").first(), Some(&"shortcuts"));
         assert_eq!(found("dictation shortcut"), ["shortcuts", "dictation"]);
+        assert_eq!(found("brief"), ["meetings"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
         assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);
