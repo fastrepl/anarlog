@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# SCRATCH (ANAR-106): opens Settings > AI of a debug build in a real window and screenshots its
-# tabs' tooltips, Add model, and a provider and an on-device model being added.
+# SCRATCH (ANAR-106): screenshots a debug build's main window, then its Settings window on
+# General, Team, AI or Voice and Intelligence, and each AI page's Add model.
 #
 #   macos.sh <exe> <out-dir> <seed.py>
 set -uo pipefail
@@ -102,45 +102,39 @@ sleep 15
 quit
 python3 -I "$seed" "$db" | tee "$out/seed.txt"
 
-launch ai ai
-wait_for 'Search settings' 60 ai || echo "::warning::ai: Settings did not show"
-osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$pid"') to true' 2>>"$out/osascript.err" || true
-se 'set position of window 1 to {40, 60}'
-se 'set size of window 1 to {1180, 880}'
-sleep 5
-away
-shot macos-ai-transcription
+front() {
+  osascript -e 'tell application "System Events" to set frontmost of (first process whose unix id is '"$pid"') to true' 2>>"$out/osascript.err" || true
+  se 'set position of window 1 to {40, 60}'
+  se 'set size of window 1 to {1180, 880}'
+  sleep 5
+  away
+}
 
-hover '*' Transcription
-sleep 2
-shot macos-ai-tooltip-transcription
-hover '*' Intelligence
-sleep 2
-shot macos-ai-tooltip-intelligence
-away
+launch home ""
+wait_for 'Settings' 60 home || echo "::warning::home: the workspace did not show"
+front
+shot macos-home
+quit
 
-click '*' 'Add model'
-shot macos-ai-add-model
-click '*' AssemblyAI
-away
-shot macos-ai-draft-provider
+launch settings app
+wait_for 'Search settings' 60 settings || echo "::warning::settings: Settings did not show"
+front
+shot macos-settings-general
 
-click '*' 'Add model'
-sleep 1
-if center '*' AssemblyAI; then pointer scroll "$cx" "$cy" -60; fi
-sleep 2
-shot macos-ai-add-model-on-device
-click '*' Whisper prefix || click '*' Parakeet prefix || se 'key code 53'
-away
-sleep 1
-shot macos-ai-draft-model
-se 'key code 53'
-
-click '*' Intelligence
-away
-shot macos-ai-intelligence
-click '*' 'Add model'
-away
-shot macos-ai-intelligence-add-model
+click '*' Team && away && shot macos-settings-team
+click '*' AI && away && shot macos-settings-ai
+for page in Voice Intelligence; do
+  name=$(tr '[:upper:]' '[:lower:]' <<<"$page")
+  if click '*' "$page"; then
+    away
+    shot "macos-settings-$name"
+    if click '*' 'Add model'; then
+      away
+      shot "macos-settings-$name-add-model"
+      se 'key code 53'
+      sleep 1
+    fi
+  fi
+done
 se 'get entire contents of window 1' >"$out/ax-final.txt"
 quit

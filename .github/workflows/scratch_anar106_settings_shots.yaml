@@ -1,11 +1,12 @@
 # SCRATCH (ANAR-106, never merged): builds the desktop app from this branch on macOS, opens
-# Settings > AI in a real window, hovers its tabs and adds models, and uploads the screenshots.
+# its main and Settings windows in a real window, and uploads the screenshots.
 name: Scratch ANAR-106 settings shots
 
 on:
   push:
     branches:
       - scratch/anar-106-settings-shots
+      - scratch/anar-106-settings-shots-before
 
 permissions:
   contents: read
