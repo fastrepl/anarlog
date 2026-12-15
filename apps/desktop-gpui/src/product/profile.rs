@@ -51,7 +51,6 @@ pub struct ProfileCard {
     runtime: RuntimeHandle,
     human_id: Option<Arc<str>>,
     inputs: Vec<(&'static str, &'static str, Entity<TextInput>)>,
-    /// The contact's Contacts memo, which the card keeps as it is.
     memo: String,
     organizations: Vec<(String, String)>,
     organization: String,
@@ -198,8 +197,6 @@ impl ProfileCard {
         .detach();
     }
 
-    /// The card's name, else its contact email: what its avatar and the sidebar's identity row
-    /// show.
     pub fn label(&self, cx: &gpui::App) -> String {
         ["name", "email"]
             .into_iter()
@@ -298,7 +295,6 @@ fn initials(label: &str) -> String {
         .to_uppercase()
 }
 
-/// A round avatar with `label`'s initials, or a person when there is no name or email yet.
 pub fn avatar(label: &str, size: f32, colors: &Theme) -> Div {
     let initials = initials(label);
     div()
@@ -550,7 +546,6 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
-        // The card no longer shows the Contacts memo, so its saves must carry the stored one.
         futures::executor::block_on(async {
             runtime
                 .submit(|services| async move {

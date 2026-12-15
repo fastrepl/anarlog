@@ -388,7 +388,6 @@ impl Harness {
         self.scroll_at(point(px(600.), px(300.)), y);
     }
 
-    /// A pointer wheel at `position`; negative moves the content up.
     pub fn scroll_at(&self, position: gpui::Point<gpui::Pixels>, y: f32) {
         let window: AnyWindowHandle = self.window.into();
         self.app.update(|cx| {

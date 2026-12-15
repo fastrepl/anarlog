@@ -200,7 +200,6 @@ impl Account {
         self.paid_workspace().map(|workspace| workspace.tier)
     }
 
-    /// The workspace whose seat gives the account its best paid plan.
     pub fn paid_workspace(&self) -> Option<&Workspace> {
         self.workspaces
             .iter()
@@ -229,9 +228,6 @@ impl Account {
         })
     }
 
-    /// Whether Plan and billing has a plan change to offer: on Free, in a personal trial, or once
-    /// it has ended. A workspace seat or a paid personal plan has nothing to compare, and neither
-    /// is known until the workspaces have loaded.
     pub fn can_change_plan(&self, now: i64) -> bool {
         let billing = self.billing(now);
         self.workspaces.is_some()
@@ -239,8 +235,6 @@ impl Account {
             && (!billing.is_paid || billing.is_trialing || billing.is_paused)
     }
 
-    /// Whether Plan and billing offers free months for invites: signed out, or signed in
-    /// without a paid workspace seat once the workspaces have loaded.
     pub fn earns_referral_months(&self) -> bool {
         (!self.signed_in() || self.workspaces.is_some()) && self.workspace_tier().is_none()
     }

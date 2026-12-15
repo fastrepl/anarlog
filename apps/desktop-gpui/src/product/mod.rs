@@ -829,7 +829,6 @@ impl ProductPane {
             })
             .children(groups.into_iter().map(|(group, pages)| {
                 let group_label = crate::i18n::t_resolved(group, cx);
-                // The identity row heads the account's pages in place of a group label.
                 let identity = (group == "Account" && !searching)
                     .then(|| self.identity_row(&account, colors, cx));
                 div()
@@ -908,8 +907,6 @@ impl ProductPane {
             )
     }
 
-    /// The account's name and email at the head of the sidebar, opening Profile; signed out, it
-    /// offers sign-in under the local profile's name.
     fn identity_row(
         &self,
         account: &account::Account,

@@ -491,8 +491,6 @@ impl ProductPane {
         .detach();
     }
 
-    /// The account's contact card, which the Profile page edits and the sidebar's identity row
-    /// names. While sign-in is in progress the card waits for the new account.
     pub(super) fn profile(
         &mut self,
         account: &Account,
@@ -538,7 +536,6 @@ impl ProductPane {
         let signed_in = account.signed_in();
         let pro = account.is_pro(now);
         Some(match self.active.id {
-            // Signed out, signing in comes first; signed in, the card leads and sign-in follows.
             "profile" => {
                 let card = self.profile(&account, cx);
                 let sign_in = self.account(&account, colors, cx);

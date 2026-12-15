@@ -905,7 +905,6 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         ("Templates", Route::Templates),
     ] {
         app.open(Route::settings("app"));
-        // Library is the sidebar's last group, below the fold of the test window.
         app.scroll_at(gpui::point(gpui::px(100.), gpui::px(400.)), -600.);
         let tree = app.tree();
         let row = tree

@@ -391,7 +391,6 @@ pub const PAGES: &[Page] = &[
     ),
 ];
 
-/// The sidebar's groups, top to bottom. PAGES keeps Cmd-K's order, with General first.
 pub const GROUPS: &[&str] = &["Account", "App", "Recording", "AI", "Data", "Library"];
 
 /// Search terms of the rows each page keeps under its collapsed Advanced group.
