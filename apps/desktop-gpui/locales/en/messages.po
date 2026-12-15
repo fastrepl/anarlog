@@ -2438,6 +2438,10 @@ msgstr "Download"
 msgid "Download recovery key (.txt)"
 msgstr "Download recovery key (.txt)"
 
+#: src/product/providers.rs
+msgid "Downloading"
+msgstr "Downloading"
+
 #. placeholder {0}: activeDownloads.length
 #: src/sidebar/toast/registry.tsx
 msgid "Downloading {0} models"
@@ -4656,6 +4660,10 @@ msgstr "Phone"
 #: src/services/camera-guidance.tsx
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
+
+#: src/product/providers.rs
+msgid "Pick a model to download."
+msgstr "Pick a model to download."
 
 #: src/contacts/contact-page-header.tsx
 msgid "Pin"
