@@ -51,7 +51,6 @@ pub struct ProfileCard {
     runtime: RuntimeHandle,
     human_id: Option<Arc<str>>,
     inputs: Vec<(&'static str, &'static str, Entity<TextInput>)>,
-    memo: String,
     organizations: Vec<(String, String)>,
     organization: String,
     menu: bool,
@@ -101,7 +100,6 @@ impl ProfileCard {
             runtime,
             human_id: None,
             inputs,
-            memo: String::new(),
             organizations: Vec::new(),
             organization: String::new(),
             menu: false,
@@ -138,7 +136,7 @@ impl ProfileCard {
                     }
                 };
                 let human = execute(
-                    "SELECT name, email, phone, job_title, linkedin_username, memo, organization_id FROM humans WHERE id = ? AND deleted_at IS NULL",
+                    "SELECT name, email, phone, job_title, linkedin_username, organization_id FROM humans WHERE id = ? AND deleted_at IS NULL",
                     vec![json!(id)],
                 )
                 .await
@@ -173,7 +171,6 @@ impl ProfileCard {
                         }
                         input.update(cx, |input, cx| input.set_text(value, cx));
                     }
-                    this.memo = text("memo");
                     this.organization = text("organization_id");
                     this.organizations = organizations
                         .iter()
@@ -241,27 +238,37 @@ impl ProfileCard {
         };
         let values = ["name", "email", "phone", "job_title", "linkedin_username"]
             .map(|key| self.value(key, cx));
-        let memo = self.memo.clone();
         let organization = self.organization.clone();
         let reply = self.runtime.submit(move |services| async move {
             let [name, email, phone, job_title, linkedin] = values;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+            let mut tx = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failure)?;
+            let memo: Option<String> = sqlx::query_scalar("SELECT memo FROM humans WHERE id = ?")
+                .bind(id.as_ref())
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(failure)?;
             anlg_db_app::upsert_personal_contact(
-                &mut connection,
+                &mut tx,
                 &id,
                 &name,
                 &email,
                 &phone,
                 &job_title,
                 &linkedin,
-                &memo,
+                &memo.unwrap_or_default(),
                 &organization,
                 &anlg_db_app::AvatarChange::Keep,
                 &now,
             )
             .await
             .map_err(failure)?;
+            tx.commit().await.map_err(failure)?;
             Ok(())
         });
         self.pending = Some(cx.spawn(async move |this, cx| {
@@ -536,7 +543,7 @@ mod tests {
     use crate::test_support::wait_until;
 
     #[gpui::test]
-    fn an_edit_still_in_its_debounce_is_saved_with_the_stored_memo_when_settings_close(
+    fn an_edit_still_in_its_debounce_keeps_the_latest_memo_when_settings_close(
         cx: &mut TestAppContext,
     ) {
         cx.executor().allow_parking();
@@ -574,6 +581,18 @@ mod tests {
         wait_until(cx.executor(), "the profile card load", || {
             card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
         });
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("UPDATE humans SET memo = 'Met again in Berlin' WHERE id = 'me'")
+                        .execute(services.db.pool())
+                        .await
+                        .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
         card.update(cx, |card, cx| {
             card.inputs[0]
                 .2
@@ -602,7 +621,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(rows[0]["name"], "Ada");
-        assert_eq!(rows[0]["memo"], "Met at the offsite");
+        assert_eq!(rows[0]["memo"], "Met again in Berlin");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }
