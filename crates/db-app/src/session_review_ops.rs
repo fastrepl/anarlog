@@ -1,7 +1,5 @@
 use sqlx::SqliteConnection;
 
-/// Dismisses the session's kept title versions and its memo's kept body versions. A memo usually
-/// shares the session's id, but one a legacy import brought in keeps its own.
 pub async fn resolve_session_note_conflicts(
     conn: &mut SqliteConnection,
     session_id: &str,
@@ -39,9 +37,6 @@ pub async fn resolve_session_conflict(
     Ok(result.rows_affected())
 }
 
-/// Keeps the note body as stored now in its version history, even inside a local editing
-/// session that already has a version, so replacing the whole body (a restore) can be taken
-/// back. A body that is already the newest version, in the same format, is not kept twice.
 pub async fn keep_session_document_version(
     conn: &mut SqliteConnection,
     document_id: &str,

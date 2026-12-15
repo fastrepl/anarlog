@@ -4134,8 +4134,6 @@ fn note_windows(
     settle(cx);
 }
 
-/// A version sync kept from a concurrent edit (`165-versions.sql`): the synced Notes and sync
-/// page without a count of them, then the note's notice and the version shown in its place.
 fn sync_versions(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -4204,7 +4202,6 @@ fn sync_versions(
     });
 }
 
-/// The note's "View" on its kept-version notice.
 const KEPT_VERSION_VIEW: Point = (238., 106.);
 
 fn shoot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: &std::path::Path, name: &str) {

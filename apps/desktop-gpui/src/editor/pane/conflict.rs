@@ -93,9 +93,7 @@ impl EditorPane {
 
     /// Version history's Restore and the banner's "Use the other version": the note becomes
     /// `body` in one undoable edit, and the task ends once that edit is saved (shipping awaits
-    /// the write), so a conflict is only dismissed for content that is stored. The body it
-    /// replaces is saved and kept in version history first: the history keeps one version per
-    /// ten-minute editing session, so the latest edits would otherwise be lost.
+    /// the write), so a conflict is only dismissed for content that is stored.
     pub fn restore(
         &mut self,
         body: Arc<str>,
@@ -167,22 +165,16 @@ impl EditorPane {
         })
     }
 
-    /// Whether the note still shows revision `revision` of the model parsed from `source`. A
-    /// reload replaces the model, which starts again at revision 0.
     fn still_at(&self, revision: u64, source: &Arc<str>) -> bool {
         self.model.as_ref().is_some_and(|model| {
             model.revision == revision && Arc::ptr_eq(&model.document.original, source)
         })
     }
 
-    /// A stored body as the editor opens it, for a read-only preview such as another device's
-    /// version of the note.
     pub fn stored_document(body: Arc<str>, format: &str) -> Result<Document, String> {
         Document::parse(stored_prosemirror(body, format)?)
     }
 
-    /// `document` read-only, as another version of `memo`'s note: its images and files resolve
-    /// through the memo's attachments.
     pub fn preview_of(
         memo: &Entity<EditorPane>,
         document: Document,
@@ -212,7 +204,6 @@ impl EditorPane {
         preview
     }
 
-    /// Copies the whole document, as Select All then Copy would.
     pub fn copy_all(&mut self, cx: &mut Context<Self>) {
         if let Some(model) = &mut self.model {
             model.selection = Selection {
@@ -466,8 +457,6 @@ mod tests {
             })
         });
 
-        // Version history keeps one body per ten-minute editing session, so a restore once
-        // replaced the session's latest edits without keeping them anywhere.
         let kept = || {
             execute(
                 &runtime,

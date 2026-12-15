@@ -1,7 +1,6 @@
-//! Versions of the note that sync kept from a concurrent edit: a quiet notice above the note,
-//! the kept version shown in place of the note's body, and the version history dialog
-//! (shipping's `session/components/version-history-dialog.tsx`). A memo save that lost to
-//! another revision keeps shipping's conflict banner.
+//! Shipping's sync conflict banner and version history dialog
+//! (`session/components/{note-conflict-banner,version-history-dialog}.tsx`, with the data
+//! from `session/queries/conflicts.ts`).
 
 use std::sync::Arc;
 
@@ -27,10 +26,6 @@ use crate::{
     ui::theme::{MEDIUM, Theme, radius},
 };
 
-/// Every version sync kept for the note, dismissed and restored ones included so version
-/// history still lists them. Titles key off the session and bodies off the note's memo, whose
-/// id is usually the session's but not for a note a legacy import brought in. Open versions
-/// carry the note's current value to compare with.
 const CONFLICTS_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_json,
     c.created_at, c.resolved_at, COALESCE(note.body_format, 'prosemirror_json') AS body_format,
     CASE WHEN c.resolved_at IS NULL THEN
@@ -60,11 +55,8 @@ struct Conflict {
     at_ms: i64,
     value: Arc<str>,
     body_format: Arc<str>,
-    /// This device's own edit, kept when a later edit from another device replaced it.
     from_here: bool,
-    /// Dismissed or restored. Version history still lists it.
     resolved: bool,
-    /// The note already holds all of it, so there is nothing to offer.
     redundant: bool,
 }
 
@@ -82,7 +74,7 @@ struct Entry {
 pub(super) enum VersionOperation {
     #[default]
     Idle,
-    /// Dismissing the note's open versions ("Keep this version" or the notice's Dismiss).
+    /// Dismissing all unresolved sync conflicts ("Keep this version").
     ResolvingConflicts { generation: u64, session: SessionId },
     /// Replacing the title with the conflicting value and dismissing that conflict.
     RestoringTitleConflict { generation: u64, session: SessionId },
@@ -120,11 +112,9 @@ impl VersionOperation {
     }
 }
 
-/// The open note's kept versions, the one shown in place of its body, and its version history
-/// dialog.
+/// The open note's unresolved sync conflicts and its version history dialog.
 #[derive(Default)]
 pub(super) struct Versions {
-    /// Newest edit first.
     conflicts: Vec<Conflict>,
     viewing: Option<Viewing>,
     cancel: CancellationToken,
@@ -164,14 +154,12 @@ impl Versions {
         true
     }
 
-    /// Versions still open that the note doesn't already hold, newest first.
     fn kept(&self) -> impl Iterator<Item = &Conflict> {
         self.conflicts
             .iter()
             .filter(|conflict| !conflict.resolved && !conflict.redundant)
     }
 
-    /// Stops showing a version once it was restored, and closes the view when nothing is left.
     fn settle_viewing(&mut self, id: &str) {
         if let Some(viewing) = &mut self.viewing {
             viewing.title.take_if(|conflict| conflict.id.as_ref() == id);
@@ -199,11 +187,9 @@ impl Versions {
     }
 }
 
-/// A kept version shown in place of the note's body: the newest kept title and body.
 struct Viewing {
     title: Option<Conflict>,
     body: Option<(Conflict, Entity<EditorPane>)>,
-    /// The version whose Copy was pressed last.
     copied: Option<Arc<str>>,
     focus: FocusHandle,
     return_focus: Option<FocusHandle>,
@@ -354,8 +340,7 @@ impl NoteView {
         self.keep_this_version(cx);
     }
 
-    /// "Keep this version" and the notice's Dismiss: the shown note stays, and its open versions
-    /// are marked dismissed. Nothing is deleted; version history still lists them.
+    /// "Keep this version": the shown note stays; its open conflicts are dismissed.
     pub(super) fn keep_this_version(&mut self, cx: &mut Context<Self>) {
         if self.versions.is_busy() || self.is_writers_paused_or_closing() {
             return;
@@ -387,7 +372,7 @@ impl NoteView {
         );
     }
 
-    /// "Use the other version": the newest kept value replaces the shown one.
+    /// "Use the other version": the newest conflicting value replaces the shown one.
     fn use_other_version(&mut self, cx: &mut Context<Self>) {
         if self.versions.is_busy() || self.is_writers_paused_or_closing() {
             return;
@@ -402,7 +387,6 @@ impl NoteView {
         }
     }
 
-    /// Opens the newest kept title and body in place of the memo.
     pub(super) fn view_kept_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select_tab(super::NoteTab::Memos, cx);
         let memo = self.memo();
@@ -456,7 +440,6 @@ impl NoteView {
         cx.notify();
     }
 
-    /// The version view's × and Escape: focus goes back where it was before View.
     fn dismiss_kept_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(viewing) = self.versions.viewing.take() {
             if let Some(focus) = viewing.return_focus {
@@ -496,8 +479,6 @@ impl NoteView {
         cx.notify();
     }
 
-    /// A kept version replaces the note's title or body. The replaced body stays in version
-    /// history (see `EditorPane::restore`).
     fn restore_version(&mut self, conflict: Conflict, cx: &mut Context<Self>) {
         if self.versions.is_busy() || self.is_writers_paused_or_closing() {
             return;
@@ -591,7 +572,6 @@ impl NoteView {
         }
     }
 
-    /// Runs a version mutation for the shown note; `done` follows a success.
     fn run_conflict_action(
         &mut self,
         build_op: impl FnOnce(u64) -> VersionOperation,
@@ -668,8 +648,7 @@ impl NoteView {
         cx.notify();
     }
 
-    /// Above the note's content: the conflict banner while a memo save lost to another
-    /// revision, otherwise a quiet notice while sync holds a version the note doesn't have.
+    /// Shipping's `NoteConflictBanner`, above the note's content.
     pub(super) fn conflict_banner(
         &self,
         colors: Theme,
@@ -684,12 +663,12 @@ impl NoteView {
         Some(self.kept_version_notice(colors, cx))
     }
 
-    /// A memo save that lost to another revision has no shipping counterpart; nothing was kept
-    /// yet, so it says so.
     fn save_conflict_banner(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let dark = is_dark(colors);
         let amber: Hsla = rgb(0xf59e0b).into();
         let busy = self.versions.is_busy();
+        // A memo save that lost to another revision has no shipping counterpart; nothing was
+        // kept yet, so it says so.
         let text = "This note was changed somewhere else while you were editing. Your edits are not saved yet.";
         let keep_label = crate::i18n::t("Keep this version", cx);
         let use_other_label = crate::i18n::t("Use the other version", cx);
@@ -766,8 +745,6 @@ impl NoteView {
             .into_any_element()
     }
 
-    /// "Also edited on another device · View ×": sync kept a version the note doesn't have.
-    /// Dismiss marks the note's open versions dismissed; version history still lists them.
     fn kept_version_notice(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let text = crate::i18n::t("Also edited on another device", cx);
         let view_label = crate::i18n::t("View", cx);
@@ -846,8 +823,6 @@ impl NoteView {
             .into_any_element()
     }
 
-    /// The kept version in place of the note's body: its title, then its body read-only, so
-    /// either can be copied from or restored.
     pub(super) fn kept_version_view(
         &self,
         colors: Theme,
@@ -1347,9 +1322,6 @@ fn conflict(row: &Value) -> Option<Conflict> {
     })
 }
 
-/// A kept version adds nothing when the note already holds all of it: the same title or body,
-/// or each of its non-empty blocks, in order, among the note's blocks. Sync keeps a copy
-/// whenever two devices wrote a field at once, even when they wrote the same thing.
 fn already_in_note(version: &str, current: &str, title: bool, body_format: &str) -> bool {
     if version == current {
         return true;
@@ -1380,8 +1352,7 @@ fn already_in_note(version: &str, current: &str, title: bool, body_format: &str)
         .all(|block| current.any(|candidate| candidate == block))
 }
 
-/// The dialog lists the body versions sync kept, dismissed and restored ones included, with
-/// the stored ones, newest first.
+/// The dialog lists the other devices' body versions with the stored ones, newest first.
 fn entries(conflicts: &[Conflict], versions: &[Value]) -> Vec<Entry> {
     let text = |row: &Value, key: &str| Arc::<str>::from(row[key].as_str().unwrap_or_default());
     let mut entries: Vec<Entry> = conflicts
@@ -1528,7 +1499,6 @@ mod tests {
     use super::*;
     use crate::test_support::wait_until;
 
-    /// Dismissed and restored versions stay in history, so dismissing never loses one.
     #[test]
     fn history_lists_kept_body_versions_with_stored_versions_newest_first() {
         block_on(async {
@@ -1622,9 +1592,6 @@ mod tests {
         });
     }
 
-    /// Sync keeps a copy whenever two devices write a field at once, even of the same text, so
-    /// the note once offered versions it already held. A legacy import keeps its memo's own id,
-    /// so the note's body versions are found and dismissed through the memo.
     #[test]
     fn the_notice_offers_only_versions_the_note_lacks() {
         block_on(async {

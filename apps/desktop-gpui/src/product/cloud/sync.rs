@@ -2508,8 +2508,7 @@ fn device(fingerprint: &str) -> Result<&str> {
     Ok(fingerprint)
 }
 
-/// `SyncHealthSection`'s counts: encrypted records this build parked. Versions another
-/// device kept show in their note instead.
+/// `SyncHealthSection`'s counts: encrypted records this build parked.
 async fn health(services: &Services) -> SyncHealth {
     let pool = services.db.pool();
     let parked = sqlx::query_as::<_, (String, i64)>(
