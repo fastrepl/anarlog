@@ -248,11 +248,12 @@ impl ProfileCard {
                 .begin_with("BEGIN IMMEDIATE")
                 .await
                 .map_err(failure)?;
-            let memo: Option<String> = sqlx::query_scalar("SELECT memo FROM humans WHERE id = ?")
-                .bind(id.as_ref())
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(failure)?;
+            let memo: Option<String> =
+                sqlx::query_scalar("SELECT memo FROM humans WHERE id = ? AND deleted_at IS NULL")
+                    .bind(id.as_ref())
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(failure)?;
             anlg_db_app::upsert_personal_contact(
                 &mut tx,
                 &id,

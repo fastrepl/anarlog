@@ -918,6 +918,8 @@ impl ProductPane {
             .user
             .as_ref()
             .and_then(|user| user.email.as_deref())
+            .map(str::trim)
+            .filter(|email| !email.is_empty())
             .map(str::to_owned);
         let name = self
             .profile
