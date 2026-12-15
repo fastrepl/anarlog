@@ -131,6 +131,7 @@ jobs:
           foreach ($mode in @('stall', 'words')) {
             & .diag/.github/diag/recovery-windows/repro.ps1 -Exe $env:EXE -Out "$env:RUNNER_TEMP/out/$mode" -Audio $audio -Mode $mode -Providers .diag/scripts/desktop-e2e-linux
             Get-Process | Where-Object { $_.Path -eq $env:EXE } | Stop-Process -Force -ErrorAction SilentlyContinue
+            Get-CimInstance Win32_Process -Filter "Name = 'python.exe'" | Where-Object { $_.CommandLine -like '*mock_stt.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
             $db = Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter 'app.db' -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($db) { Remove-Item -Recurse -Force $db.Directory.FullName -ErrorAction SilentlyContinue }
           }

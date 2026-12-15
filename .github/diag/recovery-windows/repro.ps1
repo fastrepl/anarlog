@@ -49,7 +49,7 @@ function Launch($tag) {
   if ($script:hwnd -ne [IntPtr]::Zero) { [W]::MoveWindow($script:hwnd, 20, 20, 1200, 800, $true) | Out-Null }
   return ($script:hwnd -ne [IntPtr]::Zero)
 }
-function Kill() {
+function StopApp() {
   if ($script:proc -and -not $script:proc.HasExited) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }
   Start-Sleep -Seconds 3
 }
@@ -128,7 +128,7 @@ $exeInfo = Get-Item $Exe
 Note "exe $($exeInfo.FullName) $($exeInfo.Length) bytes, mode $Mode"
 Get-CimInstance Win32_SoundDevice -ErrorAction SilentlyContinue | ForEach-Object { Note "sound device: $($_.Name) ($($_.Status))" }
 if (Launch 'first') { Start-Sleep -Seconds 12; Shot '00-first-launch' }
-Kill
+StopApp
 $db = Get-ChildItem -Path $env:APPDATA, $env:LOCALAPPDATA -Recurse -Filter 'app.db' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $db) { Check 'seed' 'FAIL' 'no app.db after the first launch'; exit 1 }
 Note "db=$($db.FullName)"
@@ -143,7 +143,7 @@ if (Launch 'record') {
   $recorded = RecordStarts 'baseline'
   if ($recorded) { Start-Sleep -Seconds 75; Shot '02-recording' }
 }
-Kill
+StopApp
 if ($recorded) { Check 'baseline-record' 'PASS' 'a recording started on a clean launch' } else { Check 'baseline-record' 'FAIL' 'a recording did not start on a clean launch, so record checks are inconclusive' }
 if ((Seed pending $db.FullName $Out) -eq 0) {
   Note 'interrupted recording: real'
@@ -176,7 +176,7 @@ $again = RecordStarts 'after-relaunch'
 if ($again) { Check 'record-after-relaunch' 'PASS' 'a new recording started after the relaunch' }
 elseif ($recorded) { Check 'record-after-relaunch' 'FAIL' 'a new recording did not start after the relaunch' }
 else { Check 'record-after-relaunch' 'INCONCLUSIVE' 'no recording started on this runner, even on a clean launch' }
-Kill
+StopApp
 $afterKill = Recovery 'after-kill'
 Note "after kill: $(@($afterKill | Where-Object { $_.Name -like 'anarlog_channel*' }).Count) anarlog_channel files"
 
@@ -184,7 +184,7 @@ if (Launch 'recover-2') {
   Start-Sleep -Seconds 90
   Shot '07-relaunch-90s'
   Dump 'relaunch-90s' | Out-Null
-  Kill
+  StopApp
 }
 $final = Recovery 'final'
 $leaked = @($final | Where-Object { $_.Name -like 'anarlog_channel*' })

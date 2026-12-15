@@ -1,3 +1,4 @@
 [
+  { "side": "control", "ref": "b1fab836909b55b4b5067545138e369bc303015c", "expect": "fail" },
   { "side": "fix", "ref": "fix/recovery-blocks-startup", "expect": "pass" }
 ]
