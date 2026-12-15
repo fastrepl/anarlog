@@ -17,6 +17,7 @@ use crate::{
         },
     },
     ui::{
+        components::{Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{Theme, monospace_font, radius, theme},
     },
@@ -31,6 +32,18 @@ use crate::ui::a11y::Accessible;
 mod antigravity;
 
 impl gpui::Global for ProviderServices {}
+
+/// Asks for the on-device model with this id to be downloaded.
+pub struct DownloadModel(pub String);
+
+/// Counts transcription picks across Settings, so a model picked to download in a Settings that
+/// has since closed is saved only if nothing was picked after it.
+#[derive(Default)]
+struct TranscriptionPicks(u64);
+
+impl gpui::Global for TranscriptionPicks {}
+
+impl gpui::EventEmitter<DownloadModel> for ProviderView {}
 
 /// Shipping's `BillingProvider` runs `configurePaidSettings` each time the account turns paid,
 /// including when the plan loads at launch: a missing transcription provider becomes Anarlog's
@@ -409,7 +422,7 @@ impl Snapshot {
             return Err(failure("Enter a provider ID and model name."));
         }
         if provider == "local" {
-            return Err(failure("Start local models using Manage local models."));
+            return Err(failure("Start local models in Settings > Intelligence."));
         }
         if provider == "local_file" && model == "local-file" {
             return Err(failure("Choose a .bin model"));
@@ -586,6 +599,23 @@ fn folded(kind: ProviderKind, id: &str) -> bool {
     kind == ProviderKind::Llm && matches!(id, "chatgpt" | "claude" | "grok" | "kimi_code")
 }
 
+/// What a provider being added needs before it can be saved.
+fn missing_field(
+    kind: ProviderKind,
+    provider: &str,
+    base: &str,
+    secret: &str,
+) -> Option<&'static str> {
+    let info = catalog(kind).iter().find(|info| info.id == provider)?;
+    if info.needs_base_url && base.is_empty() {
+        Some("Enter a base URL.")
+    } else if info.needs_api_key && secret.trim().is_empty() {
+        Some("Enter an API key.")
+    } else {
+        None
+    }
+}
+
 /// Where the chosen provider's requests go, shown beside "Model". A provider whose
 /// endpoint is this computer, such as Ollama on its default port, runs on this device.
 fn runs_where(provider: &str, base_url: &str) -> Option<&'static str> {
@@ -737,6 +767,8 @@ pub struct ProviderView {
     snapshot: Option<Snapshot>,
     on_device: Option<crate::meeting::config::OnDeviceStatus>,
     on_device_loading: bool,
+    /// An on-device model picked in the menu that is downloading, used once it is on disk.
+    downloading: Option<String>,
     /// A provider picked in the menu until its choice is saved, or until a language model
     /// is entered for it. It is not an unsaved edit: leaving drops it, as in shipping.
     draft: Option<&'static str>,
@@ -755,8 +787,9 @@ pub struct ProviderView {
     manual_model: bool,
     effort_menu: bool,
     expanded: Option<&'static str>,
-    /// "Add a provider" was pressed, so the list shows providers not yet in use.
-    all_providers: bool,
+    /// The provider picked in Add model, an open card that isn't saved until its fields are.
+    /// Cancel, closing its card or leaving its tab drops it.
+    adding: Option<&'static str>,
     base: Entity<TextInput>,
     secret: Entity<TextInput>,
     subscription_input: Entity<TextInput>,
@@ -821,7 +854,7 @@ impl ProviderView {
         if self.kind != kind {
             self.kind = kind;
             self.expanded = None;
-            self.all_providers = false;
+            self.adding = None;
             if kind != ProviderKind::Llm {
                 self.cancel_subscription_connect(cx);
             }
@@ -839,7 +872,11 @@ impl ProviderView {
         if !active.is_empty() {
             self.ensure_models(active, false, cx);
         }
-        self.restore(cx);
+        // A model picked to download keeps its provider until the download ends.
+        if self.downloading.is_none() {
+            self.restore_choice(cx);
+        }
+        self.restore_card(cx);
     }
 
     /// Checks for newer model lists while a list is on screen, at most once a day.
@@ -923,6 +960,7 @@ impl ProviderView {
             snapshot: None,
             on_device: None,
             on_device_loading: false,
+            downloading: None,
             draft: None,
             remembered: Default::default(),
             saved_from_catalog: std::collections::HashMap::new(),
@@ -934,7 +972,7 @@ impl ProviderView {
             manual_model: false,
             effort_menu: false,
             expanded: None,
-            all_providers: false,
+            adding: None,
             base,
             secret,
             subscription_input,
@@ -1037,18 +1075,44 @@ impl ProviderView {
     }
 
     pub fn has_unsaved(&self, cx: &gpui::App) -> bool {
+        self.has_unsaved_besides_adding(cx) || self.has_unsaved_card_typing(cx)
+    }
+
+    /// Unsaved edits that keep Settings open: a provider being added isn't one, since leaving
+    /// drops it.
+    pub fn has_unsaved_besides_adding(&self, cx: &gpui::App) -> bool {
         self.dirty_choice
-            || self.dirty_card
+            || (self.adding.is_none() && self.has_unsaved_card_typing(cx))
             || self.queued
             || self.operation == Some(Operation::Saving)
             || self.has_pending_subscription_save()
-            || [&self.model, &self.base, &self.secret]
+            || self.model.read(cx).buffer.marked.is_some()
+    }
+
+    fn has_unsaved_card_typing(&self, cx: &gpui::App) -> bool {
+        self.dirty_card
+            || [&self.base, &self.secret]
                 .into_iter()
                 .any(|input| input.read(cx).buffer.marked.is_some())
     }
 
+    /// Reloads the saved choice after something else saved it, such as an on-device model's
+    /// Use, keeping what is typed into a card.
+    pub fn reload_saved(&mut self, cx: &mut Context<Self>) {
+        if self.dirty_choice
+            || self.queued
+            || self.downloading.is_some()
+            || self.model.read(cx).buffer.marked.is_some()
+        {
+            self.refresh_on_device(cx);
+        } else {
+            self.reload(ReloadRestore::PreserveDirtyCard, cx);
+        }
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        if !self.has_unsaved(cx) {
+        // A model picked to download keeps its provider on screen until the download ends.
+        if !self.has_unsaved(cx) && self.downloading.is_none() {
             self.reload(ReloadRestore::All, cx);
         } else {
             self.refresh_on_device(cx);
@@ -1364,6 +1428,174 @@ impl ProviderView {
             .is_some_and(|status| status.installed_stt_models.contains(model_id))
     }
 
+    /// Whether picking `model` downloads it first: an on-device transcription model not on disk.
+    fn downloads_on_pick(&self, provider: &str, model: &str) -> bool {
+        is_local_stt_provider(self.kind, provider)
+            && model != "local-file"
+            && !self.is_local_model_installed(model)
+    }
+
+    fn download_percent(&self, model: &str) -> Option<u8> {
+        match self.on_device.as_ref()?.stt_downloads.get(model)? {
+            anlg_model_downloader::DownloadStatus::Downloading(percent) => Some(*percent),
+            _ => None,
+        }
+    }
+
+    /// A model picked in the menu: an on-device model that isn't on disk downloads first, and
+    /// the rest are saved right away.
+    fn pick_model(&mut self, model: String, cx: &mut Context<Self>) {
+        let provider = self.provider();
+        self.model_menu = false;
+        if self.downloading.as_ref() != Some(&model) {
+            self.replace_pending_pick(cx);
+        }
+        if self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file" {
+            self.choose_model_file(cx);
+        } else if self.downloads_on_pick(&provider, &model) {
+            self.download_model(provider, model, cx);
+        } else {
+            self.use_model(provider, model, cx);
+        }
+        cx.notify();
+    }
+
+    /// A pick replaces a model still downloading from an earlier one, here or in a Settings
+    /// that has since closed.
+    fn replace_pending_pick(&mut self, cx: &mut Context<Self>) {
+        self.downloading = None;
+        if self.kind == ProviderKind::Stt {
+            cx.default_global::<TranscriptionPicks>().0 += 1;
+        }
+    }
+
+    fn use_model(&mut self, provider: String, model: String, cx: &mut Context<Self>) {
+        self.manual_model = false;
+        self.saved_from_catalog.insert((self.kind, provider), true);
+        self.model.update(cx, |input, cx| input.set_text(model, cx));
+        self.save_choice(cx);
+    }
+
+    /// Starts downloading `model` and checks on it each second. Once it is on disk it becomes
+    /// the transcription model, unless another choice was made meanwhile. If Settings closes
+    /// first, the model is still saved, unless the stored choice changed since this view read it.
+    fn download_model(&mut self, provider: String, model: String, cx: &mut Context<Self>) {
+        if self.downloading.as_ref() == Some(&model) {
+            return;
+        }
+        let label = provider_catalog::stt_model_label(&model).to_owned();
+        self.downloading = Some(model.clone());
+        self.status.clear();
+        // A download already started from the on-device list is followed, not restarted.
+        if self.download_percent(&model).is_none() {
+            cx.emit(DownloadModel(model.clone()));
+        }
+        let pick = cx.default_global::<TranscriptionPicks>().0;
+        let on_device = self.services.on_device.clone();
+        let runtime = self.services.runtime.clone();
+        let mut statements = self.snapshot.as_ref().and_then(|snapshot| {
+            let has_api_key = snapshot.has_stored_api_key(ProviderKind::Stt, &provider);
+            let base = self.stored_base(&provider);
+            crate::log_err!(snapshot.statements(
+                ProviderKind::Stt,
+                &provider,
+                &model,
+                &base,
+                has_api_key
+            ))
+        });
+        cx.spawn(async move |this, cx| {
+            // Checks without progress before giving up on a download that never started.
+            let mut idle = 0;
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(1))
+                    .await;
+                if this
+                    .read_with(cx, |this, _| this.downloading.as_ref() != Some(&model))
+                    .unwrap_or(false)
+                {
+                    return;
+                }
+                let status = on_device().await;
+                let installed = status.installed_stt_models.contains(&model);
+                let failed = match status.stt_downloads.get(&model) {
+                    Some(anlg_model_downloader::DownloadStatus::Failed(error)) => {
+                        Some(error.clone())
+                    }
+                    Some(anlg_model_downloader::DownloadStatus::Downloading(_)) => {
+                        idle = 0;
+                        None
+                    }
+                    _ => {
+                        idle += usize::from(!installed);
+                        None
+                    }
+                };
+                let gave_up = idle >= 10;
+                let open = this
+                    .update(cx, |this, cx| {
+                        if this.downloading.as_ref() != Some(&model) {
+                            return;
+                        }
+                        this.on_device = Some(status);
+                        cx.notify();
+                        if installed {
+                            this.downloading = None;
+                            this.status.clear();
+                            if this.provider() == provider {
+                                this.use_model(provider.clone(), model.clone(), cx);
+                            }
+                        } else if let Some(error) = &failed {
+                            this.downloading = None;
+                            this.status = format!("Couldn't download {label}: {error}");
+                        } else if gave_up {
+                            this.downloading = None;
+                            this.status = format!("{label} didn't start downloading. Try again.");
+                        }
+                    })
+                    .is_ok();
+                // Settings closed with this pick waiting. The statements compare against the
+                // stored choice this view read, so they roll back if another was saved since.
+                if !open
+                    && installed
+                    && cx.update(|cx| cx.try_global::<TranscriptionPicks>().map(|picks| picks.0))
+                        == Some(pick)
+                    && let Some(statements) = statements.take()
+                {
+                    let saved = match runtime.submit(move |services| async move {
+                        services
+                            .executor
+                            .execute_transaction(statements)
+                            .await
+                            .map_err(failure)?;
+                        Ok(())
+                    }) {
+                        Ok(reply) => reply.receive().await,
+                        Err(error) => Err(error),
+                    };
+                    if let Err(error) = saved {
+                        tracing::error!(%error, "a downloaded transcription model was not saved");
+                    }
+                    return;
+                }
+                if installed || failed.is_some() || gave_up {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// The download `model`'s pick asked for couldn't start.
+    pub fn download_failed(&mut self, model: &str, error: String, cx: &mut Context<Self>) {
+        if self.downloading.as_deref() == Some(model) {
+            self.downloading = None;
+            self.status = error;
+            cx.notify();
+        }
+    }
+
     fn subscription_state(&self, provider: &str) -> SubscriptionStatus {
         if provider == crate::meeting::antigravity::PROVIDER {
             return self.antigravity.status();
@@ -1433,6 +1665,7 @@ impl ProviderView {
         // While a save is in flight the stored choice is about to change, so picking it again
         // is a new choice to queue, not a no-op.
         if provider == current && self.operation.is_none() {
+            self.replace_pending_pick(cx);
             self.restore(cx);
             self.ensure_models(provider.to_owned(), false, cx);
             cx.notify();
@@ -1445,19 +1678,27 @@ impl ProviderView {
             cx.notify();
             return;
         }
+        self.replace_pending_pick(cx);
         let model = self.next_model(provider, cx);
         // Without a downloaded model, Whisper uses the user's own file, as 1.4's BYO-model did.
-        if self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file" {
-            match self.model_file_path() {
-                path if path.is_empty() => self.choose_model_file(cx),
-                path => self.use_model_file(path.into(), cx),
-            }
+        let own_file =
+            self.kind == ProviderKind::Stt && provider == "local_file" && model == "local-file";
+        let path = self.model_file_path();
+        if own_file && !path.is_empty() {
+            self.use_model_file(path.into(), cx);
             cx.notify();
             return;
         }
-        if is_local_stt_provider(self.kind, provider) && model.is_empty() {
-            self.status =
-                "Download a model in Manage local models before selecting this provider.".into();
+        // With nothing on disk, the provider is saved once a model picked here downloads, or
+        // once Whisper's own file is chosen.
+        if is_local_stt_provider(self.kind, provider) && (model.is_empty() || own_file) {
+            self.draft = Some(provider);
+            self.dirty_choice = false;
+            self.manual_model = false;
+            self.model
+                .update(cx, |input, cx| input.set_text(String::new(), cx));
+            self.model_menu = true;
+            self.status = "Pick a model to download.".into();
             cx.notify();
             return;
         }
@@ -1868,11 +2109,13 @@ impl ProviderView {
                         let disabled_reason = if entry.id == "cloud" && !super::account::is_paid(cx)
                         {
                             Some(SharedString::from(crate::i18n::t("Upgrade to use", cx)))
-                        } else if is_local_stt_provider(self.kind, provider)
-                            && entry.id != "local-file"
-                            && !self.is_local_model_installed(&entry.id)
-                        {
-                            Some(SharedString::from("Download in Manage local models"))
+                        } else if self.downloads_on_pick(provider, &entry.id) {
+                            Some(SharedString::from(match self.download_percent(&entry.id) {
+                                Some(percent) => {
+                                    format!("{} {percent}%", crate::i18n::t("Downloading", cx))
+                                }
+                                None => crate::i18n::t("Download", cx).to_owned(),
+                            }))
                         } else {
                             None
                         };
@@ -1909,6 +2152,13 @@ impl ProviderView {
     }
 
     fn toggle_card(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        // Closing the card being added drops it, and so does opening another.
+        if let Some(adding) = self.adding {
+            self.drop_draft(cx);
+            if adding == provider {
+                return;
+            }
+        }
         if self.has_unsaved_card_edits(cx) {
             self.status = "Press Return to save the provider, or clear the API key field.".into();
             cx.notify();
@@ -1949,7 +2199,7 @@ impl ProviderView {
         if is_local_stt_provider(self.kind, &provider)
             && !self.is_local_model_installed(model.trim())
         {
-            self.status = "Download this model in Manage local models before selecting it.".into();
+            self.status = "Download this model before selecting it.".into();
             self.restore_choice(cx);
             cx.notify();
             return;
@@ -2012,6 +2262,13 @@ impl ProviderView {
         }
         let base = self.base.read(cx).buffer.text.trim().to_owned();
         let secret = self.secret.read(cx).buffer.text.clone();
+        if self.adding == Some(provider)
+            && let Some(missing) = missing_field(self.kind, provider, &base, &secret)
+        {
+            self.status = missing.into();
+            cx.notify();
+            return;
+        }
         if !secret.is_ascii() || secret.contains(['\r', '\n']) || secret.len() > 8192 {
             self.status = "Enter an ASCII API key.".into();
             cx.notify();
@@ -2099,6 +2356,9 @@ impl ProviderView {
                             wrote_secret,
                         } = part
                         {
+                            if this.adding == Some(provider) {
+                                this.adding = None;
+                            }
                             if wrote_secret {
                                 let rev = this
                                     .secret_revisions
@@ -3006,7 +3266,7 @@ impl ProviderView {
     }
 
     /// Whether the provider list shows `info`: every match while searching, otherwise the
-    /// providers in use or being set up until "Add a provider" opens the rest.
+    /// providers in use or being set up.
     fn listed(&self, info: &ProviderInfo, query: &str) -> bool {
         if info.built_in {
             return false;
@@ -3036,11 +3296,59 @@ impl ProviderView {
                     .as_ref()
                     .is_some_and(|snapshot| snapshot.provider_config_value(self.kind, id).is_some())
         };
-        self.all_providers
-            || self.expanded == Some(info.id)
-            || in_use(info.id)
-            || twin.is_some_and(in_use)
-            || subscribed
+        self.expanded == Some(info.id) || in_use(info.id) || twin.is_some_and(in_use) || subscribed
+    }
+
+    /// The providers Add model offers: those not in the list.
+    pub fn addable(&self) -> Vec<&'static ProviderInfo> {
+        catalog(self.kind)
+            .iter()
+            .filter(|info| !info.built_in && !folded(self.kind, info.id) && !self.listed(info, ""))
+            .collect()
+    }
+
+    /// Opens `provider`'s card in the list, unsaved until its fields are.
+    pub fn add_provider(&mut self, provider: &'static str, cx: &mut Context<Self>) {
+        self.drop_draft(cx);
+        if self.has_unsaved_card_edits(cx) {
+            self.status = "Press Return to save the provider, or clear the API key field.".into();
+            cx.notify();
+            return;
+        }
+        self.search
+            .update(cx, |input, cx| input.set_text(String::new(), cx));
+        self.adding = Some(provider);
+        self.expanded = Some(provider);
+        self.status.clear();
+        self.restore_card(cx);
+        cx.notify();
+    }
+
+    /// Drops the provider being added, with what was typed into its card and a sign-in started
+    /// from it that isn't saving yet.
+    pub fn drop_draft(&mut self, cx: &mut Context<Self>) {
+        let Some(provider) = self.adding.take() else {
+            return;
+        };
+        let twin = (self.kind == ProviderKind::Llm)
+            .then(|| subscription::subscription_twin_id(provider))
+            .flatten();
+        if self
+            .subscription_connect
+            .as_ref()
+            .is_some_and(|flow| flow.provider_id == provider || Some(flow.provider_id) == twin)
+        {
+            self.cancel_subscription_connect(cx);
+        }
+        if provider == crate::meeting::antigravity::PROVIDER {
+            self.cancel_antigravity_setup(cx);
+        }
+        if self.expanded == Some(provider) {
+            self.expanded = None;
+            self.restore_card(cx);
+        }
+        self.status.clear();
+        cx.notify();
     }
 
     fn subscription_card_visible_and_expanded(
@@ -3829,7 +4137,7 @@ impl ProviderView {
                                 && !provider_catalog::stt_models(info.id)
                                     .iter()
                                     .any(|model| self.is_local_model_installed(model));
-                            let enabled = !locked && unavailable.is_none() && !needs_download;
+                            let enabled = !locked && unavailable.is_none();
                             let id = info.id;
                             let note: Option<String> = if locked {
                                 Some(
@@ -3839,7 +4147,7 @@ impl ProviderView {
                             } else if let Some(reason) = unavailable {
                                 Some(reason)
                             } else if needs_download {
-                                Some("Download a model in Manage local models to use.".into())
+                                Some(crate::i18n::t("Pick a model to download.", cx).into())
                             } else if self.kind == ProviderKind::Stt {
                                 provider_catalog::stt_description(id).map(str::to_owned)
                             } else {
@@ -4056,6 +4364,42 @@ impl ProviderView {
                         })
                         .when(!info.subscription, |view| {
                             view.child(controls::description("Press Return to save.", colors))
+                        })
+                        .when(self.adding == Some(id), |view| {
+                            view.child(
+                                div()
+                                    .flex()
+                                    .justify_end()
+                                    .gap_2()
+                                    .child(
+                                        Button::new(
+                                            "adding-cancel",
+                                            ButtonVariant::Outline,
+                                            colors,
+                                        )
+                                        .label(crate::i18n::t("Cancel", cx))
+                                        .debug_selector(|| "adding-cancel".into())
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| this.drop_draft(cx)),
+                                        ),
+                                    )
+                                    .when(!info.subscription, |view| {
+                                        view.child(
+                                            Button::new(
+                                                "adding-save",
+                                                ButtonVariant::Primary,
+                                                colors,
+                                            )
+                                            .label(crate::i18n::t("Save", cx))
+                                            .debug_selector(|| "adding-save".into())
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.save_provider(cx)
+                                                }),
+                                            ),
+                                        )
+                                    }),
+                            )
                         })
                         .when_some(twin, |view, twin_info| {
                             view.child(
@@ -4396,7 +4740,18 @@ impl ProviderView {
                         .map(|name| name.to_string_lossy().into_owned())
                 })
                 .flatten();
-        let display = own_file
+        // The model downloading for this provider shows in the picker with its progress.
+        let downloading = self
+            .downloading
+            .as_deref()
+            .filter(|_| is_local_stt_provider(self.kind, provider));
+        let progress = downloading.map(|model| match self.download_percent(model) {
+            Some(percent) => format!("{} {percent}%", crate::i18n::t("Downloading", cx)),
+            None => crate::i18n::t("Downloading", cx).to_owned(),
+        });
+        let display = downloading
+            .map(|model| provider_catalog::stt_model_label(model).to_owned())
+            .or(own_file)
             .or_else(|| selected.as_ref().map(|(_, label)| label.clone()))
             .or_else(|| super::provider_models::catalog_label(self.kind, provider, &current))
             .or_else(|| {
@@ -4429,7 +4784,8 @@ impl ProviderView {
                         )
                     })
                     .children(models.into_iter().map(|(model, label, disabled_reason)| {
-                        let offered = disabled_reason.is_none();
+                        let offered =
+                            disabled_reason.is_none() || self.downloads_on_pick(provider, &model);
                         let is_selected =
                             selected.as_ref().map(|(id, _)| id.as_str()) == Some(model.as_str());
                         let click_model = model.clone();
@@ -4444,23 +4800,7 @@ impl ProviderView {
                         .when(!offered, |view| view.text_color(muted).cursor_default())
                         .when(offered, |view| {
                             view.on_click(cx.listener(move |this, _, _, cx| {
-                                let provider = this.provider();
-                                this.model_menu = false;
-                                if this.kind == ProviderKind::Stt
-                                    && provider == "local_file"
-                                    && click_model == "local-file"
-                                {
-                                    this.choose_model_file(cx);
-                                    cx.notify();
-                                    return;
-                                }
-                                this.manual_model = false;
-                                this.saved_from_catalog.insert((this.kind, provider), true);
-                                this.model.update(cx, |input, cx| {
-                                    input.set_text(click_model.clone(), cx)
-                                });
-                                this.save_choice(cx);
-                                cx.notify();
+                                this.pick_model(click_model.clone(), cx)
                             }))
                         })
                     }))
@@ -4503,11 +4843,25 @@ impl ProviderView {
                     .child(
                         div()
                             .min_w_0()
-                            .truncate()
-                            .when(display.is_none(), |view| {
-                                view.text_color(colors.muted_foreground)
-                            })
-                            .child(display.unwrap_or_else(|| select_model.into())),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(display.is_none(), |view| {
+                                        view.text_color(colors.muted_foreground)
+                                    })
+                                    .child(display.unwrap_or_else(|| select_model.into())),
+                            )
+                            .children(progress.map(|progress| {
+                                div()
+                                    .flex_shrink_0()
+                                    .text_xs()
+                                    .text_color(colors.muted_foreground)
+                                    .child(progress)
+                            })),
                     )
                     .child(controls::icon(
                         "ArrowDown01Icon.svg",
@@ -4657,11 +5011,7 @@ impl Render for ProviderView {
             .filter(|info| self.listed(info, &query))
             .collect::<Vec<_>>();
         let empty = cards.is_empty() && !query.is_empty();
-        let more = query.is_empty()
-            && !self.all_providers
-            && catalog(self.kind).iter().any(|info| {
-                !info.built_in && !folded(self.kind, info.id) && !self.listed(info, "")
-            });
+        let none_added = cards.is_empty() && query.is_empty();
         let reauth_banner = (self.kind == ProviderKind::Llm)
             .then(|| subscription_info(&provider))
             .flatten()
@@ -4864,7 +5214,7 @@ impl Render for ProviderView {
                             && matches!(provider.as_str(), "soniqo" | "apple_speech" | "local_file"),
                         |view| {
                             view.child(controls::description(
-                                "Download or remove on-device transcription models in Manage local models.",
+                                "Picking a model downloads it. Downloaded models are listed under On-device models.",
                                 &colors,
                             ))
                         },
@@ -4895,23 +5245,11 @@ impl Render for ProviderView {
                         view.child(controls::description(self.status.clone(), &colors))
                     })
                     .children(cards.into_iter().map(|info| self.card(info, &colors, cx)))
-                    .when(more, |view| {
-                        let label = crate::i18n::t_resolved("Add a provider", cx);
-                        view.child(div().flex().child(crate::i18n::locale_scope(
-                            "locale:add-provider",
-                            label.locale,
-                            controls::outline_button(
-                                "add-provider",
-                                label.text,
-                                true,
-                                &colors,
-                                Some(Box::new(cx.listener(|this, _, _, cx| {
-                                    this.all_providers = true;
-                                    cx.notify();
-                                }))),
-                            )
-                            .debug_selector(|| "add-provider".into()),
-                        )))
+                    .when(none_added, |view| {
+                        view.child(controls::description(
+                            "Add a provider with your own API key using Add model.",
+                            &colors,
+                        ))
                     })
                     .when(empty, |view| {
                         view.child(
@@ -4980,6 +5318,7 @@ mod tests {
                 soniqo_available: true,
                 apple_speech_available: true,
                 installed_stt_models: Default::default(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: None,
             },
         ));
@@ -5149,6 +5488,7 @@ mod tests {
                     soniqo_available: true,
                     apple_speech_available: true,
                     installed_stt_models: ["whisper-small".to_owned()].into_iter().collect(),
+                    stt_downloads: Default::default(),
                     apple_foundation_unavailable: None,
                 },
                 cx,
@@ -5241,6 +5581,7 @@ mod tests {
                 soniqo_available: true,
                 apple_speech_available: true,
                 installed_stt_models: Default::default(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: Some(
                     "Enable Apple Intelligence in System Settings.".into(),
                 ),
@@ -5557,7 +5898,7 @@ mod tests {
         assert_eq!(summaries.read_with(cx, |view, _| view.provider()), "custom");
         assert_eq!(fixture.setting("current_llm_provider").unwrap(), "ollama");
 
-        for page in ["app", "ai"] {
+        for page in ["app", "intelligence"] {
             pane.update(cx, |pane, cx| {
                 pane.select_page(super::super::navigation::page(page), cx)
             });
@@ -5818,7 +6159,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn providers_not_in_use_wait_behind_add_a_provider(cx: &mut TestAppContext) {
+    fn providers_not_in_use_are_added_from_add_model_and_saved_once_complete(
+        cx: &mut TestAppContext,
+    ) {
         let fixture = fixture(cx);
         fixture.pick("deepgram", cx);
         // Settings kept only in the pre-2.0 document still count as in use, and ChatGPT, folded
@@ -5865,12 +6208,49 @@ mod tests {
         assert!(cx.debug_bounds("provider-card-gladia").is_some());
         assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
 
-        let add = cx.debug_bounds("add-provider").expect("Add a provider");
-        cx.simulate_click(add.center(), gpui::Modifiers::none());
+        let offered = view.read_with(cx, |view, _| {
+            view.addable()
+                .iter()
+                .map(|info| info.id)
+                .collect::<Vec<_>>()
+        });
+        assert!(offered.contains(&"assemblyai"), "{offered:?}");
+        assert!(!offered.contains(&"deepgram"), "{offered:?}");
+
+        // Picked in Add model, a provider opens as a card that Cancel drops unsaved.
+        view.update(cx, |view, cx| view.add_provider("assemblyai", cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
-        cx.run_until_parked();
         assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
-        assert!(cx.debug_bounds("add-provider").is_none());
+        let cancel = cx
+            .debug_bounds("adding-cancel")
+            .expect("the added card's Cancel");
+        cx.simulate_click(cancel.center(), gpui::Modifiers::none());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_none());
+
+        // It isn't saved without its API key, and stays listed once it is.
+        view.update(cx, |view, cx| {
+            view.add_provider("assemblyai", cx);
+            view.save_provider(cx);
+        });
+        assert_eq!(
+            view.read_with(cx, |view, _| (view.adding, view.status.clone())),
+            (Some("assemblyai"), "Enter an API key.".to_owned())
+        );
+        view.update(cx, |view, cx| {
+            view.secret
+                .update(cx, |input, cx| input.set_text("key".into(), cx));
+            view.save_provider(cx);
+        });
+        crate::test_support::wait_until(cx.executor(), "the added provider saved", || {
+            view.read_with(cx, |view, _| {
+                view.adding.is_none() && view.operation.is_none() && view.pending_reload.is_none()
+            })
+        });
+        assert!(view.read_with(cx, |view, _| view.configured("assemblyai")));
+        view.update(cx, |view, cx| view.toggle_card("assemblyai", cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("provider-card-assemblyai").is_some());
 
         view.update(cx, |view, cx| view.select_kind(ProviderKind::Llm, cx));
         for _ in 0..400 {
@@ -5884,6 +6264,40 @@ mod tests {
         assert!(cx.debug_bounds("provider-card-openai").is_some());
         assert!(cx.debug_bounds("provider-card-anthropic").is_none());
         drop(view);
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn dropping_an_added_card_cancels_the_sign_in_started_from_it(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.add_provider("moonshot", cx);
+            view.start_subscription_connect("kimi_code", cx);
+        });
+        let cancel = fixture.view.read_with(cx, |view, _| {
+            view.subscription_connect.as_ref().unwrap().cancel.clone()
+        });
+        fixture.view.update(cx, |view, cx| view.drop_draft(cx));
+        assert!(cancel.is_cancelled());
+        assert!(
+            fixture
+                .view
+                .read_with(cx, |view, _| view.subscription_connect.is_none())
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn dropping_an_added_antigravity_card_cancels_its_sign_in(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let cancel = fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Llm, cx);
+            view.add_provider(crate::meeting::antigravity::PROVIDER, cx);
+            view.antigravity.start_test_sign_in()
+        });
+        fixture.view.update(cx, |view, cx| view.drop_draft(cx));
+        assert!(cancel.is_cancelled());
         fixture.shutdown();
     }
 
@@ -5970,7 +6384,7 @@ mod tests {
         assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
         fixture.view.read_with(cx, |view, _| {
             assert!(
-                view.status.contains("Manage local models"),
+                view.status.contains("Pick a model to download"),
                 "{}",
                 view.status
             );
@@ -5982,6 +6396,7 @@ mod tests {
                 soniqo_available: true,
                 apple_speech_available: true,
                 installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into_iter().collect(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: Some(
                     "Enable Apple Intelligence in System Settings.".into(),
                 ),
@@ -6028,6 +6443,7 @@ mod tests {
             soniqo_available: true,
             apple_speech_available: true,
             installed_stt_models: Default::default(),
+            stt_downloads: Default::default(),
             apple_foundation_unavailable: None,
         };
         fixture.view.update(cx, |view, cx| view.refresh(cx));
@@ -6041,6 +6457,518 @@ mod tests {
             fixture.setting("current_llm_model").unwrap(),
             provider_catalog::APPLE_FOUNDATION_MODEL
         );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn picking_an_undownloaded_model_downloads_it_then_uses_it(cx: &mut TestAppContext) {
+        use anlg_model_downloader::DownloadStatus;
+
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = requested.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&fixture.view, move |_, DownloadModel(model), _| {
+                recorded.lock().unwrap().push(model.clone())
+            })
+        });
+
+        // Whisper with neither a downloaded model nor its own file waits for a pick too, rather
+        // than asking for a file straight away.
+        if crate::product::local::whisper::unavailable().is_none() {
+            fixture.pick("local_file", cx);
+            fixture.view.read_with(cx, |view, _| {
+                assert_eq!(view.provider(), "local_file");
+                assert!(view.model_menu);
+            });
+            assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
+        }
+
+        // With nothing on disk, Soniqo waits as a draft that offers its models for download.
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            assert_eq!(view.provider(), "soniqo");
+            assert!(view.models("soniqo", cx).iter().any(|(id, _, detail)| {
+                id == "soniqo-parakeet-batch" && detail.as_deref() == Some("Download")
+            }));
+            view.pick_model("soniqo-parakeet-batch".into(), cx);
+        });
+        assert_eq!(*requested.lock().unwrap(), ["soniqo-parakeet-batch"]);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "deepgram");
+
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status.stt_downloads.insert(
+            "soniqo-parakeet-batch".into(),
+            DownloadStatus::Downloading(42),
+        );
+        *fixture.on_device.lock().unwrap() = status.clone();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        cx.run_until_parked();
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(view.downloading.as_deref(), Some("soniqo-parakeet-batch"));
+            assert_eq!(view.download_percent("soniqo-parakeet-batch"), Some(42));
+        });
+
+        // Once it's on disk, it becomes the transcription model.
+        status
+            .stt_downloads
+            .insert("soniqo-parakeet-batch".into(), DownloadStatus::Completed);
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        *fixture.on_device.lock().unwrap() = status;
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_pick_made_while_a_model_downloads_replaces_it(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        fixture.set_on_device(status.clone(), cx);
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-streaming".into(), cx);
+            view.pick_model("soniqo-parakeet-batch".into(), cx);
+        });
+        fixture.settle(cx);
+
+        // Streaming finishing later doesn't replace Batch, picked after it.
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-streaming".into());
+        *fixture.on_device.lock().unwrap() = status;
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        fixture.settle(cx);
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn picking_a_model_already_downloading_follows_that_download(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status.stt_downloads.insert(
+            "soniqo-parakeet-batch".into(),
+            anlg_model_downloader::DownloadStatus::Downloading(30),
+        );
+        fixture.set_on_device(status, cx);
+        let requested = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = requested.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&fixture.view, move |_, DownloadModel(model), _| {
+                recorded.lock().unwrap().push(model.clone())
+            })
+        });
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+        assert!(requested.lock().unwrap().is_empty());
+        fixture.view.read_with(cx, |view, _| {
+            assert_eq!(view.downloading.as_deref(), Some("soniqo-parakeet-batch"))
+        });
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_model_picked_to_download_is_saved_after_settings_closes(cx: &mut TestAppContext) {
+        let mut fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+
+        // Settings closes before the download ends, and its views go with it.
+        let services = fixture.services.clone();
+        drop(std::mem::replace(
+            &mut fixture.view,
+            cx.new(|cx| ProviderView::new(services, cx)),
+        ));
+        fixture.settle(cx);
+        let mut status = fixture.on_device.lock().unwrap().clone();
+        status
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        *fixture.on_device.lock().unwrap() = status;
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        crate::test_support::wait_until(cx.executor(), "the downloaded model saved", || {
+            fixture.setting("current_stt_provider").as_deref() == Some("soniqo")
+        });
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn the_last_model_picked_to_download_wins_across_closed_settings(cx: &mut TestAppContext) {
+        let mut fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        let reopen = |fixture: &mut Fixture, cx: &mut TestAppContext| {
+            let services = fixture.services.clone();
+            drop(std::mem::replace(
+                &mut fixture.view,
+                cx.new(|cx| ProviderView::new(services, cx)),
+            ));
+            fixture.settle(cx);
+        };
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+        reopen(&mut fixture, cx);
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-streaming".into(), cx)
+        });
+        reopen(&mut fixture, cx);
+
+        // Batch, picked first, finishes first; Streaming, picked last, is the one saved.
+        let install = |fixture: &Fixture, model: &str, cx: &mut TestAppContext| {
+            fixture
+                .on_device
+                .lock()
+                .unwrap()
+                .installed_stt_models
+                .insert(model.into());
+            cx.executor()
+                .advance_clock(std::time::Duration::from_secs(1));
+        };
+        install(&fixture, "soniqo-parakeet-batch", cx);
+        cx.run_until_parked();
+        install(&fixture, "soniqo-parakeet-streaming", cx);
+        crate::test_support::wait_until(cx.executor(), "the last pick saved", || {
+            fixture.setting("current_stt_model").as_deref() == Some("soniqo-parakeet-streaming")
+        });
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-streaming"
+        );
+        fixture.shutdown();
+    }
+
+    #[gpui::test]
+    fn a_model_picked_to_download_survives_leaving_and_reopening_ai(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        fixture.pick("deepgram", cx);
+        fixture.pick("soniqo", cx);
+        fixture.view.update(cx, |view, cx| {
+            view.pick_model("soniqo-parakeet-batch".into(), cx)
+        });
+
+        // Coming back to AI selects its kind and refreshes, as the page change does.
+        fixture.view.update(cx, |view, cx| {
+            view.select_kind(ProviderKind::Stt, cx);
+            view.refresh(cx);
+        });
+        fixture.settle(cx);
+        assert_eq!(
+            fixture.view.read_with(cx, |view, _| view.provider()),
+            "soniqo"
+        );
+
+        fixture
+            .on_device
+            .lock()
+            .unwrap()
+            .installed_stt_models
+            .insert("soniqo-parakeet-batch".into());
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        fixture.settle(cx);
+        assert_eq!(fixture.setting("current_stt_provider").unwrap(), "soniqo");
+        assert_eq!(
+            fixture.setting("current_stt_model").unwrap(),
+            "soniqo-parakeet-batch"
+        );
+        fixture.shutdown();
+    }
+
+    /// The Models surface with one downloaded transcription model, whose Use saves Deepgram as
+    /// the transcription choice.
+    struct UseSavesDeepgram(desktop_runtime::RuntimeHandle);
+
+    impl super::super::services::ProductServices for UseSavesDeepgram {
+        fn load(
+            &self,
+            _: super::super::services::Surface,
+            _: super::super::services::Request,
+        ) -> futures::future::BoxFuture<'static, Result<super::super::services::Panel>> {
+            use super::super::services::{Action, Panel, Row, Scope};
+            let operations = [
+                ("use", "Use", Action::StartModel),
+                ("delete", "Delete", Action::DeleteModel),
+            ]
+            .map(|(suffix, label, action)| {
+                super::super::local::operation(
+                    &format!("parakeet:{suffix}"),
+                    label,
+                    action,
+                    Some("parakeet"),
+                )
+            });
+            Box::pin(async move {
+                Ok(Panel {
+                    scope: Scope::default(),
+                    status: "".into(),
+                    rows: Arc::from([Row {
+                        id: "parakeet".into(),
+                        title: "Parakeet".into(),
+                        detail: "Downloaded".into(),
+                    }]),
+                    fields: Arc::from([]),
+                    operations: Arc::from(operations),
+                    permissions_ready: true,
+                })
+            })
+        }
+
+        fn perform(
+            &self,
+            _: super::super::services::Surface,
+            _: super::super::services::Request,
+            _: super::super::services::Mutation,
+        ) -> futures::future::BoxFuture<'static, Result<super::super::services::Outcome>> {
+            let saved = self.0.submit(|services| async move {
+                services
+                    .executor
+                    .execute(
+                        "INSERT OR REPLACE INTO app_settings (id, value_json) VALUES ('current_stt_provider', '\"deepgram\"'), ('current_stt_model', '\"nova-3\"')".into(),
+                        vec![],
+                    )
+                    .await
+                    .map_err(failure)?;
+                Ok(())
+            });
+            Box::pin(async move {
+                saved?.receive().await?;
+                Ok(super::super::services::Outcome::Refresh)
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn a_model_used_on_device_shows_in_the_transcription_picker(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        cx.update(|cx| cx.set_global(services));
+        let runtime = fixture.runtime.clone();
+        let models = Arc::new(UseSavesDeepgram(runtime.clone()));
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            super::super::ProductPane::with_services(
+                super::super::LaneContext { runtime },
+                super::super::ProductRoute::Models,
+                models,
+                None,
+                Default::default(),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        let transcription = pane.read_with(cx, |pane, _| pane.providers[0].clone());
+        let settle = |cx: &mut gpui::VisualTestContext| {
+            crate::test_support::wait_until(cx.executor(), "the provider view settle", || {
+                transcription.read_with(cx, |view, _| {
+                    view.snapshot.is_some()
+                        && view.operation.is_none()
+                        && view.pending_reload.is_none()
+                        && !view.queued
+                })
+            });
+        };
+        settle(cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        // A key typed into a card stays while the saved choice reloads.
+        transcription.update(cx, |view, cx| {
+            view.expanded = Some("assemblyai");
+            view.secret
+                .update(cx, |input, cx| input.set_text("typed-key".into(), cx));
+            view.dirty_card = true;
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        // The on-device list's Use saves the transcription choice itself.
+        let use_model = cx
+            .debug_bounds("operation-parakeet:use")
+            .expect("the downloaded model's Use");
+        cx.simulate_click(use_model.center(), gpui::Modifiers::none());
+        crate::test_support::wait_until(cx.executor(), "Use saving Deepgram", || {
+            transcription.read_with(cx, |view, _| view.provider()) == "deepgram"
+        });
+        settle(cx);
+        assert_eq!(
+            transcription.read_with(cx, |view, cx| (
+                view.provider(),
+                view.secret.read(cx).buffer.text.to_string()
+            )),
+            ("deepgram".to_owned(), "typed-key".to_owned())
+        );
+
+        drop(pane);
+        fixture.shutdown();
+    }
+
+    /// The Models surface with one transcription model that isn't downloaded.
+    struct ModelToDownload;
+
+    impl super::super::services::ProductServices for ModelToDownload {
+        fn load(
+            &self,
+            _: super::super::services::Surface,
+            _: super::super::services::Request,
+        ) -> futures::future::BoxFuture<'static, Result<super::super::services::Panel>> {
+            use super::super::services::{Action, Panel, Row, Scope};
+            Box::pin(async move {
+                Ok(Panel {
+                    scope: Scope::default(),
+                    status: "".into(),
+                    rows: Arc::from([Row {
+                        id: "parakeet".into(),
+                        title: "Parakeet".into(),
+                        detail: "Not downloaded".into(),
+                    }]),
+                    fields: Arc::from([]),
+                    operations: Arc::from([super::super::local::operation(
+                        "parakeet:download",
+                        "Download",
+                        Action::DownloadModel,
+                        Some("parakeet"),
+                    )]),
+                    permissions_ready: true,
+                })
+            })
+        }
+
+        fn perform(
+            &self,
+            _: super::super::services::Surface,
+            _: super::super::services::Request,
+            _: super::super::services::Mutation,
+        ) -> futures::future::BoxFuture<'static, Result<super::super::services::Outcome>> {
+            Box::pin(async { Ok(super::super::services::Outcome::Refresh) })
+        }
+    }
+
+    #[gpui::test]
+    fn an_on_device_model_picked_in_add_model_is_listed_until_left(cx: &mut TestAppContext) {
+        let fixture = fixture(cx);
+        cx.update(crate::ui::theme::UiFonts::init);
+        let services = fixture.services.clone();
+        cx.update(|cx| cx.set_global(services));
+        let runtime = fixture.runtime.clone();
+        let (pane, cx) = cx.add_window_view(|window, cx| {
+            super::super::ProductPane::with_services(
+                super::super::LaneContext { runtime },
+                super::super::ProductRoute::Models,
+                Arc::new(ModelToDownload),
+                None,
+                Default::default(),
+                window,
+                cx,
+            )
+        });
+        cx.simulate_resize(gpui::size(px(900.), px(1600.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        // The Models route opens Voice, whose header holds Add model on the back arrow's line.
+        assert_eq!(
+            pane.read_with(cx, |pane, _| pane.active.id),
+            "transcription"
+        );
+        let back = cx.debug_bounds("settings-back").expect("the back arrow");
+        let button = cx
+            .debug_bounds("add-model")
+            .expect("Add model in the header");
+        assert_eq!(
+            button.center().y,
+            back.center().y,
+            "{button:?} beside {back:?}"
+        );
+        let listed = |pane: &gpui::Entity<super::super::ProductPane>,
+                      cx: &mut gpui::VisualTestContext| {
+            pane.read_with(cx, |pane, cx| {
+                !pane
+                    .local_models
+                    .as_ref()
+                    .unwrap()
+                    .0
+                    .read(cx)
+                    .shows_nothing()
+            })
+        };
+        assert!(!listed(&pane, cx));
+
+        let add = |cx: &mut gpui::VisualTestContext| {
+            let button = cx.debug_bounds("add-model").expect("Add model");
+            cx.simulate_click(button.center(), gpui::Modifiers::none());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            // On-device models follow the providers, below the list's fold.
+            let list = cx
+                .debug_bounds("add-model-options")
+                .expect("the Add model list");
+            cx.simulate_event(gpui::ScrollEvent {
+                position: list.center(),
+                delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-10_000.))),
+                ..Default::default()
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let model = cx
+                .debug_bounds("add-model-parakeet")
+                .expect("the transcription model in Add model");
+            cx.simulate_click(model.center(), gpui::Modifiers::none());
+            cx.run_until_parked();
+        };
+        add(cx);
+        assert!(listed(&pane, cx));
+        assert!(!pane.read_with(cx, |pane, _| pane.add_model));
+
+        // Reopening Add model drops it, and so does leaving its page.
+        pane.update(cx, |pane, cx| pane.open_add_model(cx));
+        assert!(!listed(&pane, cx));
+        pane.update(cx, |pane, cx| {
+            pane.add_model = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        add(cx);
+        assert!(listed(&pane, cx));
+        for page in ["intelligence", "transcription"] {
+            pane.update(cx, |pane, cx| {
+                pane.select_page(super::super::navigation::page(page), cx)
+            });
+        }
+        assert!(!listed(&pane, cx));
+        // Leaving AI's pages suspends the on-device list.
+        pane.update(cx, |pane, cx| {
+            pane.select_page(super::super::navigation::page("app"), cx)
+        });
+        assert!(pane.read_with(cx, |pane, _| pane.local_models.is_none()));
+
+        drop(pane);
         fixture.shutdown();
     }
 
@@ -6403,6 +7331,7 @@ mod tests {
                 ]
                 .into_iter()
                 .collect(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: None,
             },
             cx,
@@ -6439,6 +7368,7 @@ mod tests {
                 soniqo_available: true,
                 apple_speech_available: true,
                 installed_stt_models: ["soniqo-parakeet-batch".to_owned()].into_iter().collect(),
+                stt_downloads: Default::default(),
                 apple_foundation_unavailable: None,
             },
             cx,
@@ -7774,6 +8704,7 @@ mod tests {
                         soniqo_available: true,
                         apple_speech_available: true,
                         installed_stt_models: Default::default(),
+                        stt_downloads: Default::default(),
                         apple_foundation_unavailable: None,
                     }
                 })
@@ -8040,6 +8971,7 @@ mod tests {
                         soniqo_available: true,
                         apple_speech_available: true,
                         installed_stt_models: Default::default(),
+                        stt_downloads: Default::default(),
                         apple_foundation_unavailable: None,
                     }
                 })
@@ -8166,6 +9098,7 @@ mod tests {
                         soniqo_available: true,
                         apple_speech_available: true,
                         installed_stt_models: Default::default(),
+                        stt_downloads: Default::default(),
                         apple_foundation_unavailable: None,
                     }
                 })

@@ -425,18 +425,24 @@ async fn on_device_status(
     .await
     .unwrap_or(false);
     let mut installed_stt_models = std::collections::BTreeSet::new();
+    let mut stt_downloads = std::collections::BTreeMap::new();
     for model in ModelService::registry() {
-        if matches!(
+        if !matches!(
             model,
             anlg_local_model::LocalModel::Soniqo(_)
                 | anlg_local_model::LocalModel::AppleSpeech(_)
                 | anlg_local_model::LocalModel::Whisper(_)
-        ) && models
-            .state(model.clone())
-            .await
-            .is_ok_and(|state| state.installed)
-        {
+        ) {
+            continue;
+        }
+        let Ok(state) = models.state(model.clone()).await else {
+            continue;
+        };
+        if state.installed {
             installed_stt_models.insert(model.cli_name().to_owned());
+        }
+        if let Some(progress) = state.progress {
+            stt_downloads.insert(model.cli_name().to_owned(), progress);
         }
     }
     let apple_foundation_unavailable = match crate::meeting::foundation::availability().await {
@@ -447,6 +453,7 @@ async fn on_device_status(
         soniqo_available,
         apple_speech_available,
         installed_stt_models,
+        stt_downloads,
         apple_foundation_unavailable,
     })
 }

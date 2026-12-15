@@ -2269,23 +2269,25 @@ impl PreferencesView {
                         cx,
                     ))
                     .child(div().flex().flex_wrap().gap_2().children(
-                        [("Permissions", "permissions"), ("AI", "ai")].map(|(label, page)| {
-                            let open = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
-                                cx.emit(super::OpenSettingsPage(page))
-                            });
-                            let resolved = i18n::t_resolved(label, cx);
-                            i18n::locale_scope(
-                                SharedString::from(format!("locale:dictation-link-{page}")),
-                                resolved.locale,
-                                controls::outline_button(
-                                    label,
-                                    resolved.text,
-                                    true,
-                                    &colors,
-                                    Some(Box::new(open)),
-                                ),
-                            )
-                        }),
+                        [("Permissions", "permissions"), ("Voice", "transcription")].map(
+                            |(label, page)| {
+                                let open = cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
+                                    cx.emit(super::OpenSettingsPage(page))
+                                });
+                                let resolved = i18n::t_resolved(label, cx);
+                                i18n::locale_scope(
+                                    SharedString::from(format!("locale:dictation-link-{page}")),
+                                    resolved.locale,
+                                    controls::outline_button(
+                                        label,
+                                        resolved.text,
+                                        true,
+                                        &colors,
+                                        Some(Box::new(open)),
+                                    ),
+                                )
+                            },
+                        ),
                     ))
                     .when(self.flag("dictation_enabled"), |view| {
                         view.child(self.dictation_status(&colors, cx))

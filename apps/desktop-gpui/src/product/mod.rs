@@ -38,9 +38,11 @@ use gpui::{
 use crate::{
     contracts::{LaneContext, ProductEvent, ProductRoute},
     ui::{
+        components::{Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{Theme, radius, system_font, theme},
     },
+    workspace::resource_list as workspace_list,
 };
 
 use crate::ui::a11y::Accessible;
@@ -77,6 +79,10 @@ pub struct ProductPane {
     service: Option<Entity<SurfaceView>>,
     /// The Permissions surface shown at the end of Privacy and data.
     permissions: Option<(Entity<SurfaceView>, Subscription)>,
+    /// The on-device models listed on the open AI page.
+    local_models: Option<(Entity<local::view::LocalSettingsView>, [Subscription; 2])>,
+    /// AI's Add model dialog is open.
+    add_model: bool,
     active: navigation::Page,
     account_ui: account_view::AccountUi,
     profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
@@ -91,6 +97,7 @@ pub struct ProductPane {
     referral_copied: bool,
     last_pro_notice: Option<std::time::Instant>,
     _search_subscription: Subscription,
+    _download_subscriptions: Vec<Subscription>,
     service_subscription: Option<Subscription>,
     settings_subscription: Option<Subscription>,
     plan_subscription: Option<Subscription>,
@@ -135,7 +142,7 @@ impl ProductPane {
         });
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
             if matches!(event, InputEvent::Changed | InputEvent::Rejected) {
-                this.open_matching_advanced(cx);
+                this.open_search_match(cx);
                 cx.notify();
             }
         });
@@ -148,7 +155,7 @@ impl ProductPane {
                 cx.notify();
             }),
         ];
-        let providers = cx
+        let providers: Vec<_> = cx
             .try_global::<crate::meeting::config::ProviderServices>()
             .cloned()
             .map(|services| {
@@ -157,6 +164,17 @@ impl ProductPane {
                     .collect()
             })
             .unwrap_or_default();
+        let download_subscriptions = providers
+            .iter()
+            .map(|view| {
+                cx.subscribe(
+                    view,
+                    |this, view, providers::DownloadModel(model): &providers::DownloadModel, cx| {
+                        this.download_model(view, model.clone(), cx)
+                    },
+                )
+            })
+            .collect();
         let mut this = Self {
             context,
             route: route.clone(),
@@ -169,6 +187,8 @@ impl ProductPane {
             providers,
             service: None,
             permissions: None,
+            local_models: None,
+            add_model: false,
             active: navigation::page("app"),
             account_ui: Default::default(),
             profile: None,
@@ -182,6 +202,7 @@ impl ProductPane {
             referral_copied: false,
             last_pro_notice: None,
             _search_subscription: subscription,
+            _download_subscriptions: download_subscriptions,
             service_subscription: None,
             settings_subscription: None,
             plan_subscription: None,
@@ -219,10 +240,7 @@ impl ProductPane {
         if let Some((_, card)) = &self.profile {
             card.update(cx, |card, cx| card.flush(cx));
         }
-        if self
-            .providers
-            .iter()
-            .any(|view| view.read(cx).has_unsaved(cx))
+        if self.show_unsaved_provider(cx)
             || self
                 .preferences
                 .as_ref()
@@ -248,7 +266,8 @@ impl ProductPane {
         self.onboarding_root = None;
         let (page, surface) = match route {
             ProductRoute::Settings => ("app", None),
-            ProductRoute::Transcription | ProductRoute::Intelligence => ("ai", None),
+            ProductRoute::Transcription => ("transcription", None),
+            ProductRoute::Intelligence => ("intelligence", None),
             ProductRoute::Account => ("account", None),
             ProductRoute::Billing => ("account", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
@@ -256,7 +275,7 @@ impl ProductPane {
             ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
-            ProductRoute::Models => ("ai", Some(Surface::Models)),
+            ProductRoute::Models => ("transcription", None),
             ProductRoute::Integrations => ("developers", Some(Surface::Developers)),
             ProductRoute::Calendar => ("calendar", Some(Surface::Calendar)),
             ProductRoute::Onboarding => {
@@ -332,7 +351,7 @@ impl ProductPane {
     }
 
     fn show_surface(&mut self, surface: Option<Surface>, cx: &mut Context<Self>) {
-        if surface.is_some() || self.active.id != "ai" {
+        if surface.is_some() || navigation::AiPage::of(self.active).is_none() {
             self.hide_model_lists(cx);
         }
         if let Some(previous) = self.service.take() {
@@ -374,7 +393,7 @@ impl ProductPane {
             }));
             self.service = Some(view);
         } else {
-            if self.active.id == "ai" {
+            if navigation::AiPage::of(self.active).is_some() {
                 let kinds = [
                     crate::meeting::config::ProviderKind::Stt,
                     crate::meeting::config::ProviderKind::Llm,
@@ -436,8 +455,112 @@ impl ProductPane {
                 self.permissions = Some((view, subscription));
             }
         }
+        self.show_local_models(cx);
         self.notice.clear();
         cx.notify();
+    }
+
+    /// The open AI page's provider list.
+    fn ai_providers(&self) -> Option<&Entity<providers::ProviderView>> {
+        let page = navigation::AiPage::of(self.active)?;
+        let index = navigation::AiPage::ALL.iter().position(|ai| *ai == page)?;
+        self.providers.get(index)
+    }
+
+    /// Drops the provider or on-device model being added on the open AI page.
+    fn drop_drafts(&mut self, cx: &mut Context<Self>) {
+        self.add_model = false;
+        if let Some(view) = self.ai_providers() {
+            view.update(cx, |view, cx| view.drop_draft(cx));
+        }
+        if let Some((view, _)) = &self.local_models {
+            view.update(cx, |view, cx| view.drop_model_draft(cx));
+        }
+    }
+
+    /// Opens Add model, dropping anything added before that wasn't finished.
+    fn open_add_model(&mut self, cx: &mut Context<Self>) {
+        self.drop_drafts(cx);
+        self.add_model = true;
+        cx.notify();
+    }
+
+    /// Mounts the on-device models list while an AI page is open, listing that page's models,
+    /// and suspends it otherwise so it stops checking on downloads.
+    fn show_local_models(&mut self, cx: &mut Context<Self>) {
+        let page = navigation::AiPage::of(self.active).filter(|_| self.service.is_none());
+        let language = page == Some(navigation::AiPage::Intelligence);
+        if page.is_some()
+            && let Some((view, _)) = &self.local_models
+        {
+            view.update(cx, |view, cx| view.show_models(language, cx));
+            return;
+        }
+        if page.is_some() == self.local_models.is_some() {
+            return;
+        }
+        self.add_model = false;
+        if let Some((view, _)) = self.local_models.take() {
+            view.update(cx, |view, _| view.suspend());
+            return;
+        }
+        let view = cx.new(|cx| {
+            let mut view = local::view::LocalSettingsView::new(
+                self.services.clone(),
+                Surface::Models,
+                self.scope.clone(),
+                cx,
+            );
+            view.show_models(language, cx);
+            view
+        });
+        let subscriptions = [
+            cx.subscribe(&view, |_, _, event: &ProductEvent, cx| {
+                cx.emit(event.clone())
+            }),
+            // Use, Start and Delete can change the saved model, so the pickers reload.
+            cx.subscribe(&view, |this, _, _: &local::view::ModelsChanged, cx| {
+                for view in &this.providers {
+                    view.update(cx, |view, cx| view.reload_saved(cx));
+                }
+            }),
+        ];
+        self.local_models = Some((view, subscriptions));
+    }
+
+    /// Downloads the on-device model picked in a transcription model menu, as Download on an
+    /// on-device model does.
+    fn download_model(
+        &mut self,
+        view: Entity<providers::ProviderView>,
+        model: String,
+        cx: &mut Context<Self>,
+    ) {
+        let reply = self.services.perform(
+            Surface::Models,
+            services::Request {
+                scope: self.scope.clone(),
+                generation: 0,
+                cancel: Default::default(),
+            },
+            services::Mutation {
+                operation: local::operation(
+                    "download",
+                    "Download",
+                    services::Action::DownloadModel,
+                    Some(&model),
+                ),
+                fields: Arc::from([]),
+            },
+        );
+        cx.spawn(async move |_, cx| {
+            if let Err(error) = reply.await {
+                view.update(cx, |view, cx| {
+                    view.download_failed(&model, error.to_string(), cx)
+                });
+            }
+        })
+        .detach();
     }
 
     /// Whether the open surface, or the Permissions section of Privacy and data, has edits or
@@ -447,15 +570,37 @@ impl ProductPane {
             .iter()
             .chain(self.permissions.as_ref().map(|(view, _)| view))
             .any(|view| view.read(cx).has_unsaved(cx))
+            || self
+                .local_models
+                .as_ref()
+                .is_some_and(|(view, _)| view.read(cx).has_unsaved())
+    }
+
+    /// Whether a provider has unsaved edits, opening its page so they're on screen.
+    fn show_unsaved_provider(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self
+            .providers
+            .iter()
+            .position(|view| view.read(cx).has_unsaved_besides_adding(cx))
+        else {
+            return false;
+        };
+        if navigation::AiPage::of(self.active).is_some() {
+            let id = navigation::AiPage::ALL[index].id();
+            self.active = navigation::page(id);
+            if let Some(view) = &self.preferences {
+                view.update(cx, |view, cx| view.select(id, cx));
+            }
+            self.show_local_models(cx);
+        }
+        true
     }
 
     fn select_page(&mut self, page: navigation::Page, cx: &mut Context<Self>) {
-        if self
-            .providers
-            .iter()
-            .any(|view| view.read(cx).has_unsaved(cx))
-            && page != self.active
-        {
+        if page != self.active {
+            self.drop_drafts(cx);
+        }
+        if page != self.active && self.show_unsaved_provider(cx) {
             self.notice = "Save or restore provider edits before changing pages.".into();
             cx.notify();
             return;
@@ -496,14 +641,16 @@ impl ProductPane {
         }
         self.active = page;
         self.show_surface(surface, cx);
-        self.open_matching_advanced(cx);
+        self.open_search_match(cx);
     }
 
-    /// Expands the open page's Advanced group when the settings search names a row in it.
-    fn open_matching_advanced(&mut self, cx: &mut Context<Self>) {
+    /// Shows the row the settings search names on the open page: the page's expanded Advanced
+    /// group.
+    fn open_search_match(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).buffer.text.clone();
         let page = self.active;
-        if !navigation::opens_advanced(page, &query, crate::i18n::current_locale(cx)) {
+        let locale = crate::i18n::current_locale(cx);
+        if !navigation::opens_advanced(page, &query, locale) {
             return;
         }
         if let Some(view) = &self.service {
@@ -766,40 +913,25 @@ impl ProductPane {
     /// sidebar's back arrow. Its empty space is `title_area`, so on macOS it drags the window.
     fn header(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let title = crate::i18n::t_resolved(self.title(cx), cx);
-        let surface = self.service.as_ref().map(|view| view.read(cx).surface);
-        let link = if self.active.id == "ai" && self.service.is_none() {
-            Some(("local-models", "Manage local models", Some(Surface::Models)))
-        } else if surface == Some(Surface::Models) {
-            Some(("local-models-back", "Back", None))
+        let add = crate::i18n::t_resolved("Add model", cx);
+        let action = if navigation::AiPage::of(self.active).is_some() && self.service.is_none() {
+            Some(
+                Button::new("add-model", ButtonVariant::Outline, colors)
+                    .child(controls::icon(
+                        "editor/PlusIcon.svg",
+                        14.,
+                        colors.foreground,
+                    ))
+                    .label(add.text)
+                    .a11y_language(add.locale)
+                    .debug_selector(|| "add-model".into())
+                    .on_click(cx.listener(|this, _, _, cx| this.open_add_model(cx)))
+                    .into_any_element(),
+            )
         } else {
-            None
+            (self.active.id == "imports" && self.service.is_none())
+                .then(|| local::imports_view::documentation_button(colors, cx).into_any_element())
         };
-        let action = link
-            .map(|(id, label, target)| {
-                let label = crate::i18n::t_resolved(label, cx);
-                crate::i18n::locale_scope(
-                    SharedString::from(format!("locale:{id}")),
-                    label.locale,
-                    controls::outline_button(
-                        id,
-                        label.text,
-                        true,
-                        colors,
-                        Some(Box::new(cx.listener(move |this, _, _, cx| {
-                            this.show_surface(target, cx)
-                        }))),
-                    )
-                    .h(px(28.))
-                    .px_3()
-                    .debug_selector(move || id.into()),
-                )
-                .into_any_element()
-            })
-            .or_else(|| {
-                (self.active.id == "imports" && self.service.is_none()).then(|| {
-                    local::imports_view::documentation_button(colors, cx).into_any_element()
-                })
-            });
         // The sidebar's header: 48px, its 28px controls `window_controls_top` down.
         let inset = crate::zoom::window_controls_top(cx);
         div()
@@ -862,33 +994,180 @@ impl ProductPane {
             .gap_6()
             .children(self.notice(colors))
             .when_some(self.service.clone(), |view, service| view.child(service))
-            .when(self.active.id == "ai" && self.service.is_none(), |view| {
-                let sections = ["Transcription", "Summaries and chat"]
-                    .into_iter()
-                    .zip(self.providers.clone())
-                    .map(|(title, providers)| {
-                        let title = crate::i18n::t_resolved(title, cx);
-                        div()
+            .when_some(
+                navigation::AiPage::of(self.active).filter(|_| self.service.is_none()),
+                |view, page| {
+                    let subtitle = crate::i18n::t_resolved(page.subtitle(), cx);
+                    let local_models = self
+                        .local_models
+                        .as_ref()
+                        .map(|(view, _)| view.clone())
+                        .filter(|view| !view.read(cx).shows_nothing());
+                    let content = match page {
+                        navigation::AiPage::Voice => {
+                            let vocabulary = self
+                                .preferences_root
+                                .clone()
+                                .map(|root| root.into_any_element())
+                                .or_else(|| {
+                                    self.preferences.clone().map(|view| view.into_any_element())
+                                });
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap_10()
+                                .children(self.providers.first().cloned())
+                                .children(local_models)
+                                .children(vocabulary)
+                        }
+                        navigation::AiPage::Intelligence => div()
                             .flex()
                             .flex_col()
-                            .gap_4()
-                            .child(controls::section_title(title.text).a11y_language(title.locale))
-                            .child(providers)
-                    });
-                let vocabulary = self
-                    .preferences_root
-                    .clone()
-                    .map(|root| root.into_any_element())
-                    .or_else(|| self.preferences.clone().map(|view| view.into_any_element()));
-                view.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_10()
-                        .children(sections)
-                        .children(vocabulary),
+                            .gap_10()
+                            .children(self.providers.get(1).cloned())
+                            .children(local_models),
+                    };
+                    view.child(
+                        controls::description(subtitle.text, colors).a11y_language(subtitle.locale),
+                    )
+                    .child(content)
+                },
+            )
+    }
+}
+
+impl ProductPane {
+    /// Add model: the providers not yet in the open AI page's list and its on-device models.
+    /// Picking one adds it to the page's list to finish there.
+    fn add_model_dialog(
+        &self,
+        colors: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui::AnyElement> {
+        let page = navigation::AiPage::of(self.active)
+            .filter(|_| self.add_model && self.service.is_none())?;
+        let providers = self
+            .ai_providers()
+            .map(|view| view.read(cx).addable())
+            .unwrap_or_default();
+        let models = self
+            .local_models
+            .as_ref()
+            .map(|(view, _)| view.read(cx).addable_models())
+            .unwrap_or_default();
+        let title = crate::i18n::t_resolved("Add model", cx);
+        let group = |label: &'static str, cx: &mut Context<Self>| {
+            div()
+                .px_2()
+                .pt_3()
+                .pb_1()
+                .text_xs()
+                .line_height(px(16.))
+                .font_weight(crate::ui::theme::MEDIUM)
+                .text_color(colors.muted_foreground)
+                .child(crate::i18n::t(label, cx))
+        };
+        let entry = |id: String, logo: Option<gpui::AnyElement>, name: SharedString| {
+            div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || id.clone())
+                .a11y_button(name.clone())
+                .h(px(32.))
+                .px_2()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_2()
+                .rounded(radius::MD)
+                .text_sm()
+                .cursor_pointer()
+                .hover(|style| style.bg(colors.accent))
+                .children(logo)
+                .child(name)
+        };
+        let provider_group = (!providers.is_empty()).then(|| group("Providers", cx));
+        let provider_entries = providers
+            .into_iter()
+            .map(|info| {
+                let id = info.id;
+                entry(
+                    format!("add-model-{id}"),
+                    Some(providers::provider_logo(info, 14., colors)),
+                    info.name.into(),
                 )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.add_model = false;
+                    if let Some(view) = this.ai_providers() {
+                        view.update(cx, |view, cx| view.add_provider(id, cx));
+                    }
+                    cx.notify();
+                }))
             })
+            .collect::<Vec<_>>();
+        let model_group = (!models.is_empty()).then(|| group("On-device models", cx));
+        let model_entries = models
+            .into_iter()
+            .map(|row| {
+                let id = row.id.clone();
+                entry(
+                    format!("add-model-{id}"),
+                    None,
+                    row.title.to_string().into(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.add_model = false;
+                    if let Some((view, _)) = &this.local_models {
+                        view.update(cx, |view, cx| view.add_model(id.clone(), cx));
+                    }
+                    cx.notify();
+                }))
+            })
+            .collect::<Vec<_>>();
+        // Opaque: the list would be hard to read over the page showing through.
+        let dialog = workspace_list::glass_dialog(*colors)
+            .w(px(360.))
+            .bg(colors.background)
+            .a11y_dialog_language(title.text, title.locale)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .line_height(px(20.))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child(title.text),
+                    )
+                    .child(controls::description(
+                        crate::i18n::t(page.subtitle(), cx).to_owned(),
+                        colors,
+                    )),
+            )
+            .child(
+                div()
+                    .id("add-model-options")
+                    .debug_selector(|| "add-model-options".into())
+                    .max_h(px(320.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .children(provider_group)
+                    .children(provider_entries)
+                    .children(model_group)
+                    .children(model_entries),
+            )
+            .child(div().flex().justify_end().child(
+                workspace_list::dialog_button("dialog-cancel", "Cancel", false, *colors).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.add_model = false;
+                        cx.notify();
+                    }),
+                ),
+            ));
+        Some(workspace_list::modal(window, dialog.into_any_element()))
     }
 }
 
@@ -910,6 +1189,7 @@ impl Render for ProductPane {
         let header = self.header(&colors, cx);
         let page = self.page(&colors, cx);
         let dialog = self.sign_out_dialog(&colors, cx);
+        let add_model = self.add_model_dialog(&colors, window, cx);
         div()
             .relative()
             .size_full()
@@ -920,8 +1200,12 @@ impl Render for ProductPane {
             .font_family(system_font(cx))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
-                    this.search
-                        .update(cx, |search, cx| search.set_text(String::new(), cx));
+                    if this.add_model {
+                        this.add_model = false;
+                    } else {
+                        this.search
+                            .update(cx, |search, cx| search.set_text(String::new(), cx));
+                    }
                     cx.notify();
                 }
             }))
@@ -951,6 +1235,7 @@ impl Render for ProductPane {
                     ),
             )
             .children(dialog)
+            .children(add_model)
     }
 }
 
@@ -1195,7 +1480,7 @@ mod tests {
         pane.update(cx, |pane, cx| {
             pane.search
                 .update(cx, |search, cx| search.set_text("webhooks".into(), cx));
-            pane.open_matching_advanced(cx);
+            pane.open_search_match(cx);
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();

@@ -47,11 +47,11 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::SignInRequired => f.write_str(
-                "Sign in to Google Antigravity again in Settings → AI → Summaries and chat.",
-            ),
+            Self::SignInRequired => {
+                f.write_str("Sign in to Google Antigravity again in Settings → Intelligence.")
+            }
             Self::NotInstalled => {
-                f.write_str("Set up Google Antigravity in Settings → AI → Summaries and chat.")
+                f.write_str("Set up Google Antigravity in Settings → Intelligence.")
             }
             Self::Unsupported => {
                 f.write_str("Google doesn't publish Google Antigravity for this computer.")
@@ -624,7 +624,7 @@ async fn select_model(
     }
     if !listed.models.iter().any(|entry| entry.id == model) {
         return Err(Error::Failed(format!(
-            "{model} isn't available for this Google account. Choose another model in Settings → AI → Summaries and chat."
+            "{model} isn't available for this Google account. Choose another model in Settings → Intelligence."
         )));
     }
     let request = if model_option(created).is_some() {

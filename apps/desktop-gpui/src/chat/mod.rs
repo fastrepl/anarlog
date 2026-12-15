@@ -508,7 +508,7 @@ impl ChatView {
     }
 
     fn open_settings(&mut self, cx: &mut Context<Self>) {
-        self.open_route(Route::settings("ai"), cx);
+        self.open_route(Route::settings("intelligence"), cx);
     }
 
     /// Workspace navigation updates this chat, so it waits until the chat's own update ends.
@@ -1664,7 +1664,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(
             workspace.read_with(cx, |workspace, _| workspace.current_route()),
-            Route::settings("ai")
+            Route::settings("intelligence")
         );
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }

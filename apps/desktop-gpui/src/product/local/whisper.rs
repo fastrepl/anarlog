@@ -1,4 +1,4 @@
-//! On-device Whisper: whisper.cpp models downloaded in Manage local models, or a `.bin` file the
+//! On-device Whisper: whisper.cpp models downloaded from Settings > AI, or a `.bin` file the
 //! user picks (1.4's BYO-model), transcribed after recording by an in-process whisper.cpp
 //! server. Intel Macs don't include the engine.
 

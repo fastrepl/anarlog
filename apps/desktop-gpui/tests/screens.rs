@@ -846,7 +846,7 @@ fn app_links_and_transcript_selection(
     click(cx, window, 777., 70.);
 }
 
-/// Every settings page, then AI's provider and model menus.
+/// Every settings page, then Voice's provider and model menus.
 fn settings_pages(
     cx: &mut HeadlessAppContext,
     window: WindowHandle<ApplicationView>,
@@ -864,7 +864,8 @@ fn settings_pages(
         "sync",
         "appearance",
         "notifications",
-        "ai",
+        "transcription",
+        "intelligence",
         "dictation",
         "meetings",
         "imports",
@@ -880,16 +881,20 @@ fn settings_pages(
             capture(cx, window, out, "settings-search-focused");
             click(cx, window, 600., chrome + 23.);
         }
-        if page == "ai" {
+        if page == "transcription" {
             provider_menus(cx, window, runtime, out);
-            click(cx, window, 774., chrome + 230.);
+            click(cx, window, 774., chrome + 228.);
             capture(cx, window, out, "settings-provider-search-focused");
             click(cx, window, 600., chrome + 23.);
+            // Add model, at the header's end, and its dialog's Cancel.
+            click(cx, window, 835., chrome + 23.);
+            capture(cx, window, out, "settings-transcription-add-model");
+            click(cx, window, 580., chrome + 496.);
         }
     }
 }
 
-/// Settings › Transcription's provider and model menus, which are at least as wide as their
+/// Settings › Voice's provider and model menus, which are at least as wide as their
 /// triggers. Picking Deepgram saves it, so its rows are removed again afterwards.
 fn provider_menus(
     cx: &mut HeadlessAppContext,

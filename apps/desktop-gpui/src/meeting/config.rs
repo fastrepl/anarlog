@@ -110,6 +110,8 @@ pub struct OnDeviceStatus {
     pub soniqo_available: bool,
     pub apple_speech_available: bool,
     pub installed_stt_models: std::collections::BTreeSet<String>,
+    /// The latest download state of on-device transcription models that have one.
+    pub stt_downloads: std::collections::BTreeMap<String, anlg_model_downloader::DownloadStatus>,
     pub apple_foundation_unavailable: Option<String>,
 }
 

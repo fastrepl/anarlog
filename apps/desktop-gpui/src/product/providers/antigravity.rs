@@ -70,6 +70,14 @@ impl Card {
     pub(super) fn stop(&self) {
         self.cancel.cancel();
     }
+
+    /// A sign-in waiting on the browser, for tests.
+    #[cfg(test)]
+    pub(super) fn start_test_sign_in(&mut self) -> CancellationToken {
+        self.task = Some(Task::SigningIn { link: None });
+        self.cancel = CancellationToken::new();
+        self.cancel.clone()
+    }
 }
 
 fn megabytes(bytes: u64) -> u64 {
@@ -229,6 +237,7 @@ impl ProviderView {
             return;
         };
         let cancel = self.fresh_antigravity_cancel();
+        let cancelled = cancel.clone();
         let (links_tx, mut links) = futures::channel::mpsc::unbounded();
         let reply = service(self, async move {
             let on_link = move |link: String| {
@@ -254,7 +263,7 @@ impl ProviderView {
             while let Some(link) = futures::StreamExt::next(&mut links).await {
                 let _ = this.update(cx, |this, cx| {
                     if let Some(Task::SigningIn { link: shown }) = &mut this.antigravity.task {
-                        if shown.is_none() {
+                        if shown.is_none() && !cancelled.is_cancelled() {
                             cx.open_url(&link);
                         }
                         *shown = Some(link);
@@ -298,6 +307,16 @@ impl ProviderView {
     fn cancel_antigravity(&mut self, cx: &mut Context<Self>) {
         self.antigravity.cancel.cancel();
         cx.notify();
+    }
+
+    /// Stops a sign-in or agent download started from the card, as its Cancel does.
+    pub(super) fn cancel_antigravity_setup(&mut self, cx: &mut Context<Self>) {
+        if matches!(
+            self.antigravity.task,
+            Some(Task::SigningIn { .. } | Task::Downloading)
+        ) {
+            self.cancel_antigravity(cx);
+        }
     }
 
     pub(super) fn render_antigravity_section(

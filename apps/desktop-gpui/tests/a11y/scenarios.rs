@@ -615,13 +615,13 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
     assert_eq!(window.borrow().moves, 1);
 
     app.open(Route::Settings("ai".into()));
-    let manage = app
+    let add = app
         .tree()
-        .find(Role::Button, "Manage local models")
+        .find(Role::Button, "Add model")
         .raw()
         .bounds()
         .unwrap();
-    drag(center(manage), below);
+    drag(center(add), below);
     assert_eq!(window.borrow().moves, 1);
 
     // Zoomed out, the traffic lights' corner is taller than Settings' header, above its search.
@@ -1040,7 +1040,8 @@ fn settings_navigation_and_controls_are_named() {
         [
             "General",
             "Meetings",
-            "AI",
+            "Voice",
+            "Intelligence",
             "Dictation, Requires Anarlog Pro",
             "Notifications",
             "Privacy and data",

@@ -111,24 +111,47 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "ai",
+        "transcription",
         "App",
-        "AI",
-        "product/SparkleIcon.svg",
+        "Voice",
+        "product/AudioWaveformIcon.svg",
         &[
+            "AI",
             "Transcription",
-            "Summaries and chat",
-            "Intelligence",
             "Model",
             "Model being used",
             "Your own providers",
             "Configure Providers",
+            "Add model",
             "Add a provider",
             "API Key",
-            "Reasoning effort",
             "Vocabulary",
             "Dictionary",
             "Add names, jargon, or product terms to prefer",
+            "On-device models",
+            "Local models",
+            "Manage local models",
+        ],
+        false,
+    ),
+    page_entry(
+        "intelligence",
+        "App",
+        "Intelligence",
+        "product/SparkleIcon.svg",
+        &[
+            "AI",
+            "Summaries and chat",
+            "Model",
+            "Model being used",
+            "Your own providers",
+            "Configure Providers",
+            "Add model",
+            "Add a provider",
+            "API Key",
+            "Reasoning effort",
+            "On-device models",
+            "Local models",
         ],
         false,
     ),
@@ -393,6 +416,36 @@ const ADVANCED: &[(&str, &[&str])] = &[
     ),
 ];
 
+/// The pages holding AI's models: Voice for speech to text, Intelligence for the language model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AiPage {
+    Voice,
+    Intelligence,
+}
+
+impl AiPage {
+    pub const ALL: [Self; 2] = [Self::Voice, Self::Intelligence];
+
+    pub fn of(page: Page) -> Option<Self> {
+        Self::ALL.into_iter().find(|ai| ai.id() == page.id)
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Voice => "transcription",
+            Self::Intelligence => "intelligence",
+        }
+    }
+
+    /// What the page's models are used for, under its title.
+    pub fn subtitle(self) -> &'static str {
+        match self {
+            Self::Voice => "Used for dictation and meetings.",
+            Self::Intelligence => "Used for summaries and chat.",
+        }
+    }
+}
+
 /// These open from General's About section, Account and billing or Integrations rather than the
 /// settings sidebar; Cmd-K still lists them.
 pub fn in_sidebar(page: Page) -> bool {
@@ -409,7 +462,8 @@ pub fn former_labels(page: Page) -> &'static [&'static str] {
         "account" => &["Billing"],
         "privacy" => &["Permissions"],
         "developers" => &["Developers"],
-        "ai" => &["Transcription", "Intelligence", "Dictionary"],
+        "transcription" => &["AI", "Transcription", "Dictionary"],
+        "intelligence" => &["AI", "Summaries and chat"],
         "team" => &["Teams"],
         _ => &[],
     }
@@ -429,7 +483,7 @@ pub fn page(id: &str) -> Page {
     }
     let id = match id {
         "data" => "imports",
-        "transcription" | "intelligence" | "dictionary" | "personalization" => "ai",
+        "ai" | "voice" | "dictionary" | "personalization" => "transcription",
         "audio" => "meetings",
         "appearance" => "app",
         "stats" => "insights",
@@ -510,10 +564,10 @@ mod tests {
     fn aliases_resolve_like_shipping_navigation() {
         for (alias, canonical) in [
             ("data", "imports"),
-            ("transcription", "ai"),
-            ("intelligence", "ai"),
-            ("dictionary", "ai"),
-            ("personalization", "ai"),
+            ("ai", "transcription"),
+            ("voice", "transcription"),
+            ("dictionary", "transcription"),
+            ("personalization", "transcription"),
             ("audio", "meetings"),
             ("appearance", "app"),
             ("stats", "insights"),
@@ -529,8 +583,13 @@ mod tests {
     fn search_finds_pages_by_the_controls_they_contain() {
         assert_eq!(found("dock"), ["app"]);
         assert_eq!(found(" 24-HOUR "), ["app"]);
-        assert_eq!(found("api key"), ["ai", "developers"]);
-        assert_eq!(found("dictionary"), ["ai"]);
+        assert_eq!(
+            found("api key"),
+            ["transcription", "intelligence", "developers"]
+        );
+        assert_eq!(found("dictionary"), ["transcription"]);
+        assert_eq!(found("reasoning effort"), ["intelligence"]);
+        assert_eq!(found("summaries"), ["intelligence"]);
         assert_eq!(found("teams"), ["team"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);

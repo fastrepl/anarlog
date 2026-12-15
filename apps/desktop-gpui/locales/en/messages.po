@@ -488,6 +488,10 @@ msgstr "Add meeting decisions and follow-ups to a Notion project."
 msgid "Add members"
 msgstr "Add members"
 
+#: src/product/mod.rs
+msgid "Add model"
+msgstr "Add model"
+
 #: src/settings/dictionary/index.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Add names, jargon, or product terms to prefer"
@@ -2434,6 +2438,10 @@ msgstr "Download"
 msgid "Download recovery key (.txt)"
 msgstr "Download recovery key (.txt)"
 
+#: src/product/providers.rs
+msgid "Downloading"
+msgstr "Downloading"
+
 #. placeholder {0}: activeDownloads.length
 #: src/sidebar/toast/registry.tsx
 msgid "Downloading {0} models"
@@ -4334,6 +4342,11 @@ msgstr "Oldest"
 msgid "On this device"
 msgstr "On this device"
 
+#: src/product/local/view.rs
+#: src/product/mod.rs
+msgid "On-device models"
+msgstr "On-device models"
+
 #: src/session/components/note-input/enhanced/streaming.tsx
 msgid "On-device models can take a few minutes to warm up before text appears."
 msgstr "On-device models can take a few minutes to warm up before text appears."
@@ -4648,6 +4661,10 @@ msgstr "Phone"
 msgid "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 msgstr "Pick Anarlog Camera as your camera. Anarlog couldn't switch it in {app}."
 
+#: src/product/providers.rs
+msgid "Pick a model to download."
+msgstr "Pick a model to download."
+
 #: src/contacts/contact-page-header.tsx
 msgid "Pin"
 msgstr "Pin"
@@ -4778,6 +4795,10 @@ msgstr "Production"
 #: src/settings/general/e2ee-setup.tsx
 msgid "Protect cloud sync"
 msgstr "Protect cloud sync"
+
+#: src/product/mod.rs
+msgid "Providers"
+msgstr "Providers"
 
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
@@ -6194,10 +6215,6 @@ msgstr "Suggested from your corrections"
 msgid "Suggested templates"
 msgstr "Suggested templates"
 
-#: src/product/mod.rs
-msgid "Summaries and chat"
-msgstr "Summaries and chat"
-
 #: src/contacts/details.tsx
 #: src/edit/tab-content.tsx
 #: src/session/components/outer-header/overflow/export-modal.tsx
@@ -6922,6 +6939,14 @@ msgstr "Use work email"
 msgid "Use your microphone to capture your voice"
 msgstr "Use your microphone to capture your voice"
 
+#: src/product/navigation.rs
+msgid "Used for dictation and meetings."
+msgstr "Used for dictation and meetings."
+
+#: src/product/navigation.rs
+msgid "Used for summaries and chat."
+msgstr "Used for summaries and chat."
+
 #: src/product/pages.rs
 msgid "Used for the app, transcripts, and summaries"
 msgstr "Used for the app, transcripts, and summaries"
@@ -6967,6 +6992,10 @@ msgstr "View sync log"
 #: src/product/pages.rs
 msgid "Vocabulary"
 msgstr "Vocabulary"
+
+#: src/product/navigation.rs
+msgid "Voice"
+msgstr "Voice"
 
 #: src/chat/components/input/use-dictation.ts
 msgid "Voice input is unavailable while Anarlog is recording a meeting."

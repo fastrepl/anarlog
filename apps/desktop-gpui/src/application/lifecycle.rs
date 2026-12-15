@@ -3501,7 +3501,7 @@ mod tests {
             cx.read(|cx| {
                 let app = app.read(cx);
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "ai");
+                assert_eq!(product.active_section(), "transcription");
                 assert_eq!(
                     app.workspace.read(cx).current_route(),
                     crate::workspace::navigation::Route::settings("ai")
@@ -3660,7 +3660,7 @@ mod tests {
             cx.read(|cx| {
                 let app = app.read(cx);
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "ai");
+                assert_eq!(product.active_section(), "transcription");
             });
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
@@ -3837,7 +3837,7 @@ mod tests {
                     cx
                 ));
                 let product = app.product.as_ref().unwrap().read(cx);
-                assert_eq!(product.active_section(), "ai");
+                assert_eq!(product.active_section(), "transcription");
             });
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
@@ -4862,7 +4862,7 @@ mod tests {
                     .read(cx)
                     .product
                     .as_ref()
-                    .is_some_and(|product| product.read(cx).active_section() == "ai")
+                    .is_some_and(|product| product.read(cx).active_section() == "transcription")
             })
         });
 
