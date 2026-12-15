@@ -1306,7 +1306,13 @@ fn conflict(row: &Value) -> Option<Conflict> {
         _ => raw.into(),
     };
     let title = row["field_name"] == "title";
-    let body_format = text("body_format");
+    let body_format = if title {
+        text("body_format")
+    } else if serde_json::from_str::<Value>(&value).is_ok_and(|body| body.is_object()) {
+        "prosemirror_json".into()
+    } else {
+        "markdown".into()
+    };
     let redundant = row["current_value"]
         .as_str()
         .is_some_and(|current| already_in_note(&value, current, title, &body_format));
@@ -1592,6 +1598,18 @@ mod tests {
             );
             runtime.shutdown().await.unwrap();
         });
+    }
+
+    #[test]
+    fn a_kept_markdown_body_is_read_as_markdown_after_the_memo_converted() {
+        let row = json!({
+            "id": "kept",
+            "field_name": "body",
+            "value_json": json!("# Agenda").to_string(),
+            "body_format": "prosemirror_json",
+            "created_at": "2023-11-14T22:10:00.000Z",
+        });
+        assert_eq!(conflict(&row).unwrap().body_format.as_ref(), "markdown");
     }
 
     #[test]
