@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # SCRATCH (ANAR-106): screenshots a debug build's main window, then its Settings window on
-# General, Team, AI or Voice and Intelligence, and each AI page's Add model.
+# General, AI or Voice and Intelligence, and each AI page's Add model. Team is locked without
+# Pro, and clicking it opens the upgrade page in the browser.
 #
 #   macos.sh <exe> <out-dir> <seed.py>
 set -uo pipefail
@@ -121,7 +122,6 @@ wait_for 'Search settings' 60 settings || echo "::warning::settings: Settings di
 front
 shot macos-settings-general
 
-click '*' Team prefix && away && shot macos-settings-team
 click '*' AI && away && shot macos-settings-ai
 for page in Voice Intelligence; do
   name=$(tr '[:upper:]' '[:lower:]' <<<"$page")
