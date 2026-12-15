@@ -49,7 +49,6 @@ def inline_test_counts(rev, pattern, paths):
         source = git("show", f"{rev}:{path}")
         count = 0
         for module in TEST_MODULE.finditer(source):
-            # rustfmt closes the module at the indentation it opened with.
             close = re.compile(rf"^{module['indent']}\}}[ \t]*(//.*)?$", re.M)
             end = close.search(source, module.end())
             body = source[module.end() : end.start() if end else len(source)]

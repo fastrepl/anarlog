@@ -1,8 +1,3 @@
-// Renders an anarlog-film page with headless Chromium.
-//   node render.mjs <film.html> shots <outDir> [t1,t2,...]   one PNG per film time (default: every 2s)
-//   node render.mjs <film.html> frames <outDir> [fps]        every frame, for the MP4 (default 30fps)
-// The stage size comes from the page (window.__film.width/height); FILM_SIZE=1080x1920 overrides it.
-// Playwright resolves from PLAYWRIGHT_MODULE, then this repo's node_modules.
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -70,8 +65,6 @@ async function loadPlaywright() {
 
 const { chromium } = await loadPlaywright();
 
-// The film is authored as a page body (an Artifact host adds the document shell); wrap it in a temp
-// copy beside the film so relative img/ paths resolve, and remove it afterwards.
 const wrapped = path.join(path.dirname(src), `.render-${process.pid}.html`);
 fs.writeFileSync(
   wrapped,
@@ -132,7 +125,6 @@ try {
   } else {
     const fps = Number(extra || 30);
     const n = Math.round(duration * fps);
-    // A shorter re-render must not leave the last cut's tail frames for mux.sh to pick up.
     for (const f of fs.readdirSync(out))
       if (/^f\d{5}\.png$/.test(f)) fs.rmSync(path.join(out, f));
     for (let i = 0; i < n; i++)

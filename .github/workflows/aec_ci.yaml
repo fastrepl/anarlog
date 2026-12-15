@@ -63,8 +63,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The echo canceller's tests are pure, but they ran only in the daily macOS job and the
-  # model's snapshot tests ran nowhere. The path list is aec's and audio-actual's path deps.
   aec_ci:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

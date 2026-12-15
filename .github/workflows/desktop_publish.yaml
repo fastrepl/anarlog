@@ -1,20 +1,3 @@
-# Publishes verified stable GPUI desktop artifacts built by desktop_cd.yaml
-# (channel=stable) to a dedicated CrabNebula app (default: fastrepl/anarlog,
-# --channel stable) while leaving fastrepl/hyprnote2 untouched as the legacy
-# 1.4.36 bridge release. After a fastrepl/anarlog publication, it attaches the
-# verified installers and SHA-256 sidecars to the desktop_v<version> GitHub
-# Release through desktop_github_release.yaml. desktop_release_train.yaml
-# calls it with its own run as the dry run, after that run built and
-# smoke-tested the candidate; with verify_only, the call runs every check
-# up to the CrabNebula draft and stops there, publishing nothing.
-#
-# Cutover safety while the Vercel bridge version gate is active:
-# - Do NOT run linux-package-bump: APT (apps/web/public/apt) and AUR
-#   (packaging/aur/anarlog-bin) bypass the feed's bridge version gate, and AUR
-#   does not declare libxkbcommon-x11.
-# - Do NOT publish a Microsoft Store submission from this workflow while the
-#   bridge gate controls cutover.
-
 on:
   workflow_dispatch:
     inputs:
@@ -556,8 +539,6 @@ jobs:
           RUN_ID: ${{ needs.parse.outputs.dry_run_id }}
           VERSION: ${{ needs.parse.outputs.version }}
         run: |
-          # The release train calls this workflow with its own run as the dry run; a hold placed
-          # since its last check still stops publication. A manual publication ignores the hold.
           if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
             state=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/desktop_release_train.yaml" --jq .state)
             if [[ "$state" != "active" ]]; then

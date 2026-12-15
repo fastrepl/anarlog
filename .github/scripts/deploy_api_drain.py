@@ -650,8 +650,6 @@ def rollback_health_config(config: str, machine: dict[str, Any]) -> str:
         isinstance(path, str) and path.startswith("/health") for path in paths
     ):
         raise DeployError("Rollback needs one verified original HTTP health path")
-    # Older images may not expose role readiness. Retain current capacity and worker
-    # ownership while restoring the health endpoint actually supported by that image.
     text, count = re.subn(
         r"(?m)^path\s*=.*$",
         lambda _: "path = " + json.dumps(paths.pop()),
@@ -780,7 +778,6 @@ def deploy(
                 "Existing image must be an immutable digest from an API application"
             )
     runtime_config = desired_runtime_config(app, config)
-    # Capture verified rollback images before stopped machines are removed.
     drain_supported = (
         image_override is None
         or (

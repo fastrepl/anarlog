@@ -97,7 +97,6 @@ def verify(package_root: Path, version: str):
                         "clientInfo": {"name": "release-verification", "version": "1"},
                     },
                 )
-                # Newer MCP revisions replace initialize with per-request metadata.
                 if initialized["protocolVersion"] != "2025-11-25":
                     raise RuntimeError(
                         "Packaged MCP did not negotiate the initialize protocol"

@@ -51,7 +51,6 @@ log = subprocess.run(
 starts = [float(x) for x in re.findall(r"silence_start: ([\d.]+)", log)]
 ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", log)]
 
-# Sound runs between silences.
 edges = [0.0] + ends
 stops = starts + [dur]
 print(

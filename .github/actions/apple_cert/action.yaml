@@ -1,7 +1,3 @@
-# https://github.com/tauri-apps/tauri-action/blob/3013cac/examples/publish-to-auto-release-universal-macos-app-with-signing-certificate.yml#L40-L61
-# https://docs.github.com/en/actions/use-cases-and-examples/deploying/installing-an-apple-certificate-on-macos-runners-for-xcode-development
-# https://developer.apple.com/help/account/reference/certificate-types/
-
 name: "Setup Apple Certificate"
 description: "Import and verify Apple Developer Certificate for code signing"
 inputs:
@@ -29,7 +25,6 @@ runs:
         security create-keychain -p "${{ inputs.keychain-password }}" build.keychain
         security default-keychain -s build.keychain
         security unlock-keychain -p "${{ inputs.keychain-password }}" build.keychain
-        # Disable auto-lock so builds compiling >60m do not lock build.keychain before codesign runs.
         security set-keychain-settings build.keychain
         security show-keychain-info build.keychain
         security import certificate.p12 -k build.keychain -P "${{ inputs.apple-certificate-password }}" -T /usr/bin/codesign

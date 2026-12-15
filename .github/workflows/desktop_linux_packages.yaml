@@ -1,10 +1,5 @@
 name: Desktop Linux Packages
 
-# Refreshes the in-repo Arch PKGBUILD (packaging/aur/anarlog-bin) and the
-# signed APT metadata (apps/web/public/apt) from the .deb assets on the GitHub
-# Release desktop_v<version>, then opens a pull request for review. It never
-# merges: merging that pull request deploys the APT metadata with the web app.
-
 on:
   workflow_call:
     inputs:

@@ -41,7 +41,6 @@ AI = {
     "AQUAVOICE_API_KEY",
     "COHERE_API_KEY",
 }
-# The EU deployment routes only to providers with an EU endpoint and runs no research.
 EU_AI = {
     "OPENROUTER_API_KEY",
     "SONIOX_API_KEY",
@@ -122,8 +121,6 @@ def select(
     if service in {"sync", "core", "all", "gateway", "legacy"}:
         required |= {"RESEND_API_KEY", "RESEND_FROM_EMAIL"}
         if rollback_image:
-            # Verified pre-#8274 images still require an explicit retired mode to start cleanup
-            # without SQLite Cloud provider credentials.
             values["ANARLOG_SQLITECLOUD_MODE"] = "retired"
     if service == "billing":
         webhook_values = {
@@ -144,7 +141,6 @@ def select(
     if service == "ai":
         values["API_BASE_URL"] = "https://anarlog-inference.fly.dev"
     if service == "eu-ai":
-        # The AI runtime requires it, though the EU deployment refuses async jobs.
         values["API_BASE_URL"] = "https://anarlog-eu-inference.fly.dev"
     return values
 

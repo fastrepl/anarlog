@@ -926,7 +926,6 @@ test("verifyGpuiArtifacts binds GPUI candidate files, updater signatures, and pl
   const { root, artifactDir, desktopConfigPath, manifest } =
     await createGpuiFixture(t);
 
-  // Verify both legacy ("Ed") and prehashed ("ED") minisign-verify test vectors.
   const vectorPubkey = Buffer.from(
     "untrusted comment: minisign public key\nRWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
     "utf8",
@@ -1015,7 +1014,6 @@ test("verifyGpuiArtifacts binds GPUI candidate files, updater signatures, and pl
     );
   }
 
-  // Tampered .sig fails signature verification even if manifest hash matches disk.
   const tamperedSig = createMinisignSigner().signFile(
     Buffer.from("other"),
     "Anarlog.app.tar.gz",
@@ -1040,7 +1038,6 @@ test("verifyGpuiArtifacts binds GPUI candidate files, updater signatures, and pl
   );
   await writeFile(sigPath, originalSig);
 
-  // Tampered payload byte fails manifest size/SHA-256 verification.
   const dmgPath = path.join(
     artifactDir,
     "anarlog-gpui-stable-macos-intel/dmg/Anarlog_1.4.0_x64.dmg",
@@ -1050,7 +1047,6 @@ test("verifyGpuiArtifacts binds GPUI candidate files, updater signatures, and pl
   await assert.rejects(verify(), /size .* expected|SHA-256 mismatch/);
   await writeFile(dmgPath, originalDmg);
 
-  // Mismatched .sha256 sidecar fails even if manifest recorded the wrong sidecar hash.
   const sidecarPath = path.join(
     artifactDir,
     "anarlog-gpui-stable-windows-x64/Anarlog_1.4.0_x64-setup.exe.sha256",
@@ -1070,14 +1066,12 @@ test("verifyGpuiArtifacts binds GPUI candidate files, updater signatures, and pl
     /does not match verified SHA-256/,
   );
 
-  // Extra unrecorded file on disk fails manifest check.
   await writeFile(
     path.join(artifactDir, "anarlog-gpui-stable-windows-x64/extra.txt"),
     "surprise",
   );
   await assert.rejects(verify(), /do not match provenance manifest/);
 
-  // Missing required Windows artifact fails when includeWindows is true.
   await rm(path.join(artifactDir, "anarlog-gpui-stable-windows-x64"), {
     recursive: true,
     force: true,
@@ -1269,7 +1263,6 @@ test("verifyGpuiGithubAssets rejects GitHub release installers that drift from G
     await assert.rejects(verify(overrides), error);
   }
 
-  // DMGs carry no updater signature, so provenance is their only check.
   const dmgPath = path.join(githubDir, "anarlog-macos-x86_64.dmg");
   const dmg = await readFile(dmgPath);
   dmg[dmg.length - 1] ^= 1;
@@ -1286,7 +1279,6 @@ test("GPUI stable publish workflow enforces bridge-gate cutover safety and relea
     "utf8",
   );
 
-  // Verify gpuiArtifactSpecs matches releasePlatformPlan across every selection.
   for (const [includeLinux, includeWindows] of [
     [true, true],
     [true, false],
@@ -1368,7 +1360,6 @@ test("GPUI stable publish workflow enforces bridge-gate cutover safety and relea
     /\n  github-release:\n    needs: \[parse, cn-publish\]\n[^]*?\n    uses: \$\/\.github\/workflows\/desktop_github_release\.yaml\n/,
   );
 
-  // Execute the parse step directly to enforce input and target-app guards.
   const parseBlock = workflow.slice(
     workflow.indexOf("  parse:\n"),
     workflow.indexOf("\n  verify-candidate:\n"),
@@ -1524,9 +1515,6 @@ exit 1
     return { caseDir, result, githubOutput, uploadLog };
   };
 
-  // Partial draft with 1 matching signed asset (including trailing whitespace)
-  // uploads only the missing installer and updater assets and writes the
-  // refreshed release snapshot.
   const partialBefore = {
     version: "1.4.0",
     status: "draft",
@@ -1588,7 +1576,6 @@ exit 1
     /^publish_needed=true$/m,
   );
 
-  // Mismatched size in existing draft fails closed without uploading.
   const mismatch = await runUpload("mismatch", {
     version: "1.4.0",
     status: "draft",
@@ -1609,7 +1596,6 @@ exit 1
   );
   await assert.rejects(readFile(mismatch.uploadLog), { code: "ENOENT" });
 
-  // Duplicate existing assets for one platform fail closed without uploading.
   const duplicate = await runUpload("duplicate", {
     version: "1.4.0",
     status: "draft",
@@ -1777,7 +1763,6 @@ fi
     /--notes See release notes: https:\/\/anarlog\.so\/changelog\/desktop\/2\.0\.7\/ --latest=true$/,
   );
 
-  // A rerun leaves byte-identical assets in place and keeps the newer Latest.
   const rerun = await runPublish("backfill-older", {
     GH_STUB_TAGS: "desktop_v2.0.10 desktop_v2.0.6",
     GH_STUB_VIEW: JSON.stringify({
@@ -1813,7 +1798,6 @@ fi
     /^release edit desktop_v2\.0\.7 --draft=false --latest=true --notes See release notes: \S+$/,
   );
 
-  // A failed release listing or lookup must stop before any release write.
   for (const overrides of [
     { GH_STUB_API_FAIL: "1" },
     { GH_STUB_VIEW_ERROR: "HTTP 502" },

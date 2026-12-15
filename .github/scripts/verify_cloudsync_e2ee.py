@@ -11,8 +11,6 @@ import urllib.parse
 import urllib.request
 
 
-# Two dedicated Pro accounts. The recovery key must stay the same between runs:
-# an account is bound to its first key and every run reads the earlier history.
 REPLICA_SECRETS = (
     "ANARLOG_REPLICA_VERIFY_API_URL",
     "ANARLOG_REPLICA_VERIFY_SUPABASE_URL",
@@ -74,7 +72,6 @@ def validate_https_origin(url: str, label: str) -> None:
 
 def validate_service_origin(url: str, label: str) -> None:
     parsed = urllib.parse.urlsplit(url)
-    # Isolated staging runs the API and Supabase on this machine.
     if parsed.scheme == "http" and parsed.hostname in ("127.0.0.1", "localhost"):
         if (
             parsed.path in ("", "/")
@@ -132,9 +129,6 @@ def sanitized_cargo_env() -> dict[str, str]:
 
 
 def sign_in(supabase_url: str, service_role_key: str, email: str, password: str) -> str:
-    # Production sign-in sits behind a captcha that an unattended job cannot
-    # solve. Supabase Auth skips it for requests carrying service credentials;
-    # the session returned is still the account's own.
     session = request_json(
         supabase_url.rstrip("/") + "/auth/v1/token?grant_type=password",
         "",

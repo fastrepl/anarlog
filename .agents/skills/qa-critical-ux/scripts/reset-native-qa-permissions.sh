@@ -26,7 +26,6 @@ case "$qa_process_status" in
     ;;
 esac
 
-# Reset before LaunchServices starts the process that will request permission.
 for qa_service in Microphone AudioCapture ScreenCapture Accessibility Calendar Reminders; do
   tccutil reset "$qa_service" com.hyprnote.staging
 done

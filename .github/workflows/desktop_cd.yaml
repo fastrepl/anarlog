@@ -1,6 +1,3 @@
-# Builds, signs, notarizes, and verifies the GPUI desktop packages across macOS, Linux, and
-# Windows, recording an immutable provenance manifest as a workflow artifact. Packages stay on the
-# workflow run; publication to CrabNebula happens separately in desktop_publish.yaml.
 on:
   workflow_dispatch:
     inputs:
@@ -171,7 +168,6 @@ jobs:
       - uses: $/.github/actions/rust_install
         with:
           platform: macos
-      # The GPUI workspace pins its own toolchain.
       - working-directory: apps/desktop-gpui
         run: |
           rustup toolchain install
@@ -214,7 +210,6 @@ jobs:
           fi
           cargo build --locked --release --target "$TARGET"
       - env:
-          # Opt in to the DMG's Finder layout styling.
           CI: false
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
@@ -528,7 +523,6 @@ jobs:
           python3 scripts/verify-packaged-cli.py "$cli_package" "$APP_VERSION"
 
           for package in "${appimages[0]}" "${debs[0]}"; do
-            # The basename, so `sha256sum -c` works against the downloaded artifact.
             (cd "$(dirname "$package")" && sha256sum "$(basename "$package")" > "$(basename "$package").sha256")
           done
       - env:
@@ -736,7 +730,6 @@ jobs:
             fi
           fi
           cargo build --locked --release --target "$TARGET"
-      # Stamp the NSIS bundle-type marker before Authenticode signing so bundling leaves the signed binary untouched.
       - shell: bash
         run: |
           python -c '
@@ -825,7 +818,6 @@ jobs:
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
-      # Bundle unsigned so stable can Authenticode-sign the installer before creating the updater signature.
       - shell: bash
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -993,13 +985,11 @@ jobs:
           export SENTRY_AUTH_TOKEN
 
           sentry-cli releases new --org fastrepl --project anarlog "$SENTRY_RELEASE"
-          # Commit association needs fastrepl/anarlog connected to Sentry's GitHub integration.
           if ! sentry-cli releases set-commits --org fastrepl --project anarlog \
             --commit "fastrepl/anarlog@$CANDIDATE_SHA" "$SENTRY_RELEASE"; then
             echo "::warning::Could not associate commits with $SENTRY_RELEASE"
           fi
 
-  # Hashes of exactly what the run uploaded, so desktop_publish.yaml can verify what it ships.
   provenance:
     needs: [compute-version, macos, linux, windows]
     if: ${{ !cancelled() && needs.compute-version.result == 'success' && needs.macos.result == 'success' && (!inputs.include_linux || needs.linux.result == 'success') && (!inputs.include_windows || needs.windows.result == 'success') }}
