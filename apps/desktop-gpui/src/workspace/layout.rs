@@ -426,6 +426,7 @@ impl Render for WorkspaceView {
                 surface.border_l_1().border_color(colors.border)
             })
             .children(top_row)
+            .children(title_row_over.map(|row| row.absolute().top_0().left_0().right_0()))
             .child(
                 div()
                     .flex()
@@ -523,7 +524,6 @@ impl Render for WorkspaceView {
                         ))),
                     }),
             )
-            .children(title_row_over.map(|row| row.absolute().top_0().left_0().right_0()))
             .children(crate::chat::overlay(
                 &self.chat,
                 &route,

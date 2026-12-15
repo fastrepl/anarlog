@@ -355,6 +355,20 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
 }
 
 #[test]
+fn enter_on_scroll_to_top_leaves_the_selected_note_closed() {
+    let app = Harness::start();
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.focus(app.tree().find(Role::List, "Timeline").id);
+    app.keys(&["shift-down", "tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focus, tree.find(Role::Button, "Scroll to top").id);
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Home);
+    app.tree().find(Role::Heading, "Upcoming");
+}
+
+#[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();
     let meeting = app
@@ -555,6 +569,15 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     let toggle = bounds(Role::Button, "Hide sidebar");
     let upcoming = bounds(Role::Heading, "Upcoming");
     assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    let row = f32::from(
+        app.app
+            .update(|cx| desktop_gpui::zoom::title_bar_height(cx)),
+    );
+    let meetings = bounds(Role::List, "Upcoming");
+    assert!(
+        meetings.y0 >= f64::from(row),
+        "{meetings:?} under the {row}px row"
+    );
 
     app.press(app.tree().find(Role::Button, "Hide sidebar").id);
     let toggle = bounds(Role::Button, "Show sidebar");
@@ -793,6 +816,22 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         "a scroll on past the top isn't a firm pull"
     );
     app.wheel(notes, 20.);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .expect("Open calendar after a firm pull past the top");
+    let bar = app
+        .tree()
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out Ask bar");
+    app.click(gpui::point(gpui::px(bar.x0 as f32 + 40.), center(bar).y));
+    app.tree().find(Role::Complementary, "Chat");
+    app.click(center(calendar));
+    assert_eq!(current_route(&app), Route::Home);
     app.press(open_calendar(&app).expect("Open calendar after a firm pull past the top"));
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);

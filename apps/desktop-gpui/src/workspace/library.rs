@@ -570,25 +570,23 @@ impl LibraryView {
         let colors = theme(window);
         match self.timeline.rows.get(row).cloned() {
             None => div().into_any_element(),
-            Some(Row::Section { label, locale }) => {
-                section_label(label.clone(), self.label_top(row), colors)
-                    .id(("timeline-section", row))
-                    .a11y_heading(gpui::SharedString::from(label), 2)
-                    .a11y_language(locale)
-                    .block_mouse_except_scroll()
-                    .into_any_element()
-            }
+            Some(Row::Section { label, locale }) => self
+                .label_row(label.clone(), row, colors)
+                .id(("timeline-section", row))
+                .a11y_heading(gpui::SharedString::from(label), 2)
+                .a11y_language(locale)
+                .block_mouse_except_scroll()
+                .into_any_element(),
             Some(Row::Upcoming) => {
                 self.upcoming_card(colors, crate::ui::theme::is_dark(window), cx)
             }
-            Some(Row::Heading { label, locale }) => {
-                section_label(label.clone(), self.label_top(row), colors)
-                    .id(("timeline-heading", row))
-                    .a11y_heading(gpui::SharedString::from(label), 2)
-                    .when_some(locale, |heading, locale| heading.a11y_language(locale))
-                    .block_mouse_except_scroll()
-                    .into_any_element()
-            }
+            Some(Row::Heading { label, locale }) => self
+                .label_row(label.clone(), row, colors)
+                .id(("timeline-heading", row))
+                .a11y_heading(gpui::SharedString::from(label), 2)
+                .when_some(locale, |heading, locale| heading.a11y_language(locale))
+                .block_mouse_except_scroll()
+                .into_any_element(),
             Some(Row::Item { item }) => self.render_item(item, colors, cx),
         }
     }
@@ -1305,6 +1303,13 @@ impl LibraryView {
         px(self.label_top(0) + LABEL_HEIGHT + 8.)
     }
 
+    fn label_row(&self, label: Arc<str>, row: usize, colors: Theme) -> gpui::Div {
+        section_label(label, self.label_top(row), colors)
+            .when_some(self.title_row.filter(|_| row == 0), |label, title_row| {
+                label.min_h(title_row)
+            })
+    }
+
     /// Shipping's `sticky` bucket heading: one pins at a time, and the next bucket pushes it up
     /// and out of the timeline, which clips it like the scroll container clips CSS sticky. Rows
     /// scrolling up under it fade out instead of being cut.
@@ -1392,21 +1397,20 @@ impl LibraryView {
             .items_end()
             .pb_1()
             .child(
-                self.over_title_row(
-                    Button::new("open-calendar", ButtonVariant::Outline, &colors)
-                        .label(label.text)
-                        .a11y_language(label.locale)
-                        .child(
-                            svg()
-                                .path("workspace/Calendar03Icon.svg")
-                                .size(px(14.))
-                                .text_color(colors.muted_foreground),
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.shows_calendar = false;
-                            cx.emit(OpenNote::Calendar);
-                        })),
-                ),
+                Button::new("open-calendar", ButtonVariant::Outline, &colors)
+                    .label(label.text)
+                    .a11y_language(label.locale)
+                    .block_mouse_except_scroll()
+                    .child(
+                        svg()
+                            .path("workspace/Calendar03Icon.svg")
+                            .size(px(14.))
+                            .text_color(colors.muted_foreground),
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shows_calendar = false;
+                        cx.emit(OpenNote::Calendar);
+                    })),
             );
         if cx.reduce_motion() {
             return row.h(px(CALENDAR_ROW_HEIGHT)).into_any_element();
@@ -1469,32 +1473,22 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let label = crate::i18n::t_resolved("Scroll to top", cx);
-        self.over_title_row(
-            Button::new("timeline-scroll-top", ButtonVariant::Outline, &colors)
-                .label(label.text)
-                .a11y_language(label.locale)
-                .track_focus(&self.top_focus)
-                .when(self.top_focus.is_focused(window), |button| {
-                    button.border_color(colors.ring)
-                })
-                .block_mouse_except_scroll()
-                .child(
-                    svg()
-                        .path("workspace/ArrowUp02Icon.svg")
-                        .size(px(14.))
-                        .text_color(colors.muted_foreground),
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.scroll_to_top(window, cx))),
-        )
-    }
-
-    fn over_title_row(&self, control: impl IntoElement) -> gpui::AnyElement {
-        match self.title_row {
-            Some(_) => {
-                gpui::deferred(div().block_mouse_except_scroll().child(control)).into_any_element()
-            }
-            None => control.into_any_element(),
-        }
+        Button::new("timeline-scroll-top", ButtonVariant::Outline, &colors)
+            .label(label.text)
+            .a11y_language(label.locale)
+            .track_focus(&self.top_focus)
+            .when(self.top_focus.is_focused(window), |button| {
+                button.border_color(colors.ring)
+            })
+            .block_mouse_except_scroll()
+            .child(
+                svg()
+                    .path("workspace/ArrowUp02Icon.svg")
+                    .size(px(14.))
+                    .text_color(colors.muted_foreground),
+            )
+            .on_click(cx.listener(|this, _, window, cx| this.scroll_to_top(window, cx)))
+            .into_any_element()
     }
 
     fn title_band(
@@ -1503,10 +1497,38 @@ impl LibraryView {
         colors: Theme,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        if self.scroll_top <= px(0.) {
-            return None;
-        }
+    ) -> gpui::Div {
+        let shown = (self.scroll_top / px(FADE_HEIGHT)).clamp(0., 1.);
+        let names = (shown > 0.)
+            .then(|| self.title_names(title_row, shown, colors))
+            .flatten();
+        let scroll_top = self
+            .shows_scroll_top()
+            .then(|| self.scroll_top_button(colors, window, cx));
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .child(
+                div()
+                    .h(title_row)
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .bg(colors.card.opacity(shown))
+                    .block_mouse_except_scroll()
+                    .child(crate::platform::windows::title_area().absolute().inset_0())
+                    .child(div().flex_1())
+                    .children(names)
+                    .child(div().flex_1().flex().justify_end().children(scroll_top)),
+            )
+            .when(shown > 0., |band| {
+                band.child(fade(colors.card, true).opacity(shown))
+            })
+    }
+
+    fn title_names(&self, title_row: Pixels, shown: f32, colors: Theme) -> Option<gpui::Div> {
         let viewport = self.scroll.viewport_bounds();
         let line = |index: usize| {
             self.scroll
@@ -1514,53 +1536,39 @@ impl LibraryView {
                 .map(|bounds| bounds.top() - viewport.top() + px(self.label_top(index)))
         };
         let top = self.scroll.logical_scroll_top();
-        let (mut current, mut label) = self.timeline.label_for(top.item_ix)?;
-        let mut next = self.timeline.label_after(current);
+        let (index, mut label) = self.timeline.label_for(top.item_ix)?;
+        let mut next = self.timeline.label_after(index);
         while let Some((index, text)) =
             next.filter(|(index, _)| line(*index).is_some_and(|y| y < title_row))
         {
-            (current, label) = (index, text);
+            label = text;
             next = self.timeline.label_after(index);
         }
-        let fade_height = px(FADE_HEIGHT);
-        let shown = (self.scroll_top / fade_height).min(1.);
-        let entered = line(current).map_or(1., |y| ((title_row - y) / fade_height).clamp(0., 1.));
         let leaving = next
             .and_then(|(index, _)| line(index))
-            .map_or(1., |y| ((y - title_row) / fade_height).clamp(0., 1.));
-        let scroll_top = self
-            .shows_scroll_top()
-            .then(|| self.scroll_top_button(colors, window, cx));
+            .map_or(1., |y| ((y - title_row) / px(FADE_HEIGHT)).clamp(0., 1.));
+        let name = |label: &Arc<str>, opacity: f32| {
+            div()
+                .truncate()
+                .text_center()
+                .opacity(shown * opacity)
+                .child(gpui::SharedString::from(label.clone()))
+        };
         Some(
             div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right_0()
-                .child(
-                    div()
-                        .h(title_row)
-                        .px_2()
-                        .flex()
-                        .items_center()
-                        .bg(colors.card.opacity(shown))
-                        .block_mouse_except_scroll()
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .min_w_0()
-                                .px_2()
-                                .truncate()
-                                .text_xs()
-                                .line_height(px(LABEL_HEIGHT))
-                                .font_weight(crate::ui::theme::MEDIUM)
-                                .text_color(colors.muted_foreground)
-                                .opacity(shown * entered * leaving)
-                                .child(gpui::SharedString::from(label.clone())),
-                        )
-                        .child(div().flex_1().flex().justify_end().children(scroll_top)),
-                )
-                .child(fade(colors.card, true).opacity(shown)),
+                .min_w_0()
+                .px_2()
+                .flex()
+                .flex_col()
+                .text_xs()
+                .line_height(px(LABEL_HEIGHT))
+                .font_weight(crate::ui::theme::MEDIUM)
+                .text_color(colors.muted_foreground)
+                .child(name(label, leaving))
+                .children(
+                    next.filter(|_| leaving < 1.)
+                        .map(|(_, next)| name(next, 1. - leaving).mt(px(-LABEL_HEIGHT))),
+                ),
         )
     }
 
@@ -1680,7 +1688,8 @@ impl Render for LibraryView {
         });
         let band = self
             .title_row
-            .and_then(|title_row| self.title_band(title_row, colors, window, cx));
+            .filter(|_| !self.shows_calendar)
+            .map(|title_row| self.title_band(title_row, colors, window, cx));
         let in_title_row = self.title_row.is_some();
         let timeline = div()
             .id("timeline")
@@ -1774,7 +1783,7 @@ impl Render for LibraryView {
                         .bottom_0(),
                 )
             })
-            .map(|view| match band.or(sticky) {
+            .map(|view| match sticky {
                 Some(top) => view.child(top),
                 None => view.when(scrolled && !in_title_row, |view| {
                     view.child(
@@ -1846,6 +1855,7 @@ impl Render for LibraryView {
             .children(open_calendar)
             .child(timeline)
             .children(scroll_top)
+            .children(band)
     }
 }
 
