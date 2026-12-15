@@ -2190,30 +2190,26 @@ impl PreferencesView {
     /// Dictation transcribes with the speech-to-text model picked in Voice: this names it and opens
     /// Voice to change it.
     fn dictation_model_row(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let provider = self.text("current_stt_provider");
-        let model = self.text("current_stt_model");
-        let (value, value_locale): (SharedString, _) = if provider.is_empty() {
-            let unset = i18n::t_resolved("Not set up", cx);
-            (unset.text.into(), unset.locale)
-        } else {
-            let name = super::provider_catalog::STT
-                .iter()
-                .find(|info| info.id == provider)
-                .map_or(provider.as_str(), |info| info.name);
-            let text = if model.is_empty() {
-                name.to_owned()
-            } else {
-                format!(
-                    "{name} · {}",
-                    super::provider_catalog::stt_model_label(&model)
-                )
-            };
-            (text.into(), i18n::SOURCE_LOCALE)
+        let (value, value_locale): (SharedString, _) = match dictation_model_label(
+            &self.text("current_stt_provider"),
+            &self.text("current_stt_model"),
+        ) {
+            Some(label) => (label.into(), i18n::SOURCE_LOCALE),
+            None => {
+                let unset = i18n::t_resolved("Not set up", cx);
+                (unset.text.into(), unset.locale)
+            }
         };
         let change = i18n::t_resolved("Change", cx);
         setting_row(
             i18n::t_resolved("Speech-to-text", cx),
-            Some(i18n::t("Dictation uses the model you pick in Voice.", cx).into()),
+            Some(
+                i18n::t(
+                    "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts fall back to Pro cloud transcription.",
+                    cx,
+                )
+                .into(),
+            ),
             false,
             div()
                 .flex()
@@ -2419,14 +2415,13 @@ impl PreferencesView {
         };
         let current = status.read(cx);
         let label = i18n::t_resolved(
-            match current.phase {
-                Phase::Recording => "Listening…",
-                Phase::Transcribing => "Transcribing…",
-                Phase::Starting => "Starting microphone…",
-                Phase::Idle if current.ready => "Ready to dictate",
-                Phase::Idle if current.error.is_some() => "Dictation shortcut unavailable",
-                Phase::Idle => "Setting up dictation…",
-            },
+            dictation_status_label(
+                current.phase,
+                current.ready,
+                current.error.is_some(),
+                self.dictation_access_missing
+                    .contains(&crate::platform::permissions::Permission::Microphone),
+            ),
             cx,
         );
         let error = current.error.clone();
@@ -3013,6 +3008,39 @@ fn preview_sound(name: &str) {
 }
 
 /// Shipping's `PlanGate`: content stays visible at 60% opacity and ignores input.
+fn dictation_model_label(provider: &str, model: &str) -> Option<String> {
+    let model = super::provider_catalog::stt_model(provider, model);
+    if provider.is_empty() || model.is_empty() {
+        return None;
+    }
+    let name = super::provider_catalog::STT
+        .iter()
+        .find(|info| info.id == provider)
+        .map_or(provider, |info| info.name);
+    Some(format!(
+        "{name} · {}",
+        super::provider_catalog::stt_model_label(model)
+    ))
+}
+
+fn dictation_status_label(
+    phase: crate::dictation::controller::Phase,
+    ready: bool,
+    error: bool,
+    microphone_missing: bool,
+) -> &'static str {
+    use crate::dictation::controller::Phase;
+    match phase {
+        Phase::Recording => "Listening…",
+        Phase::Transcribing => "Transcribing…",
+        Phase::Starting => "Starting microphone…",
+        Phase::Idle if ready && microphone_missing => "Dictation needs microphone access",
+        Phase::Idle if ready => "Ready to dictate",
+        Phase::Idle if error => "Dictation shortcut unavailable",
+        Phase::Idle => "Setting up dictation…",
+    }
+}
+
 fn plan_gate(allowed: bool, content: Div, cx: &mut Context<PreferencesView>) -> Div {
     super::account_view::plan_gate(
         allowed,
@@ -3039,6 +3067,29 @@ fn normalize_terms(terms: impl IntoIterator<Item = String>) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dictation_names_the_model_a_start_would_use() {
+        assert_eq!(
+            dictation_model_label("anarlog", "").as_deref(),
+            Some("Anarlog · Pro (Cloud)")
+        );
+        assert_eq!(dictation_model_label("deepgram", ""), None);
+        assert_eq!(dictation_model_label("", "nova-3"), None);
+    }
+
+    #[test]
+    fn dictation_is_not_ready_without_the_microphone() {
+        use crate::dictation::controller::Phase;
+        assert_eq!(
+            dictation_status_label(Phase::Idle, true, false, true),
+            "Dictation needs microphone access"
+        );
+        assert_eq!(
+            dictation_status_label(Phase::Idle, true, false, false),
+            "Ready to dictate"
+        );
+    }
 
     #[test]
     fn dictionary_terms_normalize_like_shipping() {

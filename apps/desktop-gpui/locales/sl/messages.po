@@ -1876,12 +1876,16 @@ msgstr ""
 msgid "Dictation"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Dictation needs microphone access"
+msgstr ""
+
 #: src/settings/dictation-shortcut.tsx
 msgid "Dictation shortcut"
 msgstr ""
 
 #: src/product/pages.rs
-msgid "Dictation uses the model you pick in Voice."
+msgid "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts fall back to Pro cloud transcription."
 msgstr ""
 
 #: src/settings/dictation.tsx
