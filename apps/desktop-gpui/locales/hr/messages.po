@@ -1347,6 +1347,10 @@ msgstr ""
 msgid "Connector"
 msgstr ""
 
+#: src/product/profile.rs
+msgid "Contact email"
+msgstr ""
+
 #: src/contacts/contact-page-header.tsx
 msgid "Contact options"
 msgstr ""
@@ -1934,6 +1938,10 @@ msgstr ""
 
 #: src/session/components/version-history-dialog.tsx
 msgid "Earlier versions of this note, newest first."
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Earn free months"
 msgstr ""
 
 #: src/main/windows-title-bar.tsx
@@ -2705,6 +2713,10 @@ msgstr ""
 msgid "Let people with access play the recording."
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Library"
+msgstr ""
+
 #: src/settings/appearance/theme.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Light"
@@ -3465,6 +3477,10 @@ msgstr ""
 msgid "Open System Settings"
 msgstr ""
 
+#: src/product/account_view.rs
+msgid "Open Team"
+msgstr ""
+
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/general/billing.tsx
 msgid "Open Teams"
@@ -3609,6 +3625,10 @@ msgstr ""
 msgid "Pin"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Plan and billing"
+msgstr ""
+
 #: src/settings/general/billing.tsx
 msgid "Plan limits"
 msgstr ""
@@ -3699,8 +3719,17 @@ msgstr ""
 msgid "Production"
 msgstr ""
 
+#: src/product/navigation.rs
+msgid "Profile"
+msgstr ""
+
 #: src/settings/general/e2ee-setup.tsx
 msgid "Protect cloud sync"
+msgstr ""
+
+#. placeholder {0}: the workspace name
+#: src/product/account_view.rs
+msgid "provided by {0}"
 msgstr ""
 
 #: src/session-sharing/general-access.tsx
@@ -3782,6 +3811,10 @@ msgstr ""
 
 #: src/session/components/outer-header/index.tsx
 msgid "Record"
+msgstr ""
+
+#: src/product/navigation.rs
+msgid "Recording"
 msgstr ""
 
 #: src/session/components/note-input/transcript/actions.ts
@@ -4547,6 +4580,18 @@ msgstr ""
 
 #: src/settings/general/account.tsx
 msgid "Sign out of Anarlog?"
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Sign-in"
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Sign-in email"
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Sign-in methods"
 msgstr ""
 
 #: src/onboarding/account/after-login.tsx
@@ -5671,6 +5716,10 @@ msgstr ""
 
 #: src/settings/stats/insights.tsx
 msgid "Your week at a glance"
+msgstr ""
+
+#: src/product/account_view.rs
+msgid "Your workspace provides this plan. Its owners and admins manage billing in Team."
 msgstr ""
 
 #: src/templates/template-sidebar.tsx

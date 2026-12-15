@@ -932,7 +932,7 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     app.press(tree.find(Role::Button, "Home").id);
     assert_eq!(current_route(&app), Route::Home);
 
-    // Folders, Calendar, Contacts and Templates list under App in Settings and open their pages.
+    // Folders, Calendar, Contacts and Templates list under Library in Settings and open their pages.
     for (name, page) in [
         ("Folders", Route::Folders),
         ("Calendar", Route::Calendar),
@@ -940,10 +940,11 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         ("Templates", Route::Templates),
     ] {
         app.open(Route::settings("app"));
+        app.scroll_at(gpui::point(gpui::px(100.), gpui::px(400.)), -600.);
         let tree = app.tree();
         let row = tree
             .find(Role::Navigation, "Settings")
-            .find(Role::List, "App")
+            .find(Role::List, "Library")
             .find(Role::Button, name);
         app.press(row.id);
         assert_eq!(current_route(&app), page, "{name}");
@@ -1155,12 +1156,15 @@ fn settings_navigation_and_controls_are_named() {
     assert_eq!(
         rows.iter().map(|row| row.label()).collect::<Vec<_>>(),
         [
+            "Alex Rivera, Sign in to Anarlog",
+            "Plan and billing",
+            "Team, Requires Anarlog Pro",
             "General",
+            "Notifications",
             "Meetings",
+            "Dictation, Requires Anarlog Pro",
             "Voice",
             "Intelligence",
-            "Dictation, Requires Anarlog Pro",
-            "Notifications",
             "Privacy and data",
             "Notes and sync, Requires Anarlog Pro",
             "Integrations",
@@ -1168,8 +1172,6 @@ fn settings_navigation_and_controls_are_named() {
             "Calendar",
             "Contacts",
             "Templates",
-            "Account and billing",
-            "Team, Requires Anarlog Pro",
         ],
         "{}",
         nav.outline()
@@ -1258,6 +1260,8 @@ fn every_page_names_its_controls() {
     }
     for page in [
         "app",
+        "profile",
+        "plan",
         "account",
         "billing",
         "referrals",
@@ -1987,7 +1991,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     assert_eq!(updates_switch.effective_language(), Some("en"));
     assert_eq!(go_home.effective_language(), Some("en"));
 
-    app.open(Route::Settings("account".into()));
+    app.open(Route::Settings("plan".into()));
     assert_eq!(
         app.tree()
             .find(Role::Button, "Invite friends, Open")

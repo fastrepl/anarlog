@@ -7,7 +7,8 @@ use std::sync::Arc;
 use chrono::{Local, TimeZone};
 use desktop_runtime::CancellationToken;
 use gpui::{
-    AnyElement, Context, Div, FontWeight, Hsla, SharedString, Stateful, div, prelude::*, px, rgb,
+    AnyElement, Context, Div, Entity, FontWeight, Hsla, SharedString, Stateful, div, prelude::*,
+    px, rgb,
 };
 
 use super::{
@@ -490,14 +491,21 @@ impl ProductPane {
         .detach();
     }
 
-    fn profile_card(&mut self, account: &Account, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn profile(
+        &mut self,
+        account: &Account,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<super::profile::ProfileCard>> {
+        if !account.signed_in() && self.account_ui.signing_in {
+            return None;
+        }
         let key = super::profile::key(account);
         if self
             .profile
             .as_ref()
-            .is_none_or(|(current, _)| *current != key)
+            .is_none_or(|(current, _, _)| *current != key)
         {
-            if let Some((_, card)) = &self.profile {
+            if let Some((_, card, _)) = &self.profile {
                 card.update(cx, |card, cx| card.flush(cx));
             }
             let user = account
@@ -506,12 +514,10 @@ impl ProductPane {
                 .map(|user| (user.id.clone(), user.email.clone()));
             let runtime = self.context.runtime.clone();
             let card = cx.new(|cx| super::profile::ProfileCard::new(runtime, user, cx));
-            self.profile = Some((key, card));
+            let observer = cx.observe(&card, |_, _, cx| cx.notify());
+            self.profile = Some((key, card, observer));
         }
-        self.profile
-            .as_ref()
-            .map(|(_, card)| card.clone().into_any_element())
-            .unwrap_or_else(|| div().into_any_element())
+        self.profile.as_ref().map(|(_, card, _)| card.clone())
     }
 
     fn error_notice(&self, colors: &Theme) -> Option<Div> {
@@ -530,22 +536,33 @@ impl ProductPane {
         let signed_in = account.signed_in();
         let pro = account.is_pro(now);
         Some(match self.active.id {
-            "account" => {
-                let profile = (signed_in || !self.account_ui.signing_in)
-                    .then(|| self.profile_card(&account, cx));
+            "profile" => {
+                let card = self.profile(&account, cx);
+                let sign_in = self.account(&account, colors, cx);
+                let activity =
+                    self.page_links("Activity", &[("insights", "Your insights")], colors, cx);
+                if signed_in {
+                    body().children(card).child(sign_in).child(activity)
+                } else {
+                    body().child(sign_in).children(card).child(activity)
+                }
+            }
+            "plan" => {
+                let referrals = account.earns_referral_months();
                 body()
-                    .child(self.account(&account, colors, cx))
+                    .when(!signed_in, |view| {
+                        view.child(self.account(&account, colors, cx))
+                    })
+                    .when(signed_in, |view| view.children(self.error_notice(colors)))
                     .child(self.billing(&account, colors, cx))
-                    .children(profile)
-                    .child(self.page_links(
-                        "More",
-                        &[
-                            ("referrals", "Invite friends"),
-                            ("insights", "Your insights"),
-                        ],
-                        colors,
-                        cx,
-                    ))
+                    .when(referrals, |view| {
+                        view.child(self.page_links(
+                            "Earn free months",
+                            &[("referrals", "Invite friends")],
+                            colors,
+                            cx,
+                        ))
+                    })
             }
             "team" if !signed_in => body().child(text_sm(colors, true).child(crate::i18n::t(
                 "Sign in to create a shared workspace for your team.",
@@ -612,7 +629,8 @@ impl ProductPane {
         })
     }
 
-    /// Account and billing's sign-in or signed-in account rows.
+    /// Signed out, the sign-in prompt; signed in, the Sign-in section: the sign-in email, Sign out
+    /// and the sign-in methods.
     fn account(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let error = self.error_notice(colors);
         let Some(user) = account.user.clone() else {
@@ -731,8 +749,13 @@ impl ProductPane {
             cx,
         );
         body()
+            .child(section(
+                crate::i18n::t_resolved("Sign-in", cx),
+                None,
+                colors,
+            ))
             .child(container(
-                crate::i18n::t_resolved("Your Account", cx),
+                crate::i18n::t_resolved("Sign-in email", cx),
                 Some(match user.email.clone() {
                     Some(email) => {
                         let edit = crate::i18n::t_resolved("Edit", cx);
@@ -778,7 +801,7 @@ impl ProductPane {
                 ),
             ))
             .child(container(
-                crate::i18n::t_resolved("Connected accounts", cx),
+                crate::i18n::t_resolved("Sign-in methods", cx),
                 None,
                 Some(
                     crate::i18n::locale_scope(
@@ -1047,8 +1070,9 @@ impl ProductPane {
         )
     }
 
-    /// Account and billing's plan rows; signed out, only the plan comparison, under the sign-in
-    /// above it.
+    /// Plan and billing's rows; signed out, only the plan comparison, under the sign-in above it.
+    /// Compare plans shows only while it offers a change: on Free, in a trial, or once a trial has
+    /// ended.
     fn billing(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
         if !account.signed_in() {
             let plans_title = crate::i18n::t_resolved("Plans", cx);
@@ -1078,23 +1102,26 @@ impl ProductPane {
         let workspace_plan = account.workspace_tier().is_some();
         let trialing = !workspace_plan && billing.is_trialing;
         let paused = !workspace_plan && billing.is_paused;
+        let compare = account.can_change_plan(now);
         body()
             .child(self.plan_card(account, colors, cx))
             .when_some(self.plan_limits(account, colors, cx), |view, limits| {
                 view.child(limits)
             })
-            .child(
-                div()
-                    .child(section(
-                        crate::i18n::t_resolved("Compare plans", cx),
-                        None,
-                        colors,
-                    ))
-                    .when(tier == Some(Tier::Free) && !paused, |view| {
-                        view.child(self.period_toggle(colors, cx))
-                    })
-                    .child(self.plan_tiers(account, tier, trialing, colors, cx)),
-            )
+            .when(compare, |view| {
+                view.child(
+                    div()
+                        .child(section(
+                            crate::i18n::t_resolved("Compare plans", cx),
+                            None,
+                            colors,
+                        ))
+                        .when(tier == Some(Tier::Free) && !paused, |view| {
+                            view.child(self.period_toggle(colors, cx))
+                        })
+                        .child(self.plan_tiers(account, tier, trialing, colors, cx)),
+                )
+            })
     }
 
     fn plan_card(&mut self, account: &Account, colors: &Theme, cx: &mut Context<Self>) -> Div {
@@ -1168,6 +1195,15 @@ impl ProductPane {
                             crate::i18n::tf(key, &[("formattedPeriodEnd", &formatted)], cx)
                         )
                     });
+                let provider = workspace_plan
+                    .then(|| account.paid_workspace())
+                    .flatten()
+                    .map(|workspace| {
+                        format!(
+                            " · {}",
+                            crate::i18n::tf("provided by {0}", &[("0", &workspace.name)], cx)
+                        )
+                    });
                 let plan_line = crate::i18n::tf(
                     "You're on the <0>{planLabel}</0> plan",
                     &[("planLabel", label)],
@@ -1185,6 +1221,7 @@ impl ProductPane {
                             }
                         }))
                         .when_some(renewal, |view, renewal| view.child(renewal))
+                        .when_some(provider, |view, provider| view.child(provider))
                         .into_any_element(),
                 )
             }
@@ -1233,15 +1270,23 @@ impl ProductPane {
             .when(busy, |view| view.opacity(0.5))
             .into_any_element(),
             Some(_) if workspace_plan => pill(
-                "billing-open-teams",
-                crate::i18n::t_resolved("Open Teams", cx),
+                "billing-open-team",
+                crate::i18n::t_resolved("Open Team", cx),
                 false,
                 false,
                 colors,
             )
-            .on_click(
-                cx.listener(|this, _, _, cx| this.select_page(super::navigation::page("team"), cx)),
-            )
+            .on_click({
+                let workspace = account
+                    .paid_workspace()
+                    .map(|workspace| workspace.id.clone());
+                cx.listener(move |this, _, _, cx| {
+                    this.select_page(super::navigation::page("team"), cx);
+                    if let (Some(id), Some(view)) = (workspace.clone(), &this.service) {
+                        view.update(cx, |view, cx| view.select_workspace(id, cx));
+                    }
+                })
+            })
             .into_any_element(),
             Some(Tier::Pro) if paid => pill(
                 "billing-manage",
@@ -1283,7 +1328,11 @@ impl ProductPane {
             .child(section(
                 crate::i18n::t_resolved("Your plan", cx),
                 Some(crate::i18n::t_resolved(
-                    "Manage or cancel your subscription in the billing portal.",
+                    if workspace_plan {
+                        "Your workspace provides this plan. Its owners and admins manage billing in Team."
+                    } else {
+                        "Manage or cancel your subscription in the billing portal."
+                    },
                     cx,
                 )),
                 colors,
@@ -1855,7 +1904,7 @@ impl ProductPane {
                     colors,
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.select_page(super::navigation::page("account"), cx)
+                    this.select_page(super::navigation::page("profile"), cx)
                 })),
             )
     }
@@ -1930,7 +1979,7 @@ impl ProductPane {
                             true,
                             colors,
                             Some(Box::new(cx.listener(|this, _, _, cx| {
-                                this.select_page(super::navigation::page("account"), cx)
+                                this.select_page(super::navigation::page("profile"), cx)
                             }))),
                         ),
                     ))
@@ -2145,7 +2194,7 @@ impl ProductPane {
                                 true,
                                 colors,
                                 Some(Box::new(cx.listener(|this, _, _, cx| {
-                                    this.select_page(super::navigation::page("billing"), cx)
+                                    this.select_page(super::navigation::page("plan"), cx)
                                 }))),
                             ),
                         ))
@@ -2413,7 +2462,7 @@ mod tests {
         };
         let free = account(vec![], vec![]);
         assert!(locked("team", true, &free) && locked("sync", true, &free));
-        assert!(!locked("account", false, &free));
+        assert!(!locked("plan", false, &free));
 
         let in_workspace = account(vec![member], vec![]);
         assert!(!locked("team", true, &in_workspace));

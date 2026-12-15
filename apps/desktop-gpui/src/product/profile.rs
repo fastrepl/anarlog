@@ -1,18 +1,18 @@
-//! `settings/general/account-profile.tsx`: the personal contact card on the Account page.
+//! `settings/general/account-profile.tsx`: the personal contact card on the Profile page.
 //! Edits save as you type, through the same upsert shipping's `savePersonalContact` uses.
 
 use std::{sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
 use gpui::{
-    Context, Entity, FontWeight, SharedString, Subscription, Task, Window, div, prelude::*, px,
+    Context, Div, Entity, FontWeight, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
 use serde_json::{Value, json};
 
 use super::controls;
 use crate::ui::{
     input::{InputEvent, TextInput},
-    theme::{radius, theme},
+    theme::{Theme, radius, theme},
 };
 
 /// Shipping's `useOwnerUserId`: the local library's owner when nobody is signed in.
@@ -28,7 +28,7 @@ const OWNER_SQL: &str = "SELECT user_id FROM (
 const FIELDS: [(&str, &str, &str); 5] = [
     ("name", "Name", ""),
     ("job_title", "Job Title", ""),
-    ("email", "Email", ""),
+    ("email", "Contact email", ""),
     ("phone", "Phone", "+1 202 555 0123"),
     ("linkedin_username", "LinkedIn", ""),
 ];
@@ -51,7 +51,6 @@ pub struct ProfileCard {
     runtime: RuntimeHandle,
     human_id: Option<Arc<str>>,
     inputs: Vec<(&'static str, &'static str, Entity<TextInput>)>,
-    memo: Entity<TextInput>,
     organizations: Vec<(String, String)>,
     organization: String,
     menu: bool,
@@ -97,20 +96,10 @@ impl ProfileCard {
                 (*key, *label, input)
             })
             .collect();
-        let notes_label = crate::i18n::t("Notes", cx);
-        let memo = cx.new(|cx| {
-            TextInput::new("", cx)
-                .multiline()
-                .inline()
-                .rows(3, Some(3))
-                .label(notes_label)
-        });
-        watch(&memo, cx);
         let mut this = Self {
             runtime,
             human_id: None,
             inputs,
-            memo,
             organizations: Vec::new(),
             organization: String::new(),
             menu: false,
@@ -147,7 +136,7 @@ impl ProfileCard {
                     }
                 };
                 let human = execute(
-                    "SELECT name, email, phone, job_title, linkedin_username, memo, organization_id FROM humans WHERE id = ? AND deleted_at IS NULL",
+                    "SELECT name, email, phone, job_title, linkedin_username, organization_id FROM humans WHERE id = ? AND deleted_at IS NULL",
                     vec![json!(id)],
                 )
                 .await
@@ -182,8 +171,6 @@ impl ProfileCard {
                         }
                         input.update(cx, |input, cx| input.set_text(value, cx));
                     }
-                    this.memo
-                        .update(cx, |input, cx| input.set_text(text("memo"), cx));
                     this.organization = text("organization_id");
                     this.organizations = organizations
                         .iter()
@@ -205,6 +192,14 @@ impl ProfileCard {
             });
         })
         .detach();
+    }
+
+    pub fn label(&self, cx: &gpui::App) -> String {
+        ["name", "email"]
+            .into_iter()
+            .map(|key| self.value(key, cx).trim().to_owned())
+            .find(|value| !value.is_empty())
+            .unwrap_or_default()
     }
 
     fn value(&self, key: &str, cx: &gpui::App) -> String {
@@ -243,27 +238,38 @@ impl ProfileCard {
         };
         let values = ["name", "email", "phone", "job_title", "linkedin_username"]
             .map(|key| self.value(key, cx));
-        let memo = self.memo.read(cx).buffer.text.clone();
         let organization = self.organization.clone();
         let reply = self.runtime.submit(move |services| async move {
             let [name, email, phone, job_title, linkedin] = values;
             let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-            let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+            let mut tx = services
+                .db
+                .pool()
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(failure)?;
+            let memo: Option<String> =
+                sqlx::query_scalar("SELECT memo FROM humans WHERE id = ? AND deleted_at IS NULL")
+                    .bind(id.as_ref())
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(failure)?;
             anlg_db_app::upsert_personal_contact(
-                &mut connection,
+                &mut tx,
                 &id,
                 &name,
                 &email,
                 &phone,
                 &job_title,
                 &linkedin,
-                &memo,
+                &memo.unwrap_or_default(),
                 &organization,
                 &anlg_db_app::AvatarChange::Keep,
                 &now,
             )
             .await
             .map_err(failure)?;
+            tx.commit().await.map_err(failure)?;
             Ok(())
         });
         self.pending = Some(cx.spawn(async move |this, cx| {
@@ -295,6 +301,34 @@ fn initials(label: &str) -> String {
         .take(2)
         .collect::<String>()
         .to_uppercase()
+}
+
+pub fn avatar(label: &str, size: f32, colors: &Theme) -> Div {
+    let initials = initials(label);
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(radius::FULL)
+        .border_1()
+        .border_color(gpui::black().opacity(0.1))
+        .bg(colors.muted)
+        .text_color(colors.muted_foreground)
+        .text_size(px(size * 0.375))
+        .font_weight(FontWeight::SEMIBOLD)
+        .map(|view| {
+            if initials.is_empty() {
+                view.child(controls::icon(
+                    "product/UserIcon.svg",
+                    size * 0.5,
+                    colors.muted_foreground,
+                ))
+            } else {
+                view.child(initials)
+            }
+        })
 }
 
 pub type ProfileKey = Option<Arc<str>>;
@@ -331,13 +365,7 @@ impl Render for ProfileCard {
             }
             Load::Ready => {}
         }
-        // Shipping labels the avatar with the name, else the email, else the contact id.
-        let label = [self.value("name", cx), self.value("email", cx)]
-            .into_iter()
-            .find(|value| !value.trim().is_empty())
-            .or_else(|| self.human_id.as_deref().map(str::to_owned))
-            .unwrap_or_default();
-        let initials = initials(&label);
+        let label = self.label(cx);
         let field = |label: &'static str, control: gpui::AnyElement| {
             div()
                 .flex()
@@ -348,15 +376,14 @@ impl Render for ProfileCard {
                 .child(label)
                 .child(control)
         };
-        let input_box = |input: Entity<TextInput>, multiline: bool| {
+        let input_box = |input: Entity<TextInput>| {
             div()
                 .w_full()
-                .when(!multiline, |view| view.h(px(36.)).items_center())
-                // `rows={3}`: three 20px lines inside `py-2`.
-                .when(multiline, |view| view.min_h(px(78.)).py_2().items_start())
+                .h(px(36.))
+                .items_center()
                 .px_3()
                 .flex()
-                .rounded(if multiline { radius::MD } else { radius::FULL })
+                .rounded(radius::FULL)
                 .border_1()
                 .border_color(colors.input)
                 .text_sm()
@@ -452,32 +479,18 @@ impl Render for ProfileCard {
                     .flex_col()
                     .gap_4()
                     .child(
-                        div().flex().items_center().gap_4().child(
-                            // The generated dithered avatar is not ported; this is its
-                            // initials layer on a neutral tile.
-                            div()
-                                .size(px(64.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(radius::FULL)
-                                .border_1()
-                                .border_color(gpui::black().opacity(0.1))
-                                .bg(colors.muted)
-                                .text_color(colors.muted_foreground)
-                                .text_size(px(24.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(initials),
-                        ),
+                        // The generated dithered avatar is not ported; this is its initials
+                        // layer on a neutral tile.
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_4()
+                            .child(avatar(&label, 64., &colors)),
                     )
                     .children(self.inputs.iter().map(|(_, label, input)| {
-                        field(crate::i18n::t(label, cx), input_box(input.clone(), false))
+                        field(crate::i18n::t(label, cx), input_box(input.clone()))
                     }))
-                    .child(field(company_label.text, company.into_any_element()))
-                    .child(field(
-                        crate::i18n::t("Notes", cx),
-                        input_box(self.memo.clone(), true),
-                    )),
+                    .child(field(company_label.text, company.into_any_element())),
             )
             .when(self.save == Save::Failed, |view| {
                 let retry = crate::i18n::t_resolved("Retry", cx);
@@ -531,7 +544,9 @@ mod tests {
     use crate::test_support::wait_until;
 
     #[gpui::test]
-    fn an_edit_still_in_its_debounce_is_saved_when_settings_close(cx: &mut TestAppContext) {
+    fn an_edit_still_in_its_debounce_keeps_the_latest_memo_when_settings_close(
+        cx: &mut TestAppContext,
+    ) {
         cx.executor().allow_parking();
         let directory = tempfile::tempdir().unwrap();
         let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -539,10 +554,46 @@ mod tests {
         })
         .unwrap();
         futures::executor::block_on(ready.receive()).unwrap();
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    let mut connection = services.db.pool().acquire().await.map_err(failure)?;
+                    anlg_db_app::upsert_personal_contact(
+                        &mut connection,
+                        "me",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "",
+                        "Met at the offsite",
+                        "",
+                        &anlg_db_app::AvatarChange::Keep,
+                        "2026-01-01T00:00:00.000Z",
+                    )
+                    .await
+                    .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
         let card = cx.new(|cx| ProfileCard::new(runtime.clone(), Some(("me".into(), None)), cx));
         wait_until(cx.executor(), "the profile card load", || {
             card.read_with(cx, |card, _| matches!(card.load, Load::Ready))
         });
+        futures::executor::block_on(async {
+            runtime
+                .submit(|services| async move {
+                    sqlx::query("UPDATE humans SET memo = 'Met again in Berlin' WHERE id = 'me'")
+                        .execute(services.db.pool())
+                        .await
+                        .map_err(failure)
+                })?
+                .receive()
+                .await
+        })
+        .unwrap();
         card.update(cx, |card, cx| {
             card.inputs[0]
                 .2
@@ -559,7 +610,10 @@ mod tests {
                 .read(CancellationToken::new(), |services| async move {
                     services
                         .executor
-                        .execute("SELECT name FROM humans WHERE id = 'me'".into(), vec![])
+                        .execute(
+                            "SELECT name, memo FROM humans WHERE id = 'me'".into(),
+                            vec![],
+                        )
                         .await
                         .map_err(failure)
                 })?
@@ -568,6 +622,7 @@ mod tests {
         })
         .unwrap();
         assert_eq!(rows[0]["name"], "Ada");
+        assert_eq!(rows[0]["memo"], "Met again in Berlin");
         futures::executor::block_on(runtime.shutdown()).unwrap();
     }
 }

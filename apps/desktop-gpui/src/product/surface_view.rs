@@ -129,6 +129,12 @@ impl SurfaceView {
         }
     }
 
+    pub fn select_workspace(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        if let Mounted::Teams(view) = &self.mounted {
+            view.update(cx, |view, cx| view.select_workspace(id, cx));
+        }
+    }
+
     pub fn suspend(&mut self, cx: &mut Context<Self>) {
         match &self.mounted {
             Mounted::Teams(_) | Mounted::Sync(_) => {}
