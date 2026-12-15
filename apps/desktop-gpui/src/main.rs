@@ -75,6 +75,13 @@ fn main() -> anyhow::Result<()> {
             (storage, locations.database(), root)
         }
     };
+    #[cfg(target_os = "macos")]
+    let Some(_instance) = desktop_gpui::platform::macos_instance::claim(&database)? else {
+        if !urls.is_empty() {
+            anyhow::bail!("Anarlog is already running; open the link through macOS instead");
+        }
+        return Ok(());
+    };
     if storage.channel.is_some() {
         let (telemetry, crash) = desktop_gpui::telemetry::load_startup_consent(&database);
         desktop_gpui::telemetry::set_telemetry_enabled(telemetry);
