@@ -377,10 +377,17 @@ impl Toasts {
     }
 
     /// Runs every timer except while the pointer is over the stack or the stack is hidden, and
-    /// those already leaving or counting down.
+    /// those already leaving or counting down. A countdown stops once a newer card covers its
+    /// card or pushes it past the visible ones: its gauge, the only way to cancel it, is gone.
     fn run_timers(&mut self, now: Instant) {
         let held = self.hovered || self.hidden;
-        for item in &mut self.items {
+        let start = self.items.len().saturating_sub(VISIBLE);
+        let front = self.items.len().saturating_sub(1);
+        let stacked = front > start && !self.hovered;
+        for (index, item) in self.items.iter_mut().enumerate() {
+            if index < start || (stacked && index != front) {
+                item.counting = None;
+            }
             let run = !held && item.leaving.is_none() && item.counting.is_none();
             match item.deadline {
                 Some(deadline) if !run => {
@@ -1201,6 +1208,45 @@ mod tests {
             })
         });
         assert_eq!((acted, showing), (0, true));
+    }
+
+    #[gpui::test]
+    fn a_countdown_stops_once_a_newer_toast_covers_its_gauge(cx: &mut gpui::TestAppContext) {
+        let start = cx.executor().now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let counting_under = |newer: Toast, leave: Option<u64>| {
+            let mut toasts = store();
+            toasts.insert(
+                Toast::info("Anarlog 1.2.0 is ready to install")
+                    .id("update")
+                    .countdown_action(
+                        crate::i18n::LocalizedText::english("Restart"),
+                        Duration::from_secs(3),
+                        |seconds| (format!("Restarting in {seconds}s"), "en"),
+                        |_| {},
+                    ),
+                at(0),
+            );
+            toasts.hover(true, at(0));
+            toasts.toggle_countdown("update", at(0));
+            toasts.insert(newer, at(1_000));
+            if let Some(leave) = leave {
+                toasts.hover(false, at(leave));
+            }
+            let acted = toasts.expire(at(3_000)).len();
+            (acted, toasts.showing("update"))
+        };
+
+        // The expanded stack under the pointer keeps the gauge in view, so it still acts.
+        assert_eq!(
+            counting_under(Toast::info("Saved").id("saved"), None),
+            (1, false)
+        );
+        // Leaving it collapses the stack behind the newer card, and the countdown stops.
+        assert_eq!(
+            counting_under(Toast::info("Saved").id("saved"), Some(1_500)),
+            (0, true)
+        );
     }
 
     #[test]
