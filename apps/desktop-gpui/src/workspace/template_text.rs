@@ -349,10 +349,10 @@ fn highlighted(inline: &[Value]) -> Vec<Value> {
         let mut rest = node["text"].as_str().unwrap_or_default();
         while !code && let Some(open) = rest.find("==") {
             let inner = &rest[open + 2..];
-            let Some(close) = inner.find("==").filter(|close| {
-                let text = &inner[..*close];
-                !text.is_empty() && !text.contains('=') && text.trim() == text
-            }) else {
+            let Some(close) = inner
+                .find("==")
+                .filter(|close| highlightable(&inner[..*close]))
+            else {
                 break;
             };
             if open > 0 {
@@ -366,6 +366,15 @@ fn highlighted(inline: &[Value]) -> Vec<Value> {
         }
     }
     nodes
+}
+
+/// Text that reads back as a highlight between `==`: `highlight_as_text` writes no other.
+fn highlightable(text: &str) -> bool {
+    !text.is_empty()
+        && text.trim() == text
+        && !text.starts_with('=')
+        && !text.ends_with('=')
+        && !text.contains("==")
 }
 
 fn has_mark(node: &Value, mark: &str) -> bool {
@@ -403,13 +412,20 @@ fn inline_lines(inline: &[Value]) -> Vec<String> {
 }
 
 /// A highlighted text as the `==text==` it was typed as, for the serializer drops the mark.
+/// Spaces at its ends go outside the delimiters, and text no `==` can hold stays plain.
 fn highlight_as_text(node: &Value) -> Value {
     let mut node = node.clone();
     if has_mark(&node, "highlight") {
         if let Some(marks) = node["marks"].as_array_mut() {
             marks.retain(|mark| mark["type"] != "highlight");
         }
-        node["text"] = format!("=={}==", node["text"].as_str().unwrap_or_default()).into();
+        let text = node["text"].as_str().unwrap_or_default();
+        let inner = text.trim();
+        if highlightable(inner) {
+            let start = text.len() - text.trim_start().len();
+            let end = start + inner.len();
+            node["text"] = format!("{}=={inner}=={}", &text[..start], &text[end..]).into();
+        }
     }
     node
 }
@@ -475,5 +491,20 @@ mod tests {
         let saved = text(&typed);
         assert_eq!(saved, "Ask for ==note==");
         assert_eq!(value(&saved), typed);
+
+        let marked =
+            |text: &str| json!({"type": "text", "text": text, "marks": [{"type": "highlight"}]});
+        let selected = json!({"type": "doc", "content": [{"type": "paragraph", "content": [
+            marked("a=b"), {"type": "text", "text": " and"}, marked(" spaced "), {"type": "text", "text": "end"},
+        ]}]});
+        let saved = text(&selected);
+        assert_eq!(saved, "==a=b== and ==spaced== end");
+        let reopened = value(&saved);
+        let highlights = content(&reopened["content"][0])
+            .iter()
+            .filter(|node| has_mark(node, "highlight"))
+            .map(|node| &node["text"])
+            .collect::<Vec<_>>();
+        assert_eq!(highlights, ["a=b", "spaced"]);
     }
 }
