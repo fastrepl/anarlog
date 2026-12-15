@@ -2598,9 +2598,13 @@ impl NoteView {
             brief_editor(&previous, false, cx);
             brief_editor(editor, true, cx);
             if let Some(preview) = preview.as_deref() {
-                editor.update(cx, |editor, cx| {
-                    editor.set_brief_preview(Some(&restore), preview, cx);
+                let installed = editor.update(cx, |editor, cx| {
+                    editor.set_brief_preview(Some(&restore), preview, cx)
                 });
+                if let BriefPhase::Generating(job) = &mut self.brief_job.phase {
+                    job.last_written_body =
+                        installed.or_else(|| (restore != EMPTY_MEMO_DOC).then_some(restore));
+                }
             }
         }
     }
@@ -3901,6 +3905,134 @@ mod tests {
 
         flush_clean(&memo, cx);
         drop((memo, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_regeneration_lands_in_a_memo_reopened_before_it_loads(cx: &mut gpui::TestAppContext) {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::channel::mpsc::UnboundedSender;
+        use futures::executor::block_on;
+
+        use crate::contracts::{EditorInit, LaneContext};
+        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
+
+        type Held = Arc<Mutex<Option<UnboundedSender<Result<ProviderEvent>>>>>;
+        struct HeldSecondProvider(AtomicUsize, Held);
+
+        impl ProviderAdapter for HeldSecondProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
+            > {
+                let (tx, rx) = futures::channel::mpsc::unbounded();
+                if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                        r#"{"opener": "Confirm pricing", "bullets": ["Brief number 1", "Legal review open", "Confirm budget"]}"#.to_owned(),
+                    )));
+                } else {
+                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                        r#"{"opener": "Confirm final pricing"#.to_owned(),
+                    )));
+                    *self.1.lock().unwrap() = Some(tx);
+                }
+                Box::pin(async move { Ok(rx.boxed()) })
+            }
+        }
+
+        let held: Held = Arc::default();
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(
+            cx,
+            Arc::new(HeldSecondProvider(AtomicUsize::new(0), held.clone())),
+            "brief-reopen.sqlite",
+        );
+        let session = open.summary.id.clone();
+        let wait = |cx: &mut gpui::VisualTestContext,
+                    what: &str,
+                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let executor = cx.executor();
+            crate::test_support::wait_until(executor, what, || done(cx));
+        };
+        let body_of = |editor: &Entity<EditorPane>, cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| editor.document_body().unwrap_or_default())
+        };
+        note.update(cx, |note, cx| {
+            note.show(open, cx);
+            note.set_content(&session, memo.clone().into(), cx);
+        });
+        wait(cx, "the brief inputs to load", &|cx| {
+            note.read_with(cx, |note, _| note.brief_loaded_for_test())
+        });
+        note.update(cx, |note, cx| note.start_test_brief(cx));
+        wait(cx, "the first brief to save", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            })
+        });
+        note.update(cx, |note, _| {
+            let mut brief = (**note.brief.as_ref().unwrap()).clone();
+            let mut event = brief.fallback.clone();
+            event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+            brief.event = Some(event);
+            brief.event_id = Some("ev-upcoming".into());
+            note.brief = Some(Arc::new(brief));
+        });
+
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        wait(cx, "the regeneration preview", &|cx| {
+            body_of(&memo, cx).contains("Confirm final pricing")
+        });
+        let saved = block_on(
+            runtime
+                .open_session(session.clone(), desktop_runtime::CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let reopened = cx.update(|window, cx| {
+            let init = EditorInit {
+                session_id: session.clone(),
+                document: saved.note.unwrap(),
+                return_focus: cx.focus_handle(),
+            };
+            let lane = LaneContext {
+                runtime: runtime.clone(),
+            };
+            cx.new(|cx| EditorPane::new(lane, init, window, cx))
+        });
+        assert!(reopened.read_with(cx, |editor, _| editor.document_body().is_none()));
+        note.update(cx, |note, cx| {
+            note.set_content(&session, reopened.clone().into(), cx)
+        });
+        wait(cx, "the reopened memo to load", &|cx| {
+            body_of(&reopened, cx).contains("Brief number 1")
+        });
+
+        let tx = held.lock().unwrap().take().unwrap();
+        let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+            r#"", "bullets": ["Brief number 2", "Legal review open", "Confirm budget"]}"#
+                .to_owned(),
+        )));
+        drop(tx);
+        wait(cx, "the regenerated brief to save", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.details.memo.0.contains("Brief number 2")
+            })
+        });
+        assert!(body_of(&reopened, cx).contains("Brief number 2"));
+        drop((memo, reopened, note));
         block_on(runtime.shutdown()).unwrap();
     }
 
