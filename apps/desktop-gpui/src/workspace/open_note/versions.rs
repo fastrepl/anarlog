@@ -27,17 +27,9 @@ use crate::{
 };
 
 const CONFLICTS_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_json,
-    c.created_at, c.resolved_at, COALESCE(note.body_format, 'prosemirror_json') AS body_format,
-    CASE WHEN ROW_NUMBER() OVER (
-      PARTITION BY c.field_name, c.row_id ORDER BY c.created_at DESC, c.id DESC
-    ) = 1 THEN
-      CASE WHEN c.field_name = 'title' THEN s.title ELSE note.body END
-    END AS current_value,
+    c.created_at, c.resolved_at,
     c.writer_id = (SELECT writer_id FROM e2ee_local_device WHERE id = 'local') AS from_here
   FROM e2ee_field_conflicts c
-  LEFT JOIN session_documents note
-    ON note.id = c.row_id AND note.kind = 'note' AND note.deleted_at IS NULL
-  LEFT JOIN sessions s ON s.id = c.row_id
   WHERE c.resolved_at IS NULL
     AND ((c.table_name = 'session_documents' AND c.field_name = 'body'
         AND (c.row_id = ?1
@@ -55,6 +47,12 @@ const DISMISSED_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_
       OR c.row_id IN (SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note'))
   ORDER BY c.created_at DESC, c.id DESC
   LIMIT 50";
+
+const CURRENT_SQL: &str = "SELECT title,
+    (SELECT body FROM session_documents
+      WHERE session_id = ?1 AND kind = 'note' AND deleted_at IS NULL
+      ORDER BY CASE WHEN id = ?1 THEN 0 ELSE 1 END, created_at, id LIMIT 1) AS body
+  FROM sessions WHERE id = ?1";
 
 const VERSIONS_SQL: &str = "SELECT id, body, body_format, source, created_at
   FROM session_document_versions
@@ -132,6 +130,7 @@ impl VersionOperation {
 #[derive(Default)]
 pub(super) struct Versions {
     conflicts: Vec<Conflict>,
+    current: Value,
     viewing: Option<Viewing>,
     cancel: CancellationToken,
     /// The memo's save conflict, mirrored so the banner re-renders only when it changes (summary
@@ -170,6 +169,21 @@ impl Versions {
         true
     }
 
+    fn mark_redundant(&mut self) {
+        let current = &self.current;
+        for conflict in &mut self.conflicts {
+            let field = if conflict.title { "title" } else { "body" };
+            conflict.redundant = current[field].as_str().is_some_and(|current| {
+                already_in_note(
+                    &conflict.value,
+                    current,
+                    conflict.title,
+                    &conflict.body_format,
+                )
+            });
+        }
+    }
+
     fn kept(&self) -> impl Iterator<Item = &Conflict> {
         self.conflicts
             .iter()
@@ -196,6 +210,7 @@ impl Versions {
         }
         self.viewing = None;
         self.conflicts.clear();
+        self.current = Value::Null;
         self.memo_conflict = false;
         self.memo_observer = None;
         self.operation = VersionOperation::Idle;
@@ -240,14 +255,29 @@ impl NoteView {
             &self.runtime,
             CONFLICTS_SQL,
             vec![json!(id)],
+            cancel.clone(),
+            cx,
+            |this, rows, cx| {
+                if let Ok(rows) = rows {
+                    let mut conflicts: Vec<_> = rows.iter().filter_map(conflict).collect();
+                    conflicts.sort_by_key(|conflict| std::cmp::Reverse(conflict.at_ms));
+                    this.versions.conflicts = conflicts;
+                    this.versions.mark_redundant();
+                    this.refresh_history(cx);
+                    cx.notify();
+                }
+            },
+        );
+        watch_rows(
+            &self.runtime,
+            CURRENT_SQL,
+            vec![json!(id)],
             cancel,
             cx,
             |this, rows, cx| {
                 if let Ok(rows) = rows {
-                    let mut conflicts = conflicts(&rows);
-                    conflicts.sort_by_key(|conflict| std::cmp::Reverse(conflict.at_ms));
-                    this.versions.conflicts = conflicts;
-                    this.refresh_history(cx);
+                    this.versions.current = rows.into_iter().next().unwrap_or_default();
+                    this.versions.mark_redundant();
                     cx.notify();
                 }
             },
@@ -311,7 +341,7 @@ impl NoteView {
             cx,
             |this, rows, cx| {
                 if let (Some(history), Ok(rows)) = (&mut this.versions.history, rows) {
-                    history.dismissed = conflicts(&rows);
+                    history.dismissed = rows.iter().filter_map(conflict).collect();
                     this.refresh_history(cx);
                 }
             },
@@ -1328,44 +1358,19 @@ fn button(
         .child(label)
 }
 
-fn conflicts(rows: &[Value]) -> Vec<Conflict> {
-    let current = |field: &str| {
-        rows.iter()
-            .filter(|row| row["field_name"] == field)
-            .find_map(|row| row["current_value"].as_str())
-    };
-    let (title, body) = (current("title"), current("body"));
-    rows.iter()
-        .filter_map(|row| {
-            conflict(
-                row,
-                if row["field_name"] == "title" {
-                    title
-                } else {
-                    body
-                },
-            )
-        })
-        .collect()
-}
-
-fn conflict(row: &Value, current: Option<&str>) -> Option<Conflict> {
-    let text = |key: &str| Arc::<str>::from(row[key].as_str().unwrap_or_default());
+fn conflict(row: &Value) -> Option<Conflict> {
     let raw = row["value_json"].as_str().unwrap_or("null");
     let value: Arc<str> = match serde_json::from_str::<Value>(raw) {
         Ok(Value::String(value)) => value.into(),
         _ => raw.into(),
     };
     let title = row["field_name"] == "title";
-    let body_format = if title {
-        text("body_format")
-    } else if serde_json::from_str::<Value>(&value).is_ok_and(|body| body["type"] == "doc") {
-        "prosemirror_json".into()
-    } else {
-        "markdown".into()
-    };
-    let redundant =
-        current.is_some_and(|current| already_in_note(&value, current, title, &body_format));
+    let body_format: Arc<str> =
+        if serde_json::from_str::<Value>(&value).is_ok_and(|body| body["type"] == "doc") {
+            "prosemirror_json".into()
+        } else {
+            "markdown".into()
+        };
     Some(Conflict {
         id: row["id"].as_str()?.into(),
         title,
@@ -1376,7 +1381,7 @@ fn conflict(row: &Value, current: Option<&str>) -> Option<Conflict> {
         body_format,
         from_here: row["from_here"].as_i64() == Some(1),
         resolved: !row["resolved_at"].is_null(),
-        redundant,
+        redundant: false,
     })
 }
 
@@ -1613,8 +1618,16 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            let open = conflicts(&read(CONFLICTS_SQL, vec![json!("s")]).await.unwrap());
-            let dismissed = conflicts(&read(DISMISSED_SQL, vec![json!("s")]).await.unwrap());
+            let conflicts = async |sql| {
+                read(sql, vec![json!("s")])
+                    .await
+                    .unwrap()
+                    .iter()
+                    .filter_map(conflict)
+                    .collect::<Vec<_>>()
+            };
+            let open = conflicts(CONFLICTS_SQL).await;
+            let dismissed = conflicts(DISMISSED_SQL).await;
             assert_eq!(
                 open.iter()
                     .chain(&dismissed)
@@ -1658,10 +1671,7 @@ mod tests {
             "body_format": "prosemirror_json",
             "created_at": "2023-11-14T22:10:00.000Z",
         });
-        assert_eq!(
-            conflict(&row, None).unwrap().body_format.as_ref(),
-            "markdown"
-        );
+        assert_eq!(conflict(&row).unwrap().body_format.as_ref(), "markdown");
         let row = json!({
             "id": "kept",
             "field_name": "body",
@@ -1669,14 +1679,11 @@ mod tests {
             "body_format": "prosemirror_json",
             "created_at": "2023-11-14T22:10:00.000Z",
         });
-        assert_eq!(
-            conflict(&row, None).unwrap().body_format.as_ref(),
-            "markdown"
-        );
+        assert_eq!(conflict(&row).unwrap().body_format.as_ref(), "markdown");
     }
 
     #[test]
-    fn a_large_memo_with_many_open_versions_stays_within_the_watch_limit() {
+    fn a_large_memo_and_kept_version_stay_within_the_watch_limit() {
         block_on(async {
             let directory = tempfile::tempdir().unwrap();
             let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -1687,23 +1694,25 @@ mod tests {
             runtime
                 .submit(|services| async move {
                     let pool = services.db.pool();
+                    sqlx::query("INSERT INTO sessions (id, title) VALUES ('s', 'Note')")
+                        .execute(pool)
+                        .await
+                        .map_err(failure)?;
                     sqlx::query(
-                        "INSERT INTO sessions (id, title) VALUES ('s', 'Note');
-                         INSERT INTO session_documents (id, session_id, kind, body_format, body)
-                           VALUES ('s', 's', 'note', 'markdown', ?)",
+                        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                         VALUES ('s', 's', 'note', 'markdown', ?)",
                     )
-                    .bind("x".repeat(1_100_000))
+                    .bind("x".repeat(9_000_000))
                     .execute(pool)
                     .await
                     .map_err(failure)?;
-                    sqlx::raw_sql(
-                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 16)
-                         INSERT INTO e2ee_field_conflicts
+                    sqlx::query(
+                        "INSERT INTO e2ee_field_conflicts
                            (id, table_name, row_id, field_name, value_json, created_at)
-                         SELECT 'kept-' || i, 'session_documents', 's', 'body', json_quote('v' || i),
-                           '2023-11-14T22:10:00.000Z'
-                         FROM n",
+                         VALUES ('kept', 'session_documents', 's', 'body', json_quote(?),
+                           '2023-11-14T22:10:00.000Z')",
                     )
+                    .bind("y".repeat(9_000_000))
                     .execute(pool)
                     .await
                     .map_err(failure)?;
@@ -1713,14 +1722,16 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            let watch = runtime
-                .watch_query(CONFLICTS_SQL.into(), vec![json!("s")])
-                .unwrap()
-                .receive()
-                .await
-                .unwrap();
-            assert_eq!(watch.snapshots.borrow().rows.len(), 16);
-            let _ = watch.unsubscribe().await;
+            for sql in [CONFLICTS_SQL, CURRENT_SQL] {
+                let watch = runtime
+                    .watch_query(sql.into(), vec![json!("s")])
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                assert_eq!(watch.snapshots.borrow().rows.len(), 1);
+                let _ = watch.unsubscribe().await;
+            }
             runtime.shutdown().await.unwrap();
         });
     }
@@ -1791,6 +1802,7 @@ mod tests {
                 doc(&["Agenda", ""]),
                 doc(&["Old draft"]),
                 doc(&["Agenda", "Travel"]),
+                doc(&["Imported"]),
             ];
             runtime
                 .submit(move |services| async move {
@@ -1808,6 +1820,14 @@ mod tests {
                     .await
                     .map_err(failure)?;
                     sqlx::query(
+                        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                         VALUES ('other', 's', 'note', 'prosemirror_json', ?)",
+                    )
+                    .bind(&bodies[3])
+                    .execute(pool)
+                    .await
+                    .map_err(failure)?;
+                    sqlx::query(
                         "INSERT INTO e2ee_field_conflicts
                            (id, table_name, row_id, field_name, value_json, created_at)
                          VALUES
@@ -1818,11 +1838,14 @@ mod tests {
                            ('older', 'session_documents', 'memo', 'body', json_quote(?2),
                              '2023-11-14T22:12:00.000Z'),
                            ('theirs', 'session_documents', 'memo', 'body', json_quote(?3),
-                             '2023-11-14T22:13:00.000Z')",
+                             '2023-11-14T22:13:00.000Z'),
+                           ('on-other', 'session_documents', 'other', 'body', json_quote(?4),
+                             '2023-11-14T22:14:00.000Z')",
                     )
                     .bind(&bodies[1])
                     .bind(&bodies[2])
                     .bind(&bodies[3])
+                    .bind(&bodies[4])
                     .execute(pool)
                     .await
                     .map_err(failure)?;
@@ -1832,27 +1855,39 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            let kept = async || {
-                let rows = runtime
-                    .submit(|services| async move {
+            let read = async |sql: &'static str| {
+                runtime
+                    .submit(move |services| async move {
                         services
                             .executor
-                            .execute(CONFLICTS_SQL.into(), vec![json!("s")])
+                            .execute(sql.into(), vec![json!("s")])
                             .await
                             .map_err(|error| ServiceError::Failed(error.to_string().into()))
                     })
                     .unwrap()
                     .receive()
                     .await
-                    .unwrap();
+                    .unwrap()
+            };
+            let kept = async || {
                 let mut versions = Versions::default();
-                versions.conflicts = conflicts(&rows);
+                versions.conflicts = read(CONFLICTS_SQL)
+                    .await
+                    .iter()
+                    .filter_map(conflict)
+                    .collect();
+                versions.current = read(CURRENT_SQL)
+                    .await
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                versions.mark_redundant();
                 versions
                     .kept()
                     .map(|conflict| conflict.id.to_string())
                     .collect::<Vec<_>>()
             };
-            assert_eq!(kept().await, ["theirs", "older"]);
+            assert_eq!(kept().await, ["on-other", "theirs", "older"]);
             resolve_all(&runtime, SessionId("s".into()))
                 .unwrap()
                 .receive()
