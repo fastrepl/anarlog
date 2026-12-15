@@ -36,11 +36,13 @@ const CONFLICTS_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_
   LEFT JOIN session_documents note
     ON note.id = c.row_id AND note.kind = 'note' AND note.deleted_at IS NULL
   LEFT JOIN sessions s ON s.id = c.row_id
-  WHERE (c.table_name = 'session_documents' AND c.field_name = 'body'
-      AND (c.row_id = ?1
-        OR c.row_id IN (SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note')))
-    OR (c.table_name = 'sessions' AND c.field_name = 'title' AND c.row_id = ?1)
-  ORDER BY c.created_at DESC, c.id DESC";
+  WHERE (c.resolved_at IS NOT NULL) = ?2
+    AND ((c.table_name = 'session_documents' AND c.field_name = 'body'
+        AND (c.row_id = ?1
+          OR c.row_id IN (SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note')))
+      OR (c.table_name = 'sessions' AND c.field_name = 'title' AND c.row_id = ?1))
+  ORDER BY c.created_at DESC, c.id DESC
+  LIMIT ?3";
 
 const VERSIONS_SQL: &str = "SELECT id, body, body_format, source, created_at
   FROM session_document_versions
@@ -199,6 +201,7 @@ struct Viewing {
 
 struct History {
     rows: Vec<Value>,
+    dismissed: Vec<Conflict>,
     entries: Vec<(Entry, SharedString)>,
     error: Option<String>,
     focus: FocusHandle,
@@ -224,7 +227,7 @@ impl NoteView {
         watch_rows(
             &self.runtime,
             CONFLICTS_SQL,
-            vec![json!(id)],
+            vec![json!(id), json!(0), json!(-1)],
             cancel,
             cx,
             |this, rows, cx| {
@@ -279,6 +282,7 @@ impl NoteView {
         let focus = cx.focus_handle();
         self.versions.history = Some(History {
             rows: Vec::new(),
+            dismissed: Vec::new(),
             entries: Vec::new(),
             error: None,
             focus: focus.clone(),
@@ -287,6 +291,19 @@ impl NoteView {
             cancel: cancel.clone(),
         });
         focus.focus(window, cx);
+        watch_rows(
+            &self.runtime,
+            CONFLICTS_SQL,
+            vec![json!(session.summary.id), json!(1), json!(50)],
+            cancel.clone(),
+            cx,
+            |this, rows, cx| {
+                if let (Some(history), Ok(rows)) = (&mut this.versions.history, rows) {
+                    history.dismissed = rows.iter().filter_map(conflict).collect();
+                    this.refresh_history(cx);
+                }
+            },
+        );
         watch_rows(
             &self.runtime,
             VERSIONS_SQL,
@@ -305,9 +322,10 @@ impl NoteView {
 
     /// Rebuilds the dialog's entries when versions or conflicts change.
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
-        let conflicts = &self.versions.conflicts;
+        let open = &self.versions.conflicts;
         if let Some(history) = &mut self.versions.history {
-            history.entries = entries(conflicts, &history.rows)
+            let conflicts: Vec<_> = open.iter().chain(&history.dismissed).cloned().collect();
+            history.entries = entries(&conflicts, &history.rows)
                 .into_iter()
                 .map(|entry| {
                     let preview = preview(&entry.body, &entry.body_format);
@@ -1516,12 +1534,12 @@ mod tests {
             })
             .unwrap();
             ready.receive().await.unwrap();
-            let read = |sql: &'static str| {
+            let read = |sql: &'static str, params: Vec<Value>| {
                 runtime
                     .submit(move |services| async move {
                         services
                             .executor
-                            .execute(sql.into(), vec![json!("s")])
+                            .execute(sql.into(), params)
                             .await
                             .map_err(|error| ServiceError::Failed(error.to_string().into()))
                     })
@@ -1561,24 +1579,32 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            let conflicts: Vec<_> = read(CONFLICTS_SQL)
+            let conflicts = async |resolved: i64, limit: i64| {
+                read(
+                    CONFLICTS_SQL,
+                    vec![json!("s"), json!(resolved), json!(limit)],
+                )
                 .await
                 .unwrap()
                 .iter()
                 .filter_map(conflict)
-                .collect();
+                .collect::<Vec<_>>()
+            };
+            let open = conflicts(0, -1).await;
+            let dismissed = conflicts(1, 50).await;
             assert_eq!(
-                conflicts
-                    .iter()
+                open.iter()
+                    .chain(&dismissed)
                     .map(|c| (c.id.as_ref(), c.title, c.resolved))
                     .collect::<Vec<_>>(),
                 [
-                    ("done", false, true),
                     ("title", true, false),
-                    ("body", false, false)
+                    ("body", false, false),
+                    ("done", false, true)
                 ]
             );
-            let entries = entries(&conflicts, &read(VERSIONS_SQL).await.unwrap());
+            let all: Vec<_> = open.into_iter().chain(dismissed).collect();
+            let entries = entries(&all, &read(VERSIONS_SQL, vec![json!("s")]).await.unwrap());
             assert_eq!(
                 entries
                     .iter()
@@ -1724,7 +1750,7 @@ mod tests {
                     .submit(|services| async move {
                         services
                             .executor
-                            .execute(CONFLICTS_SQL.into(), vec![json!("s")])
+                            .execute(CONFLICTS_SQL.into(), vec![json!("s"), json!(0), json!(-1)])
                             .await
                             .map_err(|error| ServiceError::Failed(error.to_string().into()))
                     })
