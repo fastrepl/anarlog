@@ -43,7 +43,9 @@ const CONFLICTS_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_
   ORDER BY c.created_at DESC, c.id DESC";
 
 const VERSIONS_SQL: &str = "SELECT id, body, body_format, source, created_at
-  FROM session_document_versions WHERE document_id = ?
+  FROM session_document_versions
+  WHERE document_id = ?1
+    OR document_id IN (SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note')
   ORDER BY created_at DESC, id DESC LIMIT 50";
 
 const PREVIEW_LENGTH: usize = 160;
@@ -1587,6 +1589,50 @@ mod tests {
             assert_eq!(
                 preview(&entries[3].body, &entries[3].body_format),
                 "First draft"
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn history_lists_versions_kept_under_a_legacy_memo_id() {
+        block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("legacy.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let rows = runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO sessions (id, title) VALUES ('s', 'Note');
+                         INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                           VALUES ('memo', 's', 'note', 'markdown', 'Now');
+                         INSERT INTO session_document_versions
+                           (id, document_id, session_id, body_format, body, source, created_at)
+                         VALUES ('kept', 'memo', 's', 'markdown', 'Before restore', 'local',
+                           '2023-11-14T22:10:00.000Z');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)?;
+                    services
+                        .executor
+                        .execute(VERSIONS_SQL.into(), vec![json!("s")])
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert_eq!(
+                entries(&[], &rows)
+                    .iter()
+                    .map(|entry| entry.id.as_ref())
+                    .collect::<Vec<_>>(),
+                ["kept"]
             );
             runtime.shutdown().await.unwrap();
         });
