@@ -173,7 +173,7 @@ struct ParsedMarker {
     /// The build whose recovery failed in a way trying again can't fix. That build leaves the
     /// recording as it is; another one may have fixed the failure.
     failed_build: Option<String>,
-    finished: bool,
+    finished_offset: Option<u64>,
 }
 
 impl ParsedMarker {
@@ -316,10 +316,14 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         failed_build: marker["repairFailure"]["appVersion"]
             .as_str()
             .map(str::to_owned),
-        finished: matches!(
+        finished_offset: matches!(
             marker["summaryMode"].as_str(),
             Some("regenerate" | "if_empty" | "refresh")
-        ),
+        )
+        .then(|| marker["audioOffsetMs"].as_f64())
+        .flatten()
+        .filter(|offset| offset.is_finite() && *offset >= 0.0)
+        .map(|offset| offset.ceil() as u64),
     })
 }
 
@@ -765,7 +769,7 @@ async fn recover_marker_row(
         untranscribed,
         earliest,
         failed_build,
-        finished,
+        finished_offset,
         ..
     } = parsed;
     let transcript = primary.transcript.clone();
@@ -892,7 +896,7 @@ async fn recover_marker_row(
             }
         }
     }
-    if finished && retained && inherited.is_empty() {
+    if let Some(offset) = finished_offset.filter(|_| retained && inherited.is_empty()) {
         let settled = settle_finished(
             runtime,
             vault,
@@ -900,19 +904,25 @@ async fn recover_marker_row(
             &session,
             &transcript,
             untranscribed,
+            offset,
         )
         .await;
-        if matches!(settled, Ok(false)) {
-            return Ok(None);
+        if !matches!(settled, Ok(None)) {
+            return Ok(Some(InterruptedCapture {
+                session,
+                transcript,
+                title: string(&row, "title")?.to_owned().into(),
+                retained,
+                retries_next_launch: true,
+                result: match settled {
+                    Ok(Some(true)) => Ok(()),
+                    Ok(_) => Err(failure(
+                        "Audio from the interrupted recording is kept until it can be saved.",
+                    )),
+                    Err(error) => Err(error),
+                },
+            }));
         }
-        return Ok(Some(InterruptedCapture {
-            session,
-            transcript,
-            title: string(&row, "title")?.to_owned().into(),
-            retained,
-            retries_next_launch: true,
-            result: settled.map(|_| ()),
-        }));
     }
     if failed_build.as_deref() == Some(crate::platform::package::VERSION) {
         tracing::info!(
@@ -1275,10 +1285,17 @@ async fn settle_finished(
     session: &SessionId,
     transcript: &Arc<str>,
     untranscribed: bool,
-) -> Result<bool> {
+    offset: u64,
+) -> Result<Option<bool>> {
     let directory = session_directory(vault, session)?;
     let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
-    let archived = archived_ms(&directory).await?;
+    if has_partial(&directory).await? {
+        tracing::info!(
+            session_id = %session.0,
+            "leaving a finished capture with unfinished audio"
+        );
+        return Ok(Some(false));
+    }
     let mut chunks = Vec::new();
     let mut cursor = None;
     loop {
@@ -1289,30 +1306,36 @@ async fn settle_finished(
         cursor = Some((last.capture_started_at, last.start_ms));
         chunks.extend(page);
     }
-    if chunks
-        .iter()
-        .any(|chunk| archived.is_none_or(|archived| chunk.end_ms > archived))
-    {
+    let Some(first) = chunks.iter().map(|chunk| chunk.start_ms).min() else {
+        return Ok(None);
+    };
+    if !catalog_retained_archive(runtime, vault, session, &directory, untranscribed).await? {
+        tracing::info!(
+            session_id = %session.0,
+            "leaving a finished capture without a valid archive"
+        );
+        return Ok(Some(false));
+    }
+    let archived = archived_ms(&directory).await?;
+    let one_attempt = chunks
+        .windows(2)
+        .all(|pair| pair[0].capture_started_at == pair[1].capture_started_at);
+    let covered = chunks.iter().all(|chunk| {
+        let end = offset.saturating_add(chunk.end_ms.saturating_sub(first));
+        archived.is_some_and(|archived| end <= archived)
+    });
+    if !one_attempt || !covered {
         tracing::info!(
             session_id = %session.0,
             "leaving a finished capture whose archive doesn't hold all its chunks"
         );
-        return Ok(false);
+        return Ok(Some(false));
     }
     for chunk in chunks {
         release(&directory, chunk.id).await?;
     }
     remove_derived_audio(&directory).await?;
     cleanup_recovery_artifacts(directory.clone(), false).await?;
-    if let Err(error) =
-        catalog_retained_archive(runtime, vault, session, &directory, untranscribed).await
-    {
-        tracing::error!(
-            session_id = %session.0,
-            %error,
-            "failed to catalog a finished capture's audio"
-        );
-    }
     super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     finalize_marker(
         runtime,
@@ -1326,7 +1349,32 @@ async fn settle_finished(
         },
     )
     .await?;
-    Ok(true)
+    Ok(Some(true))
+}
+
+async fn has_partial(directory: &Path) -> Result<bool> {
+    let recovery = directory.join(RECOVERY_DIR);
+    tokio::task::spawn_blocking(move || -> std::io::Result<bool> {
+        let entries = match std::fs::read_dir(recovery) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            if entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension == "part")
+                && entry.metadata()?.len() > 0
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    })
+    .await
+    .map_err(failure)?
+    .map_err(failure)
 }
 
 /// Notes on the pending marker that this build's recovery failed in a way trying again can't fix,

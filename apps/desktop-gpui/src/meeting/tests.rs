@@ -4422,7 +4422,18 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         }
         writer.finalize().unwrap();
     };
-    for (chunk_name, settled) in [("1000-0-1000-0.mp3", true), ("1000-0-5000-0.mp3", false)] {
+    for (case, chunk_name, offset, partial, settled) in [
+        ("covered", "1000-0-1000-0.mp3", 0, false, true),
+        ("past the archive", "1000-0-5000-0.mp3", 0, false, false),
+        (
+            "appended past the archive",
+            "1000-0-1000-0.mp3",
+            1500,
+            false,
+            false,
+        ),
+        ("unfinished part", "1000-0-1000-0.mp3", 0, true, false),
+    ] {
         let fixture = Fixture::new().await;
         let directory =
             super::retention::session_directory(&fixture.directory, &fixture.session).unwrap();
@@ -4430,6 +4441,9 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         std::fs::create_dir_all(&chunks).unwrap();
         let chunk = chunks.join(chunk_name);
         silent_chunk(&chunk);
+        if partial {
+            std::fs::write(chunks.join("1000-1000-1000.part"), b"unreadable").unwrap();
+        }
         write_audio(&directory.join("audio.wav"), 2);
         let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
         fixture
@@ -4442,7 +4456,7 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
                     "retainAudio": true,
                     "startedAt": 1000,
                     "createdAt": "2026-12-01T00:00:00Z",
-                    "audioOffsetMs": 0,
+                    "audioOffsetMs": offset,
                     "preserveExistingTranscript": false,
                     "ownerUserId": "",
                     "memo": "",
@@ -4470,20 +4484,18 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         .await
         .unwrap();
 
-        assert!(!transcribed.load(Ordering::SeqCst), "{chunk_name}");
-        assert!(
-            reports.iter().all(|report| report.result.is_ok()),
-            "{chunk_name}"
-        );
-        assert_eq!(chunk.exists(), !settled, "{chunk_name}");
-        assert!(directory.join("audio.wav").exists(), "{chunk_name}");
+        assert!(!transcribed.load(Ordering::SeqCst), "{case}");
+        assert_eq!(reports.len(), 1, "{case}");
+        assert_eq!(reports[0].result.is_ok(), settled, "{case}");
+        assert_eq!(chunk.exists(), !settled, "{case}");
+        assert!(directory.join("audio.wav").exists(), "{case}");
         assert_eq!(
             fixture
                 .sql("SELECT id FROM app_settings WHERE id = ?", vec![json!(key)])
                 .await
                 .is_empty(),
             settled,
-            "{chunk_name}"
+            "{case}"
         );
         let ended = fixture
             .sql(
@@ -4494,7 +4506,7 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         assert_eq!(
             ended[0]["ended_at_ms"].as_i64().is_some(),
             settled,
-            "{chunk_name}"
+            "{case}"
         );
         fixture.close().await;
     }

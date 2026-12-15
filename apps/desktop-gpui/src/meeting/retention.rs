@@ -65,6 +65,14 @@ impl Activities {
             .is_some_and(|lock| Arc::strong_count(lock) > 2)
     }
 
+    pub fn is_idle(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .sessions
+            .is_empty()
+    }
+
     pub fn acquire(&self, session: SessionId) -> Result<Activity> {
         let mut state = self.state.lock().map_err(failure)?;
         if !state.sessions.insert(session.clone()) {

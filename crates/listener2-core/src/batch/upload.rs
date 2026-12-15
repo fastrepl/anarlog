@@ -12,11 +12,18 @@ pub(in crate::batch) fn is_recovery_directory(path: &std::path::Path) -> bool {
 }
 
 pub fn remove_derived_recovery_audio(recovery: &std::path::Path) -> std::io::Result<usize> {
-    let entries = match std::fs::read_dir(recovery) {
-        Ok(entries) => entries,
+    match std::fs::symlink_metadata(recovery) {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the recovery folder is not a directory",
+            ));
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(error),
-    };
+    }
+    let entries = std::fs::read_dir(recovery)?;
     let mut removed = 0;
     for entry in entries {
         let entry = entry?;

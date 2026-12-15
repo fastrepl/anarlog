@@ -3851,14 +3851,11 @@ mod tests {
             let provider = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", provider.local_addr().unwrap());
             let (requested, request) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let held = provider
-                    .incoming()
-                    .map_while(Result::ok)
-                    .inspect(|_| {
-                        let _ = requested.send(());
-                    })
-                    .collect::<Vec<_>>();
+            let (answer, unanswered) = std::sync::mpsc::channel::<()>();
+            let provider = std::thread::spawn(move || {
+                let held = provider.accept();
+                let _ = requested.send(());
+                let _ = unanswered.recv();
                 drop(held);
             });
             let (release, held) = futures::channel::oneshot::channel();
@@ -3994,6 +3991,8 @@ mod tests {
             )
             .unwrap();
             assert_eq!(pending.len(), 1);
+            drop(answer);
+            provider.join().unwrap();
             let _ = cx
                 .update(|cx| cx.update_window(main_window, |_, window, _| window.remove_window()));
             let _ = futures::executor::block_on(runtime.shutdown());

@@ -1419,6 +1419,7 @@ impl ApplicationView {
                     s.capture.take_update(u64::MAX).phase,
                     Phase::Loading | Phase::Listening | Phase::Finalizing
                 ) || !s.capture.saving_in_background().is_empty()
+                    || !s.capture.activities.is_idle()
             })
             || !self.can_flush_drafts(cx)
         {
@@ -1635,16 +1636,17 @@ impl ApplicationView {
             return;
         }
         let vault = services.vault.clone();
-        let (work, work_vault, activities, resolver) = (
+        let activities = services.capture.activities.clone();
+        let (work, work_vault, work_activities, resolver) = (
             self.runtime.clone(),
             vault.clone(),
-            services.capture.activities.clone(),
+            activities.clone(),
             native.providers.recovery_resolver(),
         );
         let reply = self.runtime.service(move |services| async move {
             tokio::select! {
                 _ = services.shutdown_requested.cancelled() => Ok(Vec::new()),
-                reports = recovery::recover_sessions(&work, work_vault, activities, resolver, sessions) => reports,
+                reports = recovery::recover_sessions(&work, work_vault, work_activities, resolver, sessions) => reports,
             }
         });
         cx.spawn(async move |this, cx| {
@@ -1655,7 +1657,13 @@ impl ApplicationView {
             let _ = this.update(cx, |this, cx| match result {
                 Ok(reports) => {
                     for capture in reports.into_iter().filter(|report| report.result.is_err()) {
-                        this.offer_discard(capture, vault.clone(), cx);
+                        lock::offer_discard_if_open(
+                            this.runtime.clone(),
+                            vault.clone(),
+                            activities.clone(),
+                            capture,
+                            cx,
+                        );
                     }
                 }
                 Err(error) => {
@@ -1668,22 +1676,6 @@ impl ApplicationView {
             });
         })
         .detach();
-    }
-
-    /// An interrupted recording that recovery couldn't finish blocks new recordings in its note
-    /// until a later launch recovers it or the user discards it here.
-    fn offer_discard(
-        &self,
-        capture: recovery::InterruptedCapture,
-        vault: PathBuf,
-        cx: &mut Context<Self>,
-    ) {
-        let activities = self
-            .services
-            .as_ref()
-            .map(|services| services.capture.activities.clone())
-            .unwrap_or_default();
-        offer_discard(self.runtime.clone(), vault, activities, capture, cx);
     }
 
     /// App errors appear as shipping's error toasts.

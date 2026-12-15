@@ -582,6 +582,25 @@ fn resume_pending_recoveries(cx: &mut App) {
     }
 }
 
+pub(crate) fn offer_discard_if_open(
+    runtime: RuntimeHandle,
+    vault: std::path::PathBuf,
+    activities: crate::meeting::retention::Activities,
+    capture: crate::meeting::recovery::InterruptedCapture,
+    cx: &mut App,
+) {
+    if note_access(&capture.session, cx) != NoteAccess::Open {
+        return;
+    }
+    if !app_locked(cx) {
+        super::offer_discard(runtime, vault, activities, capture, cx);
+    } else if cx.has_global::<AppLock>() {
+        cx.update_global::<AppLock, _>(|lock, _| {
+            lock.pending_recoveries.insert(capture.session);
+        });
+    }
+}
+
 pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
     if note_access(&session, cx) == NoteAccess::Locked {
         return;
@@ -615,15 +634,17 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
     let work_vault = vault.clone();
     let work_activities = activities.clone();
     let work_session = session.clone();
-    let reply = runtime.service(move |_| async move {
-        crate::meeting::recovery::recover_session(
-            &work_runtime,
-            work_vault,
-            work_activities,
-            resolver,
-            work_session,
-        )
-        .await
+    let reply = runtime.service(move |services| async move {
+        tokio::select! {
+            _ = services.shutdown_requested.cancelled() => Ok(None),
+            capture = crate::meeting::recovery::recover_session(
+                &work_runtime,
+                work_vault,
+                work_activities,
+                resolver,
+                work_session,
+            ) => capture,
+        }
     });
     cx.spawn(async move |cx| {
         let result = match reply {
@@ -632,17 +653,7 @@ pub(crate) fn resume_deferred_recovery(session: SessionId, cx: &mut App) {
         };
         match result {
             Ok(Some(capture)) if capture.result.is_err() => {
-                cx.update(|cx| {
-                    if note_access(&capture.session, cx) == NoteAccess::Open {
-                        if !app_locked(cx) {
-                            super::offer_discard(runtime, vault, activities, capture, cx);
-                        } else if cx.has_global::<AppLock>() {
-                            cx.update_global::<AppLock, _>(|lock, _| {
-                                lock.pending_recoveries.insert(capture.session);
-                            });
-                        }
-                    }
-                });
+                cx.update(|cx| offer_discard_if_open(runtime, vault, activities, capture, cx));
             }
             Ok(Some(capture)) => {
                 cx.update(|cx| {
