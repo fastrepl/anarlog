@@ -3284,7 +3284,6 @@ impl TeamsView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(small("Policies", cx))
                         .child(note("These rules apply to every member. Sharing changes fail closed on the server.", cx)),
                 )
                 .child(controls::setting_row(
