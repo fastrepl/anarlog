@@ -758,13 +758,13 @@ fn provider_menus(
     runtime: &RuntimeHandle,
     out: &std::path::Path,
 ) {
-    click(cx, window, 350., 225.);
+    click(cx, window, 350., 170.);
     capture(cx, window, out, "settings-transcription-provider-menu");
     type_text(cx, window, &["escape"]);
-    click(cx, window, 350., 225.);
+    click(cx, window, 350., 170.);
     // Deepgram, the fifth provider.
-    click(cx, window, 350., 444.);
-    click(cx, window, 700., 225.);
+    click(cx, window, 350., 389.);
+    click(cx, window, 700., 170.);
     capture(cx, window, out, "settings-transcription-model-menu");
     type_text(cx, window, &["escape"]);
     sql(
