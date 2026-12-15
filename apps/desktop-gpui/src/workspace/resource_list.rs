@@ -204,8 +204,15 @@ pub fn sidebar_header(
     cx: &gpui::App,
 ) -> gpui::Div {
     let go_home = crate::i18n::t_resolved("Go home", cx);
+    // On macOS the row centres the arrow on the traffic lights at any zoom, like the main
+    // sidebar's top row; elsewhere nothing sits beside it, so it keeps that row's 100% height.
+    let height = if cfg!(target_os = "macos") {
+        crate::zoom::title_bar_height(cx)
+    } else {
+        px(46.)
+    };
     div()
-        .h(crate::zoom::title_bar_height(cx))
+        .h(height)
         .flex_shrink_0()
         .flex()
         .items_center()
