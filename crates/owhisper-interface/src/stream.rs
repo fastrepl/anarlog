@@ -1,6 +1,7 @@
 use crate::common_derives;
 
 // https://github.com/deepgram/deepgram-rust-sdk/blob/0.7.0/src/common/stream_response.rs
+
 common_derives! {
     #[cfg_attr(feature = "openapi", schema(as = StreamWord))]
     pub struct Word {

@@ -355,6 +355,20 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
 }
 
 #[test]
+fn enter_on_scroll_to_top_leaves_the_selected_note_closed() {
+    let app = Harness::start();
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.focus(app.tree().find(Role::List, "Timeline").id);
+    app.keys(&["shift-down", "tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focus, tree.find(Role::Button, "Scroll to top").id);
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Home);
+    app.tree().find(Role::Heading, "Upcoming");
+}
+
+#[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();
     let meeting = app
@@ -452,7 +466,7 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
     assert_eq!(current_route(&app), Route::Home);
 
     // The fade under the label still lets a click reach the note showing through it.
-    let faded = gpui::point(heading.x, heading.y + gpui::px(32.));
+    let faded = gpui::point(heading.x, heading.y + gpui::px(40.));
     assert!(note_at(&app.tree(), faded).is_some());
     app.click(faded);
     assert_ne!(current_route(&app), Route::Home);
@@ -545,6 +559,58 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
         .unwrap();
     app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
     assert_eq!(app.title_bar_double_clicks(), 2);
+
+    app.wheel(center(timeline), 100.);
+    app.wheel(center(timeline), 20.);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(gpui::point(
+        gpui::px((calendar.x1 + 40.) as f32),
+        center(calendar).y,
+    ));
+    assert_eq!(app.title_bar_double_clicks(), 3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn home_starts_in_the_title_row_only_clear_of_its_controls() {
+    let app = Harness::start();
+    let bounds = |role, label| app.tree().find(role, label).raw().bounds().unwrap();
+    let toggle = bounds(Role::Button, "Hide sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    let row = f32::from(
+        app.app
+            .update(|cx| desktop_gpui::zoom::title_bar_height(cx)),
+    );
+    let meetings = bounds(Role::List, "Upcoming");
+    assert!(
+        meetings.y0 >= f64::from(row),
+        "{meetings:?} under the {row}px row"
+    );
+
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    assert!(upcoming.x0 > toggle.x1, "{upcoming:?} clear of {toggle:?}");
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(600.), gpui::px(600.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 >= toggle.y1, "{upcoming:?} under {toggle:?}");
 }
 
 /// The app moves the macOS window itself, and only from empty title-bar space: a drag from there
@@ -764,6 +830,22 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         "a scroll on past the top isn't a firm pull"
     );
     app.wheel(notes, 20.);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .expect("Open calendar after a firm pull past the top");
+    let bar = app
+        .tree()
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out Ask bar");
+    app.click(gpui::point(gpui::px(bar.x0 as f32 + 40.), center(bar).y));
+    app.tree().find(Role::Complementary, "Chat");
+    app.click(center(calendar));
+    assert_eq!(current_route(&app), Route::Home);
     app.press(open_calendar(&app).expect("Open calendar after a firm pull past the top"));
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);

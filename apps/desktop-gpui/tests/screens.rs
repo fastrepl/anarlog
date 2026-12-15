@@ -204,6 +204,10 @@ fn main() {
         header_tabs(&mut cx, window, &runtime, &out);
         return;
     }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("sync-versions") {
+        sync_versions(&mut cx, window, &out);
+        return;
+    }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("star-prompt") {
         star_prompt(&mut cx, window, &out);
         return;
@@ -4139,6 +4143,76 @@ fn note_windows(
     settle(cx);
 }
 
+fn sync_versions(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        cloud::calls::{AccountCloud, SyncState, SyncStatus},
+    };
+    let fake = Arc::new(FakeCloud::default());
+    let now = chrono::Utc::now();
+    let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3,
+            "devices": [
+                {"deviceFingerprint": "fp-macbook-0001", "deviceName": "MacBook Pro", "lastSeenAt": ago(1)},
+                {"deviceFingerprint": "fp-mini-0002", "deviceName": "Mac mini", "lastSeenAt": ago(4)},
+            ],
+            "pendingDevices": []}),
+    );
+    *fake.sync.lock().unwrap() = SyncState {
+        enabled: true,
+        status: SyncStatus {
+            configured: true,
+            running: true,
+            last_sync_at_ms: Some((now.timestamp_millis() - 60_000) as u64),
+            ..SyncStatus::default()
+        },
+        fingerprint: "fp-macbook-0001".into(),
+        ..SyncState::default()
+    };
+    cx.update(|cx| {
+        cx.set_global(AccountCloud(fake.clone()));
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: Some("alex@example.com".into()),
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    subscription_status: Some("active".into()),
+                    current_period_end: Some(account::now() + 20 * 86_400),
+                    ..Claims::default()
+                }),
+                workspaces: Some(vec![].into()),
+                trial_eligible: false,
+                devices: None,
+            },
+            cx,
+        )
+    });
+    open(cx, window, Route::Session(SessionId("s-offsite".into())));
+    capture(cx, window, out, "sync-versions-notice");
+    click(cx, window, KEPT_VERSION_VIEW.0, KEPT_VERSION_VIEW.1);
+    capture(cx, window, out, "sync-versions-view");
+
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    capture(cx, window, out, "sync-versions-settings");
+    cx.update(|cx| {
+        cx.remove_global::<AccountCloud>();
+        account::set(Account::default(), cx);
+    });
+}
+
+const KEPT_VERSION_VIEW: Point = (238., 106.);
+
 fn shoot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: &std::path::Path, name: &str) {
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
@@ -4393,9 +4467,9 @@ fn teams_and_sync(
     click(cx, window, TEAMS_DOMAIN.2.0, TEAMS_DOMAIN.2.1);
     capture(cx, window, out, "settings-team-domain-verified");
 
-    // On Pro, automatic joining waits for the owner's email domain to be verified.
     let access = format!("get_workspace_access:{northwind}");
     let auto_join = format!("get_workspace_email_auto_join:{northwind}");
+    let domains = format!("list_workspace_domains:{northwind}");
     fake.set(
         &access,
         serde_json::json!([{"workspace_role": "owner", "workspace_tier": "team", "used_seats": 3, "seat_limit": 10,
@@ -4409,21 +4483,54 @@ fn teams_and_sync(
     };
     cx.update(|cx| account::set(account(pro(), tiers(WorkspaceTier::Team)), cx));
     fake.set(&verify, claim("unverified"));
-    for (name, enabled) in [("unverified", false), ("paused", true)] {
+    let advanced = |cx: &mut HeadlessAppContext| {
+        team(cx);
+        scroll_content(cx, window, -4000.);
+        click(cx, window, TEAMS_ADVANCED.0, TEAMS_ADVANCED.1);
+        scroll_content(cx, window, -4000.);
+    };
+    let domain = |name: &str, status: &str| serde_json::json!({"domain": name, "status": status});
+    for (name, enabled, listed) in [
+        ("off", false, vec![]),
+        (
+            "paused",
+            true,
+            vec![domain("northwind.example", "unverified")],
+        ),
+        (
+            "verified",
+            true,
+            vec![domain("northwind.example", "verified")],
+        ),
+        (
+            "two-domains",
+            true,
+            vec![
+                domain("northwind.example", "verified"),
+                domain("northwind.dev", "unverified"),
+            ],
+        ),
+    ] {
         fake.set(
             &auto_join,
             serde_json::json!([{"domain": "northwind.example", "enabled": enabled, "verified": false}]),
         );
-        team(cx);
+        fake.set(&domains, serde_json::Value::Array(listed));
+        advanced(cx);
         capture(cx, window, out, &format!("settings-team-auto-join-{name}"));
     }
+    fake.set(
+        &domains,
+        serde_json::json!([domain("northwind.example", "unverified")]),
+    );
+    advanced(cx);
     click(
         cx,
         window,
         TEAMS_AUTO_JOIN_VERIFY.0,
         TEAMS_AUTO_JOIN_VERIFY.1,
     );
-    scroll_content(cx, window, -280.);
+    scroll_content(cx, window, -4000.);
     capture(cx, window, out, "settings-team-auto-join-record");
     fake.set(
         &access,
@@ -4475,7 +4582,6 @@ fn teams_and_sync(
     *fake.sync.lock().unwrap() = SyncState {
         block: Some(SyncBlock::DeviceLimit),
         health: SyncHealth {
-            conflicted_notes: 2,
             pending_update: 1,
             too_large: 0,
         },
@@ -4510,17 +4616,17 @@ type Point = (f32, f32);
 /// Teams interactions: capture name, content scroll, click, and an optional second click.
 const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("invite", 0., (826., 413.), None),
-    ("role-menu", 560., (725., 118.), None),
-    ("transfer", 560., (725., 118.), Some((725., 158.))),
-    ("member-menu", 560., (853., 118.), None),
-    ("remove", 560., (853., 118.), Some((773., 158.))),
-    ("cancel-invitation", 560., (853., 232.), Some((773., 304.))),
+    ("role-menu", 453., (725., 118.), None),
+    ("transfer", 453., (725., 118.), Some((725., 158.))),
+    ("member-menu", 453., (853., 118.), None),
+    ("remove", 453., (853., 118.), Some((773., 158.))),
+    ("cancel-invitation", 453., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
-/// The Verify domain button under automatic joining on an unverified domain.
-const TEAMS_AUTO_JOIN_VERIFY: Point = (281., 542.);
+const TEAMS_ADVANCED: Point = (275., 478.);
+const TEAMS_AUTO_JOIN_VERIFY: Point = (756., 408.);
 /// Scroll, then the email domain field and its Verify domain button.
-const TEAMS_DOMAIN: (f32, Point, Point) = (1120., (387., 165.), (281., 205.));
+const TEAMS_DOMAIN: (f32, Point, Point) = (1013., (387., 165.), (281., 205.));
 /// Sync interactions from the synced page: capture name and click.
 const SYNC_CLICKS: [(&str, Point); 3] = [
     ("log", (550., 227.)),
