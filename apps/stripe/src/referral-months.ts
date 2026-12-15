@@ -354,8 +354,6 @@ export async function evaluateReferralRewardTransition(
         targetEnd: state.targetEnd,
       };
     }
-    // Stripe already stamped this referral reward, so clearing prepared state
-    // could grant a second month; mark terminal for operator inspection.
     return {
       outcome: "terminal",
       reason: "extension_not_confirmed",
@@ -364,8 +362,6 @@ export async function evaluateReferralRewardTransition(
     };
   }
 
-  // Reward was not yet applied to Stripe; if the subscription changed or
-  // canceled since Phase 1, clear stale prepared columns and re-evaluate.
   let currentPlan: { previousEnd: number; targetEnd: number };
   try {
     currentPlan = planReferralExtension(subscription, priceIds, now());
@@ -413,8 +409,6 @@ async function persistReferralRewardTransition(
 ) {
   switch (transition.outcome) {
     case "prepared":
-      // Commit the absolute target before contacting Stripe so replays cannot
-      // grant an extra month.
       await client.query(
         `UPDATE private.referral_month_rewards
          SET subscription_id = $2, previous_end = $3, target_end = $4
@@ -607,8 +601,6 @@ export async function processReferralMonthReward(
         reward = candidate;
         break;
       }
-      // Another worker holds this referrer's advisory lock; release this
-      // transaction and inspect other referrers instead of starving the queue.
       await client.query("ROLLBACK");
       inTx = false;
       skippedReferrers.push(candidate.referrer_user_id);
@@ -630,8 +622,6 @@ export async function processReferralMonthReward(
       await client.query("COMMIT");
       inTx = false;
     } catch (error) {
-      // Keep the row lock and transaction-scoped advisory lock held while
-      // recording failure/retry state by rolling back only to the savepoint.
       await client.query("ROLLBACK TO SAVEPOINT referral_reward_work");
       transition = {
         outcome: "deferred",
@@ -719,8 +709,6 @@ export async function flushReferralAnalyticsEvents(deps: {
 }) {
   const limit = deps.limit ?? 20;
   for (let count = 0; count < limit; count++) {
-    // Atomically lease one due event with SKIP LOCKED before talking to PostHog
-    // so concurrent workers cannot emit duplicate analytics events.
     const claimed = (
       await deps.pool.query<{
         id: string;

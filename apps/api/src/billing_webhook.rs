@@ -42,7 +42,6 @@ async fn forward_to(origin: &str, headers: HeaderMap, body: Bytes) -> Response {
     let Some(signature) = headers.get("stripe-signature") else {
         return (StatusCode::BAD_REQUEST, "missing_stripe_signature").into_response();
     };
-    // Stripe verifies the original bytes; never deserialize or retry this write.
     let response = CLIENT
         .post(format!("{origin}/webhook/stripe"))
         .header("stripe-signature", signature)

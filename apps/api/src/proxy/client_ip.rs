@@ -29,7 +29,6 @@ fn now() -> u64 {
 fn mac(key: &str, ip: &str, time: &str) -> Hmac<Sha256> {
     let mut mac =
         Hmac::<Sha256>::new_from_slice(key.as_bytes()).expect("HMAC accepts any key size");
-    // The existing shared service key is never forwarded; separate this use from other HMACs.
     mac.update(DOMAIN);
     mac.update(ip.as_bytes());
     mac.update(b"\0");
@@ -71,8 +70,6 @@ fn verified(headers: &HeaderMap, key: &str, now: u64) -> Option<HeaderValue> {
 }
 
 pub async fn restore(State(key): State<Arc<str>>, mut request: Request, next: Next) -> Response {
-    // A second public Fly Proxy replaces fly-client-ip with the gateway's IP. Only a
-    // recent authenticated assertion may restore the original rate-limit identity.
     if let Some(ip) = verified(request.headers(), &key, now()) {
         request.headers_mut().insert("fly-client-ip", ip);
     }

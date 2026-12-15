@@ -17,7 +17,6 @@ export const env = createEnv({
     STRIPE_WEBHOOK_SECRET: z.string().min(1),
     POSTHOG_API_KEY: z.string().min(1).optional(),
     LOOPS_API_KEY: requiredInProduction(z.string().min(1)),
-    // Enable only after the Loops drafts are approved and published.
     SUBSCRIPTION_NOTICES_ENABLED: z
       .enum(["true", "false"])
       .default("false")

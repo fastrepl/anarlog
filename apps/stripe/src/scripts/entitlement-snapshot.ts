@@ -10,8 +10,6 @@ type QueryResult = { rowCount: number | null };
 
 export type SnapshotClient = {
   query(sql: string, params?: unknown[]): Promise<QueryResult>;
-  // Passing an error destroys the connection instead of returning it to the
-  // pool (node-postgres semantics).
   release(error?: Error): void;
 };
 
@@ -19,10 +17,6 @@ export type SnapshotPool = {
   connect(): Promise<SnapshotClient>;
 };
 
-// Applies one customer's entitlement snapshot atomically: stale deletion,
-// every upsert, and the successful last_synced_at update commit or roll back
-// together. An empty snapshot takes the same path — `!= ALL('{}')` matches
-// every row, so all of the customer's entitlements are deleted.
 export async function applyEntitlementSnapshot(
   pool: SnapshotPool,
   customerId: string,
@@ -77,8 +71,6 @@ export async function applyEntitlementSnapshot(
       await client.query("ROLLBACK");
       client.release();
     } catch (rollbackError) {
-      // A failed rollback leaves the connection in an unknown state; destroy
-      // it instead of returning a broken client to the pool.
       client.release(
         rollbackError instanceof Error
           ? rollbackError

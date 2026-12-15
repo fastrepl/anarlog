@@ -1,15 +1,3 @@
-// Turn on Stripe Tax for existing Anarlog subscriptions.
-//
-// Prices stay VAT-inclusive: the account default tax behavior is set to
-// "inclusive", so customers keep paying the same amount and Stripe carves VAT
-// out wherever Fastrepl has an active registration (UK, EU non-Union OSS).
-// Subscriptions whose customer has no known location are left untouched; the
-// webhook enables tax once a card or address is added.
-//
-// Pass --include-autumn to also cover Char's (Autumn-managed) subscriptions;
-// Autumn's automatic tax setting only applies to what it creates from now on.
-//
-// Dry run by default. Pass --apply to write.
 import Stripe from "stripe";
 import { parseArgs } from "util";
 

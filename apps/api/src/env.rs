@@ -94,9 +94,6 @@ pub struct Env {
     callback_secret: Option<String>,
 }
 
-// Raw environment resolved exactly once at startup: every optional integration
-// group is either absent or completely validated, so router/state construction
-// can consume the concrete groups without re-deriving or re-validating them.
 pub struct RuntimeConfig {
     env: Env,
     pub nango: Option<anlg_api_env::NangoEnv>,
@@ -156,7 +153,6 @@ impl RuntimeConfig {
                     callback_secret: env.callback_secret.clone(),
                 },
             };
-            // Exa has no EU endpoint without an Enterprise contract, so EU runs without research.
             let research = match env.anarlog_region {
                 Region::Us => resolve_research(&env.exa_api_key, &env.jina_api_key)?,
                 Region::Eu => None,

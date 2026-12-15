@@ -115,7 +115,6 @@ test("releases the connection even when rollback itself fails", async () => {
     applyEntitlementSnapshot(db.pool, "cus_1", [entitlement("pro")]),
   ).rejects.toThrow("injected failure: DELETE");
 
-  // A failed rollback must destroy the connection, not return it to the pool.
   expect(db.releases).toHaveLength(1);
   expect(db.releases[0]).toBeInstanceOf(Error);
 });

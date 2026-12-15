@@ -186,15 +186,9 @@ async fn app_with_session_gate(
     observe_requests(app, env)
 }
 
-/// Marks a 5xx response that is not a failed request of this service: an answer forwarded
-/// from the service that handled (and reported) the request, or a readiness probe answer.
 #[derive(Clone, Copy)]
 pub(crate) struct NoFailureReport;
 
-/// Whether a 5xx response still needs a Sentry report. Each failed request is reported once,
-/// by the service that failed it: not again after its handler captured an error, and not by
-/// the gateway that forwarded it. Fly replays a `fly-replay` answer on another machine, so no
-/// client sees it.
 fn needs_failure_report(response: &axum::http::Response<Body>) -> bool {
     response.status().is_server_error()
         && response.extensions().get::<NoFailureReport>().is_none()
@@ -205,11 +199,6 @@ fn needs_failure_report(response: &axum::http::Response<Body>) -> bool {
 #[derive(Clone)]
 struct UriHiddenFromSentry(Uri);
 
-/// SentryHttpLayer copies the request URL and every header it doesn't consider sensitive onto
-/// the transaction, which skips `before_send`. Query strings carry user data (STT keyword hints
-/// hold participant names), and client headers carry the device fingerprint and the usage-data
-/// opt-out. So SentryHttpLayer sees only the path and sensitive headers, and
-/// `restore_request_uri` puts the full URI back before the handlers run.
 async fn hide_request_from_sentry(mut request: Request<Body>) -> Request<Body> {
     for value in request.headers_mut().values_mut() {
         value.set_sensitive(true);
@@ -302,8 +291,6 @@ fn observe_requests(router: Router, env: &'static Env) -> Router {
                         span
                     })
                     .on_request(|request: &Request<Body>, span: &tracing::Span| {
-                        // Skip logging for liveness and drain checks. Subsystem readiness
-                        // checks remain traced so failures have debugging context.
                         if request.uri().path() == "/health" || request.uri().path() == "/drain" {
                             return;
                         }
@@ -351,9 +338,6 @@ fn observe_requests(router: Router, env: &'static Env) -> Router {
                         |failure_class: ServerErrorsFailureClass,
                          latency: std::time::Duration,
                          span: &tracing::Span| {
-                            // on_response already handled 5xx statuses. A body error comes from a
-                            // stream whose producer reports it: an upstream LLM stream or the
-                            // service behind this gateway.
                             if span.is_disabled()
                                 || matches!(failure_class, ServerErrorsFailureClass::StatusCode(_))
                             {
@@ -655,7 +639,6 @@ fn subsystem_health_response(ok: bool, body: serde_json::Value) -> axum::respons
     } else {
         StatusCode::SERVICE_UNAVAILABLE
     };
-    // A 503 here takes the machine out of Fly's rotation; no client request failed.
     (status, axum::Extension(NoFailureReport), Json(body)).into_response()
 }
 
@@ -751,9 +734,6 @@ impl OsShutdownSignals {
 #[cfg(unix)]
 impl ShutdownSignalSource for OsShutdownSignals {
     async fn recv(&mut self) -> Option<ShutdownSignal> {
-        // Biased toward force-stop so a simultaneous SIGTERM/SIGINT is never
-        // masked by SIGUSR1. Keeping one persistent set of signal streams across
-        // all state transitions eliminates the SIGUSR1 -> SIGTERM handover window.
         tokio::select! {
             biased;
             res = self.terminate.recv() => res.map(|()| ShutdownSignal::ForceStop),

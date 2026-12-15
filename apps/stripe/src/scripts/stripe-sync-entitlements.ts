@@ -1,11 +1,3 @@
-// https://github.com/supabase/stripe-sync-engine/blob/main/packages/sync-engine/README.md#syncing-a-single-entity
-// Entitlements can not be synced with "stripe-sync-engine". So we need this script.
-//
-// Syncs entitlements for customers that are "worth looking at":
-// 1. Customers with active/trialing/past_due subscriptions (should have entitlements)
-// 2. Customers with existing entitlements (might need updates or cleanup)
-//
-// This handles both backfill (pre-webhook customers) and daily verification.
 import { Effect, Schedule } from "effect";
 import pg from "pg";
 import Stripe from "stripe";
@@ -141,8 +133,6 @@ const fetchCustomerEntitlements = (customerId: string) =>
     catch: (error) => error,
   }).pipe(Effect.retry(retryPolicy));
 
-// One transaction per customer: stale deletion, upserts, and last_synced_at
-// commit together, so a failure cannot leave a partially applied snapshot.
 const applySnapshot = (
   customerId: string,
   entitlements: Stripe.Entitlements.ActiveEntitlement[],

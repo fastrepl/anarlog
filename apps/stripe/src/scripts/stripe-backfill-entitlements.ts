@@ -1,9 +1,3 @@
-// Backfill entitlements for customers who subscribed before entitlements were properly set up.
-// Unlike stripe-sync-entitlements.ts which relies on Stripe's entitlements API,
-// this script manually calculates entitlements based on subscription state.
-//
-// Stripe's entitlements API only updates at subscription creation or billing cycle,
-// so past customers need this backfill.
 import { Effect, Schedule } from "effect";
 import pg from "pg";
 import { parseArgs } from "util";

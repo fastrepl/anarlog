@@ -1,7 +1,5 @@
 import { expect, test } from "bun:test";
 
-// Module replacements live in a subprocess so other billing tests keep their
-// real integrations and the route keeps its production error policy.
 test("the webhook route completes once its database recovers", async () => {
   const child = Bun.spawn(
     [

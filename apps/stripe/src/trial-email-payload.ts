@@ -20,8 +20,6 @@ export function buildTrialEndingEmail({
     return null;
   }
 
-  // Same payment-method presence rule as the has_payment_method auth claim:
-  // card-backed trials auto-convert, so they need no reminder.
   const hasPaymentMethod =
     subscription.default_payment_method != null ||
     customer.invoice_settings?.default_payment_method != null ||

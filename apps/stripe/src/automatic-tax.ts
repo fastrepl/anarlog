@@ -25,15 +25,9 @@ export type AutomaticTaxDependencies = {
   enableAutomaticTax: (subscriptionId: string) => Promise<void>;
 };
 
-// Card-less trials are created without an address, so Stripe Tax cannot run
-// on them at creation. Once the customer has a location (Checkout address or
-// a card), turn automatic tax on so VAT is carved out of the tax-inclusive
-// price wherever Fastrepl is registered.
 export async function enableAutomaticTaxForEvent(
   event: Stripe.Event,
   dependencies?: AutomaticTaxDependencies,
-  // Char bills through Autumn on the same account. Autumn taxes what it
-  // creates, so only the one-off backfill opts in to its older subscriptions.
   { includeAutumn = false }: { includeAutumn?: boolean } = {},
 ) {
   const isSubscriptionEvent = SUBSCRIPTION_EVENTS.includes(event.type);
@@ -63,14 +57,10 @@ export async function enableAutomaticTaxForEvent(
   const enabled: string[] = [];
   let fallbackSaved = false;
   for (const subscription of subscriptions) {
-    // Let Stripe resolve the location first (customer address, or the
-    // default card's billing details), so a later card keeps working.
     if (await enableIfLocated(deps, subscription.id)) {
       enabled.push(subscription.id);
       continue;
     }
-    // Only when Stripe cannot place the customer, save the card's billing
-    // address on a customer who never gave one, then retry.
     if (hasCountry(customer.address)) continue;
     if (!fallbackSaved) {
       const address = await findBillingAddress(customer, subscription, deps);
@@ -133,8 +123,6 @@ const isEligibleCustomer = (
     ? includeAutumn
     : Boolean(getCustomerOwner(customer.metadata));
 
-// A price explicitly marked tax-exclusive would add VAT on top of the list
-// price, so those subscriptions are left for a manual decision.
 export const needsAutomaticTax = (subscription: Stripe.Subscription) =>
   !subscription.automatic_tax?.enabled &&
   TAXABLE_STATUSES.has(subscription.status) &&
