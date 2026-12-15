@@ -2669,6 +2669,33 @@ fn automatic_brief_writes_a_notes_only_marked_brief_unless_switched_off_or_intel
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         assert!(notes().await.is_empty());
+        let selected_before_switch_off = {
+            let (handle, ai) = (runtime.clone(), ai.clone());
+            runtime
+                .service(move |_| async move {
+                    super::open_note::brief::prepare_brief_for_event(
+                        &handle,
+                        &ai,
+                        None,
+                        "ev-auto".into(),
+                        None,
+                        &super::open_note::brief::CrmSourceFilter::None,
+                        start_ms,
+                        true,
+                        CancellationToken::new(),
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive()
+                .await
+        };
+        assert!(matches!(
+            selected_before_switch_off,
+            Err(ServiceError::Cancelled)
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(notes().await.is_empty());
 
         execute(
             &runtime,

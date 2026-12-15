@@ -2088,9 +2088,32 @@ pub(crate) async fn prepare_brief_for_session(
         None,
         crm_filter,
         start_ms,
+        false,
         cancellation,
     )
     .await
+}
+
+async fn brief_language(runtime: &RuntimeHandle, auto_only: bool) -> Result<String> {
+    let settings = match crate::meeting::config::preferences(runtime).await {
+        Ok(settings) => Some(settings),
+        Err(_) if auto_only => return Err(ServiceError::Cancelled),
+        Err(_) => None,
+    };
+    if let Some(settings) = &settings
+        && (settings.value("intelligence_disabled") == &Value::Bool(true)
+            || auto_only && settings.value("auto_pre_meeting_brief") == &Value::Bool(false))
+    {
+        return Err(ServiceError::Cancelled);
+    }
+    let language = settings
+        .map(|settings| settings.text("ai_language"))
+        .unwrap_or_default();
+    Ok(if language.is_empty() {
+        "en".into()
+    } else {
+        language
+    })
 }
 
 async fn prepare_brief_for_session_inner(
@@ -2101,6 +2124,7 @@ async fn prepare_brief_for_session_inner(
     event_id: Option<Arc<str>>,
     crm_filter: &CrmSourceFilter,
     start_ms: Option<i64>,
+    auto_only: bool,
     cancellation: CancellationToken,
 ) -> Result<BriefOutcome> {
     if cancellation.is_cancelled() {
@@ -2157,15 +2181,7 @@ async fn prepare_brief_for_session_inner(
         }
         return Ok(BriefOutcome::SkippedNoContext);
     }
-    let language = crate::meeting::config::preferences(runtime)
-        .await
-        .map(|settings| settings.text("ai_language"))
-        .unwrap_or_default();
-    let language = if language.is_empty() {
-        "en".into()
-    } else {
-        language
-    };
+    let language = brief_language(runtime, auto_only).await?;
     let observe: StreamObserver = Arc::new(|_| {});
     let Some(markdown) = generate(
         ai,
@@ -2211,6 +2227,7 @@ pub(crate) async fn prepare_brief_for_event(
     viewer: Option<Arc<str>>,
     crm_filter: &CrmSourceFilter,
     start_ms: Option<i64>,
+    auto_only: bool,
     cancellation: CancellationToken,
 ) -> Result<(BriefOutcome, Option<SessionId>)> {
     if cancellation.is_cancelled() {
@@ -2239,6 +2256,7 @@ pub(crate) async fn prepare_brief_for_event(
             Some(event_id),
             crm_filter,
             start_ms,
+            auto_only,
             cancellation,
         )
         .await?;
@@ -2268,15 +2286,7 @@ pub(crate) async fn prepare_brief_for_event(
         }
         return Ok((BriefOutcome::SkippedNoContext, None));
     }
-    let language = crate::meeting::config::preferences(runtime)
-        .await
-        .map(|settings| settings.text("ai_language"))
-        .unwrap_or_default();
-    let language = if language.is_empty() {
-        "en".into()
-    } else {
-        language
-    };
+    let language = brief_language(runtime, auto_only).await?;
     let observe: StreamObserver = Arc::new(|_| {});
     let Some(markdown) = generate(
         ai,

@@ -1795,6 +1795,9 @@ pub fn run_pre_meeting_briefs_for_event(
         };
         let (combined_cancel, forwarder) =
             combine_cancellation(&cancel, &database.shutdown_requested);
+        let auto_only = active
+            .iter()
+            .all(|config| matches!(config.source, BriefSource::Auto));
         let outcome = super::open_note::brief::prepare_brief_for_event(
             &handle,
             &ai,
@@ -1803,6 +1806,7 @@ pub fn run_pre_meeting_briefs_for_event(
             viewer,
             &crm_filter,
             start_ms,
+            auto_only,
             combined_cancel,
         )
         .await;
