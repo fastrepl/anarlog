@@ -44,11 +44,16 @@ select results_eq(
   $$ values ('auto-join-company.test'::text, 'unverified'::text) $$,
   'The owner of a Team workspace can claim the company email domain'
 );
-select throws_ok(
+select lives_ok(
   $$ select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), true) $$,
-  '22023', 'verify the email domain before enabling email auto-join',
-  'Auto-join cannot be enabled before the workspace proves it owns the domain'
+  'The owner can turn on auto-join before any domain is verified'
 );
+reset role;
+select tests.create_supabase_user('join_early', 'early@auto-join-company.test');
+update auth.users set email_confirmed_at = now(), last_sign_in_at = now() where id = tests.get_supabase_uid('join_early');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_early')), 0::bigint, 'Auto-join adds nobody until the workspace proves it owns the domain');
+select tests.authenticate_as('join_owner');
+select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), false);
 select results_eq(
   $$ select domain, enabled, verified from public.get_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main')) $$,
   $$ values ('auto-join-company.test'::text, false, false) $$,
@@ -181,8 +186,13 @@ reset role;
 select tests.enable_workspace_plan((select workspace_id from email_join_state where name = 'duplicate'));
 select tests.authenticate_as('join_owner');
 select throws_ok(
+  $$ select * from public.claim_workspace_domain((select workspace_id from email_join_state where name = 'duplicate'), 'auto-join-company.test') $$,
+  '23505', 'email domain is already used by another workspace',
+  'Another workspace cannot claim a domain this team verified'
+);
+select lives_ok(
   $$ select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'duplicate'), true) $$,
-  '22023', 'email domain is already used by another workspace', 'One company domain cannot automatically join multiple teams'
+  'Another workspace can turn on auto-join without a verified domain to join on'
 );
 select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), false);
 reset role;
@@ -197,13 +207,14 @@ update auth.users set is_anonymous = true where id = tests.get_supabase_uid('joi
 select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_later')), 0::bigint, 'Anonymous accounts cannot join even with a confirmed-looking email');
 update auth.users set is_anonymous = false where id = tests.get_supabase_uid('join_later');
 select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_later')), 1::bigint, 'A converted verified account can join');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'duplicate') and user_id = tests.get_supabase_uid('join_later')), 0::bigint, 'One company domain joins only the workspace that verified it');
 
 update auth.users set email = 'owner@gmail.com' where id = tests.get_supabase_uid('join_owner');
-select is((select count(*) from public.workspace_email_auto_join where workspace_id = (select workspace_id from email_join_state where name = 'main')), 0::bigint, 'Changing the owner email disables the old domain');
+select is((select count(*) from public.workspace_email_auto_join where workspace_id = (select workspace_id from email_join_state where name = 'main')), 1::bigint, 'Auto-join stays on when the owner changes email, because DNS proves the domain');
 select tests.authenticate_as('join_owner');
-select throws_ok(
+select lives_ok(
   $$ select public.set_workspace_email_auto_join((select workspace_id from email_join_state where name = 'main'), true) $$,
-  '22023', 'a verified work email is required for email auto-join', 'Personal-email owners cannot enable auto-join'
+  'An owner with a personal email can turn on auto-join for verified domains'
 );
 reset role;
 
@@ -243,6 +254,105 @@ insert into public.workspace_verified_domains (workspace_id, domain, status, ver
 select workspace_id, 'auto-join-company.test', 'verified', now() from email_join_state where name = 'main';
 update auth.users set last_sign_in_at = now() where id = tests.get_supabase_uid('join_unproven');
 select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_unproven')), 1::bigint, 'Verifying the domain resumes automatic joining for the existing setting');
+
+-- Auto-join covers every domain the workspace verified; managers list and remove claims.
+select tests.create_supabase_user('join_second', 'person@second-join-company.test');
+select tests.create_supabase_user('join_second_later', 'later@second-join-company.test');
+select tests.create_supabase_user('join_second_unconfirmed', 'unconfirmed@second-join-company.test');
+update auth.users set email_confirmed_at = now() where id = tests.get_supabase_uid('join_second');
+select tests.authenticate_as('join_owner');
+select results_eq(
+  $$ select domain, status from public.claim_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'second-join-company.test') $$,
+  $$ values ('second-join-company.test'::text, 'unverified'::text) $$,
+  'The owner adds a second domain'
+);
+select results_eq(
+  $$ select domain, status from public.list_workspace_domains((select workspace_id from email_join_state where name = 'main')) $$,
+  $$ values ('auto-join-company.test'::text, 'verified'::text), ('second-join-company.test'::text, 'unverified'::text) $$,
+  'The owner lists every domain claim with its status'
+);
+reset role;
+update auth.users set last_sign_in_at = now() where id = tests.get_supabase_uid('join_second');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_second')), 0::bigint, 'An unverified second domain adds nobody');
+update public.workspace_verified_domains set status = 'pending_review' where workspace_id = (select workspace_id from email_join_state where name = 'main') and domain = 'second-join-company.test';
+update auth.users set last_sign_in_at = now() where id = tests.get_supabase_uid('join_second');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_second')), 0::bigint, 'A second domain awaiting review adds nobody');
+select tests.authenticate_as_service_role();
+select results_eq(
+  $$
+    select status from public.mark_workspace_domain_verified(
+      (select workspace_id from email_join_state where name = 'main'),
+      'second-join-company.test',
+      (select verification_token from public.workspace_verified_domains where workspace_id = (select workspace_id from email_join_state where name = 'main') and domain = 'second-join-company.test')
+    )
+  $$,
+  $$ values ('verified'::text) $$,
+  'The second domain is verified once its TXT record is found'
+);
+select tests.clear_authentication();
+reset role;
+update auth.users set last_sign_in_at = now() where id = tests.get_supabase_uid('join_second');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_second')), 1::bigint, 'People on every verified domain join on sign-in');
+update auth.users set email_confirmed_at = null, last_sign_in_at = now() where id = tests.get_supabase_uid('join_second_unconfirmed');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_second_unconfirmed')), 0::bigint, 'An unconfirmed account on a second domain cannot join');
+
+update public.workspace_memberships set role = 'admin' where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_invited');
+select tests.authenticate_as('join_invited');
+select results_eq(
+  $$ select domain from public.list_workspace_domains((select workspace_id from email_join_state where name = 'main')) $$,
+  $$ values ('auto-join-company.test'::text), ('second-join-company.test'::text) $$,
+  'An admin can list the domains'
+);
+reset role;
+select tests.authenticate_as('join_full');
+select throws_ok(
+  $$ select * from public.list_workspace_domains((select workspace_id from email_join_state where name = 'main')) $$,
+  '42501', 'workspace policy operation not permitted', 'A member cannot list the domains'
+);
+select throws_ok(
+  $$ select public.remove_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'second-join-company.test') $$,
+  '42501', 'workspace policy operation not permitted', 'A member cannot remove a domain'
+);
+reset role;
+select tests.authenticate_as('join_outside');
+select throws_ok(
+  $$ select * from public.list_workspace_domains((select workspace_id from email_join_state where name = 'main')) $$,
+  '42501', 'workspace policy operation not permitted', 'Someone outside the workspace cannot list its domains'
+);
+reset role;
+select ok(not has_function_privilege('anon', 'public.list_workspace_domains(uuid)', 'EXECUTE'), 'Anonymous callers cannot list domains');
+select ok(not has_function_privilege('anon', 'public.remove_workspace_domain(uuid,text)', 'EXECUTE'), 'Anonymous callers cannot remove domains');
+
+insert into public.workspace_policies (workspace_id, require_sso)
+select workspace_id, true from email_join_state where name = 'main'
+on conflict (workspace_id) do update set require_sso = true;
+select tests.authenticate_as('join_invited');
+select throws_ok(
+  $$ select public.remove_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'second-join-company.test') $$,
+  '22023', 'turn off Require SSO before removing a verified email domain',
+  'A verified domain cannot be removed while Require SSO is on'
+);
+select * from public.claim_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'third-join-company.test');
+select lives_ok(
+  $$ select public.remove_workspace_domain((select workspace_id from email_join_state where name = 'main'), 'third-join-company.test') $$,
+  'An unverified domain can be removed while Require SSO is on'
+);
+reset role;
+update public.workspace_policies set require_sso = false where workspace_id = (select workspace_id from email_join_state where name = 'main');
+select tests.authenticate_as('join_invited');
+select lives_ok(
+  $$ select public.remove_workspace_domain((select workspace_id from email_join_state where name = 'main'), ' Second-Join-Company.test ') $$,
+  'An admin can remove a verified domain'
+);
+select results_eq(
+  $$ select domain from public.list_workspace_domains((select workspace_id from email_join_state where name = 'main')) $$,
+  $$ values ('auto-join-company.test'::text) $$,
+  'Removed domains leave the list'
+);
+reset role;
+update auth.users set email_confirmed_at = now(), last_sign_in_at = now() where id = tests.get_supabase_uid('join_second_later');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_second_later')), 0::bigint, 'A removed domain stops adding people');
+select is((select count(*) from public.workspace_memberships where workspace_id = (select workspace_id from email_join_state where name = 'main') and user_id = tests.get_supabase_uid('join_second') and deleted_at is null), 1::bigint, 'Removing a domain keeps the people who joined through it');
 
 delete from stripe.active_entitlements
 where customer = (select stripe_customer_id from public.workspaces where id = (select workspace_id from email_join_state where name = 'main'));
