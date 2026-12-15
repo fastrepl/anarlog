@@ -108,6 +108,7 @@ const auditSchema = z.object({
     .describe("Brief overall assessment of the content quality"),
 });
 
+// Based on https://github.com/ComputelessComputer/audit
 const SYSTEM_PROMPT = `You are a writing auditor performing a comprehensive content review. Run a three-pass audit: structure/rhythm, AI patterns, and grammar.
 
 # Pass 1: Structure & Rhythm
