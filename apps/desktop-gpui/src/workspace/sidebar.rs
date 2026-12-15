@@ -16,13 +16,14 @@ use crate::ui::theme::{Theme, radius, theme};
 
 /// Each level of subfolders indents by an icon's width.
 const FOLDER_INDENT: f32 = 16.;
+pub(super) const CHROME_BUTTON_SIZE: f32 = 28.;
 
 fn chrome_button(id: &'static str, icon: &'static str, colors: Theme) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .group(id)
         .relative()
-        .size(px(28.))
+        .size(px(CHROME_BUTTON_SIZE))
         .rounded(radius::FULL)
         .flex()
         .items_center()

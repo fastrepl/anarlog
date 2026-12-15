@@ -1,4 +1,5 @@
 # https://github.com/tauri-apps/tauri-action/blob/3013cac/examples/publish-to-auto-release-universal-macos-app-with-signing-certificate.yml#L40-L61
+
 name: "Setup Apple Certificate"
 description: "Import and verify Apple Developer Certificate for code signing"
 inputs:
