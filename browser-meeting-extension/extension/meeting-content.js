@@ -1,4 +1,5 @@
 (function () {
+  // Another recording in a tab already watching: watch again from here.
   if (typeof globalThis.anarlogMeetingMonitor?.restart === "function") {
     globalThis.anarlogMeetingMonitor.restart();
     return;
@@ -8,6 +9,8 @@
       .sendMessage({ type: "anarlog_meeting_ended" })
       .catch(() => {});
   };
+  // Positive end cues only. Missing controls (loading, PiP, or hidden tabs) do not
+  // imply the call ended. Unknown languages retain navigation/close/manual Stop.
   const leaveClicked = (event) => {
     const label = event.target.closest?.("button")?.getAttribute("aria-label");
     if (
@@ -29,6 +32,8 @@
     )
       ended();
   };
+  // At most one check per 150 ms. A live Meet page mutates many times a second, so waiting for
+  // the DOM to go quiet would never check at all.
   const observer = new MutationObserver(() => {
     if (timer) return;
     timer = setTimeout(() => {
@@ -36,6 +41,7 @@
       check();
     }, 150);
   });
+  /** Stops watching, as when the tab lets go of the recording; safe to call again. */
   const stop = () => {
     observer.disconnect();
     clearTimeout(timer);

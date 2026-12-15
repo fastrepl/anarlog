@@ -11,12 +11,14 @@ const source = readFileSync(
 
 type MeetingChat = { post(text: string): Promise<string>; cancel(): void };
 
+/** A Meet call page: in the call, with its chat panel closed and opening on the chat button. */
 function meetPage(
   options: {
     inCall?: boolean;
     chatOn?: boolean;
     draft?: string;
     sendOff?: boolean;
+    /** How long Meet takes to empty its input after a send; null for never. */
     clearsAfterMs?: number | null;
   } = {},
 ) {
@@ -64,6 +66,7 @@ function install(): MeetingChat {
     InputEvent: window.InputEvent,
     KeyboardEvent: window.KeyboardEvent,
     setTimeout,
+    // The faked clock, not the context's own.
     Date,
     globalThis: undefined as unknown,
   };
@@ -75,6 +78,7 @@ function install(): MeetingChat {
 
 async function post(chat: MeetingChat, text: string) {
   const result = chat.post(text);
+  // Past the ten minutes the notice waits for the person to join.
   await vi.advanceTimersByTimeAsync(11 * 60_000);
   return result;
 }
@@ -123,6 +127,7 @@ it("gives up when the person never joins the call", async () => {
 it("posts again in a later call on the same link, after the earlier call ended", async () => {
   meetPage();
   expect(await post(install(), "Anarlog is taking notes.")).toBe("sent");
+  // The next call on this link starts in the green room, and the person joins after a while.
   const page = meetPage({ inCall: false });
   const result = install().post("Anarlog is taking notes.");
   await vi.advanceTimersByTimeAsync(5_000);
@@ -153,6 +158,7 @@ it("sends nothing once the recording stops before the person joins", async () =>
 it("leaves the field alone when the person types while Meet's send button is off", async () => {
   const page = meetPage({ sendOff: true });
   const result = install().post("Anarlog is taking notes.");
+  // In the call and the chat opened: the notice is in the field, waiting on the send button.
   await vi.advanceTimersByTimeAsync(4_000);
   const field = page.panel.querySelector("textarea")!;
   expect(field.value).toBe("Anarlog is taking notes.");
@@ -164,18 +170,21 @@ it("leaves the field alone when the person types while Meet's send button is off
 });
 
 it("never sends again after a send Meet confirms too late", async () => {
+  // Meet takes the message, but empties its input only after Anarlog stopped waiting.
   const page = meetPage({ clearsAfterMs: 8_000 });
   expect(await post(install(), "Anarlog is taking notes.")).toBe("unconfirmed");
   expect(page.sent).toEqual(["Anarlog is taking notes."]);
 });
 
 it("answers a second start in the same call without sending again", async () => {
+  // A reconnect, or the extension's background restarting, posts again mid-call.
   const page = meetPage({ clearsAfterMs: null });
   expect(await post(install(), "Anarlog is taking notes.")).toBe("unconfirmed");
   expect(await post(install(), "Anarlog is taking notes.")).toBe(
     "already_attempted",
   );
   expect(page.sent).toEqual(["Anarlog is taking notes."]);
+  // Anarlog's text didn't stay in the box for the person to send by accident.
   expect(page.panel.querySelector("textarea")!.value).toBe("");
 });
 

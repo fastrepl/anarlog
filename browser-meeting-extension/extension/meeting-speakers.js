@@ -1,10 +1,17 @@
 (function installAnarlogMeetingSpeakers(global) {
   "use strict";
+  // Another recording in a tab already reading: start over, so its first events say who is lit
+  // and who is here now, rather than only what changes from here on.
   if (global.anarlogMeetingSpeakers) {
     global.anarlogMeetingSpeakers.restart();
     return;
   }
 
+  /**
+   * Every Google Meet selector this reads, in one table, so a later build can take them from
+   * remote config when Meet changes its page. `speakingOutline` is null while Meet's lit tile is
+   * told by its look (see `lit`); a selector there replaces that.
+   */
   const MEET = {
     tile: "[data-participant-id]",
     tileId: "data-participant-id",
@@ -16,13 +23,17 @@
     speakingOutline: null,
   };
 
+  /** Reads at most this often; a live call repaints far faster than speakers change. */
   const READ_MS = 200;
+  /** The roster again, and proof the tab is still reading, this often. */
   const HEARTBEAT_MS = 5_000;
+  /** How deep in a tile its speaking outline may sit. */
   const OUTLINE_DEPTH = 3;
 
   const clean = (value) =>
     typeof value === "string" ? value.trim().replace(/\s+/g, " ") : "";
 
+  /** Whether an element draws a visible coloured ring at least 2 px wide. */
   function ringed(element) {
     const style = global.getComputedStyle(element);
     if (
@@ -38,6 +49,7 @@
       color &&
       color !== "transparent" &&
       !/rgba\([^)]*,\s*0\)$/.test(color);
+    // A ring drawn as a shadow: `<color> <x> <y> <blur> <spread>`, the spread its width.
     const shadow = style.boxShadow || "none";
     const spread = parseFloat((shadow.match(/-?\d+(?:\.\d+)?px/g) || [])[3]);
     return (
@@ -53,6 +65,7 @@
     );
   }
 
+  /** Whether Meet shows this tile speaking: its outline, on the tile or close inside it. */
   function lit(tile) {
     if (MEET.speakingOutline)
       return Boolean(tile.querySelector(MEET.speakingOutline));
@@ -90,6 +103,7 @@
     for (const tile of document.querySelectorAll(MEET.tile)) {
       const id = clean(tile.getAttribute(MEET.tileId));
       if (!id) continue;
+      // Meet can show one participant twice, as a camera and as a presentation.
       const seen = tiles.get(id);
       if (seen) {
         seen.lit = seen.lit || lit(tile);
@@ -120,7 +134,9 @@
   let roster = "";
   let lastHeartbeat = 0;
   let timer;
+  /** Each start's own number, so a send that fails after a restart can't stop the new reader. */
   let run = 0;
+  /** The call this start reads; Meet moving the tab to another call ends it. */
   let call = null;
 
   function tick() {
@@ -138,6 +154,8 @@
     const litIds = seen.tiles
       .filter((tile) => tile.lit)
       .map((tile) => tile.participantId);
+    // While two tiles are lit, the one already speaking stays: Meet often lights a second voice
+    // for a moment.
     const active = litIds.includes(speaker) ? speaker : (litIds[0] ?? null);
     if (active !== speaker) {
       speaker = active;
@@ -171,6 +189,8 @@
     }
     if (pending.length === 0) return;
     const events = pending.splice(0);
+    // The extension was reloaded or removed: nothing is listening any more. Chrome says so by
+    // rejecting the send, or, in a tab the old extension left behind, by throwing at once.
     const sent = run;
     const gone = () => {
       if (sent === run) stop();
@@ -187,6 +207,7 @@
     }
   }
 
+  /** Stops reading, as when the tab lets go of the recording; safe to call again. */
   function stop() {
     clearInterval(timer);
     timer = undefined;
