@@ -304,9 +304,16 @@ async fn zoom_scribe_fast_uploads_beyond_documented_limit_and_preserves_gateway_
             .transcribe_file(file.path())
             .await;
         if status == 200 {
+            let response = result.unwrap();
+            let alternative = &response.results.channels[0].alternatives[0];
+            assert_eq!(alternative.transcript, "Large recording.");
             assert_eq!(
-                result.unwrap().results.channels[0].alternatives[0].transcript,
-                "Large recording."
+                alternative
+                    .words
+                    .iter()
+                    .map(|word| word.word.as_str())
+                    .collect::<Vec<_>>(),
+                ["Large recording."]
             );
         } else {
             let crate::Error::UnexpectedStatus { status, body } = result.unwrap_err() else {

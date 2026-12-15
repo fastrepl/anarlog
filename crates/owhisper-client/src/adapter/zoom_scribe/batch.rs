@@ -232,6 +232,21 @@ fn convert(response: FastResponse, params: &ListenParams) -> Result<Response, Er
         }));
     }
     if channels == 1 && !response.result.text_display.is_empty() {
+        if alternatives[0].words.is_empty() {
+            alternatives[0].words.push(Word {
+                word: response.result.text_display.clone(),
+                punctuated_word: Some(response.result.text_display.clone()),
+                start: 0.0,
+                end: response.duration_sec.unwrap_or_default(),
+                confidence: 1.0,
+                channel: if params.num_speakers != Some(1) {
+                    crate::adapter::MIXED_CAPTURE_CHANNEL
+                } else {
+                    0
+                },
+                speaker: None,
+            });
+        }
         alternatives[0].transcript = response.result.text_display;
     }
     let mut result = Response {
