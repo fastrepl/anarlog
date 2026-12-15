@@ -126,8 +126,6 @@ async function importAsset(
           });
         }
       } else {
-        // The session exists before the audio does, so a failed copy or catalog
-        // would otherwise strand an empty session on the timeline.
         await deleteSession(sessionId).catch((cleanupError) => {
           captureOperationalError(cleanupError, {
             operation: "voice_memo_import_cleanup",

@@ -252,9 +252,7 @@ async function runSummary(
       title = readGeneratedTitle(
         await generate(buildTitlePrompt(preferences), summary, "title"),
       );
-    } catch {
-      // A title is optional; preserve the completed summary if its request fails.
-    }
+    } catch {}
   }
   const now = nowIso();
   const metadata = JSON.stringify({
@@ -369,7 +367,6 @@ export function summarizeSession(
 }
 
 export function generateSummaryAfterTranscription(sessionId: string): void {
-  // Summary failures are visible in the note; they must never fail audio persistence.
   void summarizeSession(sessionId, { automatic: true }).catch((error) => {
     if (error instanceof AiConsentRequiredError) return;
     notifySummarySkipped(sessionId, error);
@@ -381,7 +378,6 @@ export function summaryRecoveryOptions(sessionId: string, enabled = true) {
     queryKey: ["session-summary-recovery", sessionId],
     enabled,
     queryFn: async () => {
-      // Only a local transcription transaction can authorize crash recovery.
       const jobs = await execute<{ value_json: string }>(
         `SELECT setting.value_json FROM app_settings AS setting
          WHERE setting.id = ? AND EXISTS (

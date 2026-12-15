@@ -8,7 +8,6 @@ module.exports = function withAnarlogAppShortcuts(config) {
     const filename = "AnarlogAppShortcuts.swift";
     const filepath = path.join(projectName, filename);
 
-    // AppShortcutsProvider must be compiled in the app target to be indexed by iOS.
     copyFileSync(
       path.join(__dirname, "app-target", filename),
       path.join(config.modRequest.platformProjectRoot, filepath),

@@ -79,7 +79,6 @@ export type SessionAudio = {
   sizeBytes: number;
   sha256: string;
   transcriptStatus: string;
-  /** Recorded by a desktop without transcription; that desktop transcribes it. */
   recordedWithoutTranscription: boolean;
   createdAt: string;
   availableLocally: boolean;

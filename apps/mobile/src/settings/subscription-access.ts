@@ -94,8 +94,6 @@ async function write(
   if (!parseSubscriptionCredential(provider, value))
     throw new Error("Invalid subscription connection.");
   const previous = await manifest(key).catch(() => null);
-  // Subscription JWTs exceed some iOS keychain value limits. Publish a new manifest
-  // only after every chunk is saved, keeping the old connection on write failure.
   const next = { version: randomUUID(), count: Math.ceil(value.length / 1500) };
   if (next.count > 64)
     throw new Error("Subscription connection is too large to save.");

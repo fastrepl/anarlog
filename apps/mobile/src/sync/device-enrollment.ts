@@ -274,9 +274,6 @@ export async function requestDeviceEnrollment({
   return body;
 }
 
-// The requester reveals its nonce for at most one approver key, and opens a
-// package only from that key after the user confirmed the code. Any later
-// change ends the attempt, so a code is never shown for a second approval.
 export async function pollDeviceEnrollment({
   apiUrl,
   accessToken,
@@ -430,8 +427,6 @@ export async function listPendingDevices({
   return pendingDevices.filter(isPendingDevice);
 }
 
-// Starts this device's review and waits for the new device to reveal its
-// nonce. Resolves with the verification code; sealing needs a separate approve.
 export async function reviewPendingDevice({
   apiUrl,
   accessToken,

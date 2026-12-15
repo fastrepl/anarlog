@@ -296,8 +296,6 @@ async function runMobileAttachmentDelete(
   }
 
   try {
-    // scheduleDelete converts 404 (backup already gone or never promoted to
-    // current) into null, which falls through to terminal completion below.
     await dependencies.client.scheduleDelete(
       {
         objectKey: job.objectKey,
@@ -359,9 +357,6 @@ async function runMobileAttachmentUpload(
     const eligibility = await dependencies.store.inspectEligibility(job);
     if (eligibility !== "eligible") {
       if (reservation.objectState === "current") {
-        // The remote object is already promoted as current on the server.
-        // Record completion via complete() so an orphan delete job is
-        // atomically enqueued instead of silently abandoning it.
         const completion = await dependencies.store.complete(
           job,
           reservation.objectKey,
@@ -369,8 +364,6 @@ async function runMobileAttachmentUpload(
         );
         handleUploadCompletion(completion);
       } else {
-        // Unpromoted `ready` reservations are rejected by the current-only
-        // deletion scheduler and are reaped automatically by server cleanup.
         await dependencies.store.completeWithoutTransfer(job);
         if (eligibility === "version_changed") {
           requestMobileAttachmentUploads();
@@ -458,8 +451,6 @@ async function runMobileAttachmentUpload(
     throwIfAborted(signal);
     const eligibility = await dependencies.store.inspectEligibility(job);
     if (eligibility === "opted_out_or_deleted") {
-      // Do not finalize or promote an unfinalized reservation after opt-out or
-      // tombstone; unfinalized uploads expire without becoming private backups.
       await dependencies.store.completeWithoutTransfer(job);
       return;
     }

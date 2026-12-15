@@ -33,10 +33,6 @@ public class AnarlogBackgroundSyncModule: Module {
   }
 }
 
-// Sync runs silently in background execution time; it never presents
-// system UI such as a Live Activity. Only a failed background sync is
-// surfaced, as a local notification.
-// All state is confined to the main queue.
 private final class BackgroundSyncService {
   static let shared = BackgroundSyncService()
 

@@ -115,7 +115,6 @@ export function NoteActionsSheet({
     pendingActionRef.current = action;
     onClose();
     if (Platform.OS !== "ios") {
-      // RN Modal.onDismiss only fires on iOS; defer on other platforms so the modal closes first.
       frameRef.current = requestAnimationFrame(() => {
         frameRef.current = null;
         flushPendingAction();

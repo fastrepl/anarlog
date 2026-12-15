@@ -62,8 +62,6 @@ ON CONFLICT(id) DO UPDATE SET
   deleted_at = NULL
 `;
 
-// Mirrors the attachment upsert's guard: without it a missing or deleted session
-// skips the attachment insert but still commits local state pointing at nothing.
 const LOCAL_STATE_UPSERT_SQL = `
 INSERT INTO attachment_local_state (
   attachment_id, session_id, relative_path, availability, updated_at
@@ -99,7 +97,6 @@ export async function recordSessionCaptureStart(
       params: [capture.startedAtMs, nowIso(), sessionId],
     },
     {
-      // Recovery filenames belong to this device, not the synced session metadata.
       sql: "INSERT INTO app_settings (id, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
       params: [
         `mobile_capture_pending:${sessionId}`,

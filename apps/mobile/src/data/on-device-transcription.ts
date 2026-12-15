@@ -18,8 +18,6 @@ type OnDeviceTranscription = {
   words: { text: string; start: number; end: number }[];
 };
 
-// Apple's SpeechTranscriber runs on iOS 26+ on devices whose hardware supports
-// it (iPhone 12 or newer in practice). It never runs in the simulator.
 export function isOnDeviceTranscriptionAvailable(): boolean {
   if (Platform.OS !== "ios" || !SpeechTranscriber) return false;
   try {
@@ -47,7 +45,6 @@ export async function downloadOnDeviceAssets(language: string): Promise<void> {
 
 let queue: Promise<unknown> = Promise.resolve();
 
-// One recording at a time: each run holds Apple's speech model in memory.
 export function transcribeOnDevice(
   uri: string,
   language: string,
@@ -58,13 +55,10 @@ export function transcribeOnDevice(
   return run;
 }
 
-// Releases the background runtime a finished run kept for saving its result.
 export function finishOnDeviceTranscription(job: string): void {
   SpeechTranscriber?.finishTranscription(job);
 }
 
-// Shaped like the batch proxy's response, so the transcript is stored exactly
-// as a cloud batch transcript is.
 async function transcribeNow(
   uri: string,
   language: string,

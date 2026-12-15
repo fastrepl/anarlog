@@ -238,8 +238,6 @@ export class AuthSessionMachine {
           };
           return { applied: true, state: this.state };
         }
-        // INITIAL_SESSION(null) can race an offline persisted fallback or
-        // deep-link sign-in; never clobber an active restore or resolved state.
         if (
           this.state.status !== "loading" ||
           this.startupRestoreEpoch !== null ||
@@ -280,12 +278,6 @@ export class AuthSessionMachine {
       }
 
       case "SIGNED_OUT": {
-        // Once already signed out, duplicate or late SDK SIGNED_OUT callbacks
-        // belong to the already-active logout (or empty state) and must not
-        // advance signOutEpoch, which would discard a browser sign-in waiting
-        // on a draining logout or in flight before session installation.
-        // Explicit sign-out requests always advance signOutEpoch in
-        // beginSignOut().
         if (this.state.status === "signed_out") {
           return { applied: false, state: this.state };
         }
@@ -307,9 +299,6 @@ export class AuthSessionMachine {
           return { applied: false, state: this.state };
         }
         if (this.state.status === "signed_out") {
-          // setSession refreshes expired handoff tokens via TOKEN_REFRESHED
-          // instead of SIGNED_IN; accept it only while a current-epoch handoff
-          // is in flight.
           if (!this.hasActiveDeepLinkForCurrentEpoch()) {
             return { applied: false, state: this.state };
           }
@@ -342,8 +331,6 @@ export class AuthSessionMachine {
       }
 
       default: {
-        // USER_UPDATED, etc. must never resurrect a signed-out session or
-        // overwrite a different signed-in account.
         if (!nextSession || this.state.status === "signed_out") {
           return { applied: false, state: this.state };
         }

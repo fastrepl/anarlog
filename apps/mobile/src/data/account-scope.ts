@@ -1,8 +1,5 @@
-// Binds the signed-in account id, or null when no account is signed in.
 export const ACCOUNT_SCOPE_CTE = "account_scope(user_id) AS (SELECT ?)";
 
-// Notes another account created or synced on this device stay hidden until it
-// signs in again. Notes never tied to an account stay visible to every account.
 export function visibleToAccount(session: string): string {
   return `(
   (SELECT user_id FROM account_scope) IS NULL

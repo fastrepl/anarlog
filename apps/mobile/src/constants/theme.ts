@@ -8,14 +8,11 @@ import {
   DesignTypography,
 } from "@anlg/design-system";
 
-// Desktop draws content on `card` and raised groups on `card` (light) or `muted` (dark);
-// filled buttons use `foreground`. Mobile screens are all content, so they follow that.
 function palette(mode: keyof typeof DesignColors) {
   const tokens = DesignColors[mode];
   const dark = mode === "dark";
   return {
     background: tokens.card,
-    // Sign-in art fades in from the canvas at the top, like desktop onboarding's backdrop.
     artFade: `linear-gradient(to bottom, ${tokens.card} 0%, ${tokens.card}00 60%)`,
     paper: tokens.card,
     surface: dark ? tokens.muted : tokens.card,
@@ -26,7 +23,6 @@ function palette(mode: keyof typeof DesignColors) {
     primaryForeground: tokens.background,
     secondary: tokens.secondary,
     mutedSurface: tokens.muted,
-    // Desktop's muted text is 4.3:1 on dark card and 4.35:1 on light muted; mobile captions need 4.5:1 on both.
     muted: dark ? "#A19A95" : "#756F6A",
     accentSurface: tokens.accent,
     border: tokens.border,
@@ -50,10 +46,8 @@ export const Colors = palette("light");
 export const DarkColors = palette("dark");
 export type ColorPalette = { [K in keyof typeof Colors]: string };
 
-// Desktop onboarding draws its landscape at 28%; on the dark canvas that reads as glare.
 export const ArtOpacity = { light: 0.28, dark: 0.16 } as const;
 
-// Sign-in's wordmark sits above the title like a header, not a hero.
 export const WordmarkSize = { width: 80, height: 22 } as const;
 
 export const Spacing = {
@@ -80,8 +74,6 @@ export const CornerCurve = {
   squircle: "continuous",
 } as const;
 
-// Desktop uses the system fonts: SF Pro and SF Mono on Apple platforms. SF can't ship on
-// Android, so Android bundles Geist and Geist Mono (the website's fonts) through expo-font.
 const sans = Platform.select({ android: { fontFamily: "Geist" }, default: {} });
 export const MonoFont = Platform.select({
   android: "GeistMono",
@@ -100,7 +92,6 @@ function withSans<T extends Record<string, object>>(styles: T) {
 export const Typography = {
   ...withSans(DesignTypography),
   meta: { ...DesignTypography.caption, fontFamily: MonoFont },
-  // Verification codes: mono so each digit reads on its own; Geist Mono ships up to 500.
   code: {
     ...DesignTypography.largeTitle,
     fontFamily: MonoFont,

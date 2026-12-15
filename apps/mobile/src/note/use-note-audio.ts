@@ -111,7 +111,6 @@ export function useNoteAudio(sessionId: string, hasTranscript: boolean) {
   useMountEffect(() => () => controllerRef.current?.abort());
 
   const run = (action: "choose" | "download" | "import") => {
-    // Mutation state updates on the next render; the controller also guards same-frame taps.
     if (controllerRef.current) return;
     if (
       action === "import" ? Boolean(audio.data) || hasTranscript : !audio.data

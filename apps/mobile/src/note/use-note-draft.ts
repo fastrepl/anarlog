@@ -43,7 +43,6 @@ export function useNoteDraft(sessionId: string, data: SessionDetail | null) {
     }),
   );
   useSyncExternalStore(draft.subscribe, draft.revision);
-  // Body restores reset the caret; title-only restores leave it in place.
   const [restored, setRestored] = useState<
     (RestoredNote & { titleToken: number; bodyToken: number }) | null
   >(null);

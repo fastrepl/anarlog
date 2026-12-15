@@ -91,8 +91,6 @@ export class AuthSessionOperations {
           .catch((error: unknown) => ({ error }));
         if (error) {
           this.onSignOutError(error);
-          // auth-js can early-return without clearing storage; force local
-          // cleanup so the session cannot silently resurrect on next launch.
           this.client.auth.stopAutoRefresh();
           await this.storage
             .removeItem(this.storageKey)

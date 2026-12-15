@@ -49,8 +49,6 @@ function Section({
         </Text>
       )}
       {rows.length > 0 && (
-        // Style borders go through integer-dp padding, so a hairline rounds to 0. A 0dp
-        // Surface border is Compose's Dp.Hairline: exactly one pixel, like the RN root menu.
         <Surface
           color={Colors.surface}
           shape={Shape.RoundedCorner({

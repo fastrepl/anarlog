@@ -228,7 +228,6 @@ test("surfaces a recoverable alert when summary AI consent rejects, stays silent
     "summary_ai_consent",
   );
 
-  // Intentional user decline clears the prior failure and stays silent.
   fixture.consentHandler = async () => "declined";
   findSummaryButton(tree).props.onPress();
   await fixture.mutations[0].lastPromise;
@@ -238,7 +237,6 @@ test("surfaces a recoverable alert when summary AI consent rejects, stays silent
   assert.equal(findSummaryButton(tree).props.label, "Generate summary");
   assert.equal(fixture.summarizeCalls.length, 0);
 
-  // Allowing on a subsequent retry proceeds to summarizeSession.
   fixture.consentHandler = async () => "allowed";
   findSummaryButton(tree).props.onPress();
   await fixture.mutations[0].lastPromise;
@@ -260,7 +258,6 @@ test("preserves existing summary failure alerts and skipped-summary notification
     "Check your provider API key or sign in again.",
   );
 
-  // Declining consent during retry leaves the existing summary error visible.
   fixture.consentHandler = async () => "declined";
   findSummaryButton(tree).props.onPress();
   await fixture.mutations[0].lastPromise;
@@ -271,7 +268,6 @@ test("preserves existing summary failure alerts and skipped-summary notification
     "Check your provider API key or sign in again.",
   );
 
-  // Allowing consent forwards SummarySkippedError to notifySummarySkipped.
   const skipped = new SummarySkippedError("Transcript is too short");
   fixture.consentHandler = async () => "allowed";
   fixture.summarizeHandler = async () => {

@@ -12,7 +12,6 @@ name: Signed out
     id: send-desktop-link
 - assertVisible:
     id: usage-data-switch
-# iOS is a companion app: accounts are created on desktop, not on the phone.
 - runFlow:
     when:
       platform: iOS

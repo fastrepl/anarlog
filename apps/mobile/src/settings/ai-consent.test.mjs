@@ -226,7 +226,6 @@ test("consent prompt persists approval, re-prompts when switching providers or c
     ["stt:anarlog", "llm:anarlog"],
   );
 
-  // Declining leaves consent ungranted.
   await resolveAiConsentPrompt("declined");
   assert.equal(await firstPrompt, "declined");
   assert.equal(getAiConsentPrompt(), null);
@@ -235,7 +234,6 @@ test("consent prompt persists approval, re-prompts when switching providers or c
     AiConsentRequiredError,
   );
 
-  // Approving persists both active recipients and avoids re-prompting for the same setup.
   const secondPrompt = requestAiDataSharingConsent({
     accountId: "account-a",
     kinds: ["stt", "llm"],
@@ -243,7 +241,6 @@ test("consent prompt persists approval, re-prompts when switching providers or c
     hasPro: true,
   });
   await new Promise(setImmediate);
-  // Concurrent duplicate request is ignored while a prompt is already open.
   assert.equal(
     await requestAiDataSharingConsent({
       accountId: "account-a",
@@ -266,7 +263,6 @@ test("consent prompt persists approval, re-prompts when switching providers or c
   );
   assert.equal(getAiConsentPrompt(), null);
 
-  // Switching the summary provider to Anthropic re-prompts ONLY for Anthropic.
   fixture.providers.llm = {
     provider: "anthropic",
     baseUrl: "https://api.anthropic.com/v1",
@@ -299,7 +295,6 @@ test("consent prompt persists approval, re-prompts when switching providers or c
   await resolveAiConsentPrompt("allowed");
   assert.equal(await switchPrompt, "allowed");
 
-  // Changing custom endpoint host re-prompts for the new host.
   fixture.providers.stt = {
     provider: "custom",
     baseUrl: "https://first.example.com/v1",
@@ -318,7 +313,6 @@ test("consent prompt persists approval, re-prompts when switching providers or c
     ["stt:custom:second.example.com"],
   );
 
-  // Revoking consent blocks previously approved providers again.
   await revokeAiDataSharingConsent();
   await assert.rejects(
     assertAiDataSharingConsent("llm", fixture.providers.llm),
@@ -504,7 +498,6 @@ test("changing endpoints on configurable-host providers does not inherit prior A
 });
 
 test("declining AI sharing allows local-only recording, keeps STT-only transcription unblocked by LLM, and releases capture reservation on error", async () => {
-  // Choosing local_only on recording consent starts local-only recording without granting consent.
   const localPrompt = resolveRecordingStart({
     mode: "prompt",
     accountId: "account-a",
@@ -523,7 +516,6 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
   });
   assert.deepEqual(getPrivacyPreferences().aiConsentedRecipients, []);
 
-  // Carrying local_only from Home to Note route starts local-only without re-prompting.
   assert.equal(autoListenParamForDecision("local_only"), "local");
   const carriedLocal = await resolveRecordingStart({
     mode: parseAutoListenParam("local"),
@@ -537,9 +529,6 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
   });
   assert.equal(getAiConsentPrompt(), null);
 
-  // When STT is already approved and only LLM is unapproved:
-  // 1) STT-only transcription consent succeeds immediately without prompting for LLM.
-  // 2) Choosing without_summaries on recording carries "stt" without granting LLM or re-prompting.
   fixture.providers.stt = {
     provider: "deepgram",
     baseUrl: "https://api.deepgram.com/v1",
@@ -592,7 +581,6 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
   );
   assert.equal(getAiConsentPrompt(), null);
 
-  // Full approval propagates skipAutoSummary: false.
   await grantAiDataSharingConsent(["llm:anthropic"]);
   assert.deepEqual(
     await resolveRecordingStart({
@@ -604,7 +592,6 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
   );
   await revokeAiDataSharingConsent(["llm:anthropic"]);
 
-  // Dismissing the consent sheet releases a shortcut capture reservation.
   const startedCalls = [];
   beginMobileCapture("shortcut-dismissed");
   const dismissedRun = runRecordingConsentStart({
@@ -622,7 +609,6 @@ test("declining AI sharing allows local-only recording, keeps STT-only transcrip
   assert.equal(startedCalls.length, 0);
   assert.equal(getMobileCaptureActive(), false);
 
-  // An error during consent lookup also releases the capture reservation instead of stalling shortcuts.
   beginMobileCapture("shortcut-error");
   fixture.providerError = new Error("sqlite busy");
   const failedRun = await runRecordingConsentStart({
@@ -667,7 +653,6 @@ test("a manual Record on a note whose quick-action stop gave up keeps recording"
   assert.equal(started, true);
   assert.deepEqual(stopped, []);
 
-  // A manual start never ends a capture that is already registered.
   await manualStart(() => {});
   assert.equal(await stopMobileCapture(), true);
   assert.deepEqual(stopped, ["reopened"]);
