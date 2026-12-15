@@ -40,6 +40,7 @@ fn main() {
     let Some(out) = std::env::var_os("ANLG_SCREENS_DIR").map(PathBuf::from) else {
         return;
     };
+    unsafe { std::env::set_var("TZ", "UTC") };
     // Before anything can click: no system dialog, app launch, permission prompt or sound.
     desktop_gpui::platform::os::go_headless();
     std::fs::create_dir_all(&out).unwrap();
