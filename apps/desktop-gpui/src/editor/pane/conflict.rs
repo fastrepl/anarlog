@@ -112,6 +112,7 @@ impl EditorPane {
             return Task::ready(Err("Finish composition before restoring.".into()));
         }
         let revision = model.revision;
+        let source = model.document.original.clone();
         let job = self.parse_stored(body, format, cx);
         let current = self.flush();
         let runtime = self.context.runtime.clone();
@@ -122,6 +123,12 @@ impl EditorPane {
                 .await
                 .map_err(|_| "The note was closed.".to_string())?
                 .map_err(|error| format!("The note was not saved before restoring: {error}"))?;
+            if !this
+                .read_with(cx, |this, _| this.still_at(revision, &source))
+                .map_err(|_| "The note was closed.".to_string())?
+            {
+                return Err(CHANGED_WHILE_RESTORING.into());
+            }
             async {
                 runtime
                     .submit(move |services| async move {
@@ -140,12 +147,12 @@ impl EditorPane {
             .map_err(|error| format!("The current version was not kept: {error}"))?;
             let saved = this
                 .update(cx, |this, cx| {
+                    if !this.still_at(revision, &source) {
+                        return Err(CHANGED_WHILE_RESTORING.to_string());
+                    }
                     let model = this.model.as_mut().ok_or("The note is still loading.")?;
                     if model.composing() {
                         return Err("Finish composition before restoring.".to_string());
-                    }
-                    if model.revision != revision {
-                        return Err("The note changed while restoring. Try again.".to_string());
                     }
                     let before = model.revision;
                     let result = model.replace_all(document);
@@ -160,8 +167,16 @@ impl EditorPane {
         })
     }
 
-    /// A stored body as the editor opens it, for a read-only `external` preview such as another
-    /// device's version of the note.
+    /// Whether the note still shows revision `revision` of the model parsed from `source`. A
+    /// reload replaces the model, which starts again at revision 0.
+    fn still_at(&self, revision: u64, source: &Arc<str>) -> bool {
+        self.model.as_ref().is_some_and(|model| {
+            model.revision == revision && Arc::ptr_eq(&model.document.original, source)
+        })
+    }
+
+    /// A stored body as the editor opens it, for a read-only preview such as another device's
+    /// version of the note.
     pub fn stored_document(body: Arc<str>, format: &str) -> Result<Document, String> {
         Document::parse(stored_prosemirror(body, format)?)
     }
@@ -222,6 +237,8 @@ impl EditorPane {
         Ok(())
     }
 }
+
+const CHANGED_WHILE_RESTORING: &str = "The note changed while restoring. Try again.";
 
 fn stored_prosemirror(body: Arc<str>, format: &str) -> Result<Arc<str>, String> {
     match format {
