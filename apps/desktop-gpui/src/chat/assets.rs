@@ -44,6 +44,7 @@ pub const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/MessageCircleIcon.svg"),
     ),
     ("Mic01Icon", include_bytes!("icons/Mic01Icon.svg")),
+    ("MicLevelIcon", include_bytes!("icons/MicLevelIcon.svg")),
     (
         "PictureInPictureIcon",
         include_bytes!("icons/PictureInPictureIcon.svg"),

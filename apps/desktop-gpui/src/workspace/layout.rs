@@ -346,7 +346,38 @@ impl Render for WorkspaceView {
         let top_row = self
             .top_row(!self.sidebar.expanded, px(0.), window, cx)
             .filter(|_| !header_in_title_bar);
-        let new_note = Box::new(cx.listener(|this, _, _, cx| this.create(false, cx)));
+        // The dock leads with New on Home and the task page, recording when another app is on the
+        // microphone, and with the open note's Record on its page.
+        let dock_button = if matches!(route, Route::Session(_)) {
+            self.note
+                .update(cx, |note, cx| note.dock_record(window, cx))
+        } else {
+            let label = crate::i18n::t_resolved("New Note", cx);
+            let label = if label.locale == crate::i18n::SOURCE_LOCALE {
+                crate::i18n::LocalizedText::english("New")
+            } else {
+                label
+            };
+            let on_mic =
+                crate::meeting::automation::MeetingAutomation::global(cx).and_then(|automation| {
+                    let automation = automation.read(cx);
+                    automation
+                        .app_on_mic()
+                        .map(crate::meeting::automation::apps::display_name)
+                });
+            Some(
+                crate::chat::dock_button(
+                    "chat-new-note",
+                    label,
+                    false,
+                    true,
+                    on_mic.as_deref(),
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.create_from_dock(cx))),
+            )
+        };
         let surface = div()
             .flex_1()
             .min_w_0()
@@ -467,12 +498,7 @@ impl Render for WorkspaceView {
             .children(crate::chat::overlay(
                 &self.chat,
                 &route,
-                // A note page leaves the bar to Ask anything; ⌘N and the menu still make a note.
-                if matches!(route, Route::Session(_)) {
-                    None
-                } else {
-                    Some(new_note)
-                },
+                dock_button,
                 window,
                 cx,
             ));
