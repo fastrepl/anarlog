@@ -1496,9 +1496,13 @@ impl ProviderView {
         let mut statements = self.snapshot.as_ref().and_then(|snapshot| {
             let has_api_key = snapshot.has_stored_api_key(ProviderKind::Stt, &provider);
             let base = self.stored_base(&provider);
-            snapshot
-                .statements(ProviderKind::Stt, &provider, &model, &base, has_api_key)
-                .ok()
+            crate::log_err!(snapshot.statements(
+                ProviderKind::Stt,
+                &provider,
+                &model,
+                &base,
+                has_api_key
+            ))
         });
         cx.spawn(async move |this, cx| {
             // Checks without progress before giving up on a download that never started.
