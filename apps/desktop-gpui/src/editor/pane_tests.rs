@@ -3061,8 +3061,6 @@ fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attac
     });
 }
 
-/// An external editor, such as a template prompt, has only a placeholder session: a recording
-/// dropped with other files started an import, and transcription, into it.
 #[gpui::test]
 fn external_editors_leave_dropped_recordings_alone(cx: &mut TestAppContext) {
     cx.update(crate::ui::theme::UiFonts::init);

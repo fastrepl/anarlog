@@ -1475,7 +1475,6 @@ impl EditorPane {
         // Shipping's `getAudioDrop`: filter directories once so the first remaining audio
         // file goes to recording import and every other file goes to attachments.
         let (audio, files) = super::drop::split_dropped_files(paths);
-        // An external document's session is a placeholder that can't take a recording.
         if let Some(audio) = audio.filter(|_| self.backend == EditorBackend::LocalJournal) {
             let (runtime, session) = (self.context.runtime.clone(), self.init.session_id.clone());
             crate::meeting::upload::Uploads::global(cx).update(cx, |uploads, cx| {

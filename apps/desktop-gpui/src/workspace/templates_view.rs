@@ -58,9 +58,7 @@ enum Menu {
 
 struct SectionInputs {
     title: Entity<TextInput>,
-    /// The description as stored, which its editor updates.
     description: Arc<str>,
-    /// Made at the first render, which has the window the editor needs.
     editor: Option<(Entity<EditorPane>, Subscription)>,
 }
 
@@ -123,7 +121,6 @@ impl Render for SectionDrag {
 struct AutoEditor {
     stored: Arc<str>,
     initial: String,
-    /// The format as the editor holds it.
     text: String,
     editor: Entity<EditorPane>,
     _subscription: Subscription,
@@ -375,8 +372,6 @@ impl TemplatesView {
         })
     }
 
-    /// The note editor showing a template prompt; `template_text` maps it to the stored
-    /// markdown. Escape returns focus to the view.
     fn prompt_editor(
         &self,
         text: &str,
@@ -388,7 +383,6 @@ impl TemplatesView {
             runtime: self.runtime.clone(),
         };
         let focus = self.focus.clone();
-        // Past the editor's size limits it shows nothing, read-only, so nothing is saved.
         let (document, read_only) = match template_text::document(text) {
             Some(document) => (document, false),
             None => (template_text::document("").expect("an empty prompt"), true),
@@ -400,7 +394,6 @@ impl TemplatesView {
         })
     }
 
-    /// Gives each section its description editor; edits replace the stored description.
     fn ensure_section_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let placeholder = crate::i18n::t(
             "Template content with Jinja2: {{ variable }}, {% if condition %}",
@@ -429,8 +422,6 @@ impl TemplatesView {
         }
     }
 
-    /// Takes Auto's and the sections' text from their open editors. An editor reports an edit
-    /// only once its IME composition ends, so a save reads the composed text here.
     fn read_editors(&mut self, cx: &mut Context<Self>) {
         let text = |editor: &Entity<EditorPane>, cx: &gpui::App| {
             let editor = editor.read(cx);
@@ -2272,9 +2263,6 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
-    /// Auto's format and section descriptions moved from plain boxes into the note editor:
-    /// opening and saving them unedited must keep the stored prompts, and so the model's
-    /// prompt, byte for byte, while an edit still saves as markdown.
     #[gpui::test]
     fn prompts_in_the_note_editor_save_back_unchanged_until_edited(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
@@ -2400,7 +2388,6 @@ mod tests {
         });
         cx.simulate_input("Owners");
         draw(cx);
-        // An editor reports a composition only once it ends, and leaving the template drops it.
         cx.update(|window, cx| {
             let form = view.read(cx).form.as_ref().unwrap();
             let editor = form.sections[1].editor.as_ref().unwrap().0.clone();

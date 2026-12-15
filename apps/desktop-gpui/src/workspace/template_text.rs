@@ -1,14 +1,7 @@
-//! Template prompts in the note editor. A prompt is markdown the model reads as written, so
-//! every line becomes one editor block that writes back the same bytes: `#` headings, `- `,
-//! `- [ ] ` and `1. ` lists nested by indent, `> ` quotes, fenced code, `---` and inline marks
-//! render like a note, and any other line stays a paragraph holding it as written.
-
 use serde_json::{Value, json};
 
 use crate::editor::document::Document;
 
-/// The editor document for `source`, which `text` turns back into exactly `source`. `None`
-/// only past the editor's size limits.
 pub fn document(source: &str) -> Option<Document> {
     let lines = source.split('\n').collect::<Vec<_>>();
     let parse = |content: Vec<Value>| {
@@ -21,7 +14,6 @@ pub fn document(source: &str) -> Option<Document> {
         .or_else(|| parse(lines.iter().map(|line| paragraph(literal(line))).collect()))
 }
 
-/// The prompt an editor document stands for.
 pub fn text(document: &Value) -> String {
     let mut lines = Vec::new();
     for block in content(document) {
@@ -95,7 +87,6 @@ enum Marker {
     Ordered(u64),
 }
 
-/// The list marker `line` starts with at exactly `indent` spaces, and the item's text.
 fn marker(line: &str, indent: usize) -> Option<(Marker, &str)> {
     let line = line.strip_prefix(&" ".repeat(indent))?;
     if let Some(item) = line.strip_prefix("- ") {
@@ -113,7 +104,6 @@ fn marker(line: &str, indent: usize) -> Option<(Marker, &str)> {
     (digits <= 9 && number.to_string() == line[..digits]).then_some((Marker::Ordered(number), item))
 }
 
-/// The spaces from an item's marker to a list nested in it, unless that list sets its own.
 fn pad(marker: &str) -> usize {
     if marker.starts_with('-') {
         2
@@ -129,8 +119,6 @@ fn is_list(node: &Value) -> bool {
     )
 }
 
-/// A list whose markers sit at `indent`. Deeper lines under an item become its nested lists,
-/// which keep their indent when it differs from the item's `pad`.
 fn list(lines: &[&str], indent: usize) -> Option<(Value, usize)> {
     let (first, _) = marker(lines[0], indent)?;
     let kind = |marker: Marker| match marker {
@@ -198,7 +186,6 @@ fn item_marker(list: &Value, item: &Value, index: usize) -> String {
     }
 }
 
-/// `Node::task_done`: `status` decides, and `checked` counts only beside an unknown one.
 fn task_done(item: &Value) -> bool {
     match &item["attrs"]["status"] {
         Value::Null => false,
@@ -310,8 +297,6 @@ fn literal(text: &str) -> Vec<Value> {
     }
 }
 
-/// `line` as marked text when markdown reads it as one paragraph that writes back unchanged,
-/// otherwise as written. Only text: an image would load its source from the network.
 fn inline(line: &str) -> Vec<Value> {
     let marked = anlg_tiptap::md_to_tiptap_json(line)
         .ok()
@@ -330,8 +315,6 @@ fn inline(line: &str) -> Vec<Value> {
     }
 }
 
-/// `==text==` outside code as the highlight the editor's input rule makes of it, since
-/// markdown has none.
 fn highlighted(inline: &[Value]) -> Vec<Value> {
     let mut nodes = Vec::new();
     for node in inline {
@@ -368,7 +351,6 @@ fn highlighted(inline: &[Value]) -> Vec<Value> {
     nodes
 }
 
-/// Text that reads back as a highlight between `==`: `highlight_as_text` writes no other.
 fn highlightable(text: &str) -> bool {
     !text.is_empty()
         && text.trim() == text
@@ -383,7 +365,6 @@ fn has_mark(node: &Value, mark: &str) -> bool {
         .is_some_and(|marks| marks.iter().any(|candidate| candidate["type"] == mark))
 }
 
-/// Inline content as markdown lines; a hard break starts a line.
 fn inline_lines(inline: &[Value]) -> Vec<String> {
     inline
         .split(|node| node["type"] == "hardBreak")
@@ -411,8 +392,6 @@ fn inline_lines(inline: &[Value]) -> Vec<String> {
         .collect()
 }
 
-/// A highlighted text as the `==text==` it was typed as, for the serializer drops the mark.
-/// Spaces at its ends go outside the delimiters, and text no `==` can hold stays plain.
 fn highlight_as_text(node: &Value) -> Value {
     let mut node = node.clone();
     if has_mark(&node, "highlight") {
@@ -438,8 +417,6 @@ mod tests {
         document(source).expect("the editor opens it").root.value()
     }
 
-    /// Saving a template opened in the editor must write back what it read, byte for byte;
-    /// otherwise an untouched template would change the prompt the model gets.
     #[test]
     fn prompts_write_back_unchanged_and_render_as_note_blocks() {
         let auto =
@@ -475,8 +452,6 @@ mod tests {
         assert_eq!(blocks[3]["content"][1]["text"], " keeps # (h1)");
     }
 
-    /// Typing `==note==` highlights it, and markdown has no highlight: the prompt saved as
-    /// `note` and reopened plain.
     #[test]
     fn a_typed_highlight_saves_as_typed_and_reopens_highlighted() {
         let mut editor =
