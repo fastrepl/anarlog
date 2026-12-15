@@ -1688,8 +1688,12 @@ impl Render for LibraryView {
         });
         let band = self
             .title_row
-            .filter(|_| !self.shows_calendar)
             .map(|title_row| self.title_band(title_row, colors, window, cx));
+        let (under_calendar, band) = if self.shows_calendar {
+            (band, None)
+        } else {
+            (None, band)
+        };
         let in_title_row = self.title_row.is_some();
         let timeline = div()
             .id("timeline")
@@ -1852,6 +1856,7 @@ impl Render for LibraryView {
             .flex_col()
             .on_key_down(cx.listener(Self::tab_to_scroll_top))
             .on_scroll(cx.listener(Self::pull_past_top))
+            .children(under_calendar)
             .children(open_calendar)
             .child(timeline)
             .children(scroll_top)

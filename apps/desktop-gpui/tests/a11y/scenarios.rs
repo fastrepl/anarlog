@@ -559,6 +559,20 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
         .unwrap();
     app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
     assert_eq!(app.title_bar_double_clicks(), 2);
+
+    app.wheel(center(timeline), 100.);
+    app.wheel(center(timeline), 20.);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(gpui::point(
+        gpui::px((calendar.x1 + 40.) as f32),
+        center(calendar).y,
+    ));
+    assert_eq!(app.title_bar_double_clicks(), 3);
 }
 
 #[cfg(target_os = "macos")]
