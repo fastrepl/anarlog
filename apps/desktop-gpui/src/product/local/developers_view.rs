@@ -456,17 +456,26 @@ impl DevelopersView {
             return;
         };
         self.signing_in = true;
+        let started = cloud.sign_in();
+        // Logged here so a failure still shows up after the page has closed.
+        let work = Box::pin(async move {
+            let result = started.await;
+            if let Err(error) = &result
+                && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
+            {
+                tracing::warn!(%error, "sign-in from Cloud API did not start");
+            }
+            result
+        });
         self.run(
-            cloud.sign_in(),
+            work,
             |this, result, cx| {
                 this.signing_in = false;
-                match result {
-                    Ok(()) | Err(ServiceError::Cancelled | ServiceError::Closed) => {}
-                    Err(error) => {
-                        tracing::warn!(%error, "sign-in from Cloud API did not start");
-                        let failed = i18n::t_resolved("Couldn't open sign-in. Try again.", cx);
-                        this.toast_resolved(Tone::Error, failed.text, failed.locale, cx);
-                    }
+                if let Err(error) = result
+                    && !matches!(error, ServiceError::Cancelled | ServiceError::Closed)
+                {
+                    let failed = i18n::t_resolved("Couldn't open sign-in. Try again.", cx);
+                    this.toast_resolved(Tone::Error, failed.text, failed.locale, cx);
                 }
             },
             cx,
