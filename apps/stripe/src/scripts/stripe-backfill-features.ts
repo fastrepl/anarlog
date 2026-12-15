@@ -1,6 +1,3 @@
-// Sync features from Stripe's entitlements API to the local database.
-// Features define what entitlements can be granted to customers.
-// https://docs.stripe.com/api/entitlements/feature/list
 import { Effect, Schedule } from "effect";
 import pg from "pg";
 import Stripe from "stripe";

@@ -64,7 +64,6 @@ export function parsePreferences(rows: PreferenceRow[]): Preferences {
         break;
       case "spoken_languages":
       case "personalization_dictionary_terms": {
-        // Desktop stores list preferences as JSON strings inside value_json.
         if (typeof value === "string") {
           try {
             value = JSON.parse(value);

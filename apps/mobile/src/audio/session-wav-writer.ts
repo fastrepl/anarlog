@@ -85,8 +85,6 @@ export class SessionWavWriter {
         } finally {
           reader.close();
         }
-        // Keep the cataloged file immutable while uploads or playback may read it;
-        // catalog publication tracks it for retirement once its last reader releases.
         try {
           await previous.copy(file);
           if (

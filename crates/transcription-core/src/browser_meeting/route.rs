@@ -11,8 +11,6 @@ use super::port::{
     RecorderView,
 };
 
-/// A link not heard from in this long belongs to a native host that died without letting go; a
-/// click in a Meet tab on the same call may take the recording over. The relay asks every second.
 pub const LINK_STALE_MS: u64 = 15_000;
 
 const ENDED: &str = "The recording ended before this tab could follow it.";
@@ -21,7 +19,6 @@ const OTHER_MEET_CALL: &str =
 const CANT_PAUSE: &str = "This recording can't be paused here. Stop it from the menu.";
 const RETIRED: &str = "Open Anarlog, then click the extension again.";
 
-/// The tab that asks, as its native host told the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Peer {
     pub origin: String,
@@ -43,7 +40,6 @@ pub enum Status {
 pub enum RefusalCode {
     AppNotReady,
     BadRequest,
-    /// Another tab holds the recording now, or this one never did.
     NotLinked,
     OtherCall,
     CallUnconfirmed,
@@ -51,7 +47,6 @@ pub enum RefusalCode {
     AlreadyRecording,
     Unsupported,
     RecordingFailed,
-    /// The recording ended before the tab could link to it.
     Ended,
 }
 
@@ -75,16 +70,13 @@ fn lost<T>() -> Result<T, Refusal> {
     )
 }
 
-/// The tab's hold on a recording, as the start or link answers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Linked {
     pub session_id: String,
     pub link: String,
     pub status: Status,
-    /// The tab follows a recording Anarlog's window started.
     pub attached: bool,
     pub pausable: bool,
-    /// Handed out once: the notice to post and the camera to pick in this call.
     pub notice: Option<String>,
     pub camera: Option<String>,
 }
@@ -96,9 +88,6 @@ pub enum Command {
     Stop,
 }
 
-/// Whether a Meet operation for the extension may be handed out: never handed, being claimed,
-/// handed to that link with no outcome yet (so it may still be going out), an outcome that changed
-/// nothing, or one that may have.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Handout {
     None,
@@ -114,8 +103,6 @@ impl Handout {
     }
 }
 
-/// Meet's hold on one capture. `url` is the call it follows, kept across links so a later click on
-/// another call can't move it. At most one `link` at a time, which only that tab's relay knows.
 struct Hold {
     owner: Owner,
     url: String,
@@ -142,9 +129,7 @@ impl Hold {
 
 struct State<C> {
     holds: HashMap<C, Hold>,
-    /// An extension start in flight: the recorder may not show its capture yet.
     starting: bool,
-    /// The bridge this route served was turned off: nothing it served acts again.
     retired: bool,
 }
 
@@ -154,7 +139,6 @@ fn lock<C>(state: &Mutex<State<C>>) -> MutexGuard<'_, State<C>> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Clears the in-flight start however it ends, including a dropped connection.
 struct Starting<'a, C>(&'a Mutex<State<C>>);
 
 impl<C> Drop for Starting<'_, C> {
@@ -163,17 +147,9 @@ impl<C> Drop for Starting<'_, C> {
     }
 }
 
-/// Answers the extension's start, pause, resume, stop, detach, status, cues and outcomes over the
-/// app's one recorder and runtime. A start with nothing recording begins a recording the record
-/// button's way; with a recording Anarlog's window started, it links the tab to that recording, but
-/// only when the recorder confirmed this very Meet call in the browser the tab asks from. Audio is
-/// still the whole browser's: the address binds the cues, not the sound, to one tab. Every later
-/// request names its link, so a stale or unrelated tab can't act on a recording it doesn't hold.
 pub struct BrowserMeetingRoute<P: BrowserMeetingPort> {
     port: P,
     state: Mutex<State<P::Capture>>,
-    /// Held across a pause or resume until the recorder acknowledged it, and by a detach before it
-    /// looks at the pause, so letting go never misses a pause still landing.
     toggling: tokio::sync::Mutex<()>,
 }
 
@@ -220,7 +196,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
             if state.retired {
                 return refuse(RefusalCode::AppNotReady, RETIRED);
             }
-            // Holds from captures that are over, stale, or another account's go.
             state
                 .holds
                 .retain(|capture, _| self.port.capture(capture).is_some());
@@ -248,8 +223,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         self.linked(capture, link).await
     }
 
-    /// Links a tab to the active recording, or says why it can't. Runs under the lock, so of two
-    /// clicks racing only one links.
     fn follow(
         &self,
         state: &mut State<P::Capture>,
@@ -274,8 +247,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
                 );
             }
         }
-        // Also for a takeover of the extension's own recording: the new tab must be on the call
-        // the recorder confirmed, in the same browser.
         self.follow_refusal(&active, url, peer)?;
         let link = self.port.link(&active.capture, url).or_else(link_refusal)?;
         let now = self.port.now_ms();
@@ -289,9 +260,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         Ok((active.capture, link))
     }
 
-    /// Why a Meet tab on `url` can't follow the active recording, or nothing when it may: the
-    /// recorder must have confirmed this very Meet call, in the browser the tab asks from. The
-    /// browser process says only which browser asks; the address picks the call.
     fn follow_refusal(
         &self,
         active: &RecorderView<P::Capture>,
@@ -345,9 +313,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         Ok(())
     }
 
-    /// Starts a recording the record button's way, then links the tab once the recorder confirmed
-    /// this Meet call. A recording the tab started whose call isn't confirmed stops again: the
-    /// extension's request never becomes the confirmed call.
     async fn start_new(
         &self,
         url: &str,
@@ -417,8 +382,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
             state.retired
         };
         if retired {
-            // Turned off meanwhile: nothing would let go of this link, so the tab's own recording
-            // stops now.
             let _ = self.port.detach(&link);
             let _ = self.port.stop(&capture).await;
             return refuse(RefusalCode::AppNotReady, RETIRED);
@@ -426,9 +389,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         Ok((capture, link))
     }
 
-    /// Hands the tab its link with the notice and camera the recording hasn't had yet, unless it is
-    /// paused. Checked again after the claims: a newer click or the recording's end may have taken
-    /// the link meanwhile, and a claim nobody received is released as cancelled before dispatch.
     async fn linked(&self, capture: P::Capture, link: String) -> Result<Linked, Refusal> {
         let Some(view) = self.port.capture(&capture) else {
             return refuse(RefusalCode::Ended, ENDED);
@@ -505,9 +465,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         })
     }
 
-    /// The capture this link holds, refreshing its freshness; `None` once the recording is over.
-    /// The runtime's own token registry is the authority on stale tabs, so it is asked too. A
-    /// retired route answers only letting go.
     fn resolve(&self, link: &str) -> Result<Option<P::Capture>, Refusal> {
         if self.lock().retired {
             return lost();
@@ -555,7 +512,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
     }
 
     pub async fn command(&self, link: &str, command: Command) -> Result<Status, Refusal> {
-        // Taken before the link is checked, so a pause can't land after a detach let go.
         let _toggling = match command {
             Command::Pause | Command::Resume => Some(self.toggling.lock().await),
             Command::Stop => None,
@@ -566,7 +522,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         let Some(view) = self.port.capture(&capture) else {
             return Ok(Status::Ended);
         };
-        // A stop that lands after the recording already ended has nothing left to do.
         if command == Command::Stop && view.status == RecorderStatus::Finalizing {
             return Ok(Status::Stopping);
         }
@@ -593,20 +548,16 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         }
     }
 
-    /// The tab lets go. An app recording keeps going; an extension recording stops with its tab.
     pub async fn detach(&self, link: &str) -> Result<Status, Refusal> {
         let Some(capture) = self.resolve_held(link)? else {
             return Ok(Status::Ended);
         };
-        // The runtime ends exactly this token, so a newer tab's link to the recording is untouched.
         let outcome = self.port.detach(link);
         if let Some(hold) = self.lock().holds.get_mut(&capture) {
             hold.link = None;
         }
         match outcome {
             Ok(DetachOutcome::KeepRecording) => {
-                // Anarlog's window has no resume, so a pause made from this tab ends with it,
-                // including one the recorder is still acknowledging.
                 let _toggling = self.toggling.lock().await;
                 let paused = self
                     .port
@@ -628,9 +579,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         }
     }
 
-    /// The bridge is turned off and its connections closed: lets go of every link this route still
-    /// holds, by owner, then refuses everything else. Only this route's own tokens are let go, so a
-    /// newer bridge's tab keeps its link. Idempotent.
     pub async fn retire(&self) {
         let links: Vec<String> = {
             let mut state = self.lock();
@@ -646,7 +594,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         }
     }
 
-    /// What Meet showed about who is here and speaking, from the linked tab only.
     pub fn cues(&self, link: &str, events: &[Value]) -> Result<(), Refusal> {
         let Some(capture) = self.resolve(link)? else {
             return lost();
@@ -668,7 +615,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         Ok(())
     }
 
-    /// What the notice handed to this link came to. Only that link may say, and only once.
     pub fn chat(&self, link: &str, outcome: &str) -> Result<(), Refusal> {
         let Some(outcome) = ChatOutcome::parse(outcome) else {
             return refuse(
@@ -700,7 +646,6 @@ impl<P: BrowserMeetingPort> BrowserMeetingRoute<P> {
         Ok(())
     }
 
-    /// What the camera switch handed to this link came to.
     pub fn camera(&self, link: &str, outcome: &str) -> Result<(), Refusal> {
         let Some(capture) = self.resolve(link)? else {
             return lost();

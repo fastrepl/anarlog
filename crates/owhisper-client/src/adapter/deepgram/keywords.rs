@@ -21,13 +21,7 @@ impl KeywordQueryStrategy for DeepgramKeywordStrategy {
             .unwrap_or(false);
 
         let param_name = if use_keywords { "keywords" } else { "keyterm" };
-        let max_keywords = if use_keywords {
-            // https://developers.deepgram.com/docs/keywords#keyword-limits
-            99
-        } else {
-            // https://github.com/deepgram/deepgram-python-sdk/issues/503
-            50
-        };
+        let max_keywords = if use_keywords { 99 } else { 50 };
 
         for keyword in params.keywords.iter().take(max_keywords) {
             query_pairs.append_pair(param_name, keyword);

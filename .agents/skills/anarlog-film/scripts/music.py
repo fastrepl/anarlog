@@ -24,17 +24,13 @@ import re
 import subprocess
 import sys
 
-XFADE = 1.0  # opening -> bed dissolve
-EDGE = 0.02  # declick at bar cuts
-TAIL = 1.0  # fade at the film's last second
-LEVEL_LUFS = (
-    -27.0
-)  # the opening and ending, with no voice over them: a little under the voice
-UNDER_DB = (
-    -15.0
-)  # under the narration: the dark pulse sits ~20 LU below a v4 take (around -22 LUFS)
-RAMP_DOWN = 0.8  # into the narration, finishing as the voice starts
-RAMP_UP = 0.3  # back up into the ending's first downbeat
+XFADE = 1.0
+EDGE = 0.02
+TAIL = 1.0
+LEVEL_LUFS = -27.0
+UNDER_DB = -15.0
+RAMP_DOWN = 0.8
+RAMP_UP = 0.3
 
 
 def run(args):
@@ -118,19 +114,16 @@ def bed(src, narration_at, end_at, out):
     opening, loop, ending = (f"{src}/{n}.wav" for n in ["opening", "bed", "ending"])
     o, b = length(opening), length(loop)
     duration = math.ceil((end_at + rings_out(ending) + 0.1) * 10) / 10
-    # Each piece: [input, trim start, trim length, film start, fade in, fade out].
     pieces = [[0, 0.0, min(o, end_at), 0.0, EDGE, XFADE]]
     s = end_at - b
     while s + b > o - XFADE and end_at > o:
         head = max(0.0, o - XFADE - s)
-        # Dissolve in under the opening; a later bed segment only needs a declick.
         pieces.append(
             [1, head, b - head, s + head, XFADE if s + head < o else EDGE, EDGE]
         )
         s -= b
     pieces.append([2, 0.0, duration - end_at, end_at, EDGE, TAIL])
 
-    # One input per piece: reusing one input across several delayed branches stalls ffmpeg.
     files = {0: opening, 1: loop, 2: ending}
     inputs, graph, labels = [], [], []
     for i, (src_i, ss, n, at, fin, fout) in enumerate(pieces):
@@ -164,8 +157,6 @@ def bed(src, narration_at, end_at, out):
         ]
     )
 
-    # A plain gain to LEVEL_LUFS, so any take sits at the same level, then a steady UNDER_DB
-    # from narrationAt to endAt: no ducking that swells in the pauses.
     log = run(
         ["ffmpeg", "-hide_banner", "-i", tmp, "-af", "ebur128", "-f", "null", "-"]
     ).stderr

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 
 test("a replayed trial webhook and failed reward persistence cannot extend a trial twice", async () => {
-  // Isolate provider module mocks from other billing tests.
   const child = Bun.spawn(
     [
       process.execPath,

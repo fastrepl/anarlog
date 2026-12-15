@@ -1,5 +1,3 @@
-// https://docs.gladia.io/api-reference/v2/pre-recorded/init
-
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

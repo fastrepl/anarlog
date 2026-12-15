@@ -210,7 +210,6 @@ impl Drop for CoreAudioListeners {
             }
         }
 
-        // Callbacks are deactivated, so no sync can register a listener after this.
         let device_listener_ptr = self.device_listener_ptr();
         let mut device_unregister_failed = false;
         {

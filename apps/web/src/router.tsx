@@ -35,7 +35,6 @@ export function getRouter() {
         const filterErrorEvent = createErrorEventFilter();
         Sentry.init({
           dsn,
-          // Only web_cd's production deploy sets VITE_APP_VERSION; any other build is a preview.
           environment: import.meta.env.DEV
             ? "development"
             : env.VITE_APP_VERSION

@@ -53,7 +53,6 @@ export async function notarizeDmg({
     submitted.status !== 0 ||
     !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id ?? "")
   ) {
-    // An upload may have succeeded despite a lost response. Never blindly resubmit.
     throw new Error(
       "Notarization submission failed or returned no valid ID; inspect Apple's submission history before retrying",
     );

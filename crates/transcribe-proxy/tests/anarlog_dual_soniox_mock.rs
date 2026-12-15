@@ -289,9 +289,6 @@ async fn streaming_dual_soniox_pending_finalize_is_downgraded_before_non_normal_
     assert_close_info(&result, (1011, "speaker_failed"));
 }
 
-/// Mirrors desktop's `collect_final_responses` stop consumer: stops collecting as soon as
-/// the first `Results` frame with `from_finalize == true` arrives, and fails immediately on
-/// unexpected EOF, close, or transport errors.
 async fn collect_until_terminal_finalize(
     mut ws: ProxyWsStream,
     timeout: Duration,
@@ -489,8 +486,6 @@ async fn streaming_dual_dashscope_keep_open_task_finished_completes_without_upst
                                         let _ = ws.send(Message::Text(task_finished.into())).await;
                                         mic_finished.notify_one();
                                     } else {
-                                        // Wait until mic has finished so speaker proves trailing speech
-                                        // still arrives before the single terminal marker.
                                         mic_finished.notified().await;
                                         tokio::time::sleep(Duration::from_millis(50)).await;
                                         let _ = ws
@@ -505,7 +500,6 @@ async fn streaming_dual_dashscope_keep_open_task_finished_completes_without_upst
                                             .await;
                                         let _ = ws.send(Message::Text(task_finished.into())).await;
                                     }
-                                    // Keep the upstream socket open indefinitely after task-finished.
                                     futures_util::future::pending::<()>().await;
                                 }
                                 _ => {}

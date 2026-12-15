@@ -286,8 +286,6 @@ class CompactActionButton: ActionButton {
   }
 
   let progressLayer = CALayer()
-  // AppKit draws the button's label into its own layer contents, which sit beneath any
-  // sublayer. The countdown gauge lives in a sibling view behind the button instead.
   private let gaugeView = NSView()
 
   var trailingContentInset: CGFloat = 0 {

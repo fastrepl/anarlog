@@ -1,14 +1,9 @@
-//! Shared pieces for driving a native meeting app over Accessibility: which app a call is in,
-//! which windows and controls only a call shows, and the one lock that every action taking the
-//! front or pressing keys holds (the chat notice and the camera switch). Provenance: crates/detect/PROVENANCE.md.
-
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod matching;
 
 #[cfg(target_os = "macos")]
 pub(crate) mod macos;
 
-/// A Mac meeting app whose call Anarlog drives itself. Google Meet in a browser is not one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NativeMeetingApp {
     Zoom,
@@ -40,8 +35,6 @@ impl NativeMeetingApp {
             .find(|app| app.bundle_id() == bundle_id.trim())
     }
 
-    /// Teams draws its call in a web view whose controls Accessibility can read only while Teams
-    /// is the front app; seconds after it loses the front they drop out of the tree.
     pub fn shows_call_only_in_front(self) -> bool {
         self == NativeMeetingApp::Teams
     }
@@ -70,7 +63,6 @@ mod tests {
             assert_eq!(NativeMeetingApp::parse(app.as_str()), Some(app));
             assert_eq!(NativeMeetingApp::from_bundle_id(app.bundle_id()), Some(app));
         }
-        // A browser or Teams classic is not a native app Anarlog drives.
         assert_eq!(NativeMeetingApp::from_bundle_id("com.google.Chrome"), None);
         assert_eq!(
             NativeMeetingApp::from_bundle_id("com.microsoft.teams"),

@@ -21,7 +21,6 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   );
 }
 
-// Startup runs before preferences load, so it follows the system like their default.
 export function SystemTheme({ children }: { children: ReactNode }) {
   const system = useColorScheme();
   return (

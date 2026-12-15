@@ -37,9 +37,6 @@ const AEC_LINEAR_GAIN_SMOOTHING: f32 = 0.12;
 const AEC_DOUBLE_TALK_RESIDUAL_RATIO: f32 = 0.08;
 const AEC_ROBUST_GAIN_SEGMENTS: usize = 8;
 const AEC_ROBUST_GAIN_MIN_SEGMENTS: usize = 3;
-/// The AEC model cancels a speech fixture's speaker echo by 34-37 dB while its reference leads
-/// by up to about 120 ms, but by 10-28 dB with no lead and 4 dB with a quarter second. Placed
-/// tracks lead by the output latency, so only a later route is held back, to a 24 ms lead.
 const AEC_PLACED_MAX_LEAD_MS: usize = 100;
 const AEC_PLACED_REFERENCE_LEAD_MS: usize = 24;
 
@@ -383,7 +380,6 @@ pub(crate) struct AecReferenceAligner {
     last_logged_state: Option<SyncProbeState>,
     last_logged_stable_lag_samples: Option<isize>,
     log_probe_events: bool,
-    /// Tracks placed on one host clock, whose echo only follows its reference.
     placed: bool,
 }
 
@@ -429,10 +425,6 @@ impl AecReferenceAligner {
         Self::with_placement(sample_rate, false)
     }
 
-    /// Tracks placed on one host clock (the native engine): the echo follows its reference by
-    /// the output latency. Only the reference of a late route is held back, so the microphone
-    /// keeps its clock. A rebuilt device starts a new aligner, so a quiet call, or the call
-    /// returning this person's own voice, keeps the last lock.
     pub(crate) fn placed(sample_rate: u32) -> Self {
         Self::with_placement(sample_rate, true)
     }
@@ -534,8 +526,6 @@ impl AecReferenceAligner {
         false
     }
 
-    /// Holds back only a late route's reference, to a short lead. Anything else, including a
-    /// microphone that seems to lead its reference, keeps the last alignment.
     fn placed_alignment(&self, locked: bool, lag: Option<isize>) -> AecAlignment {
         let Some(lag) = lag.filter(|lag| locked && *lag > 0) else {
             return self.last_alignment;
@@ -935,7 +925,6 @@ mod tests {
                 CaptureEvent::ChannelFailed { .. }
             ));
         }
-        // Advance once; catch-up padding stays bounded by the output queue.
         tokio::time::advance(std::time::Duration::from_secs(60)).await;
         let mut gap_samples = 0;
         while gap_samples < 6000 {
@@ -1093,7 +1082,6 @@ mod tests {
             aligner.last_alignment,
             AecAlignment::DelaySpeaker(4_000 - 384)
         );
-        // A quiet call keeps the lock instead of snapping the reference back.
         let silence = vec![0.0; 16_000 * 5];
         for chunk in silence.chunks(1_600) {
             aligner.align(chunk, chunk);
@@ -1103,7 +1091,6 @@ mod tests {
             AecAlignment::DelaySpeaker(4_000 - 384)
         );
 
-        // A microphone that seems to lead is never delayed; a built-in speaker's lead needs nothing.
         for (speaker, mic) in [
             (delayed(&speaker, 7_200), speaker.clone()),
             (speaker.clone(), delayed(&speaker, 768)),

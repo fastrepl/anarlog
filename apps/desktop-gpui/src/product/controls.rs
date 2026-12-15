@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::ui::a11y::Accessible;
-use crate::ui::theme::{Theme, radius};
+use crate::ui::theme::{TITLE_SIZE, Theme, radius};
 
 pub const CONTROL_WIDTH: f32 = 192.;
 
@@ -20,7 +20,7 @@ pub fn page_title(title: impl Into<SharedString>) -> Stateful<Div> {
         .a11y_heading(title.clone(), 1)
         .min_w_0()
         .truncate()
-        .text_sm()
+        .text_size(TITLE_SIZE)
         .line_height(px(20.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(title)

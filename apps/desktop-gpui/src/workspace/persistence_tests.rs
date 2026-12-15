@@ -23,6 +23,12 @@ use super::{
 };
 use crate::product::settings;
 
+const AUTOMATIONS_ONLY: super::automation_runner::BriefAccess =
+    super::automation_runner::BriefAccess {
+        auto: false,
+        automations: true,
+    };
+
 #[test]
 fn channel_pins_and_recent_notes_live_in_shipping_store_json() {
     use anlg_desktop_identity::store_json::StoreJson;
@@ -2091,6 +2097,7 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
             due.iter()
                 .find(|m| m.id.as_ref() == "ev-empty")
                 .and_then(|m| m.start_ms()),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -2118,6 +2125,7 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
             None,
             0,
             Some((now - chrono::Duration::minutes(5)).timestamp_millis()),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -2167,6 +2175,7 @@ fn scheduled_brief_pipeline_respects_no_orphan_notes_start_deadline_crm_union_an
             Some(client),
             25,
             crm_meeting.start_ms(),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -2362,6 +2371,7 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
             None,
             10,
             start_ms,
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -2403,6 +2413,7 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
             None,
             10,
             start_ms,
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -2432,6 +2443,227 @@ fn scheduled_brief_isolates_shared_provider_event_ids_across_calendars_and_prefe
         )
         .await;
         assert_eq!(fallback_doc[0]["body"], fallback_body);
+
+        runtime.shutdown().await.unwrap();
+    });
+}
+
+#[test]
+fn automatic_brief_writes_a_notes_only_marked_brief_unless_switched_off_or_intelligence_disabled() {
+    use crate::meeting::ai::{AiServices, ProviderAdapter, ProviderEvent, Request};
+    use futures::StreamExt as _;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingProvider(Arc<AtomicUsize>);
+    impl ProviderAdapter for CountingProvider {
+        fn stream(
+            &self,
+            _request: Request,
+        ) -> futures::future::BoxFuture<
+            'static,
+            desktop_runtime::Result<
+                futures::stream::BoxStream<'static, desktop_runtime::Result<ProviderEvent>>,
+            >,
+        > {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            let reply = r#"{"opener":"Settle the Q4 roadmap owner","bullets":["Ada agreed on Q4 roadmap"]}"#;
+            Box::pin(async move {
+                Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply.to_owned()))]).boxed())
+            })
+        }
+    }
+
+    block_on(async {
+        let (_directory, runtime) = start().await;
+        let now = chrono::Utc::now();
+        let starts = (now + chrono::Duration::minutes(45))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let ends = (now + chrono::Duration::minutes(75))
+            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let start_ms = Some(
+            chrono::DateTime::parse_from_rfc3339(&starts)
+                .unwrap()
+                .timestamp_millis(),
+        );
+        execute(
+            &runtime,
+            "INSERT INTO humans(id,name,email) VALUES ('h-ada','Ada Lovelace','ada@acme.com')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO sessions(id,title,started_at,created_at) VALUES ('sess-past','Roadmap','2026-10-01T10:00:00Z','2026-10-01T10:00:00Z')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_documents(id,session_id,kind,body_format,body) VALUES ('doc-past','sess-past','summary','markdown','Agreed on Q4 roadmap')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO session_participants(id,session_id,human_id,display_name,email,source) VALUES ('sp-past','sess-past','h-ada','Ada Lovelace','ada@acme.com','auto')",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO calendars(id,tracking_id_calendar,name,provider,enabled) VALUES ('cal-work','work@example.com','Work','google',1)",
+            vec![],
+        )
+        .await;
+        execute(
+            &runtime,
+            "INSERT INTO events(id,tracking_id_event,calendar_id,title,started_at,ended_at,is_all_day,provider,participants_json) VALUES
+                ('ev-auto','auto-raw-id','cal-work','Roadmap',?,?,0,'google',?)",
+            vec![
+                json!(starts),
+                json!(ends),
+                json!(r#"[{"name":"Ada Lovelace","email":"ada@acme.com"}]"#),
+            ],
+        )
+        .await;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let provider_calls = calls.clone();
+        let ai = Arc::new(
+            AiServices::new(
+                runtime.clone(),
+                Arc::new(move |_| {
+                    let adapter: Arc<dyn ProviderAdapter> =
+                        Arc::new(CountingProvider(provider_calls.clone()));
+                    Box::pin(async move { Ok(adapter) })
+                }),
+                Arc::new(|_, _, _| Box::pin(async { Ok(json!({})) })),
+                Arc::new(|_| false),
+            )
+            .unwrap(),
+        );
+        let run = |access| {
+            super::automation_runner::run_pre_meeting_briefs_for_event(
+                &runtime,
+                ai.clone(),
+                "ev-auto".into(),
+                None,
+                None,
+                45,
+                start_ms,
+                access,
+                CancellationToken::new(),
+            )
+            .unwrap()
+            .receive()
+        };
+        let auto = super::automation_runner::BriefAccess {
+            auto: true,
+            automations: false,
+        };
+        let notes = || {
+            execute(
+                &runtime,
+                "SELECT d.body, d.generation_metadata_json FROM sessions s
+                 JOIN session_documents d ON d.session_id = s.id
+                 WHERE s.event_id = 'ev-auto' AND d.kind = 'note'",
+                vec![],
+            )
+        };
+
+        let off = run(super::automation_runner::BriefAccess {
+            auto: false,
+            automations: false,
+        })
+        .await
+        .unwrap();
+        assert_eq!(off, super::automation_runner::PreMeetingBriefRun::DoneNoOp);
+
+        execute(
+            &runtime,
+            "INSERT INTO app_settings(id,value_json) VALUES ('intelligence_disabled','true')",
+            vec![],
+        )
+        .await;
+        let disabled = run(auto).await.unwrap();
+        assert_eq!(
+            disabled,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(notes().await.is_empty());
+
+        execute(
+            &runtime,
+            "UPDATE app_settings SET id = 'auto_pre_meeting_brief', value_json = 'false'
+             WHERE id = 'intelligence_disabled'",
+            vec![],
+        )
+        .await;
+        let switched_off = run(auto).await.unwrap();
+        assert_eq!(
+            switched_off,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(notes().await.is_empty());
+        let selected_before_switch_off = {
+            let (handle, ai) = (runtime.clone(), ai.clone());
+            runtime
+                .service(move |_| async move {
+                    super::open_note::brief::prepare_brief_for_event(
+                        &handle,
+                        &ai,
+                        None,
+                        "ev-auto".into(),
+                        None,
+                        &super::open_note::brief::CrmSourceFilter::None,
+                        start_ms,
+                        true,
+                        CancellationToken::new(),
+                    )
+                    .await
+                })
+                .unwrap()
+                .receive()
+                .await
+        };
+        assert!(matches!(
+            selected_before_switch_off,
+            Err(ServiceError::Cancelled)
+        ));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert!(notes().await.is_empty());
+
+        execute(
+            &runtime,
+            "DELETE FROM app_settings WHERE id = 'auto_pre_meeting_brief'",
+            vec![],
+        )
+        .await;
+        let written = run(auto).await.unwrap();
+        assert_eq!(
+            written,
+            super::automation_runner::PreMeetingBriefRun::Written
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let rows = notes().await;
+        assert_eq!(rows.len(), 1);
+        let body = rows[0]["body"].as_str().unwrap();
+        assert!(body.contains("Settle the Q4 roadmap owner"));
+        let metadata: Value =
+            serde_json::from_str(rows[0]["generation_metadata_json"].as_str().unwrap()).unwrap();
+        assert_eq!(
+            metadata["pre_meeting_brief"],
+            json!(super::open_note::brief::brief_marker(body))
+        );
+
+        let again = run(auto).await.unwrap();
+        assert_eq!(
+            again,
+            super::automation_runner::PreMeetingBriefRun::DoneNoOp
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
 
         runtime.shutdown().await.unwrap();
     });
@@ -2562,6 +2794,7 @@ fn multi_step_brief_workflow_uses_max_lead_and_merges_all_step_crm_sources() {
             Some(client),
             20,
             start_ms,
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -2599,6 +2832,7 @@ fn multi_step_brief_workflow_uses_max_lead_and_merges_all_step_crm_sources() {
             None,
             19,
             start_ms,
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3307,6 +3541,7 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3336,6 +3571,7 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3365,6 +3601,7 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
             None,
             25,
             Some(start_25m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3385,6 +3622,7 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3411,6 +3649,7 @@ fn scheduled_brief_revalidates_current_event_start_before_writing() {
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3571,6 +3810,7 @@ fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips()
                 None,
                 15,
                 Some(start_15m_ms),
+                AUTOMATIONS_ONLY,
                 CancellationToken::new(),
             )
             .unwrap()
@@ -3597,6 +3837,7 @@ fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips()
                 None,
                 15,
                 Some(start_15m_ms),
+                AUTOMATIONS_ONLY,
                 CancellationToken::new(),
             )
             .unwrap()
@@ -3612,6 +3853,7 @@ fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips()
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3631,6 +3873,7 @@ fn unusable_ai_brief_reply_returns_retryable_error_while_missing_sources_skips()
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3798,6 +4041,7 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3844,6 +4088,7 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3880,6 +4125,7 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -3910,6 +4156,7 @@ fn canceled_or_declined_event_during_brief_generation_leaves_zero_orphan_session
             None,
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()
@@ -4413,6 +4660,7 @@ fn recreated_calendar_event_uses_current_attendees_for_crm_brief_enrichment() {
             Some(client),
             15,
             Some(start_15m_ms),
+            AUTOMATIONS_ONLY,
             CancellationToken::new(),
         )
         .unwrap()

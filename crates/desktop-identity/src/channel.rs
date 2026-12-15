@@ -2,10 +2,8 @@ pub const DEV_IDENTIFIER: &str = "com.hyprnote.dev";
 pub const STAGING_IDENTIFIER: &str = "com.hyprnote.staging";
 pub const NIGHTLY_IDENTIFIER: &str = "com.hyprnote.nightly";
 pub const STABLE_IDENTIFIER: &str = "com.hyprnote.stable";
-/// Stable's identifier before the rename; its secrets live in stable's keychain service.
 pub const LEGACY_STABLE_IDENTIFIER: &str = "com.hyprnote.Hyprnote";
 
-/// The shipping app's release channels, as configured in `apps/desktop-gpui/packaging/config/desktop.conf*.json`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
     Dev,
@@ -48,8 +46,6 @@ impl Channel {
         }
     }
 
-    /// The executable's name (`mainBinaryName`). Linux matches windows to the package's desktop
-    /// entry by it (`StartupWMClass`), and it is the bundled CLI's command name.
     pub fn executable(self) -> &'static str {
         match self {
             Self::Dev => "anarlog-dev",
@@ -59,7 +55,6 @@ impl Channel {
         }
     }
 
-    /// Deep-link schemes this channel registers; the first is the one it builds links with.
     pub fn schemes(self) -> &'static [&'static str] {
         match self {
             Self::Dev => &["anarlog-dev", "hypr", "char"],
@@ -69,11 +64,6 @@ impl Channel {
         }
     }
 
-    /// Whether a build of this kind finds the same data as the shipping app of this channel.
-    /// Data folders depend on the build kind (`anlg_storage::global::compute_default_base`), and
-    /// the shipping app builds dev in debug and stable and nightly in release. A debug build
-    /// claiming stable or nightly would open real notes under a bundle-ID folder, and a release
-    /// build claiming dev would open stable's.
     pub fn matches_build(self, is_debug: bool) -> bool {
         match self {
             Self::Dev => is_debug,

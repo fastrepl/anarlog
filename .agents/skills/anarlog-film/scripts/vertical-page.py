@@ -53,7 +53,6 @@ for old, new in (
 ):
     R(old, new)
 
-# Captions run on the film clock T (they are timed from the take), not scene time.
 cues = re.findall(
     r"(\d[\d:,.]*) --> (\d[\d:,.]*)\s*\n(.+?)(?:\n\s*\n|\s*$)",
     pathlib.Path(args.srt).read_text().replace("\r\n", "\n"),

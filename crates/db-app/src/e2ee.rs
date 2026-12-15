@@ -44,13 +44,8 @@ pub const E2EE_DOMAIN_TABLES: &[&str] = &[
     "transcripts",
 ];
 
-/// Tables whose rows belong to one person. They sync only through that person's own
-/// workspace, never through a shared one.
 const E2EE_PERSONAL_TABLES: &[&str] = &["synced_preferences"];
 
-/// SQL predicate for the `dirty` alias, shared by encryption and pending-work status.
-/// 1.4.23 rejects new tables. Keep their new rows local until the compatible
-/// reader has shipped, without stranding rows already synced by Nightly.
 pub const E2EE_DIRTY_ROW_WRITE_COMPATIBILITY_PREDICATE: &str = "(
   dirty.table_name IN (
     'action_items', 'humans', 'organizations', 'session_attachments',
@@ -202,7 +197,6 @@ struct PreparedEncryptedField {
 struct PreparedDirtyRow {
     dirty: DirtyRow,
     fields: Vec<PreparedEncryptedField>,
-    /// Plain columns now synced as chunks; their old field state is dropped.
     retired_fields: Vec<String>,
 }
 

@@ -193,15 +193,18 @@ impl WorkspaceView {
         cx.notify();
     }
 
+    pub(super) fn shows_star_prompt(&self) -> bool {
+        self.star_prompt.due == Some(true)
+            && !self.star_prompt.capturing
+            && self.recording.is_empty()
+    }
+
     pub(super) fn star_prompt_card(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::AnyElement> {
-        if self.star_prompt.due != Some(true)
-            || self.star_prompt.capturing
-            || !self.recording.is_empty()
-        {
+        if !self.shows_star_prompt() {
             return None;
         }
         if !self.star_prompt.star.is_rendered(window) {

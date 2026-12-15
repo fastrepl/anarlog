@@ -268,8 +268,6 @@ mod tests {
         }
     }
 
-    // --- Signature validation ---
-
     #[tokio::test]
     async fn webhook_signature_uses_webhook_signing_key_not_api_key() {
         let (_nango_mock, _supabase_mock, state) = make_fixture().await;
@@ -287,8 +285,6 @@ mod tests {
             nango_webhook(State(state), signature_headers(sign_body(&body)), body).await;
         assert!(signed_with_webhook_key.is_ok());
     }
-
-    // --- handle_auth_webhook ---
 
     #[tokio::test]
     async fn creation_upserts_connection_and_patches_identity() {
@@ -405,7 +401,6 @@ mod tests {
     async fn missing_end_user_id_skips_persistence() {
         let (_nango_mock, supabase_mock, state) = make_fixture().await;
 
-        // No mocks mounted — any HTTP call would return connection refused
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(500))
             .expect(0)

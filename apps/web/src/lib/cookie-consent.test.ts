@@ -139,7 +139,6 @@ test("cross-tab consent sync updates subscribers via BroadcastChannel, storage, 
 
   assert.deepEqual(getCookieConsent(), { analytics: true, marketing: true });
 
-  // 1. Withdrawal broadcast from another tab via BroadcastChannel.
   const otherTabChannel = new FakeBroadcastChannel(COOKIE_CONSENT_CHANNEL_NAME);
   t.after(() => otherTabChannel.close());
   cookieValue = consentCookie(["necessary", "marketing"]);
@@ -147,7 +146,6 @@ test("cross-tab consent sync updates subscribers via BroadcastChannel, storage, 
   assert.deepEqual(getCookieConsent(), { analytics: false, marketing: true });
   assert.equal(storeNotifications, 1);
 
-  // 2. Withdrawal signaled via localStorage storage event.
   cookieValue = consentCookie(["necessary"]);
   windowTarget.dispatchEvent(
     Object.assign(new Event("storage"), { key: COOKIE_CONSENT_SYNC_KEY }),
@@ -155,7 +153,6 @@ test("cross-tab consent sync updates subscribers via BroadcastChannel, storage, 
   assert.deepEqual(getCookieConsent(), { analytics: false, marketing: false });
   assert.equal(storeNotifications, 2);
 
-  // 3. Re-reading cookie on focus / pageshow / visibilitychange.
   cookieValue = consentCookie(["necessary", "analytics"]);
   windowTarget.dispatchEvent(new Event("focus"));
   assert.deepEqual(getCookieConsent(), { analytics: true, marketing: false });
@@ -173,7 +170,6 @@ test("cross-tab consent sync updates subscribers via BroadcastChannel, storage, 
   documentTarget.dispatchEvent(new Event("visibilitychange"));
   assert.deepEqual(getCookieConsent(), { analytics: false, marketing: true });
 
-  // 4. Local refresh with broadcast writes storage marker and posts on channel.
   let peerReceived = 0;
   otherTabChannel.addEventListener("message", () => {
     peerReceived += 1;
@@ -188,7 +184,6 @@ test("cross-tab consent sync updates subscribers via BroadcastChannel, storage, 
 test("withdrawing consent in another tab tears down active trackers and reloads only active public tabs", () => {
   const calls: string[] = [];
 
-  // Analytics withdrawn on an active public page -> full teardown + reload.
   const analyticsResult = applyConsentWithdrawal(
     {
       previous: { analytics: true, marketing: false },
@@ -219,7 +214,6 @@ test("withdrawing consent in another tab tears down active trackers and reloads 
     "reload",
   ]);
 
-  // Marketing withdrawn on an active public page -> updates Google consent + reloads.
   calls.length = 0;
   const marketingResult = applyConsentWithdrawal(
     {
@@ -245,7 +239,6 @@ test("withdrawing consent in another tab tears down active trackers and reloads 
   });
   assert.deepEqual(calls, ["google:false:false", "reload"]);
 
-  // Private route (no active trackers) -> tears down state without reloading.
   calls.length = 0;
   const privateResult = applyConsentWithdrawal(
     {
@@ -267,7 +260,6 @@ test("withdrawing consent in another tab tears down active trackers and reloads 
   assert.equal(privateResult.reloaded, false);
   assert.equal(calls.includes("reload"), false);
 
-  // Granting consent never triggers withdrawal teardown or reload.
   calls.length = 0;
   const grantResult = applyConsentWithdrawal(
     {

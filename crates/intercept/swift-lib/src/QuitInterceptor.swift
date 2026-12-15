@@ -15,8 +15,6 @@ final class QuitInterceptor {
   var state: State = .idle
   var dismissTimer: DispatchWorkItem?
 
-  // MARK: - Setup
-
   func setup() {
     keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) {
       [weak self] event in
@@ -37,8 +35,6 @@ final class QuitInterceptor {
     }
   }
 
-  // MARK: - Actions
-
   func performQuit() {
     rustSetForceQuit()
     hidePanel()
@@ -47,8 +43,6 @@ final class QuitInterceptor {
     }
   }
 
-  // MARK: - State Machine
-
   func onCmdQPressed() {
     switch state {
     case .idle:
@@ -56,8 +50,6 @@ final class QuitInterceptor {
       showOverlay()
 
     case .firstPress:
-      // The first Cmd+Q keydown is swallowed, so macOS may never send us the Q keyup.
-      // Treat a second non-repeat press while Command is still held as confirmation too.
       state = .idle
       performQuit()
 
@@ -83,8 +75,6 @@ final class QuitInterceptor {
     }
   }
 
-  // MARK: - Timer Helpers
-
   func scheduleTimer(
     _ timer: inout DispatchWorkItem?, delay: TimeInterval, action: @escaping () -> Void
   ) {
@@ -98,8 +88,6 @@ final class QuitInterceptor {
     timer?.cancel()
     timer = nil
   }
-
-  // MARK: - Event Handlers
 
   func handleKeyDown(_ event: NSEvent) -> NSEvent? {
     let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)

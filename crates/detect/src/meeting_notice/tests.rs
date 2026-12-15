@@ -10,13 +10,10 @@ use super::*;
 
 const ZOOM: &str = "us.zoom.xos";
 
-/// How the fake app takes a post.
 #[derive(Clone, Copy)]
 enum Answer {
     Now(Outcome),
-    /// Still finding the chat until the capture ends; then answers this.
     OnCancel(Outcome),
-    /// Never answers, as when the app quits after Return.
     Never,
     Refused,
     Lost,
@@ -25,19 +22,13 @@ enum Answer {
 struct Host {
     enabled: AtomicBool,
     answer: Mutex<Answer>,
-    /// Holds the settle until released, when set.
     hold_settle: Option<Arc<Notify>>,
     posts: Mutex<Vec<NoticeTarget>>,
-    /// Whether the claim was on disk when each post began.
     claimed_at_post: Mutex<Vec<bool>>,
     pool: sqlx::SqlitePool,
-    /// Runs when a post or an attempt begins, for a change that lands then.
     at_post: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// What each attempt of the discovering sender answers, in order; `Sent` once none are left.
     discovered: Mutex<VecDeque<Outcome>>,
-    /// Whether the claim was on disk when each discovering attempt ran.
     attempts: Mutex<Vec<bool>>,
-    /// Holds the wait between discovering attempts until released, when set.
     hold_retry: Option<Arc<Notify>>,
 }
 
@@ -164,7 +155,6 @@ impl CaptureAuthority for Authority {
 
 type Dispatcher = NoticeDispatcher<Arc<Host>, sqlx::SqlitePool>;
 
-/// An app run over a database, which a later run (a restart) opens again.
 struct Run {
     host: Arc<Host>,
     dispatcher: Arc<Dispatcher>,
@@ -218,7 +208,6 @@ fn capture(session: &str, capture: &str) -> CaptureIdentity {
 }
 
 impl Run {
-    /// Starts a capture and waits for its notice to end.
     async fn record(
         &self,
         capture: CaptureIdentity,
@@ -277,7 +266,6 @@ async fn posts_once_per_session_in_the_confirmed_call_after_claiming_it() {
         }]
     );
     assert_eq!(*lock(&run.host.claimed_at_post), vec![true]);
-    // A second recording of the session posts nothing.
     assert!(
         run.record(capture("s1", "c2"), Authority::with_call(ZOOM))
             .await
@@ -310,7 +298,6 @@ async fn posts_nothing_with_the_setting_off_or_signed_out() {
             .is_none()
     );
     assert_eq!((run.posts(), run.claims().await), (0, 0));
-    // Turned on later, the same session still gets its notice.
     assert!(
         run.record(capture("s1", "c3"), Authority::with_call(ZOOM))
             .await
@@ -348,8 +335,6 @@ async fn a_recording_without_a_confirmed_call_posts_only_through_the_discovering
         host.discovered = Mutex::new([Outcome::NoCall, Outcome::ChatUnavailable].into());
     })
     .await;
-    // Legacy-engine recordings, and native ones that confirmed no call, never reach the native
-    // poster: the discovering sender tries again while it definitely sent nothing, under the claim.
     let report = before
         .record(capture("s1", "c1"), Authority::without_call())
         .await
@@ -358,8 +343,6 @@ async fn a_recording_without_a_confirmed_call_posts_only_through_the_discovering
     assert_eq!(*lock(&before.host.attempts), vec![true, true, true]);
     assert_eq!(before.posts(), 0);
     assert_eq!(before.platforms().await, vec!["slack_huddle".to_string()]);
-    // Neither a later recording of the session nor, after a restart, a recording that confirmed
-    // its call on the other engine posts it again.
     assert!(
         before
             .record(capture("s1", "c2"), Authority::without_call())
@@ -375,8 +358,6 @@ async fn a_recording_without_a_confirmed_call_posts_only_through_the_discovering
     );
     assert_eq!((before.attempts(), after.posts()), (3, 0));
 
-    // The other way round: a notice posted in the confirmed call holds against the discovering
-    // sender after a restart.
     assert!(
         after
             .record(capture("s2", "c4"), Authority::with_call(ZOOM))
@@ -395,7 +376,6 @@ async fn a_recording_without_a_confirmed_call_posts_only_through_the_discovering
     );
     assert_eq!(again.attempts(), 0);
 
-    // Attempts are bounded: then the notice ends unsent and its claim goes back.
     let report = again
         .record(capture("s3", "c6"), Authority::without_call())
         .await
@@ -474,8 +454,6 @@ async fn a_stop_or_an_attaching_extension_ends_the_discovering_sender_before_its
         host.hold_retry = Some(hold.clone());
     })
     .await;
-    // Signed out (or stopped) while waiting to try again: nothing more is tried, the claim goes
-    // back, and a later recording of the session may post.
     let authority = Authority::without_call();
     let work = run
         .dispatcher
@@ -493,7 +471,6 @@ async fn a_stop_or_an_attaching_extension_ends_the_discovering_sender_before_its
     );
     assert_eq!((run.attempts(), run.claims().await), (1, 0));
 
-    // The extension attaches while an attempt waits for the Accessibility thread: it never runs.
     let authority = Authority::without_call();
     let attaching = authority.clone();
     *lock(&run.host.at_post) = Some(Box::new(move || {
@@ -555,7 +532,6 @@ async fn a_cancel_before_return_reaches_the_poster_and_gives_the_claim_back() {
         NoticeOutcome::CancelledBeforeDispatch
     );
     assert_eq!(run.claims().await, 0);
-    // The session never got its notice, so recording it again posts.
     *lock(&run.host.answer) = Answer::Now(Outcome::Sent);
     assert_eq!(
         run.record(capture("s1", "c2"), Authority::with_call(ZOOM))
@@ -652,7 +628,6 @@ async fn a_post_that_sent_nothing_gives_the_claim_back_for_a_later_recording() {
             (NoticeOutcome::NotSent, outcome.as_str())
         );
         assert_eq!((run.posts(), run.claims().await), (1, 0));
-        // Nothing went out, so recording the session again, in this run or after a restart, posts.
         *lock(&run.host.answer) = Answer::Now(Outcome::Sent);
         assert_eq!(
             run.record(capture("s1", "c2"), Authority::with_call(ZOOM))
@@ -708,7 +683,6 @@ async fn a_capture_that_ends_during_the_claim_write_gives_it_back_unsent() {
     let dir = tempfile::tempdir().unwrap();
     let run = run_with(&dir.path().join("app.db"), |_| {}).await;
     let authority = Authority::with_call(ZOOM);
-    // The account changes while the claim is written: the capture is no longer current.
     let store = Switching {
         pool: run.host.pool.clone(),
         authority: authority.clone(),
@@ -723,7 +697,6 @@ async fn a_capture_that_ends_during_the_claim_write_gives_it_back_unsent() {
     assert_eq!((run.posts(), run.claims().await), (0, 0));
 }
 
-/// A store whose claim write ends with someone else signed in.
 struct Switching {
     pool: sqlx::SqlitePool,
     authority: Arc<Authority>,
@@ -762,7 +735,6 @@ async fn two_recordings_of_one_session_starting_together_post_once() {
         .dispatcher
         .start(capture("s1", "c1"), Authority::with_call(ZOOM))
         .unwrap();
-    // The same capture announced twice runs one notice.
     assert!(
         run.dispatcher
             .start(capture("s1", "c1"), Authority::with_call(ZOOM))
@@ -772,7 +744,6 @@ async fn two_recordings_of_one_session_starting_together_post_once() {
         .dispatcher
         .start(capture("s1", "c2"), Authority::with_call(ZOOM))
         .unwrap();
-    // Two app runs over the same database (two windows racing) start one more.
     let other = Arc::new(NoticeDispatcher::new(
         run.host.clone(),
         run.host.pool.clone(),
@@ -799,7 +770,6 @@ async fn an_extension_attaching_during_the_post_stops_it_before_return() {
     let first = capture("s1", "c1");
     let dispatcher = run.dispatcher.clone();
     let cancel_target = first.clone();
-    // The observer cancels the native run when the extension attaches mid-post.
     *lock(&run.host.at_post) = Some(Box::new(move || dispatcher.cancel(&cancel_target)));
     let report = run
         .dispatcher
@@ -826,11 +796,8 @@ async fn the_extension_and_native_dispatch_share_one_claim() {
         .claim_for_extension(&attached, authority.as_ref())
         .await;
     assert_eq!(text.as_deref(), Some(run.host.message().as_str()));
-    // A cancelled native task may finish after the extension has received its notice; its
-    // cleanup leaves the extension's claim alone.
     run.dispatcher.cancel(&attached);
     assert!(native.await.is_none());
-    // Handed out once: a second ask, or a native capture of the session, gets nothing.
     assert!(
         run.dispatcher
             .claim_for_extension(&attached, authority.as_ref())
@@ -841,7 +808,6 @@ async fn the_extension_and_native_dispatch_share_one_claim() {
         .settle_for_extension(&attached, NoticeOutcome::Unconfirmed, "unconfirmed")
         .await;
     run.dispatcher.cancel(&attached);
-    // A recording with no confirmed call, here or after a restart, never sends it again.
     assert!(
         run.record(capture("s1", "c-legacy"), Authority::without_call())
             .await
@@ -868,7 +834,6 @@ async fn an_extension_notice_that_sent_nothing_gives_the_claim_back() {
     let run = run_with(&dir.path().join("app.db"), |_| {}).await;
     let attached = capture("s1", "c1");
     let authority = Authority::with_call("com.google.Chrome");
-    // Attached to a native recording of a Meet call in Chrome, which native dispatch leaves alone.
     let native = run
         .dispatcher
         .start(attached.clone(), authority.clone())
@@ -891,7 +856,6 @@ async fn an_extension_notice_that_sent_nothing_gives_the_claim_back() {
             ("not_sent".into(), "chat_unavailable".into())
         ]
     );
-    // Not current, or no storage: nothing is handed out.
     authority.current.store(false, Ordering::SeqCst);
     assert!(
         run.dispatcher

@@ -645,9 +645,6 @@ async fn reconcile_delete_guard_candidates(
 ) -> Result<u64> {
     let mut removed = 0_u64;
     for (path, valid_id) in candidates {
-        // Run each check-and-unlink step inside a spawned task so dropping the
-        // outer sweep future cannot drop the BEGIN IMMEDIATE transaction (and
-        // release the SQLite write lock) before the blocking unlink finishes.
         let pool = pool.clone();
         let unlinked = tokio::spawn(async move {
             let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -975,12 +972,6 @@ where
     .await
 }
 
-/// Recovers a recording from its linked sealed delete guard and clears the dead cloud reference
-/// after server cancellation reports `attachment_backup_delete_too_late`.
-///
-/// Unlike [`commit_delete_guard`], this recovers matching retention-evicted `session_audio`
-/// recordings because the server has already claimed the cloud backup and the sealed delete guard
-/// is the only remaining copy. The guard stays linked until the playable copy and DB commit succeed.
 #[allow(clippy::too_many_arguments)]
 pub async fn recover_expired_delete_guard<F, K, L, LFut, Guard>(
     pool: &sqlx::SqlitePool,
@@ -1186,9 +1177,6 @@ where
             }
             DeleteCommitLocalDisposition::PreserveRetentionAbsence => match retention_policy {
                 RetentionEvictedDeletePolicy::DeferToCancel => {
-                    // Live session_audio was retention-evicted while remote deletion was in flight;
-                    // never clear `cloud_object_key`, retire the delete job, or delete the sealed
-                    // guard until the caller cancels the exact server delete request.
                     drop(staged.take());
                     transaction.rollback().await?;
                     drop(write_guard);
@@ -1209,10 +1197,6 @@ where
             },
         };
 
-        // Cross the commit boundary before the first filesystem mutation so
-        // cancellation before this point leaves destination untouched, and
-        // cancellation after it completes the matching DB commit instead of
-        // returning Cancelled with uncommitted filesystem changes.
         if !commit_started {
             operation.begin_commit()?;
             commit_started = true;
@@ -1639,7 +1623,6 @@ mod tests {
         let expected_sha256 = hex_digest(Sha256::digest(canonical).as_slice());
         let destination = directory.path().join("restored.bin");
 
-        // First attempt: persist_noclobber places destination, then sync fails.
         let staged_first = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
         std::fs::write(staged_first.path(), canonical).unwrap();
         let first_err = reconcile_staged_delete_guard_once_with_sync(
@@ -1655,7 +1638,6 @@ mod tests {
         assert!(matches!(first_err, Error::Io(_)));
         assert_eq!(std::fs::read(&destination).unwrap(), canonical);
 
-        // Retry with checksum-matching destination must STILL require directory sync before Ready.
         let staged_retry = tempfile::NamedTempFile::new_in(directory.path()).unwrap();
         std::fs::write(staged_retry.path(), canonical).unwrap();
         let staged_after_retry = match reconcile_staged_delete_guard_once_with_sync(
@@ -1823,7 +1805,6 @@ mod tests {
         let orphan_path = delete_guard_path(&guard_root, &orphan_id).unwrap();
         std::fs::write(&orphan_path, b"stale orphan").unwrap();
 
-        // Simulate a file sealed before the sweep snapshot and published before unlink.
         let published_id = Uuid::new_v4().to_string();
         let published_path = delete_guard_path(&guard_root, &published_id).unwrap();
         std::fs::write(&published_path, b"published guard").unwrap();
@@ -1833,7 +1814,6 @@ mod tests {
             collect_orphan_delete_guard_candidates(&guard_root, &HashSet::new(), cutoff).unwrap();
         assert_eq!(stale_candidates.len(), 2);
 
-        // Publication commits after the initial scan but before unlink.
         sqlx::query(
             "UPDATE attachment_transfer_jobs
              SET cache_id = ?, ciphertext_sha256 = ?, ciphertext_size_bytes = 15
@@ -1861,7 +1841,6 @@ mod tests {
         let guard_path = delete_guard_path(&fixture.paths.delete_guard_root(), &guard_id).unwrap();
         assert!(guard_path.is_file());
 
-        // Remove the local file after preparing the guard to verify full restoration.
         std::fs::remove_file(&fixture.attachment_path).unwrap();
 
         let control = crate::control::DownloadControl::default();
@@ -1927,8 +1906,6 @@ mod tests {
         let fixture = CommitFixture::setup(b"reenabled sync attachment bytes").await;
         let guard_id = fixture.prepare_guard().await;
 
-        // User re-enables cloud sync after remote delete succeeded but before local commit.
-        // Also simulate an obsolete queued download for the now-deleted object_key.
         sqlx::query("UPDATE session_attachments SET cloud_sync_enabled = 1 WHERE id = 'att-1'")
             .execute(fixture.db.pool())
             .await
@@ -1968,8 +1945,6 @@ mod tests {
             CommitDeleteGuardOutcome::Committed
         );
 
-        // Local file is preserved, stale remote key is cleared, delete job is completed,
-        // obsolete download is retired, and a fresh replacement upload job is queued.
         assert_eq!(
             std::fs::read(&fixture.attachment_path).unwrap(),
             fixture.canonical
@@ -2014,7 +1989,6 @@ mod tests {
     async fn commit_delete_guard_cancellation_is_atomic_across_first_filesystem_mutation() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        // Case 1: Cancellation before the first filesystem mutation leaves destination untouched.
         let fixture = CommitFixture::setup(b"canonical before cancel").await;
         let guard_id = fixture.prepare_guard().await;
         let local_edit = b"local edit kept untouched";
@@ -2059,9 +2033,6 @@ mod tests {
                 .unwrap();
         assert_eq!(phase, "finalizing");
 
-        // Case 2: Cancellation after crossing the commit boundary completes the DB commit
-        // across both retry backoff and Ready instead of returning Cancelled with uncommitted
-        // filesystem mutations, deterministically regardless of filesystem privilege level.
         {
             let fixture = CommitFixture::setup(b"canonical after commit boundary").await;
             let guard_id = fixture.prepare_guard().await;
@@ -2088,9 +2059,6 @@ mod tests {
                     let cancel_op_id = cancel_op_id.clone();
                     async move {
                         if attempt == 1 {
-                            // Cancel while already past the commit boundary; attempt 1
-                            // still hits Retry so attempt 2 exercises loop ensure_active
-                            // and backoff sleep with cancellation already signalled.
                             cancel_control.cancel(&cancel_op_id).unwrap();
                         }
                     }
@@ -2143,8 +2111,6 @@ mod tests {
         let fixture = CommitFixture::setup(b"canonical with active download").await;
         let guard_id = fixture.prepare_guard().await;
 
-        // Re-enable sync and simulate a concurrent matching download in `transferring`
-        // holding the live-version slot before the delete commit runs.
         sqlx::query("UPDATE session_attachments SET cloud_sync_enabled = 1 WHERE id = 'att-1'")
             .execute(fixture.db.pool())
             .await
@@ -2206,7 +2172,6 @@ mod tests {
     #[tokio::test]
     async fn commit_delete_guard_preserves_active_download_for_newer_cloud_object() {
         let fixture = CommitFixture::setup(b"canonical moved to newer object").await;
-        // Attachment now points to object B while a stale delete job for object A commits.
         let newer_object_key = format!("{}/{}.anb1", Uuid::new_v4(), Uuid::new_v4());
         sqlx::query(
             "UPDATE session_attachments SET cloud_object_key = ?, cloud_sync_enabled = 1 WHERE id = 'att-1'",
@@ -2356,7 +2321,6 @@ mod tests {
             assert!(guard_path.is_file());
 
             if !evict_during_write_lock {
-                // Retention evicts local audio while remote `schedule_delete` is in flight.
                 anlg_db_app::begin_session_audio_unlink(db.pool(), "s1", &sha256)
                     .await
                     .unwrap();
@@ -2391,8 +2355,6 @@ mod tests {
                         if evict_during_write_lock
                             && !evicted_once.swap(true, std::sync::atomic::Ordering::SeqCst)
                         {
-                            // Retention completes between initial guard staging and write-lock
-                            // acquisition.
                             anlg_db_app::begin_session_audio_unlink(&pool, "s1", &sha)
                                 .await
                                 .unwrap();
@@ -2455,8 +2417,6 @@ mod tests {
             assert_eq!(del_phase, "finalizing");
             assert_eq!(del_cache_id, guard_id);
 
-            // If server cancellation returns `attachment_backup_delete_too_late`, a failed recovery
-            // attempt must keep the guard linked and cloud reference intact until recovery commits.
             let fail_recover_id = Uuid::new_v4().to_string();
             control.begin(&fail_recover_id, None).unwrap();
             let fail_recover_op = control.start(&fail_recover_id, None).unwrap();
@@ -2483,9 +2443,6 @@ mod tests {
                 None
             );
 
-            // Once recovery succeeds, the recording is restored from the guard, the dead cloud
-            // reference is cleared, a durable retention exemption is recorded, the delete job
-            // completes, and the guard file is removed.
             let recover_id = Uuid::new_v4().to_string();
             control.begin(&recover_id, None).unwrap();
             let recover_op = control.start(&recover_id, None).unwrap();

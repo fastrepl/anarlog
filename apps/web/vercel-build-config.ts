@@ -1,15 +1,9 @@
 import { IMAGE_SIZES } from "./src/lib/image-sizes.ts";
 
-// The GPUI cutover's feed gate. Stable clients at or after the bridge (the last Tauri release)
-// update from the GPUI app's CrabNebula feed; older clients keep the Tauri app's feed, whose
-// latest stable release stays the bridge, so they install the bridge first. `null` serves
-// every client the Tauri app's feed, which is also the rollback.
 export const GPUI_BRIDGE_VERSION: string | null = "1.4.36";
 const GPUI_CRABNEBULA_APP = "fastrepl/anarlog";
 const TAURI_CRABNEBULA_APP = "fastrepl/hyprnote2";
 
-// Decimal numbers above `value`: more digits, or the same digits and larger at the first
-// difference. Client versions are canonical semver, without leading zeros.
 function above(value: string) {
   const options = [`[1-9]\\d{${value.length},}`];
   for (let index = 0; index < value.length; index++) {
@@ -23,7 +17,6 @@ function above(value: string) {
   return `(?:${options.join("|")})`;
 }
 
-// Stable versions from `version` on. Prerelease and build versions fall to the Tauri feed.
 export function versionsFrom(version: string) {
   const match = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.exec(version);
   if (!match) throw new Error(`Invalid bridge version ${version}`);
@@ -35,15 +28,11 @@ export function versionsFrom(version: string) {
   ].join("|");
 }
 
-// Tauri's updater requests `/update/<platform>/<current_version>?channel=<channel>`. Vercel
-// appends the request's query to the redirect, so the channel reaches CrabNebula unchanged.
 export function desktopUpdateRoutes(bridgeVersion: string | null) {
   const host = { type: "host" as const, value: "desktop.anarlog.so" };
   const stable = { type: "query" as const, key: "channel", value: "stable" };
   const gate = bridgeVersion
     ? [
-        // Windows 1.4.36 fails on any `200` download (its resume code truncates an append-only
-        // file, which Windows refuses), so its manifest points at /update-asset/ below.
         {
           src: "^/update/windows-x86_64-nsis/1\\.4\\.36$",
           has: [host, stable],
@@ -63,7 +52,6 @@ export function desktopUpdateRoutes(bridgeVersion: string | null) {
         },
       ]
     : [];
-  // CrabNebula answers a ranged request with `206` and the full installer.
   const asset = {
     src: "^/update-asset/([0-9A-Z]{26})$",
     has: [host],

@@ -9,11 +9,6 @@ export type RailCardPlacement = {
   top: number;
 };
 
-/**
- * Stacks comment cards in the rail without overlap. Cards are ordered by
- * their anchor's vertical position; the active card is pinned exactly at its
- * desired top, and neighbors are pushed up/down around it with `gap` spacing.
- */
 export function layoutRailCards(
   cards: readonly RailCardInput[],
   options: { gap: number; activeId: string | null },
@@ -65,7 +60,6 @@ export function layoutRailCards(
   }));
 }
 
-/** Smallest range wins when several highlights overlap a click. */
 export function pickActiveCommentId(
   candidates: ReadonlyArray<{ commentId: string; from: number; to: number }>,
   commentIds: readonly string[],

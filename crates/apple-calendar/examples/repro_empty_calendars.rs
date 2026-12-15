@@ -25,11 +25,9 @@ fn list_events_for(calendar_id: &str) -> Result<usize, String> {
 }
 
 fn main() {
-    // Set up notification observer like the real app
     apple_calendar::setup_change_notification(|| {});
     std::thread::sleep(std::time::Duration::from_millis(200));
 
-    // Get real calendar IDs so some list_events calls succeed (heavier work)
     let handle = Handle::new();
     let real_ids: Vec<String> = handle
         .list_calendars()
@@ -47,16 +45,9 @@ fn main() {
         .unwrap();
 
     rt.block_on(async {
-        // Simulate what the real app does on each sync cycle:
-        // 1. list_events for each tracked calendar (concurrently)
-        //    - includes a bogus ID (deleted calendar)
-        // 2. list_calendars to get latest state
-        //
-        // Run many rounds to make the race reliable.
         for round in 0..100 {
             let mut futs = vec![];
 
-            // Fire list_events for every real calendar + a bogus one, all at once
             for id in &real_ids {
                 let id = id.clone();
                 futs.push(tokio::task::spawn_blocking(move || {
@@ -67,10 +58,8 @@ fn main() {
                 let _ = list_events_for("nonexistent-calendar-id");
             }));
 
-            // Concurrently also do list_calendars (the real app does this in the same cycle)
             let cal_fut = tokio::task::spawn_blocking(list_calendars_count);
 
-            // Await everything
             for f in futs {
                 let _ = f.await;
             }

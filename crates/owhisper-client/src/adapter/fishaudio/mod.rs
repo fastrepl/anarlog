@@ -9,8 +9,6 @@ const TRANSCRIBE_1_PRO: &str = "transcribe-1-pro";
 pub struct FishAudioAdapter;
 
 impl FishAudioAdapter {
-    /// Both Pro models detect the spoken language, so any language set is
-    /// accepted; a single configured language is sent as a hint.
     pub fn language_support_batch(_languages: &[anlg_language::Language]) -> LanguageSupport {
         LanguageSupport::Supported {
             quality: LanguageQuality::NoData,
@@ -21,8 +19,6 @@ impl FishAudioAdapter {
         Self::language_support_batch(languages).is_supported()
     }
 
-    /// Fish bills any `model` header that is not an exact Pro model id as the
-    /// deprecated `transcribe-1`, so everything else resolves to the default.
     pub(crate) fn resolve_model(model: Option<&str>) -> &'static str {
         match model {
             Some(TRANSCRIBE_1_PRO) => TRANSCRIBE_1_PRO,

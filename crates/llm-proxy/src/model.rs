@@ -8,8 +8,6 @@ pub const MODEL_KEY_TOOL_CALLING: &str = "tool_calling";
 pub const MODEL_KEY_AUDIO: &str = "audio";
 pub(crate) const MODEL_LATEST_SONNET: &str = "~anthropic/claude-sonnet-latest";
 
-/// OpenRouter models a client may request by id. Any other requested model
-/// falls back to the task's default routing.
 pub const SELECTABLE_MODELS: &[&str] = &[
     MODEL_LATEST_SONNET,
     "~anthropic/claude-opus-latest",
@@ -36,9 +34,6 @@ const EU_DEFAULT_MODEL: &str = "anthropic/claude-sonnet-5.5";
 const EU_GEMINI_NEON: &str = "google/gemini-4-neon";
 pub(crate) const EU_GEMINI_HYDROGEN: &str = "google/gemini-4-hydrogen";
 
-/// `eu.openrouter.ai` rejects the `~…-latest` aliases and serves only models with an
-/// EU endpoint, so EU deployments map each selectable id to a concrete EU slug. Grok,
-/// Kimi, DeepSeek Pro and the Gemini Pro and Flash families have no EU endpoint.
 const EU_SELECTABLE_MODELS: &[(&str, &str)] = &[
     (MODEL_LATEST_SONNET, EU_DEFAULT_MODEL),
     ("~anthropic/claude-opus-latest", "anthropic/claude-opus-5.5"),
@@ -69,7 +64,6 @@ pub struct SelectableModel {
     pub owned_by: &'static str,
 }
 
-/// Hosted Anarlog Pro selectable models in display order, starting with `"Auto"`.
 pub const ANARLOG_MODELS: &[SelectableModel] = &[
     SelectableModel {
         id: "Auto",
@@ -230,7 +224,6 @@ const EU_ONLY_MODELS: &[SelectableModel] = &[
     },
 ];
 
-/// Hosted models an EU deployment offers, in display order, starting with `"Auto"`.
 pub fn anarlog_eu_models() -> Vec<SelectableModel> {
     ANARLOG_MODELS
         .iter()

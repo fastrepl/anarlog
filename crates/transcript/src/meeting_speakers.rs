@@ -1,17 +1,3 @@
-//! What the meeting app showed about who was in the call and who was speaking, kept per capture,
-//! and the names that evidence gives the call's voices.
-//!
-//! A reader of the meeting app (the Meet extension, or the capture helper's Accessibility reads of
-//! Zoom, Teams and Webex) reports the roster it sees and, for Meet only, the participant it shows
-//! speaking. A voice the provider diarized is named as a whole, by a vote over all of its speech,
-//! never word by word, so a backchannel or a late indicator cannot flip a sentence. These names are
-//! session evidence only: they carry no human id, and never enroll a voiceprint or create or merge
-//! People. Explicit assignments (manual corrections and consented voiceprint identities) are
-//! resolved before this runs and always win.
-//!
-//! Evidence times are capture milliseconds (`CaptureInstant::as_millis`), which share the clock of
-//! the capture transcript's word offsets; `started_at_ms` is that transcript's `started_at_ms`.
-//!
 //! Provenance (LICENSING.md, third-party provenance): behavior and thresholds follow Char
 //! (github.com/fastrepl/char at d4608723d8ac328ab91091803a08c4585a0dc244,
 //! `char/apps/desktop/src/main/native-meeting/speaker-naming.ts` and `meeting-speakers.ts`;
@@ -25,22 +11,13 @@ use anlg_audio::meeting::{
 };
 use serde_json::Value;
 
-/// How far Meet's speaking outline trails the voice. Other apps have no speaking signal anyone has
-/// read, so only Meet's cues are used.
 const MEET_CUE_DELAY_MS: i64 = 500;
-/// A voice is named only when one participant holds this share of its voted speech...
 const NAME_SHARE: f64 = 0.6;
-/// ...with at least this much voted speech once the capture is over...
 const FINAL_MIN_VOTED_SPEECH_MS: i64 = 2_000;
-/// ...or this much while it still records: a wrong name on screen is worse than none.
 const PROVISIONAL_MIN_VOTED_SPEECH_MS: i64 = 6_000;
-/// ...and the votes cover at least this share of everything the voice said.
 const MIN_VOTED_COVERAGE: f64 = 0.25;
-/// A roster showing one other person, unchanged this long, is a 1:1. Shorter is a join or leave.
 const SOLO_ROSTER_MS: i64 = 15_000;
-/// How long after a reader was last heard from its last report still holds.
 const HEARD_GRACE_MS: i64 = 2_000;
-/// A reader silent this long was lost; it reports at least every 5 s (Meet) or 1 s (helper).
 const READER_LEASE_MS: i64 = 12_000;
 const MAX_TRACK_EVENTS: usize = 10_000;
 const MAX_ROSTER_ROWS: usize = 500;
@@ -67,8 +44,6 @@ impl From<CallPlatform> for MeetingEvidencePlatform {
     }
 }
 
-/// Capture time in which nothing a reader reported holds: a pause, a lost read, a silent reader.
-/// `end_ms` is absent while it is still open.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingEvidenceGap {
     pub start_ms: i64,
@@ -76,7 +51,6 @@ pub struct MeetingEvidenceGap {
     pub end_ms: Option<i64>,
 }
 
-/// One participant as the app identified them. Equal display names stay distinct by `id`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingEvidenceParticipant {
     pub id: String,
@@ -86,20 +60,16 @@ pub struct MeetingEvidenceParticipant {
     pub is_self: bool,
 }
 
-/// Who the app showed from `at_ms` until the next roster (indices into `participants`).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingRosterEvidence {
     pub at_ms: i64,
     pub participants: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
-    /// Every row is present and identified: the app's count matches, each row has a name and says
-    /// whether it is the local user, and exactly one is.
     #[serde(skip_serializing_if = "is_false", default)]
     pub complete: bool,
 }
 
-/// Whom the app showed speaking from `at_ms` until the next cue; absent means nobody.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingCueEvidence {
     pub at_ms: i64,
@@ -107,7 +77,6 @@ pub struct MeetingCueEvidence {
     pub participant: Option<u32>,
 }
 
-/// What one reader reported, compacted: unchanged rosters and cues are not repeated.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingEvidenceTrack {
     pub platform: MeetingEvidencePlatform,
@@ -122,17 +91,14 @@ pub struct MeetingEvidenceTrack {
     pub last_heard_ms: i64,
 }
 
-/// One capture's platform evidence. The browser extension's track wins over the helper's.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MeetingSpeakerEvidence {
     pub capture_id: String,
     pub started_at_ms: i64,
-    /// Set when the capture ended; names are final from then on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at_ms: Option<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub pauses: Vec<MeetingEvidenceGap>,
-    /// Where the live transcription stream restarted; provider voice indices restart there.
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub provider_restarts_ms: Vec<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -171,7 +137,6 @@ impl MeetingSpeakerEvidence {
         }
     }
 
-    /// Every helper event of this capture.
     pub fn apply(&mut self, event: &MeetingCaptureEvent) {
         match event {
             MeetingCaptureEvent::Observation(observation) => self.observe(observation),
@@ -194,8 +159,6 @@ impl MeetingSpeakerEvidence {
         }
     }
 
-    /// A reader's report for this capture. Reports for another capture, after the end, or inside
-    /// a pause are dropped: nothing is carried across a pause or into another recording.
     pub fn observe(&mut self, observation: &SpeakerObservation) {
         if observation.capture.capture_id != self.capture_id || self.ended_at_ms.is_some() {
             return;
@@ -222,7 +185,6 @@ impl MeetingSpeakerEvidence {
         track.record(observation, at, platform, browser, &self.pauses);
     }
 
-    /// The live transcription stream reconnected: its voice indices start over.
     pub fn provider_restarted(&mut self, at: CaptureInstant) {
         let at = millis(at);
         if self.ended_at_ms.is_none()
@@ -235,7 +197,6 @@ impl MeetingSpeakerEvidence {
         }
     }
 
-    /// The capture ended, for any reason and whether or not live transcription ran.
     pub fn close(&mut self, at: CaptureInstant) {
         self.ended_at_ms.get_or_insert(millis(at));
     }
@@ -268,7 +229,6 @@ impl MeetingSpeakerEvidence {
         self.ended_at_ms.is_some()
     }
 
-    /// The track that decides: Meet's explicit cues win over the helper's reads.
     fn decisive(&self) -> Option<(&MeetingEvidenceTrack, bool)> {
         match &self.browser {
             Some(track) if !track.rosters.is_empty() || !track.cues.is_empty() => {
@@ -278,7 +238,6 @@ impl MeetingSpeakerEvidence {
         }
     }
 
-    /// The end of the stretch, starting at `at`, over which the track's report at `at` holds.
     fn trusted_until(&self, track: &MeetingEvidenceTrack, at: i64) -> Option<i64> {
         let mut until = track.last_heard_ms.saturating_add(HEARD_GRACE_MS);
         if let Some(ended) = self.ended_at_ms {
@@ -295,8 +254,6 @@ impl MeetingSpeakerEvidence {
         (until > at).then_some(until)
     }
 
-    /// Whom Meet showed speaking, shifted back by its lag. The local user's own tile says nothing
-    /// about the call's voices: their voice is the microphone.
     fn speaking_intervals(&self, track: &MeetingEvidenceTrack, browser: bool) -> Vec<Interval> {
         if !browser || track.platform != MeetingEvidencePlatform::GoogleMeet {
             return Vec::new();
@@ -325,9 +282,6 @@ impl MeetingSpeakerEvidence {
         intervals
     }
 
-    /// Unbroken stretches of at least `SOLO_ROSTER_MS` in which the roster showed exactly one other
-    /// person. Meet's tiles qualify unless its own count says more people; a helper roster only
-    /// when it is complete, which today only Webex's open participant panel has been shown to be.
     fn one_on_one_runs(&self, track: &MeetingEvidenceTrack, browser: bool) -> Vec<Interval> {
         let mut runs: Vec<Interval> = Vec::new();
         for (index, roster) in track.rosters.iter().enumerate() {
@@ -367,8 +321,6 @@ impl MeetingSpeakerEvidence {
         runs
     }
 
-    /// Each voice's name, where one participant clearly leads its speech. Two voices may share a
-    /// name (the diarizer split a person); a voice never gets two.
     pub(crate) fn name_voices(&self, words: &[VoiceWord]) -> HashMap<VoiceKey, NamedVoice> {
         let Some((track, browser)) = self.decisive() else {
             return HashMap::new();
@@ -401,7 +353,6 @@ impl MeetingSpeakerEvidence {
                 *tally.solo.entry(participant).or_default() += ms;
                 *tally.all.entry(participant).or_default() += ms;
             }
-            // Speech a 1:1's roster already names does not vote again on cues.
             if solo_ms >= spoken_ms {
                 continue;
             }
@@ -419,8 +370,6 @@ impl MeetingSpeakerEvidence {
                     Some(participant) if solo_ms as f64 >= NAME_SHARE * spoken => {
                         (participant, true)
                     }
-                    // The 1:1's votes are weighed with the cues', so a voice the diarizer merged
-                    // across a join stays unnamed when the two disagree.
                     _ => {
                         let (participant, ms, total) = leader(&tally.all);
                         let clear = total >= min_voted_ms
@@ -435,8 +384,6 @@ impl MeetingSpeakerEvidence {
             .collect()
     }
 
-    /// Whether the decisive roster at `at` shows at least two people besides the local user. Rows
-    /// are a lower bound (Accessibility only sees rows on screen), so any reader can prove this.
     pub(crate) fn group_call_at(&self, at: i64) -> bool {
         let Some((track, _)) = self.decisive() else {
             return false;
@@ -468,7 +415,6 @@ impl MeetingSpeakerEvidence {
         others.max(counted) >= 2
     }
 
-    /// Stored evidence the naming can rely on: times in order and every index in range.
     fn is_well_formed(&self) -> bool {
         [&self.browser, &self.native]
             .into_iter()
@@ -582,7 +528,6 @@ impl MeetingEvidenceTrack {
             self.rosters.push(roster);
         }
 
-        // Accessibility shows no speaking signal on any app anyone has checked; ignore any it sends.
         if browser && let Some(speaking) = &observation.speaking {
             let last = self.cues.last().cloned();
             let fresh = last
@@ -596,7 +541,6 @@ impl MeetingEvidenceTrack {
                     self.participant(id, name, false)
                 })
                 .collect::<Vec<_>>();
-            // While two are lit, whoever was already speaking stays.
             let current = fresh.and_then(|last| last.participant);
             let active = current
                 .filter(|participant| lit.contains(participant))
@@ -636,8 +580,6 @@ fn is_sorted(mut values: impl Iterator<Item = i64>) -> bool {
     })
 }
 
-/// Stored `meetings` entries that parse and are well formed; anything else is dropped rather than
-/// failing the whole speaker context.
 pub(crate) fn parse_meeting_evidence(value: &Value) -> Vec<MeetingSpeakerEvidence> {
     value
         .as_array()
@@ -655,8 +597,6 @@ pub(crate) fn deserialize_meeting_evidence<'de, D: serde::Deserializer<'de>>(
     Ok(parse_meeting_evidence(&value))
 }
 
-/// The stored `meetings` array with `evidence` in place of its capture's entry. A snapshot taken
-/// before a capture ended never replaces the ended one. `None` when nothing should be written.
 pub fn upsert_meeting_evidence(stored: &Value, evidence: &MeetingSpeakerEvidence) -> Option<Value> {
     let mut meetings = parse_meeting_evidence(stored);
     match meetings
@@ -673,14 +613,12 @@ pub fn upsert_meeting_evidence(stored: &Value, evidence: &MeetingSpeakerEvidence
     serde_json::to_value(meetings).ok()
 }
 
-/// A provider voice within one capture: its diarization index within one stream generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct VoiceKey {
     generation: usize,
     speaker_index: Option<i32>,
 }
 
-/// One word of the call, in capture milliseconds.
 #[derive(Debug, Clone)]
 pub(crate) struct VoiceWord {
     pub voice: VoiceKey,
@@ -700,8 +638,6 @@ struct Interval {
     participant: u32,
 }
 
-/// Each interval the word overlaps, with how much. Intervals are in time order and disjoint, so
-/// the first candidate is found by bisection: a long call is named on every render.
 fn overlapping<'a>(
     word: &'a VoiceWord,
     intervals: &'a [Interval],

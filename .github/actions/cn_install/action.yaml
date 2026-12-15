@@ -24,8 +24,6 @@ runs:
         RUNNER_ARCHITECTURE: ${{ runner.arch }}
         RUNNER_OPERATING_SYSTEM: ${{ runner.os }}
       run: |
-        # CrabNebula does not publish checksums, so these project-maintained
-        # pins are verified against its immutable asset-ID URLs before use.
         case "$RUNNER_OPERATING_SYSTEM/$RUNNER_ARCHITECTURE" in
           Linux/X64)
             ASSET_ID="01KVDB8KPSKMQ5X3SJ0ANF6943"

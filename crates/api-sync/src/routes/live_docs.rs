@@ -191,7 +191,6 @@ async fn run_socket(
                     None => break,
                 },
             };
-            // All content, including queued updates and handshake state, crosses this gate.
             match resolve_access(&state, &share_id, &user_id).await {
                 Ok(access) if access.capability == capability => {}
                 _ => break,

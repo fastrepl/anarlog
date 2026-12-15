@@ -307,7 +307,6 @@ test("in-flight upload completing after cloud-sync opt-out enqueues and schedule
   const { objectKey, deletedRequests, dependencies } = createFakePipeline({
     objectId,
     onPromote() {
-      // Simulate user opting out of cloud sync while finalize/promote is in flight.
       db.prepare(
         "UPDATE session_attachments SET cloud_sync_enabled = 0 WHERE id = ?",
       ).run(attachmentId);
@@ -398,7 +397,6 @@ test("in-flight upload completing after tombstone durably enqueues delete and re
     undefined,
   );
 
-  // Advance retry schedule and run another pass: durable delete completes.
   db.prepare(
     "UPDATE attachment_transfer_jobs SET next_attempt_at = '2026-01-01T00:00:00.000Z' WHERE id = ?",
   ).run(pendingDelete.id);
@@ -441,7 +439,6 @@ test("completeMobileAttachmentUpload distinguishes committed from orphaned_by_op
     0,
   );
 
-  // Opted-out completion reports explicit orphaned_by_opt_out_or_delete outcome.
   const optedOut = seedAttachment({ sessionId: "session-opted-out-direct" });
   await mobileAttachmentUploadStore.reconcile();
   const job2 = await mobileAttachmentUploadStore.claimNext();
@@ -494,8 +491,6 @@ test("tombstoning during a ready reservation avoids current-only deletion retrie
     },
     onScheduleDelete(request) {
       deletedRequests.push(request);
-      // Matches createAttachmentBackupClient.scheduleDelete: HTTP 404 (such as
-      // attachment_backup_not_found for unpromoted `ready` backups) returns null.
       if (serverObjectStates.get(request.objectKey) !== "current") {
         return null;
       }
@@ -508,8 +503,6 @@ test("tombstoning during a ready reservation avoids current-only deletion retrie
     },
   });
   dependencies.client.reserve = async () => {
-    // Simulate deleteSession tombstoning the note while reserve() is in flight
-    // for a previously finalized, unpromoted `ready` backup.
     db.prepare(
       "UPDATE session_attachments SET deleted_at = '2026-12-01T00:00:01.000Z' WHERE id = ?",
     ).run(attachmentId);
@@ -543,9 +536,6 @@ test("tombstoning during a ready reservation avoids current-only deletion retrie
     { direction: "upload", phase: "completed", object_key: objectKey },
   ]);
 
-  // If a pre-existing delete job still targets an unpromoted `ready` or already
-  // reaped backup, createAttachmentBackupClient.scheduleDelete converts the
-  // server's 404 into null, which must terminate the delete job cleanly.
   const now = "2026-12-01T00:00:02.000Z";
   db.prepare(
     `INSERT INTO attachment_transfer_jobs (
@@ -652,8 +642,6 @@ test("deactivating the upload runner cancels an in-flight upload without finaliz
       .get(attachmentId);
     assert.equal(activeJob.phase, "transferring");
 
-    // Simulate MobileSyncLifecycle unmounting when setCloudSyncOptIn(false)
-    // remounts the sync boundary with syncEnabled={false}.
     runner.stop();
 
     await waitFor(() => {

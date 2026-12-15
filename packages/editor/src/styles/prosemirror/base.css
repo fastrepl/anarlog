@@ -24,7 +24,6 @@
     margin-top: 0;
   }
 
-  /* focus states */
   &:focus {
     outline: none;
     box-shadow: none;

@@ -22,7 +22,6 @@ macro_rules! common_derives {
     };
 }
 
-// TODO: this is legacy format, but it works, and we already stored them in user db
 common_derives! {
     #[derive(Default)]
     pub struct Word2 {
@@ -117,7 +116,6 @@ common_derives! {
         pub channels: u8,
         #[serde(default = "ListenParams::default_sample_rate")]
         pub sample_rate: u32,
-        // https://docs.rs/axum-extra/0.10.1/axum_extra/extract/struct.Query.html#example-1
         #[serde(default, alias = "language")]
         #[cfg_attr(feature = "openapi", schema(value_type = Vec<String>))]
         pub languages: Vec<anlg_language::Language>,
@@ -129,8 +127,6 @@ common_derives! {
         pub min_speakers: Option<u32>,
         #[serde(default)]
         pub max_speakers: Option<u32>,
-        // Expected speaker count on the local microphone stream only; applied when a
-        // split session opens a separate provider stream per channel.
         #[serde(default)]
         pub mic_num_speakers: Option<u32>,
         #[serde(default)]

@@ -179,11 +179,6 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 if text.is_empty() && words.is_empty() {
                     return vec![];
                 }
-                // When live diarization is active, ElevenLabs sends a separate
-                // `diarized_transcript` right after commit with final speaker IDs.
-                // Keep un-diarized timestamped commits non-final as pending commits so
-                // the diarized follow-up can replace them while open, while checkpoint/stop
-                // still persists the committed words if diarization misses the deadline.
                 let has_speakers = words.iter().any(|w| {
                     w.speaker_id
                         .as_deref()
@@ -241,11 +236,6 @@ impl RealtimeSttAdapter for ElevenLabsAdapter {
                 from_speaker_id,
                 to_speaker_id,
             } => {
-                // Track chained merges in receive order so subsequent frames resolve
-                // merged speaker IDs to the surviving speaker. Retroactively rewriting
-                // already-finalized words requires a dedicated speaker-merge message in
-                // StreamResponse and TranscriptDelta, which the current protocol does
-                // not carry.
                 self.record_speaker_merge(&from_speaker_id, &to_speaker_id);
                 tracing::debug!(
                     from_speaker_id = %from_speaker_id,
@@ -433,10 +423,6 @@ impl ElevenLabsAdapter {
             })
             .collect();
 
-        // Scribe v3 Live partials can mix aligned words with unaligned tokens that
-        // have null timestamps. Omit unaligned partial words from timed words instead
-        // of fabricating 0.0 timestamps, which ChannelState would sort ahead of
-        // earlier speech and promote as duplicates on apply_final.
         let parsed_words: Vec<_> =
             if is_final || matches!(non_final_kind, NonFinalKind::PendingCommit) {
                 let mut last_end = word_tokens
@@ -709,8 +695,6 @@ mod tests {
         assert_eq!(channel.alternatives[0].words[0].word, "Hello");
         assert_eq!(channel.alternatives[0].words[0].speaker, Some(0));
 
-        // Plain committed_transcript and un-diarized committed_transcript_with_timestamps
-        // stay non-final while live diarization is active so the diarized follow-up is not dropped.
         let committed = adapter.parse_response(
             r#"{"message_type":"committed_transcript","segment_index":0,"text":"Hello there."}"#,
         );
@@ -838,7 +822,6 @@ mod tests {
                 )
                 .is_empty()
         );
-        // Cycles are ignored so speaker_0 stays canonical.
         assert!(
             adapter
                 .parse_response(
@@ -861,7 +844,6 @@ mod tests {
         };
         assert_eq!(channel.alternatives[0].words[0].speaker, Some(0));
 
-        // Forked sessions do not inherit speaker merge state from another channel.
         let forked = adapter.fork_session();
         let forked_diarized = forked.parse_response(
             r#"{
@@ -878,7 +860,6 @@ mod tests {
         };
         assert_eq!(channel.alternatives[0].words[0].speaker, Some(2));
 
-        // scribe_v2_realtime keeps finalizing on committed_transcript_with_timestamps.
         let v2_adapter = ElevenLabsAdapter::default();
         let v2_committed = v2_adapter.parse_response(
             r#"{

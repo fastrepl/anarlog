@@ -904,7 +904,6 @@ mod tests {
         let base_url = spawn_mock_tus_server(state.clone()).await;
         let object_key = format!("{USER_ID}/{OBJECT_ID}.anb1");
 
-        // Cancel during initial chunk read in create_upload.
         let initial_cancel = CancellationToken::new();
         let cancel_trigger = initial_cancel.clone();
         let (first_started_tx, first_started_rx) = tokio::sync::oneshot::channel();
@@ -938,7 +937,6 @@ mod tests {
         canceller.await.unwrap();
         assert!(matches!(first_result, Err(Error::Cancelled)));
 
-        // Cancel during subsequent chunk read in patch_next_chunk.
         let patch_cancel = CancellationToken::new();
         let cancel_trigger = patch_cancel.clone();
         let (patch_started_tx, patch_started_rx) = tokio::sync::oneshot::channel();

@@ -56,9 +56,10 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
             | "automatic_updates"
             | "model_catalog_updates"
             | "antigravity_enabled" => value == &Value::Bool(false),
-            "intelligence_disabled" | "auto_start_scheduled_meetings" | "save_recordings" => {
-                value.is_boolean()
-            }
+            "intelligence_disabled"
+            | "auto_start_scheduled_meetings"
+            | "auto_pre_meeting_brief"
+            | "save_recordings" => value.is_boolean(),
             "current_llm_provider" => value.as_str().is_some_and(|s| {
                 matches!(
                     s,
@@ -137,7 +138,6 @@ fn validate(bytes: &[u8]) -> Result<ManagedSettings, sqlx::Error> {
     Ok(doc)
 }
 
-/// Read and validate `managed_settings.json` at `path`, returning an empty map when missing.
 pub fn read_managed_settings(
     path: &std::path::Path,
 ) -> Result<BTreeMap<String, Value>, sqlx::Error> {
@@ -148,8 +148,6 @@ pub fn read_managed_settings(
     }
 }
 
-/// Read policy from the directory containing the actual opened database, on
-/// desktop and mobile alike. Malformed or unreadable policy fails startup.
 pub async fn apply_managed_settings(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let files: Vec<(i64, String, String)> = sqlx::query_as("PRAGMA database_list")
         .fetch_all(pool)
@@ -167,7 +165,6 @@ pub async fn apply_managed_settings(pool: &SqlitePool) -> Result<(), sqlx::Error
         .ok_or_else(invalid)?
         .join("managed_settings.json");
     let mut settings = read_managed_settings(&path)?;
-    // No release reads the legacy key, so lock its URL where the app reads it; the new key wins.
     if let Some(legacy) = settings.get("stt:custom").cloned() {
         settings
             .entry("ai_provider:stt:custom".into())
@@ -195,11 +192,12 @@ mod tests {
     use super::*;
     #[test]
     fn secrets_and_unsafe_values_are_rejected() {
-        assert!(validate(br#"{"schema_version":1,"settings":{"intelligence_disabled":true,"telemetry_consent":false,"model_catalog_updates":false,"antigravity_enabled":false}}"#).is_ok());
+        assert!(validate(br#"{"schema_version":1,"settings":{"intelligence_disabled":true,"telemetry_consent":false,"model_catalog_updates":false,"antigravity_enabled":false,"auto_pre_meeting_brief":false}}"#).is_ok());
         for text in [
             r#"{"schema_version":1,"settings":{"telemetry_consent":true}}"#,
             r#"{"schema_version":1,"settings":{"model_catalog_updates":true}}"#,
             r#"{"schema_version":1,"settings":{"antigravity_enabled":true}}"#,
+            r#"{"schema_version":1,"settings":{"auto_pre_meeting_brief":"off"}}"#,
             r#"{"schema_version":1,"settings":{"api_key":"secret"}}"#,
             r#"{"schema_version":2,"settings":{}}"#,
             r#"{"schema_version":1,"settings":{"audio_retention":"twoWeeks"}}"#,

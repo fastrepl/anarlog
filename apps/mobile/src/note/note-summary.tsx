@@ -25,7 +25,6 @@ import { useProviderAccess } from "@/settings/use-provider-access";
 
 import type { useNoteAudio } from "./use-note-audio";
 
-/** For audio a desktop recorded without transcription, which only it transcribes. */
 export const DESKTOP_TRANSCRIPTION_NOTE =
   "Saved. Transcribe it on desktop to summarize.";
 

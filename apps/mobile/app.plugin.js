@@ -6,7 +6,6 @@ module.exports = function withAnarlogAndroidArchitectures(config) {
       (item) =>
         item.type !== "property" || item.key !== "reactNativeArchitectures",
     );
-    // The bundled CloudSync library does not support 32-bit x86.
     config.modResults.push({
       type: "property",
       key: "reactNativeArchitectures",

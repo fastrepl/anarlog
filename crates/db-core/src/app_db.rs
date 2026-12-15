@@ -1,10 +1,5 @@
-//! How the desktop apps open `app.db`: with the bundled sqlite-sync extension, whose triggers
-//! and migrations synced tables need, and in local-only mode only when the extension can't
-//! load and the database never ran sqlite-sync.
-
 use crate::{Db, DbOpenError, DbOpenOptions, DbStorage};
 
-/// The shipping desktop app's pool size.
 pub const APP_DB_MAX_CONNECTIONS: u32 = 4;
 
 pub fn app_db_open_options(
@@ -21,7 +16,6 @@ pub fn app_db_open_options(
     }
 }
 
-/// Opens the app database without preparing its schema.
 pub async fn open_app_db(storage: DbStorage<'_>, max_connections: u32) -> Result<Db, DbOpenError> {
     match Db::open(app_db_open_options(storage, true, max_connections)).await {
         Ok(db) => Ok(db),
@@ -42,8 +36,6 @@ async fn probe_cloudsync_extension() -> Result<(), DbOpenError> {
     Ok(())
 }
 
-/// The local-only fallback once the extension failed to load, refused for a database that
-/// sqlite-sync initialized.
 pub async fn open_app_db_without_cloudsync(
     storage: DbStorage<'_>,
     max_connections: u32,
@@ -69,9 +61,6 @@ pub async fn open_app_db_without_cloudsync(
     Ok(db)
 }
 
-// App triggers may read the cloudsync_workspace_binding setting; only the
-// extension's own triggers, which reference cloudsync_ tables, mean the
-// database was initialized for sqlite-sync.
 pub async fn database_uses_cloudsync_schema(db: &Db) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT EXISTS(

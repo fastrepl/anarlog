@@ -357,8 +357,6 @@ async function performRetirementPass(sessionId: string): Promise<number> {
         ),
     );
     if (referencedByActiveUpload) continue;
-    // Check in-memory readers synchronously right before deletion so no reader
-    // can acquire this path between the check and unlink.
     if (hasActiveSessionAudioReader(sessionId, filename)) continue;
 
     const file = new File(Paths.document, "sessions", sessionId, filename);

@@ -90,9 +90,6 @@ pub(crate) async fn fetch_identity(
     let proxy = OwnedNangoProxy::new(nango, integration_id.to_string(), connection_id.to_string());
 
     match integration_id {
-        // Calendar access does not include Google profile scopes. The primary
-        // calendar ID is the connected account email and is available with the
-        // existing calendar.readonly scope.
         "google-calendar" => {
             let resp = proxy
                 .get("/calendar/v3/calendars/primary")
@@ -107,7 +104,6 @@ pub(crate) async fn fetch_identity(
             Ok((calendar.id, calendar.summary))
         }
 
-        // https://docs.cloud.google.com/identity-platform/docs/reference/rest/v1/UserInfo
         "google-drive" => {
             let resp = proxy
                 .base_url_override("https://www.googleapis.com")
@@ -144,7 +140,6 @@ pub(crate) async fn fetch_identity(
             Ok((me.email, me.name))
         }
 
-        // https://learn.microsoft.com/en-us/graph/api/user-get
         "outlook" | "microsoft-teams" => {
             let resp = proxy
                 .get("/v1.0/me?$select=mail,userPrincipalName,displayName")

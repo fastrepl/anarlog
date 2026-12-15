@@ -1,6 +1,5 @@
 use serde_json::Value;
 
-/// At most this many events in one batch; the page script sends a few per 200 ms.
 pub const MAX_EVENTS_PER_BATCH: usize = 500;
 const MAX_PARTICIPANTS: usize = 200;
 const MAX_ID_CHARS: usize = 256;
@@ -10,7 +9,6 @@ const MAX_NAME_CHARS: usize = 120;
 pub struct MeetParticipant {
     pub participant_id: String,
     pub display_name: Option<String>,
-    /// `None` when Meet didn't mark the person's own tile.
     pub is_self: Option<bool>,
 }
 
@@ -20,31 +18,20 @@ pub struct MeetSpeaker {
     pub display_name: Option<String>,
 }
 
-/// One reading of the Meet tab, for `anlg_audio::meeting::SpeakerObservation` with source
-/// `BrowserExtension` and platform `GoogleMeet`. Meet's grid shows only visible tiles, so a roster
-/// from it is never complete.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MeetObservation {
-    /// The page's wall clock (`Date.now()`); map with `instant_from_wall_ms`.
     pub at_wall_ms: i64,
     pub participants: Vec<MeetParticipant>,
-    /// Meet's own participant count, including the person, when it shows one.
     pub participant_count: Option<u32>,
-    /// `None`: this reading carries no speaking signal. `Some(vec![])`: Meet lit nobody.
-    /// Only a lit tile is a speaking cue; a name on the roster never is.
     pub speaking: Option<Vec<MeetSpeaker>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CueError {
     TooMany,
-    /// A heartbeat from another call: the tab moved, so none of the batch belongs to this one.
     OtherCall,
 }
 
-/// Turns one link's cue batches into observations, carrying the last roster forward so a speaker
-/// change names who else is visible. A new link starts a new reader: the page script then sends its
-/// speaker, roster and heartbeat afresh.
 #[derive(Debug, Default)]
 pub struct MeetCueReader {
     roster: Vec<MeetParticipant>,
@@ -82,8 +69,6 @@ impl MeetCueReader {
         {
             return Err(CueError::OtherCall);
         }
-        // One tick reports the lit tile before the roster read in the same instant; apply the
-        // roster first so that speaker cue sees who is visible.
         cues.sort_by_key(|cue| match cue {
             Cue::Roster { at, .. } => (*at, 0),
             Cue::Speaker { at, .. } => (*at, 1),

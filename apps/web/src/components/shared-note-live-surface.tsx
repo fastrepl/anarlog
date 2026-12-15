@@ -41,13 +41,6 @@ interface LiveSession {
   flusher: SharedNoteFlushController;
 }
 
-/**
- * Editable shared-note surface bound to the api-sync live document. The CRDT
- * is the source of truth while connected; local edits are additionally
- * flushed into the durable snapshot through the existing web-edit CAS route
- * so desktop clients, previews, and viewers without a live connection keep
- * receiving content.
- */
 export function SharedNoteLiveSurface({
   canCompose,
   excludedAttachmentIds,
@@ -142,8 +135,6 @@ export function SharedNoteLiveSurface({
     return { client, flusher };
   }, [saveAsync, shareId, snapshot]);
 
-  // The session lives for exactly one effect lifetime, so a StrictMode
-  // mount/unmount/mount cycle gets a fresh connection instead of a destroyed one.
   if (sessionRef.current === null) sessionRef.current = createSession();
   const { client, flusher } = sessionRef.current;
 

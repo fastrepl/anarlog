@@ -109,10 +109,7 @@ pub struct SourceState {
     pub(super) audio: Arc<dyn AudioProvider>,
     pub(super) session_id: String,
     capture_id: Option<String>,
-    /// The user's explicit choice; `None` defers to the system default.
     pub(super) mic_device: Option<String>,
-    /// The device the current stream actually opened. Differs from `mic_device` when a Bluetooth
-    /// default input was swapped for a wired one.
     pub(super) active_mic_device: Option<String>,
     pub(super) onboarding: bool,
     pub(super) capture_mic_isolated: bool,
@@ -136,8 +133,6 @@ pub struct SourceActor;
 
 const MAX_CAPTURE_FRAMES_PER_TICK: usize = 4;
 const OUTPUT_ROUTING_POLL_INTERVAL: Duration = Duration::from_secs(2);
-// Only the macOS backend reports which outputs are running; elsewhere the verdict can only move
-// with the default output.
 const POLLS_OUTPUT_ROUTING: bool = cfg!(target_os = "macos");
 
 struct DeviceChangeWatcher {
@@ -218,16 +213,12 @@ fn headphone_only_output() -> bool {
     anlg_audio_device::headphone_only_output().is_some()
 }
 
-// The same mic-isolation verdict `start_source_loop` emits as `MicIsolated`, recomputed
-// for callers that need it without a running source (e.g. listener spawn).
 pub(crate) fn mic_isolated(mic_device: &Option<String>, audio: &dyn AudioProvider) -> bool {
     let mic_swapped =
         mic_device.is_none() && stream::active_mic_device(mic_device.clone(), audio).is_some();
     headphone_only_output() && !mic_swapped
 }
 
-// Holding a Bluetooth headset in HFP/SCO sets the system default input and can also move
-// the default output. Those Core Audio events must not bounce the source we just opened.
 fn device_switch_updates_capture(event: &DeviceSwitch, bluetooth_owns_defaults: bool) -> bool {
     match event {
         DeviceSwitch::DeviceListChanged => false,
@@ -237,9 +228,6 @@ fn device_switch_updates_capture(event: &DeviceSwitch, bluetooth_owns_defaults: 
     }
 }
 
-// A meeting app can start playing through speakers after capture began, flipping the AEC and
-// mic-isolation verdict the streams were opened with. Requiring two consecutive polls keeps a
-// one-off system sound from interrupting capture.
 struct OutputRoutingTracker {
     expected: bool,
     pending: Option<bool>,
@@ -276,7 +264,6 @@ fn capturing_mic_device(st: &SourceState) -> Option<String> {
     }
 }
 
-// The one channel-health transition; any verdict is valid in any state, as helpers re-report.
 fn on_channel(
     st: &mut SourceState,
     channel: CaptureChannel,
@@ -391,8 +378,6 @@ impl Actor for SourceActor {
                 recorder: args.recorder,
             };
 
-            // The watcher's baseline is the verdict the streams opened with, sampled after the
-            // silence stream started, so it cannot read startup skew as a routing change.
             let capture = start_source_loop(&myself, &mut st).await?;
             st._device_watcher = Some(DeviceChangeWatcher::spawn(
                 myself.clone(),
@@ -569,7 +554,6 @@ impl Actor for SourceActor {
                         .as_deref()
                         .is_some_and(|capture| !st.runtime.capture_is_current(capture)) =>
                 {
-                    // Stop ended the recording before its stream opened, so no audio was lost.
                     tracing::info!(%reason, "source_open_failed_after_capture_ended");
                     myself.stop(Some(reason));
                 }
@@ -596,8 +580,6 @@ impl Actor for SourceActor {
         _myself: ActorRef<Self::Msg>,
         st: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
-        // Drop the watcher before the capture stream so restoring the previous default
-        // input cannot be observed as a device_change restart of this source.
         st._device_watcher.take();
         let task = st.stream.take().map(|stream| {
             stream.cancel.cancel();
@@ -692,7 +674,6 @@ mod tests {
                         aec_mic: None,
                     })),
                 ]);
-                // A paused native capture: clock padding only, for longer than the watchdog.
                 let paused = stream::unfold(0, move |sent| async move {
                     tokio::time::sleep(Duration::from_millis(120)).await;
                     (sent < 80).then(|| {
@@ -912,7 +893,6 @@ mod tests {
         handle.await.unwrap();
     }
 
-    /// A runtime whose capture has ended, as it has once Stop begins.
     struct EndedCapture(TestRuntime);
 
     impl anlg_storage::StorageRuntime for EndedCapture {
@@ -943,7 +923,6 @@ mod tests {
         fn emit_data(&self, _event: SessionDataEvent) {}
     }
 
-    /// Audio that refuses to open, as the meeting router does for a capture that has ended.
     struct RefusedAudio;
 
     impl AudioProvider for RefusedAudio {
@@ -1063,7 +1042,6 @@ mod tests {
                 break;
             }
         }
-        // Nine and a half seconds of Gap padding: never reported as an unavailable capture.
         let deadline = tokio::time::Instant::now() + Duration::from_millis(9_500);
         while let Ok(Some(event)) = tokio::time::timeout_at(deadline, error_rx.recv()).await {
             if let SessionErrorEvent::AudioError { error, .. } = event {
@@ -1247,7 +1225,6 @@ mod tests {
             progress_tx,
             error_tx: None,
         });
-        // Recording tests share the production writer limit; wait for a fixture slot.
         let (recorder, recorder_handle) = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 match Actor::spawn(
@@ -1511,7 +1488,6 @@ mod tests {
     #[tokio::test]
     async fn capturing_mic_device_over_all_health_combinations() {
         use ChannelHealth::{Failed, Opening, Ready};
-        // Whether the opened mic counts as capturing, before the channel mode is considered.
         let mic_capturing = [
             (Opening, Opening, true),
             (Opening, Ready, false),

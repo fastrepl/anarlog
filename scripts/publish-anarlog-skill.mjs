@@ -2,10 +2,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-// skills/anarlog/SKILL.md is the sole authored workflow. This script
-// deterministically publishes docs/skill.md from it, rewriting only the
-// package-relative reference links to their public documentation URLs, so any
-// other drift between the two files fails CI (--check).
 export const CANONICAL_SKILL_PATH = "skills/anarlog/SKILL.md";
 export const PUBLISHED_SKILL_PATH = "docs/skill.md";
 export const PLUGIN_PACKAGE_MIRRORS = [

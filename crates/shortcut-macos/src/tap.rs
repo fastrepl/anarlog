@@ -21,9 +21,7 @@ pub enum TapError {
 
 #[derive(Debug, Clone, Copy)]
 pub enum TapEvent {
-    /// A key press or a modifier change; `key` is set only for a press.
     Key(KeyEvent),
-    /// A key release, with its key code.
     KeyUp(KeyEvent),
     MouseClick,
 }

@@ -15,8 +15,6 @@ const DEFAULT_API_BASE: &str = "https://openrouter.ai/api/v1";
 const DEFAULT_MODEL: &str = "openai/gpt-transcribe";
 const TRANSCRIPTION_PATH: &str = "audio/transcriptions";
 
-/// Ids OpenRouter no longer serves, with the same provider's successor, so a
-/// saved selection keeps transcribing instead of failing upstream.
 const RETIRED_MODELS: &[(&str, &str)] = &[
     ("x-ai/grok-stt-1.0", "x-ai/grok-stt-2.0"),
     (
@@ -32,13 +30,10 @@ fn current_model(model: &str) -> &str {
         .map_or(model, |(_, successor)| successor)
 }
 
-// App attribution per https://openrouter.ai/docs/app-attribution
 const APP_REFERER: &str = "https://anarlog.so";
 const APP_TITLE: &str = "Anarlog";
 const APP_CATEGORIES: &str = "writing-assistant,personal-agent";
 
-// Shared with `openai_compatible_batch::transcribe`, whose multipart path
-// also serves non-OpenRouter providers and so must gate this explicitly.
 pub(crate) fn with_attribution_headers(
     builder: reqwest_middleware::RequestBuilder,
 ) -> reqwest_middleware::RequestBuilder {
@@ -123,23 +118,11 @@ impl BatchSttAdapter for OpenRouterAdapter {
     }
 }
 
-/// A `provider.options.<slug>` passthrough request, per
-/// https://openrouter.ai/docs/api/api-reference/stt/create-transcription and
-/// https://openrouter.ai/docs/guides/overview/multimodal/stt. Only reachable
-/// through OpenRouter's JSON `input_audio` body — the multipart/form-data
-/// variant has no `provider` field at all.
 struct ProviderOptionsRequest {
     options: serde_json::Map<String, serde_json::Value>,
-    /// Speaker labels only appear on segments/words when the response asks
-    /// for them, so diarization needs `verbose_json` + word timestamps.
     needs_verbose_json: bool,
 }
 
-/// Maps an OpenRouter model id to the provider-specific request needed to get
-/// a feature that has no OpenRouter-normalized equivalent. Each entry mirrors
-/// a concrete example from OpenRouter's docs rather than guessing at a
-/// provider's field names, since provider integrations vary in which fields
-/// they forward silently versus reject outright.
 fn provider_options_for_model(
     model: &str,
     params: &ListenParams,
@@ -172,11 +155,6 @@ fn provider_options_for_model(
                 || params.min_speakers.is_some()
                 || params.max_speakers.is_some() =>
         {
-            // Mirrors the direct xAI adapter's own gating and field name
-            // (crates/owhisper-client/src/adapter/xai/batch.rs), which xAI
-            // documents as `diarize` at
-            // https://docs.grok.com/developers/model-capabilities/audio/speech-to-text;
-            // only enable it once we know how many speakers to expect.
             let mut options = serde_json::Map::new();
             options.insert("xai".to_string(), serde_json::json!({ "diarize": true }));
             Some(ProviderOptionsRequest {
@@ -184,11 +162,6 @@ fn provider_options_for_model(
                 needs_verbose_json: true,
             })
         }
-        // Deepgram always turns diarization on for this codebase's direct
-        // integration too (crates/owhisper-client/src/adapter/deepgram/callback.rs),
-        // and the docs list `diarize` as one of Deepgram's allowlisted
-        // provider.options fields. `deepgram/nova-3` has a single serving
-        // endpoint, so there's no ambiguity about which provider gets it.
         "deepgram/nova-3" => {
             let mut options = serde_json::Map::new();
             options.insert(
@@ -200,13 +173,6 @@ fn provider_options_for_model(
                 needs_verbose_json: true,
             })
         }
-        // NOT `mistralai/voxtral-mini-transcribe`: unlike Mistral's own direct
-        // API, this model as served through OpenRouter rejects
-        // `response_format: "verbose_json"` outright (400: "The selected
-        // model does not support response_format \"verbose_json\""), and
-        // verbose_json is the only way this response schema can carry
-        // segment/word speaker data back — so there is no way to retrieve
-        // diarization output for it through this endpoint at all.
         _ => None,
     }
 }
@@ -338,15 +304,8 @@ mod tests {
         for model in [
             "openai/gpt-4o-mini-transcribe",
             "openai/gpt-transcribe",
-            // Keywords do not reroute models outside the known-capable list.
             "google/chirp-3",
-            // xAI only switches to the JSON path on an explicit speaker hint.
             "x-ai/grok-stt-2.0",
-            // Regression guard: this model rejects
-            // response_format=verbose_json outright (confirmed via a live
-            // 400 from OpenRouter), so it must never be routed through the
-            // JSON provider.options path, which would need verbose_json to
-            // carry any diarization data back anyway.
             "mistralai/voxtral-mini-transcribe",
         ] {
             let params = ListenParams {
@@ -432,12 +391,6 @@ mod tests {
     #[tokio::test]
     async fn diarization_routes_through_json_provider_options() {
         for (model, params_extra, option_path) in [
-            // Azure's real diarization is phrase/segment-scoped, not
-            // per-word (see adapter::azure_speech), so the flat top-level
-            // `words` array carries no speaker of its own here — this is
-            // the shape that actually comes back in production, as
-            // opposed to OpenRouter's docs' own admittedly "(abridged)"
-            // example, which duplicates speaker onto both.
             (
                 "microsoft/mai-transcribe-2",
                 ListenParams::default(),
@@ -516,10 +469,6 @@ mod tests {
 
             let words = &response.results.channels[0].alternatives[0].words;
             assert_eq!(words[0].speaker, Some(0));
-            // Must land on the mixed-capture channel, not channel 0
-            // (DirectMic) — the render pipeline treats DirectMic as always
-            // exactly one speaker and collapses every diarized label back
-            // into one there.
             assert_eq!(words[0].channel, crate::adapter::MIXED_CAPTURE_CHANNEL);
             if !is_azure {
                 assert_eq!(words[1].speaker, Some(1));

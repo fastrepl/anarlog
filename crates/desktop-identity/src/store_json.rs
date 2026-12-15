@@ -1,8 +1,3 @@
-//! The desktop app's `<base>/store.json`, in the format `plugins/store2` reads and writes: a
-//! JSON object of scopes, each a JSON-encoded string of an object of keys. The shipping app
-//! keeps onboarding, pinned tabs, recently opened notes, the last seen version and tray
-//! preferences there.
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -30,7 +25,6 @@ impl StoreJson {
         &self.path
     }
 
-    /// `scope`'s `key`; `None` when the file, scope or key is missing, as in store2.
     pub fn get(&self, scope: &str, key: &str) -> std::io::Result<Option<Value>> {
         let Some(store) = self.read()? else {
             return Ok(None);
@@ -42,7 +36,6 @@ impl StoreJson {
         self.update(scope, key, |_| true, value).map(|_| ())
     }
 
-    /// Writes `value` only while `key` still holds `expected`; `false` when it changed.
     pub fn compare_and_set(
         &self,
         scope: &str,
@@ -61,7 +54,6 @@ impl StoreJson {
         value: Value,
     ) -> std::io::Result<bool> {
         let _guard = WRITE_LOCK.lock().unwrap_or_else(|error| error.into_inner());
-        // An unreadable store is left alone, as store2 refuses to load it rather than replace it.
         let mut store = self.read()?.unwrap_or_default();
         let mut object = scope_object(&store, scope)?.unwrap_or_default();
         if !accept(object.get(key)) {
@@ -86,7 +78,6 @@ impl StoreJson {
     }
 }
 
-/// A scope that isn't a string reads as missing, and store2's next write replaces it.
 fn scope_object(
     store: &Map<String, Value>,
     scope: &str,
@@ -110,7 +101,6 @@ mod tests {
 
     use super::*;
 
-    /// A `store.json` as store2 writes it.
     const SHIPPING: &str = r#"{
   "desktop": "{\"OnboardingNeeded2\":false,\"PinnedTabs\":\"[{\\\"type\\\":\\\"contacts\\\",\\\"pinned\\\":true}]\"}",
   "updater2": "{\"AutomaticUpdatesEnabled\":true,\"LastSeenVersion\":\"1.4.35\"}",

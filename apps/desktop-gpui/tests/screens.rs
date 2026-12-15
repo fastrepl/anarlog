@@ -28,6 +28,7 @@ fn main() {
     let Some(out) = std::env::var_os("ANLG_SCREENS_DIR").map(PathBuf::from) else {
         return;
     };
+    unsafe { std::env::set_var("TZ", "UTC") };
     desktop_gpui::platform::os::go_headless();
     std::fs::create_dir_all(&out).unwrap();
     let profile = tempfile::tempdir().unwrap();
@@ -183,6 +184,10 @@ fn main() {
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("header-tabs") {
         header_tabs(&mut cx, window, &runtime, &out);
+        return;
+    }
+    if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("sync-versions") {
+        sync_versions(&mut cx, window, &out);
         return;
     }
     if std::env::var("ANLG_SCREENS_ONLY").as_deref() == Ok("star-prompt") {
@@ -783,14 +788,15 @@ fn settings_pages(
 ) {
     let chrome = if cfg!(target_os = "windows") { 40. } else { 0. };
     for page in [
-        "account",
-        "billing",
+        "profile",
+        "plan",
         "referrals",
         "insights",
         "team",
         "sync",
         "appearance",
         "notifications",
+        "shortcuts",
         "transcription",
         "intelligence",
         "dictation",
@@ -803,6 +809,13 @@ fn settings_pages(
     ] {
         open(cx, window, Route::Settings(page.into()));
         capture(cx, window, out, &format!("settings-{page}"));
+        if page == "shortcuts" {
+            scroll_content(cx, window, -600.);
+            capture(cx, window, out, "settings-shortcuts-scrolled");
+            scroll_content(cx, window, -1200.);
+            capture(cx, window, out, "settings-shortcuts-end");
+            scroll_content(cx, window, 1800.);
+        }
         if page == "meetings" {
             click(cx, window, 100., chrome + 75.);
             capture(cx, window, out, "settings-search-focused");
@@ -2401,21 +2414,26 @@ fn account_states(
         None,
     );
     for (name, state, page) in [
-        ("account-signed-in", free.clone(), "account"),
-        ("billing-free", free.clone(), "billing"),
+        ("profile-signed-in", free.clone(), "profile"),
+        ("plan-free", free.clone(), "plan"),
         ("sync-free", free.clone(), "sync"),
         ("team-free", free.clone(), "team"),
         ("dictation-free", free.clone(), "dictation"),
-        ("billing-trial", trial, "billing"),
-        ("billing-pro", pro.clone(), "billing"),
+        ("plan-trial", trial, "plan"),
+        ("plan-pro", pro.clone(), "plan"),
+        ("profile-pro", pro.clone(), "profile"),
+        ("app-pro", pro.clone(), "app"),
+        ("shortcuts-pro", pro.clone(), "shortcuts"),
         ("dictation-pro", pro.clone(), "dictation"),
         ("meetings-pro", pro.clone(), "meetings"),
-        ("billing-team-seat", seat.clone(), "billing"),
+        ("privacy-pro", pro.clone(), "privacy"),
+        ("plan-team-seat", seat.clone(), "plan"),
+        ("profile-team-seat", seat.clone(), "profile"),
         ("meetings-team-seat", seat, "meetings"),
     ] {
         cx.update(|cx| account::set(state, cx));
         open(cx, window, Route::Settings(page.into()));
-        if name == "billing-trial" {
+        if name == "plan-trial" {
             capture(cx, window, out, "trial-started");
             click(cx, window, 455., 371.);
             capture(cx, window, out, "trial-reminder");
@@ -2424,6 +2442,11 @@ fn account_states(
         capture(cx, window, out, &format!("settings-{name}"));
     }
     cx.update(|cx| account::set(pro, cx));
+    for page in ["app", "privacy"] {
+        open(cx, window, Route::Settings(page.into()));
+        scroll_content(cx, window, -600.);
+        capture(cx, window, out, &format!("settings-{page}-pro-scrolled"));
+    }
     open(cx, window, Route::Settings("dictation".into()));
     click(cx, window, 817., 222.);
     capture(cx, window, out, "settings-dictation-recording");
@@ -2433,8 +2456,10 @@ fn account_states(
     click(cx, window, 600., 180.);
     capture(cx, window, out, "settings-plan-required");
     cx.update(|cx| account::set(free, cx));
-    open(cx, window, Route::Settings("account".into()));
-    click(cx, window, 842., 148.);
+    open(cx, window, Route::Settings("profile".into()));
+    scroll_content(cx, window, -400.);
+    capture(cx, window, out, "settings-profile-sign-in");
+    click(cx, window, 837., 403.);
     capture(cx, window, out, "settings-account-sign-out");
     click(cx, window, 400., 338.);
     capture(
@@ -3906,6 +3931,76 @@ fn note_windows(
     settle(cx);
 }
 
+fn sync_versions(
+    cx: &mut HeadlessAppContext,
+    window: WindowHandle<ApplicationView>,
+    out: &std::path::Path,
+) {
+    use desktop_gpui::product::{
+        account::{self, Account, Claims, User},
+        cloud::calls::{AccountCloud, SyncState, SyncStatus},
+    };
+    let fake = Arc::new(FakeCloud::default());
+    let now = chrono::Utc::now();
+    let ago = |minutes: i64| (now - chrono::Duration::minutes(minutes)).to_rfc3339();
+    fake.set(
+        "GET /sync/devices",
+        serde_json::json!({"maxDevices": 3,
+            "devices": [
+                {"deviceFingerprint": "fp-macbook-0001", "deviceName": "MacBook Pro", "lastSeenAt": ago(1)},
+                {"deviceFingerprint": "fp-mini-0002", "deviceName": "Mac mini", "lastSeenAt": ago(4)},
+            ],
+            "pendingDevices": []}),
+    );
+    *fake.sync.lock().unwrap() = SyncState {
+        enabled: true,
+        status: SyncStatus {
+            configured: true,
+            running: true,
+            last_sync_at_ms: Some((now.timestamp_millis() - 60_000) as u64),
+            ..SyncStatus::default()
+        },
+        fingerprint: "fp-macbook-0001".into(),
+        ..SyncState::default()
+    };
+    cx.update(|cx| {
+        cx.set_global(AccountCloud(fake.clone()));
+        account::set(
+            Account {
+                user: Some(User {
+                    id: "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b".into(),
+                    email: Some("alex@example.com".into()),
+                    created_at: None,
+                }),
+                claims: Some(Claims {
+                    entitlements: vec!["hyprnote_pro".into()],
+                    subscription_status: Some("active".into()),
+                    current_period_end: Some(account::now() + 20 * 86_400),
+                    ..Claims::default()
+                }),
+                workspaces: Some(vec![].into()),
+                trial_eligible: false,
+                devices: None,
+            },
+            cx,
+        )
+    });
+    open(cx, window, Route::Session(SessionId("s-offsite".into())));
+    capture(cx, window, out, "sync-versions-notice");
+    click(cx, window, KEPT_VERSION_VIEW.0, KEPT_VERSION_VIEW.1);
+    capture(cx, window, out, "sync-versions-view");
+
+    open(cx, window, Route::Settings("app".into()));
+    open(cx, window, Route::Settings("sync".into()));
+    capture(cx, window, out, "sync-versions-settings");
+    cx.update(|cx| {
+        cx.remove_global::<AccountCloud>();
+        account::set(Account::default(), cx);
+    });
+}
+
+const KEPT_VERSION_VIEW: Point = (238., 106.);
+
 fn shoot(cx: &mut HeadlessAppContext, window: AnyWindowHandle, out: &std::path::Path, name: &str) {
     cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
@@ -4158,6 +4253,7 @@ fn teams_and_sync(
 
     let access = format!("get_workspace_access:{northwind}");
     let auto_join = format!("get_workspace_email_auto_join:{northwind}");
+    let domains = format!("list_workspace_domains:{northwind}");
     fake.set(
         &access,
         serde_json::json!([{"workspace_role": "owner", "workspace_tier": "team", "used_seats": 3, "seat_limit": 10,
@@ -4171,21 +4267,54 @@ fn teams_and_sync(
     };
     cx.update(|cx| account::set(account(pro(), tiers(WorkspaceTier::Team)), cx));
     fake.set(&verify, claim("unverified"));
-    for (name, enabled) in [("unverified", false), ("paused", true)] {
+    let advanced = |cx: &mut HeadlessAppContext| {
+        team(cx);
+        scroll_content(cx, window, -4000.);
+        click(cx, window, TEAMS_ADVANCED.0, TEAMS_ADVANCED.1);
+        scroll_content(cx, window, -4000.);
+    };
+    let domain = |name: &str, status: &str| serde_json::json!({"domain": name, "status": status});
+    for (name, enabled, listed) in [
+        ("off", false, vec![]),
+        (
+            "paused",
+            true,
+            vec![domain("northwind.example", "unverified")],
+        ),
+        (
+            "verified",
+            true,
+            vec![domain("northwind.example", "verified")],
+        ),
+        (
+            "two-domains",
+            true,
+            vec![
+                domain("northwind.example", "verified"),
+                domain("northwind.dev", "unverified"),
+            ],
+        ),
+    ] {
         fake.set(
             &auto_join,
             serde_json::json!([{"domain": "northwind.example", "enabled": enabled, "verified": false}]),
         );
-        team(cx);
+        fake.set(&domains, serde_json::Value::Array(listed));
+        advanced(cx);
         capture(cx, window, out, &format!("settings-team-auto-join-{name}"));
     }
+    fake.set(
+        &domains,
+        serde_json::json!([domain("northwind.example", "unverified")]),
+    );
+    advanced(cx);
     click(
         cx,
         window,
         TEAMS_AUTO_JOIN_VERIFY.0,
         TEAMS_AUTO_JOIN_VERIFY.1,
     );
-    scroll_content(cx, window, -280.);
+    scroll_content(cx, window, -4000.);
     capture(cx, window, out, "settings-team-auto-join-record");
     fake.set(
         &access,
@@ -4233,7 +4362,6 @@ fn teams_and_sync(
     *fake.sync.lock().unwrap() = SyncState {
         block: Some(SyncBlock::DeviceLimit),
         health: SyncHealth {
-            conflicted_notes: 2,
             pending_update: 1,
             too_large: 0,
         },
@@ -4266,15 +4394,16 @@ type Point = (f32, f32);
 
 const TEAMS_CLICKS: [(&str, f32, Point, Option<Point>); 6] = [
     ("invite", 0., (826., 413.), None),
-    ("role-menu", 560., (725., 118.), None),
-    ("transfer", 560., (725., 118.), Some((725., 158.))),
-    ("member-menu", 560., (853., 118.), None),
-    ("remove", 560., (853., 118.), Some((773., 158.))),
-    ("cancel-invitation", 560., (853., 232.), Some((773., 304.))),
+    ("role-menu", 453., (725., 118.), None),
+    ("transfer", 453., (725., 118.), Some((725., 158.))),
+    ("member-menu", 453., (853., 118.), None),
+    ("remove", 453., (853., 118.), Some((773., 158.))),
+    ("cancel-invitation", 453., (853., 232.), Some((773., 304.))),
 ];
 const TEAMS_CONTOSO_TAB: Point = (435., 110.);
-const TEAMS_AUTO_JOIN_VERIFY: Point = (281., 542.);
-const TEAMS_DOMAIN: (f32, Point, Point) = (1120., (387., 165.), (281., 205.));
+const TEAMS_ADVANCED: Point = (275., 478.);
+const TEAMS_AUTO_JOIN_VERIFY: Point = (756., 408.);
+const TEAMS_DOMAIN: (f32, Point, Point) = (1013., (387., 165.), (281., 205.));
 const SYNC_CLICKS: [(&str, Point); 3] = [
     ("log", (550., 227.)),
     ("rename", (489., 358.)),

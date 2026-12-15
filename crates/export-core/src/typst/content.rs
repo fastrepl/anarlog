@@ -3,7 +3,6 @@ use crate::ExportInput;
 use super::markdown::markdown_to_typst;
 use super::utils::{escape_typst_literal, escape_typst_string};
 
-// Palette mirrors apps/web/BRAND.md (warm stone scale + brand yellow).
 fn build_preamble() -> String {
     r##"
 #let ink = rgb("#332d23")
@@ -144,7 +143,6 @@ fn build_cover_page(
     let mut cover = String::new();
 
     cover.push_str("#page(margin: 0pt, header: none, footer: none, fill: white)[\n");
-    // Warm wash + dotted grid over the top of the cover.
     cover.push_str(
         "  #place(top + left, rect(width: 100%, height: 34%, fill: gradient.linear(brand-yellow, white, dir: ttb)))\n",
     );

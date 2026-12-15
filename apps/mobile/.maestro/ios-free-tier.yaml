@@ -4,7 +4,6 @@ tags:
   - ios
   - mock-backend
 ---
-# Needs mock-backend.mjs on localhost:8787 and a build pointed at it.
 - launchApp:
     clearState: true
 - extendedWaitUntil:
@@ -15,7 +14,6 @@ tags:
     id: existing-account
 - tapOn:
     id: sign-in-email
-# ASWebAuthenticationSession asks before opening the sign-in page.
 - extendedWaitUntil:
     visible: Continue
     timeout: 15000
@@ -52,9 +50,7 @@ tags:
 - tapOn: Transcription provider
 - assertVisible: Needs Pro\. (Choose On device or set up|Set up) a provider below\.
 - takeScreenshot: free-transcription-provider
-# The Pro purchase page redirects to Account on iOS.
 - openLink: anarlog-dev://settings/pro
-# iOS asks before an outside link opens the app.
 - extendedWaitUntil:
     visible: Open in “Anarlog Dev”\?
     timeout: 10000

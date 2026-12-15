@@ -105,7 +105,6 @@ pub fn bundled_extension_path() -> Result<PathBuf, Error> {
         any(target_arch = "aarch64", target_arch = "arm", target_arch = "x86_64")
     ))]
     {
-        // Android resolves this inside the app's native library namespace, including APKs.
         Ok(PathBuf::from("libcloudsync.so"))
     }
 

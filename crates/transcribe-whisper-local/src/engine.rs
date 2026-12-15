@@ -4,11 +4,8 @@ use anlg_transcribe_core::{Engine, EngineError, TARGET_SAMPLE_RATE, Window, Wind
 
 use crate::service::{build_model_with_languages, load_model};
 
-/// The batch service's speech chunks are at most 25 s.
 const MAX_WINDOW_SAMPLES: usize = TARGET_SAMPLE_RATE as usize * 25;
 
-/// whisper.cpp behind the transcription engine contract in `transcribe-core`, loaded in
-/// process. The local server doesn't route through it yet; the conformance checks do.
 pub struct WhisperEngine {
     model: anlg_whisper_local::Whisper,
 }
@@ -39,8 +36,6 @@ impl Engine for WhisperEngine {
             .model
             .transcribe(window.samples)
             .map_err(|error| EngineError(error.to_string()))?;
-        // The model decodes without timestamps as one segment, so a segment's bounds are the
-        // 30 s decoder window rather than when its words were said; report no timings.
         Ok(WindowText {
             text: segments
                 .iter()

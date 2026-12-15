@@ -112,7 +112,6 @@ impl RealtimeSttAdapter for WisprFlowAdapter {
         }
         state.pending.drain(..complete);
         state.packets += packets.len();
-        // Wispr's quickstart labels raw PCM16 packets as "wav" (no WAV header).
         Message::Text(
             json!({
                 "type": "append", "position": position,

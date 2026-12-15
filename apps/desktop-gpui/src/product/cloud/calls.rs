@@ -71,7 +71,6 @@ pub struct SyncStatus {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SyncHealth {
-    pub conflicted_notes: u32,
     pub pending_update: u32,
     pub too_large: u32,
 }

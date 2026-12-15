@@ -32,6 +32,7 @@ pub(crate) const GENERAL_SETTINGS_KEYS: &[&str] = &[
     "automatic_updates",
     "auto_join_scheduled_meetings",
     "auto_start_scheduled_meetings",
+    "auto_pre_meeting_brief",
     "auto_stop_meetings",
     "floating_bar_enabled",
     "show_app_in_dock",
@@ -94,6 +95,7 @@ pub struct PreferencesView {
     status: Option<String>,
     active: bool,
     pub(super) lock_available: bool,
+    pub(super) dictation_access_missing: Vec<crate::platform::permissions::Permission>,
     pub(super) authenticating: bool,
     pub(super) microphones: Vec<String>,
     pub(super) shortcut_capture: Option<ShortcutCapture>,
@@ -209,6 +211,7 @@ impl PreferencesView {
             status: None,
             active: true,
             lock_available: false,
+            dictation_access_missing: Vec::new(),
             authenticating: false,
             microphones: Vec::new(),
             shortcut_capture: None,
@@ -553,6 +556,9 @@ impl PreferencesView {
         }
         if section == "privacy" {
             self.lock_available = crate::platform::device_auth::available(cx);
+        }
+        if section == "dictation" {
+            self.dictation_access_missing = missing_dictation_access();
         }
         if section == "todo" {
             self.load_ticket(cx);
@@ -1307,6 +1313,21 @@ fn camera_background_from_value(value: &str) -> CameraBackground {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn missing_dictation_access() -> Vec<crate::platform::permissions::Permission> {
+    use crate::platform::permissions::{NativePermissions, Permission, Status};
+    let permissions = NativePermissions::new(std::sync::Arc::new(anlg_audio_actual::ActualAudio));
+    [Permission::Microphone, Permission::Accessibility]
+        .into_iter()
+        .filter(|permission| matches!(permissions.check(*permission), Status::Denied(_)))
+        .collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn missing_dictation_access() -> Vec<crate::platform::permissions::Permission> {
+    Vec::new()
+}
+
 impl Drop for PreferencesView {
     fn drop(&mut self) {
         self.cancellation.cancel();
@@ -1319,6 +1340,7 @@ impl Render for PreferencesView {
         let page = match self.section {
             "app" => self.general(window, cx),
             "notifications" => self.notifications(window, cx),
+            "shortcuts" => self.shortcuts(window, cx),
             "meetings" => self.meetings(window, cx),
             "privacy" => self.privacy(window, cx),
             "dictation" => self.dictation(window, cx),

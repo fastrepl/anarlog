@@ -96,7 +96,6 @@ pub(super) async fn export_e2ee_workspace_snapshot_with_max_bytes(
         let Some(seq) = u64::try_from(sequence).ok().filter(|&s| s > 0) else {
             return Err(E2eeReplicaError::InvalidRow);
         };
-        // Defer snapshot export if a concurrent merge committed records ahead of cursor.
         if seq > cursor {
             return Ok(None);
         }
@@ -297,8 +296,6 @@ pub async fn import_e2ee_workspace_snapshot_cancellable(
                     &record.payload,
                 )
                 .await?;
-                // `e2ee_records` matches the retained witness winner; leave `e2ee_replica_pending`
-                // intact so hydration materializes domain rows on the next apply pass.
                 sqlx::query("DELETE FROM e2ee_witness_repair_pending WHERE record_id = ?")
                     .bind(&record.record_id)
                     .execute(&mut *transaction)

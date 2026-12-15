@@ -74,7 +74,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, radius, theme},
+        theme::{TITLE_SIZE, Theme, radius, theme},
     },
 };
 use export_modal::{ExportEvent, ExportModal};
@@ -282,6 +282,7 @@ struct Details {
     folder_path: Arc<str>,
     folder_id: Option<Arc<str>>,
     memo: (String, String),
+    memo_brief: Option<String>,
     event_ended: bool,
     has_transcript: bool,
     summaries: Vec<DocumentSnapshot>,
@@ -477,6 +478,7 @@ fn summary_document_has_body(mut document: Value, title: &str) -> bool {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum MenuAction {
     MeetingInfo,
+    RegenerateBrief,
     MoveTo,
     VersionHistory,
     Listen { start: bool },
@@ -691,6 +693,7 @@ impl NoteView {
             TextInput::new(title_placeholder, cx)
                 .inline()
                 .breadcrumb()
+                .text_size(TITLE_SIZE)
                 .label(title_label)
         });
         let input = cx.subscribe_in(&title, window, |this, _, event, window, cx| {
@@ -735,6 +738,7 @@ impl NoteView {
             }),
             cx.observe_global::<MeetingServices>(|this, cx| this.load_audio(cx)),
             cx.observe_global::<NoteHolds>(|this, cx| this.hold_title(cx)),
+            cx.observe_global::<super::automation_runner::PreparingBrief>(|_, cx| cx.notify()),
             cx.observe_global::<account::Account>(|this, cx| this.load_active_share(cx)),
             cx.observe_global::<SharedNotesSynced>(|this, cx| this.load_active_share(cx)),
             cx.observe(&uploads, |this, _, cx| this.sync_batch(cx)),
@@ -752,6 +756,7 @@ impl NoteView {
                     if this.session_id() == Some(session) && this.view != Some(NoteTab::Transcript)
                     {
                         this.view = None;
+                        this.close_kept_version(cx);
                         cx.notify();
                     }
                 }
@@ -1697,7 +1702,8 @@ impl NoteView {
                EXISTS (SELECT 1 FROM transcripts t WHERE t.session_id = s.id AND t.deleted_at IS NULL
                  AND CASE WHEN json_valid(t.words_json) THEN json_array_length(t.words_json) ELSE 0 END > 0
                ) AS has_transcript,
-               (SELECT json_object('body', m.body, 'body_format', m.body_format)
+               (SELECT json_object('body', m.body, 'body_format', m.body_format,
+                  'generation_metadata_json', m.generation_metadata_json)
                 FROM session_documents m WHERE m.session_id = s.id AND m.kind = 'note'
                   AND m.deleted_at IS NULL
                 ORDER BY m.id = m.session_id DESC, m.created_at, m.id LIMIT 1
@@ -1807,6 +1813,10 @@ impl NoteView {
                 memo["body"].as_str().unwrap_or_default().to_owned(),
                 memo["body_format"].as_str().unwrap_or_default().to_owned(),
             ),
+            memo_brief: memo["generation_metadata_json"]
+                .as_str()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|metadata| metadata["pre_meeting_brief"].as_str().map(str::to_owned)),
             summary_meta,
             event_text: format!(
                 "{} {}",
@@ -2175,12 +2185,20 @@ impl NoteView {
         .disabled(self.always_on_top.is_none());
         always_on_top.checked = self.always_on_top == Some(true);
         menu_rows(vec![
-            vec![
+            std::iter::once(MenuItem::new(
+                MeetingInfo,
+                "editor/Calendar04Icon.svg",
+                crate::i18n::t("Meeting info", cx),
+            ))
+            .chain(self.regenerate_brief_row(cx).map(|disabled| {
                 MenuItem::new(
-                    MeetingInfo,
-                    "editor/Calendar04Icon.svg",
-                    crate::i18n::t("Meeting info", cx),
-                ),
+                    RegenerateBrief,
+                    "editor/SparkleIcon.svg",
+                    crate::i18n::t("Regenerate brief", cx),
+                )
+                .disabled(disabled)
+            }))
+            .chain([
                 MenuItem::new(
                     MoveTo,
                     "workspace/Folder01Icon.svg",
@@ -2191,7 +2209,8 @@ impl NoteView {
                     "editor/HistoryIcon.svg",
                     crate::i18n::t("Version history", cx),
                 ),
-            ],
+            ])
+            .collect(),
             std::iter::once(
                 MenuItem::new(Listen { start: !live }, listen_icon, listen_label)
                     .disabled(self.mode == SessionMode::Finalizing),
@@ -2776,6 +2795,7 @@ impl NoteView {
             MenuAction::OpenWindow => cx.emit(NoteEvent::Request(OpenNote::Window(id))),
             MenuAction::FloatingPanel => cx.emit(NoteEvent::OpenFloatingPanel),
             MenuAction::VersionHistory => self.open_history(window, cx),
+            MenuAction::RegenerateBrief => self.regenerate_brief(cx),
             MenuAction::Delete => {
                 if self.versions.is_busy() {
                     self.message =
@@ -2808,6 +2828,7 @@ impl NoteView {
     fn select_tab(&mut self, tab: NoteTab, cx: &mut Context<Self>) {
         if self.view.as_ref() != Some(&tab) {
             self.find.update(cx, |find, cx| find.close(cx));
+            self.close_kept_version(cx);
         }
         self.view = Some(tab);
         cx.notify();
@@ -2819,7 +2840,9 @@ impl NoteView {
             self.mode == SessionMode::Active,
             &self.tabs(),
         );
-        self.current.is_some() && self.find_target(&tab).is_some()
+        self.current.is_some()
+            && !(tab == NoteTab::Memos && self.is_viewing_kept_version())
+            && self.find_target(&tab).is_some()
     }
 
     pub(crate) fn find_shortcut(
@@ -3617,7 +3640,7 @@ impl NoteView {
                 };
                 window
                     .text_system()
-                    .shape_line(text.to_owned().into(), px(14.), &[run], None)
+                    .shape_line(text.to_owned().into(), TITLE_SIZE, &[run], None)
                     .width
             };
             let title = self.title.read(cx).buffer.text.clone();
@@ -4300,7 +4323,13 @@ impl Render for NoteView {
             ),
             (body, _) => body,
         };
-        let target = ready.then(|| self.find_target(&current)).flatten();
+        let kept_version = (ready && current == NoteTab::Memos)
+            .then(|| self.kept_version_view(colors, cx))
+            .flatten();
+        let target = (ready && kept_version.is_none())
+            .then(|| self.find_target(&current))
+            .flatten();
+        let body = kept_version.or(body);
         let searchable = target.is_some();
         self.find.update(cx, |find, cx| {
             let replace = target.as_ref().is_some_and(|(_, replace)| *replace);
@@ -4980,13 +5009,18 @@ mod tests {
                 .unwrap()
         };
         let filed = create("Pricing review").summary.id;
-        futures::executor::block_on(super::super::folder_picker::move_notes(
-            &runtime,
-            vec![filed].into(),
-            "Clients".into(),
-            true,
-        ))
-        .unwrap();
+        for folder in (1..=12)
+            .map(|n| format!("Team {n:02}"))
+            .chain(["Clients".into()])
+        {
+            futures::executor::block_on(super::super::folder_picker::move_notes(
+                &runtime,
+                vec![filed.clone()].into(),
+                folder.into(),
+                true,
+            ))
+            .unwrap();
+        }
         let id = create("Quarterly planning").summary.id;
         cx.update(crate::ui::theme::UiFonts::init);
         let (note, cx) =
@@ -5028,6 +5062,14 @@ mod tests {
             "the folder picker {picker:?} covers the menu {menu:?}"
         );
         settle(cx, |cx| cx.debug_bounds("folder-picker:Clients").is_some());
+        assert_eq!(
+            cx.debug_bounds("folder-picker:Clients")
+                .unwrap()
+                .size
+                .height,
+            px(28.),
+            "a list longer than the picker scrolls instead of squeezing its rows"
+        );
         cx.simulate_input("Clients");
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();

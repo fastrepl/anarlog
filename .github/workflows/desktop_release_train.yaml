@@ -1,29 +1,3 @@
-# The desktop release train (the release-train runbook John approved on 2026-12-09).
-#
-# A scheduled run cuts from main. It skips when no user-visible desktop change landed since the
-# newest published desktop release or main CI isn't green, and otherwise pushes the version bump
-# and notes generated from the merged commits' subjects to main and dispatches the release run on that
-# commit. The release run runs desktop_ci.yaml's native jobs with CloudSync rebuilt from source,
-# builds staging and stable through desktop_cd.yaml, installs the stable installers on Windows,
-# macOS and Linux (desktop_install_smoke.yaml), and only then publishes through
-# desktop_publish.yaml and refreshes APT and AUR. desktop_release_watch.yaml checks each release's
-# health six hours later; when it got worse, it holds the train and leaves the release to a person.
-#
-# Rollout gate: every run skips until a release with the quiet updater (QUIET_UPDATER in
-# scripts/desktop-release-train.mjs, null until that release ships) runs on 80% of the desktop users
-# Sentry release health counted in the last 24 hours, so merging this workflow releases nothing.
-#
-# Dry run: `gh workflow run desktop_release_train.yaml --ref main -f dry_run=true` plans without
-# pushing, and checks main CI only when the plan would release, so not while the rollout gate holds.
-# With `-f version=<version main prepares>` added, the release run skips the plan and goes
-# through every gate and desktop_publish.yaml's checks, then stops before the CrabNebula draft, the
-# tag, the GitHub Release, the notes deploy and APT/AUR. Only the plan starts a release run that
-# publishes; one a person dispatches must be a dry run.
-#
-# Cadence: the cron below. Hold: `gh workflow disable desktop_release_train.yaml`, and
-# `gh workflow enable` to lift it; a run that is already going checks the hold again before it
-# pushes to main and before it publishes. Never rerun a train run: publication accepts only first
-# attempts, and the next train starts fresh.
 name: Desktop release train
 run-name: ${{ format('{0}{1}', inputs.version && format('Desktop release {0}', inputs.version) || 'Desktop release train', inputs.dry_run && ' (dry run)' || '') }}
 
@@ -48,7 +22,6 @@ on:
 permissions:
   contents: read
 
-# One queue for plan and release runs, so a plan waits for a release that is still going.
 concurrency:
   group: desktop-release-train
   cancel-in-progress: false
@@ -80,8 +53,6 @@ jobs:
             exit 1
           fi
           node scripts/desktop-release-train.mjs plan
-      # Main CI is the newest push run of each workflow that covers this commit. A failed first
-      # attempt gets one rerun of its failed jobs, for flaky tests; a second failure skips the train.
       - id: ci
         if: ${{ steps.plan.outputs.skip == 'false' }}
         env:
@@ -160,8 +131,6 @@ jobs:
 
           gh auth setup-git
           if ! git push origin "HEAD:refs/heads/main"; then
-            # Main moved while the train ran. Commits that leave the desktop app alone ride along;
-            # a desktop change waits for the next train, after its own CI.
             git fetch origin main
             mapfile -t paths < <(node scripts/desktop-release-train.mjs paths)
             if [[ -n "$(git diff --name-only "$GITHUB_SHA" origin/main -- "${paths[@]}")" ]]; then
@@ -236,7 +205,6 @@ jobs:
             echo "::error::Train releases run only from main, got $GITHUB_REF"
             exit 1
           fi
-          # Only the plan, past the rollout and main-CI gates, starts a release run that publishes.
           if [[ "$DRY_RUN" != "true" && "$GITHUB_TRIGGERING_ACTOR" != "github-actions[bot]" ]]; then
             echo "::error::Only the train's plan starts a release run; rehearse one with -f dry_run=true"
             exit 1
@@ -320,7 +288,6 @@ jobs:
       - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # A skipped job passes a reusable workflow call, so require each native job by name.
           jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
             --jq '.jobs[] | "\(.name)\t\(.conclusion)"')
           for job in gpui_macos gpui_linux js_ci macos_ci windows_ci linux_ci desktop_swift; do
@@ -378,8 +345,6 @@ jobs:
       APT_REPOSITORY_GPG_PRIVATE_KEY: ${{ secrets.APT_REPOSITORY_GPG_PRIVATE_KEY }}
       REPO_GITHUB_TOKEN: ${{ secrets.REPO_GITHUB_TOKEN }}
 
-  # desktop_linux_packages.yaml opens a pull request; the train merges it once its checks pass,
-  # which deploys the APT metadata with the web app.
   merge-linux-packages:
     needs: linux-packages
     runs-on: ubuntu-latest

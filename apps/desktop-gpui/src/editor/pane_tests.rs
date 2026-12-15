@@ -81,17 +81,19 @@ fn fixture(cx: &mut TestAppContext, content: Vec<Value>) -> (Fixture, &mut Visua
     settle(cx, |cx| {
         editor.read_with(cx, |editor, _| editor.model.is_some())
     });
-    let fragment = Document::parse(
-        json!({"type": "doc", "content": content})
-            .to_string()
-            .into(),
-    );
-    editor.update(cx, |editor, cx| {
-        let model = editor.model.as_mut().unwrap();
-        let before = model.revision;
-        let result = model.replace_all(fragment.unwrap());
-        editor.edited(before, result, cx);
-    });
+    if !content.is_empty() {
+        let fragment = Document::parse(
+            json!({"type": "doc", "content": content})
+                .to_string()
+                .into(),
+        );
+        editor.update(cx, |editor, cx| {
+            let model = editor.model.as_mut().unwrap();
+            let before = model.revision;
+            let result = model.replace_all(fragment.unwrap());
+            editor.edited(before, result, cx);
+        });
+    }
     frame(cx);
     let fixture = Fixture {
         harness,
@@ -1528,6 +1530,85 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
 }
 
 #[gpui::test]
+fn focused_blank_editor_takes_a_remote_revision_but_focused_text_defers_it(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |e, _| e.take_remote_revisions_when_blank());
+    let remote = |editor: &Entity<EditorPane>, cx: &mut VisualTestContext, at: &str, text: &str| {
+        let mut snapshot = editor.read_with(cx, |e, _| e.init.document.clone());
+        snapshot.observed_seq = None;
+        snapshot.updated_at = at.into();
+        snapshot.body = json!({"type": "doc", "content": [paragraph(text)]})
+            .to_string()
+            .into();
+        snapshot
+    };
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    editor.update_in(cx, |e, window, cx| e.focus.focus(window, cx));
+    frame(cx);
+
+    let brief = remote(&editor, cx, "2099-01-01T00:00:01.000Z", "Prepared brief");
+    editor.update_in(cx, |e, window, cx| {
+        e.apply_external_revision(brief, window, cx)
+    });
+    settle(cx, |cx| texts(&editor, cx) == ["Prepared brief"]);
+    assert_eq!(editor.read_with(cx, |e, _| e.message.clone()), "");
+
+    let newer = remote(&editor, cx, "2099-01-01T00:00:02.000Z", "Remote rewrite");
+    editor.update_in(cx, |e, window, cx| {
+        e.apply_external_revision(newer, window, cx)
+    });
+    frame(cx);
+    cx.run_until_parked();
+    assert_eq!(texts(&editor, cx), ["Prepared brief"]);
+    assert!(editor.read_with(cx, |e, _| {
+        e.message.starts_with("A remote revision is available")
+    }));
+}
+
+#[gpui::test]
+fn a_memo_cleared_by_hand_keeps_deferring_remote_revisions_while_focused(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture(cx, vec![]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |e, _| e.take_remote_revisions_when_blank());
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    editor.update_in(cx, |e, window, cx| {
+        e.focus.focus(window, cx);
+        for text in ["My agenda", ""] {
+            let model = e.model.as_mut().unwrap();
+            let before = model.revision;
+            let result = model.replace_all_plain_text(text);
+            e.edited(before, result, cx);
+        }
+    });
+    let flushed = editor.update(cx, |e, _| e.flush());
+    block_on(flushed).unwrap().unwrap();
+    settle(cx, |cx| {
+        editor.read_with(cx, |e, _| !e.is_dirty() && e.is_pristine())
+    });
+
+    let mut remote = editor.read_with(cx, |e, _| e.init.document.clone());
+    remote.observed_seq = None;
+    remote.updated_at = "2099-01-01T00:00:01.000Z".into();
+    remote.body = json!({"type": "doc", "content": [paragraph("Prepared brief")]})
+        .to_string()
+        .into();
+    editor.update_in(cx, |e, window, cx| {
+        e.apply_external_revision(remote, window, cx)
+    });
+    frame(cx);
+    cx.run_until_parked();
+    assert_eq!(texts(&editor, cx), [""]);
+    assert!(editor.read_with(cx, |e, _| {
+        e.message.starts_with("A remote revision is available")
+    }));
+}
+
+#[gpui::test]
 fn cut_after_select_all_and_shift_left_removes_leading_image_consistently(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(
         cx,
@@ -2953,6 +3034,42 @@ fn tab_reaches_offscreen_attachment_backup_switch_and_traverses_table_cell_attac
             })
             .is_some_and(|handle| cx.update(|window, _| handle.is_focused(window)))
     });
+}
+
+#[gpui::test]
+fn external_editors_leave_dropped_recordings_alone(cx: &mut TestAppContext) {
+    cx.update(crate::ui::theme::UiFonts::init);
+    let directory = tempfile::tempdir().unwrap();
+    let (runtime, ready) = RuntimeHandle::start(Profile {
+        database: directory.path().join("external.sqlite"),
+    })
+    .unwrap();
+    block_on(ready.receive()).unwrap();
+    let doc = Document::parse(
+        json!({"type": "doc", "content": [paragraph("Prompt")]})
+            .to_string()
+            .into(),
+    )
+    .unwrap();
+    let context = LaneContext {
+        runtime: runtime.clone(),
+    };
+    let (editor, cx) = cx.add_window_view(|window, cx| {
+        EditorPane::external(context, doc, false, cx.focus_handle(), window, cx)
+    });
+    let recording = directory.path().join("call.m4a");
+    std::fs::write(&recording, b"audio").unwrap();
+    let photo = directory.path().join("photo.png");
+    std::fs::write(&photo, b"\x89PNG\r\n\x1a\n").unwrap();
+    editor.update_in(cx, |editor, window, cx| {
+        editor.drop_files(&[photo, recording], window, cx)
+    });
+    cx.run_until_parked();
+    let session = editor.read_with(cx, |editor, _| editor.init.session_id.clone());
+    let uploads = cx.update(|_, cx| crate::meeting::upload::Uploads::global(cx));
+    assert!(uploads.read_with(cx, |uploads, _| uploads.job(&session).is_none()));
+    drop(editor);
+    block_on(runtime.shutdown()).unwrap();
 }
 
 #[gpui::test]

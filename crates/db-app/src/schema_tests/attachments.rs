@@ -648,8 +648,6 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
             .unwrap();
     assert_eq!(delete_phase, "completed");
 
-    // An already-attempted retry_wait delete job may have scheduled a server deletion, so
-    // re-enabling sync must leave it retryable for the runner to cancel explicitly.
     let attempted_delete_phase: String = sqlx::query_scalar(
         "SELECT phase FROM attachment_transfer_jobs WHERE id = 'job-del-attempted'",
     )
@@ -667,7 +665,6 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
     .unwrap();
     assert_eq!(upload_jobs, 1);
 
-    // Enabling again after a terminal upload failure (e.g. quota) retries with a fresh job.
     sqlx::query(
         "UPDATE attachment_transfer_jobs SET phase = 'failed', last_error = 'HTTP 507'
          WHERE attachment_id = 'att-local' AND direction = 'upload'",
@@ -696,7 +693,6 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
     .await
     .unwrap();
 
-    // Simulate uploaded attachment, then disable cloud sync.
     sqlx::query(
         "UPDATE session_attachments
          SET cloud_object_key = 'private/obj-1', storage_kind = 'cloud_backed'
@@ -737,7 +733,6 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
     .unwrap();
     assert_eq!(queued_deletes, 1);
 
-    // Cloud-only absent attachment schedules preservation download when disabling sync.
     sqlx::query(
         "INSERT INTO session_attachments (
             id, workspace_id, session_id, filename, relative_path,
@@ -776,7 +771,6 @@ async fn set_attachment_cloud_sync_enabled_updates_flag_and_transfer_jobs() {
     .unwrap();
     assert_eq!(queued_cloud_deletes, 0);
 
-    // Missing attachment returns false.
     assert!(
         !set_attachment_cloud_sync_enabled(db.pool(), "session-1", "att-missing", true)
             .await
@@ -853,8 +847,6 @@ async fn attachment_local_state_absent_version_migration_is_plain_and_downgrade_
 
     prepare_schema(&db).await.unwrap();
 
-    // Uncataloged rows, ordinary note uploads, and preservation downloads stay blank, while
-    // legacy retention-evicted primary session audio backfills its catalog sha256.
     let states: Vec<(String, String, i64)> = sqlx::query_as(
         "SELECT attachment_id, absent_sha256, pending_unlink
          FROM attachment_local_state
@@ -873,8 +865,6 @@ async fn attachment_local_state_absent_version_migration_is_plain_and_downgrade_
         ]
     );
 
-    // Older builds inserting without specifying `absent_sha256` or `pending_unlink` continue to
-    // succeed via column defaults.
     sqlx::query(
         "INSERT INTO attachment_local_state (attachment_id, session_id, relative_path, availability)
          VALUES ('session-audio:s2', 's2', 'audio.mp3', 'present')",
@@ -898,8 +888,6 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
     .await
     .unwrap();
 
-    // 1. Retention-evicted session_audio with cloud backup: opting out must NOT queue a
-    // preservation download or remote delete, and must fence any active explicit-restore download.
     sqlx::query(
         "INSERT INTO session_attachments (
            id, workspace_id, session_id, filename, relative_path, content_type,
@@ -959,7 +947,6 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
     assert_eq!(dl_phase, "completed");
     assert_eq!(dl_attempt, 2);
 
-    // Re-enabling cloud sync on retention-evicted audio also must NOT enqueue auto-download.
     assert!(
         set_attachment_cloud_sync_enabled(pool, "s-evicted", "session-audio:s-evicted", true)
             .await
@@ -974,9 +961,6 @@ async fn opt_out_of_retention_evicted_audio_skips_download_and_fences_inflight_u
     .unwrap();
     assert_eq!(evicted_after_reenable, 0);
 
-    // 2. Opting out while an upload is active (transferring or finalizing with an object key)
-    // fences the upload without enqueuing orphan deletes: unpromoted reservations expire under
-    // server GC, and promoted `current` backups are shared across devices by `(owner, version_ref)`.
     sqlx::query(
         "INSERT INTO sessions (id, workspace_id, title)
          VALUES ('s-uploading-promoted', 'ws1', 'UploadingPromoted')",
@@ -1078,8 +1062,6 @@ async fn orphan_delete_jobs_for_reserved_keys_survive_opt_out_retries_and_reenab
         .await
         .unwrap();
 
-    // Uncataloged attachment (cloud_object_key == '') with orphan delete jobs for reserved keys,
-    // plus a cataloged attachment (cloud_object_key == job.object_key) to verify normal completion.
     sqlx::query(
         "INSERT INTO session_attachments (
            id, workspace_id, session_id, filename, relative_path, content_type,
@@ -1121,8 +1103,6 @@ async fn orphan_delete_jobs_for_reserved_keys_survive_opt_out_retries_and_reenab
     .await
     .unwrap();
 
-    // 1. Retrying opt-out keeps queued orphan deletes and recreates failed orphan deletes as queued
-    //    (with a fresh job id), while recreating failed cataloged deletes from cloud_object_key.
     assert!(
         set_attachment_cloud_sync_enabled(pool, "s1", "att-orphan", false)
             .await
@@ -1169,8 +1149,6 @@ async fn orphan_delete_jobs_for_reserved_keys_survive_opt_out_retries_and_reenab
         vec![("ws1/cataloged.anb1".to_string(), "queued".to_string())]
     );
 
-    // 2. Re-enabling cloud sync preserves queued orphan deletes and recreates failed orphan deletes,
-    //    while still completing normal unattempted cataloged delete jobs.
     sqlx::query(
         "UPDATE attachment_transfer_jobs
          SET phase = 'failed'

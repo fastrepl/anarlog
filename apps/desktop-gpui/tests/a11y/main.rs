@@ -350,13 +350,17 @@ impl Harness {
     }
 
     pub fn scroll(&self, y: f32) {
+        self.scroll_at(point(px(600.), px(300.)), y);
+    }
+
+    pub fn scroll_at(&self, position: gpui::Point<gpui::Pixels>, y: f32) {
         let window: AnyWindowHandle = self.window.into();
         self.app.update(|cx| {
             cx.update_window(window, |_, window, cx| {
                 window.draw(cx).clear(cx);
                 window.dispatch_event(
                     gpui::PlatformInput::Scroll(gpui::ScrollEvent {
-                        position: point(px(600.), px(300.)),
+                        position,
                         delta: gpui::ScrollDelta::Pixels(point(px(0.), px(y))),
                         modifiers: gpui::Modifiers::default(),
                         touch_phase: gpui::TouchPhase::Moved,

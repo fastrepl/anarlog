@@ -16,8 +16,6 @@ pub struct GenerationMetadata {
     pub cost: Option<f64>,
 }
 
-// Bounds the partial-frame buffer so a malformed stream without newlines
-// cannot grow it indefinitely; analytics parsing is best-effort.
 const MAX_PENDING_STREAM_BYTES: usize = 1024 * 1024;
 
 pub struct StreamAccumulator {
@@ -51,8 +49,6 @@ impl StreamAccumulator {
         self.pending.extend_from_slice(chunk);
     }
 
-    // Splitting at b'\n' is UTF-8 safe: continuation bytes are >= 0x80, so a
-    // newline byte can never be part of a multibyte character.
     pub(crate) fn next_complete_line(&mut self) -> Option<Vec<u8>> {
         let newline = self.pending.iter().position(|byte| *byte == b'\n')?;
         let mut line: Vec<u8> = self.pending.drain(..=newline).collect();
@@ -106,8 +102,6 @@ pub trait Provider: Send + Sync {
 
     fn parse_stream_chunk(&self, chunk: &[u8], accumulator: &mut StreamAccumulator);
 
-    // Called once after the upstream stream ends so providers can parse data
-    // buffered from a final frame that arrived without a trailing newline.
     fn finish_stream(&self, accumulator: &mut StreamAccumulator) {
         let _ = accumulator;
     }

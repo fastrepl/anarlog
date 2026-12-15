@@ -126,7 +126,7 @@ Every failure event (`session_start_failed`, `recording_failed`, `transcription_
 | `notification_dismissed`, `notification_timed_out` | `source_type` | Notification closed |
 | `collapsed_confirm`, `expanded_accept`, `option_selected`, `dismiss`, `collapsed_timeout`, `footer_action` | | 1.x notification names, sent alongside `notification_*` |
 | `tab_opened` | `view` | Tab opened |
-| `settings_changed` | `autostart`, `automatic_updates`, `auto_join_scheduled_meetings`, `auto_start_scheduled_meetings`, `auto_stop_meetings`, `floating_bar_enabled`, `show_app_in_dock`, `show_tray_icon`, `notification_detect`, `consent_auto_send_chat`, `capture_meeting_chat`, `capture_shared_screens` (each on or off) | A general setting saved |
+| `settings_changed` | `autostart`, `automatic_updates`, `auto_join_scheduled_meetings`, `auto_start_scheduled_meetings`, `auto_pre_meeting_brief`, `auto_stop_meetings`, `floating_bar_enabled`, `show_app_in_dock`, `show_tray_icon`, `notification_detect`, `consent_auto_send_chat`, `capture_meeting_chat`, `capture_shared_screens` (each on or off) | A general setting saved |
 | `paywall_viewed` | `entry_point`, `feature` | Paywall shown |
 | `upgrade_clicked`, `trial_checkout_started` | `target_plan` (the plan being bought), `period`, `source` | Checkout |
 | `trial_flow_skipped` | `reason` | Trial offer skipped |

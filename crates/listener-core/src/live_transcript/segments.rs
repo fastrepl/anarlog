@@ -36,9 +36,6 @@ impl RenderedSegmentState {
         }
     }
 
-    /// Replaces the identity inputs and re-renders the retained window so
-    /// segments already on screen pick up the new names without waiting for
-    /// the next stream response.
     pub(super) fn update_identities(
         &mut self,
         channel_assignments: Vec<IdentityAssignment>,
@@ -93,9 +90,6 @@ impl RenderedSegmentState {
     }
 
     fn render(&mut self) -> Option<LiveTranscriptSegmentDelta> {
-        // Mirrors `render_transcript_segments`: participant channel defaults
-        // are appended after the persisted hints so both paths resolve the
-        // same identity for the same word.
         let assignments = self
             .speaker_assignments
             .iter()

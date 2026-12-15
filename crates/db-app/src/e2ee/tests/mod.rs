@@ -36,7 +36,6 @@ async fn copy_replica(source: &SqlitePool, target: &SqlitePool) {
     }
 }
 
-// Model a field already emitted by Nightly before the compatible-writer rollout.
 async fn seed_nightly_field(
     pool: &SqlitePool,
     workspace_keys: &HashMap<String, anlg_e2ee::WorkspaceKeyring>,

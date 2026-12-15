@@ -116,7 +116,6 @@ export function NoteActionsSheet({
           if (!presented) onClose();
         }}
         onDismiss={() => {
-          // Native share, document pickers, and consent modals need the presenting sheet fully dismissed.
           if (visibleRef.current) return;
           const action = pendingAction.current;
           pendingAction.current = null;

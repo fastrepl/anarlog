@@ -182,12 +182,15 @@ impl Account {
     }
 
     pub fn workspace_tier(&self) -> Option<WorkspaceTier> {
+        self.paid_workspace().map(|workspace| workspace.tier)
+    }
+
+    pub fn paid_workspace(&self) -> Option<&Workspace> {
         self.workspaces
             .iter()
             .flat_map(|workspaces| workspaces.iter())
-            .map(|workspace| workspace.tier)
-            .filter(|tier| *tier != WorkspaceTier::Free)
-            .max()
+            .filter(|workspace| workspace.tier != WorkspaceTier::Free)
+            .max_by_key(|workspace| workspace.tier)
     }
 
     pub fn is_pro(&self, now: i64) -> bool {
@@ -206,6 +209,17 @@ impl Account {
             None if self.billing(now).is_paid || self.billing(now).is_trialing => Tier::Pro,
             None => Tier::Free,
         })
+    }
+
+    pub fn can_change_plan(&self, now: i64) -> bool {
+        let billing = self.billing(now);
+        self.workspaces.is_some()
+            && self.workspace_tier().is_none()
+            && (!billing.is_paid || billing.is_trialing || billing.is_paused)
+    }
+
+    pub fn earns_referral_months(&self) -> bool {
+        (!self.signed_in() || self.workspaces.is_some()) && self.workspace_tier().is_none()
     }
 
     pub fn can_start_trial(&self, now: i64) -> bool {
@@ -422,6 +436,34 @@ mod tests {
     }
 
     #[test]
+    fn plan_changes_are_offered_only_without_a_paid_plan_or_workspace_seat() {
+        let trial = claims(&format!(
+            r#"{{"subscription_status":"trialing","trial_end":{}}}"#,
+            NOW + DAY
+        ));
+        let paused = claims(r#"{"entitlements":["hyprnote_pro"],"subscription_status":"paused"}"#);
+        let pro = claims(r#"{"entitlements":["hyprnote_pro"],"subscription_status":"active"}"#);
+        for (claims, offered) in [
+            (Claims::default(), true),
+            (trial, true),
+            (paused, true),
+            (pro, false),
+        ] {
+            assert_eq!(signed_in(claims, vec![]).can_change_plan(NOW), offered);
+        }
+        let seat = signed_in(Claims::default(), vec![workspace(WorkspaceTier::Team)]);
+        assert!(!seat.can_change_plan(NOW));
+        assert!(!seat.earns_referral_months());
+        assert!(signed_in(Claims::default(), vec![]).earns_referral_months());
+        assert!(Account::default().earns_referral_months());
+        assert_eq!(
+            seat.paid_workspace()
+                .map(|workspace| workspace.name.as_ref()),
+            Some("Acme")
+        );
+    }
+
+    #[test]
     fn signed_out_or_loading_accounts_are_never_pro() {
         let mut account = signed_in(claims(r#"{"entitlements":["hyprnote_pro"]}"#), vec![]);
         account.user = None;
@@ -434,6 +476,8 @@ mod tests {
         };
         assert_eq!(loading.tier(NOW), None);
         assert!(!loading.can_start_trial(NOW));
+        assert!(!loading.can_change_plan(NOW));
+        assert!(!loading.earns_referral_months());
     }
 
     #[test]

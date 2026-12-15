@@ -25,9 +25,6 @@ pub enum AudioDirection {
     Output,
 }
 
-/// Transport type for audio devices.
-///
-/// Used to determine device type and priority.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TransportType {
     BuiltIn,
@@ -39,9 +36,6 @@ pub enum TransportType {
     Unknown,
 }
 
-/// Bluetooth outputs default to "headphone" because most Bluetooth audio on a laptop is, and
-/// popular headphones (Sony WH-*, Bose QC*) carry no headphone keyword in their name. This
-/// denylist catches the common Bluetooth speakers so they keep echo cancellation.
 pub(crate) fn name_suggests_speaker(name: &str) -> bool {
     const SPEAKER_MARKERS: &[&str] = &[
         "speaker",
@@ -66,9 +60,6 @@ pub(crate) fn name_suggests_speaker(name: &str) -> bool {
         .any(|marker| name_lower.contains(marker))
 }
 
-/// Capture endpoints that are not microphones: loopbacks of the output mix and analog or digital
-/// jacks. Opening one instead of a mic records the far end or nothing at all. Generic USB mics
-/// enumerate as "USB Digital Audio" and the like, so a name that says "mic" always wins.
 pub(crate) fn name_suggests_non_microphone(name: &str) -> bool {
     const NON_MIC_MARKERS: &[&str] = &[
         "line in",
@@ -93,7 +84,6 @@ pub(crate) fn name_suggests_microphone(name: &str) -> bool {
     name.to_lowercase().contains("mic")
 }
 
-/// Hands-Free / HFP capture endpoints created after an A2DP→SCO handoff.
 pub(crate) fn name_suggests_hands_free(name: &str) -> bool {
     let name_lower = name.to_lowercase();
     name_lower.contains("hands-free")

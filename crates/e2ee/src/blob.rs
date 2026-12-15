@@ -211,8 +211,6 @@ impl WorkspaceKey {
         Ok(URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes()))
     }
 
-    /// Streams a blob into `destination`. The destination must be discarded if this returns an
-    /// error because source validation completes after the encrypted chunks are written.
     pub fn seal_attachment_blob<R: Read, W: Write>(
         &self,
         context: &AttachmentBlobContext,
@@ -326,8 +324,6 @@ impl WorkspaceKey {
         })
     }
 
-    /// Streams authenticated plaintext into `destination`. Callers must write to a temporary
-    /// destination and discard it on error because the whole-ciphertext digest is verified last.
     pub fn open_attachment_blob<R: Read, W: Write>(
         &self,
         context: &AttachmentBlobContext,

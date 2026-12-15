@@ -210,7 +210,6 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
   findButtonByLabel(tree, "Resume listening").props.onPress();
   assert.equal(closeCalls, 1);
   assert.equal(visible, false);
-  // Must not schedule requestAnimationFrame on iOS; UIKit has not dismissed the modal yet.
   assert.equal(fixture.frames.size, 0);
   flushFrames();
   assert.equal(startCalls, 0);
@@ -220,7 +219,6 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
   tree.props.onDismiss();
   assert.equal(startCalls, 1);
 
-  // Explicit cancel before onDismiss clears the pending callback without wedging future taps.
   visible = true;
   tree = renderSheet(props());
   findButtonByLabel(tree, "Resume listening").props.onPress();
@@ -229,7 +227,6 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
   tree.props.onDismiss();
   assert.equal(startCalls, 1);
 
-  // Re-opening before a stale onDismiss cancels the prior action and ignores the stale dismiss.
   visible = true;
   tree = renderSheet(props());
   findButtonByLabel(tree, "Resume listening").props.onPress();
@@ -239,13 +236,11 @@ test("waits for Modal.onDismiss on iOS before running Resume listening and never
   tree.props.onDismiss();
   assert.equal(startCalls, 1);
 
-  // Subsequent normal selection still works after cancellation and reopen.
   findButtonByLabel(tree, "Resume listening").props.onPress();
   tree = renderSheet(props());
   tree.props.onDismiss();
   assert.equal(startCalls, 2);
 
-  // Unmounting while dismissing drops the pending callback.
   visible = true;
   tree = renderSheet(props());
   findButtonByLabel(tree, "Resume listening").props.onPress();
@@ -283,7 +278,6 @@ test("defers actions via requestAnimationFrame on Android and cancels pending fr
   flushFrames();
   assert.equal(startCalls, 1);
 
-  // Unmounting before the animation frame runs cancels the pending action.
   visible = true;
   tree = renderSheet(props());
   findButtonByLabel(tree, "Folder").props.onPress();
@@ -295,7 +289,6 @@ test("defers actions via requestAnimationFrame on Android and cancels pending fr
 });
 
 test("preserves Stop listening across dismissal even if listening flips to false before dismiss completes", () => {
-  // Fallback Modal sheet on iOS (Modal.onDismiss)
   let visible = true;
   let listening = true;
   let startCalls = 0;
@@ -326,7 +319,6 @@ test("preserves Stop listening across dismissal even if listening flips to false
   assert.equal(stopCalls, 1);
   assert.equal(startCalls, 0);
 
-  // Fallback Modal sheet on Android (requestAnimationFrame)
   resetInstance("android");
   visible = true;
   listening = true;
@@ -344,7 +336,6 @@ test("preserves Stop listening across dismissal even if listening flips to false
   assert.equal(stopCalls, 1);
   assert.equal(startCalls, 0);
 
-  // Native iOS SwiftUI BottomSheet (note-actions-sheet.ios.tsx)
   resetInstance("ios");
   visible = true;
   listening = true;

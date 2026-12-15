@@ -19,7 +19,6 @@ impl NvidiaAdapter {
         languages: &[anlg_language::Language],
         _model: Option<&str>,
     ) -> LanguageSupport {
-        // The selected NIM deployment determines language coverage.
         if languages.len() <= 1 {
             LanguageSupport::Supported {
                 quality: LanguageQuality::NoData,

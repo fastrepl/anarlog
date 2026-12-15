@@ -21,7 +21,6 @@ use anlg_api_error::error_response;
 const TXT_RECORD_LABEL: &str = "_anarlog-challenge";
 const TXT_VALUE_PREFIX: &str = "anarlog-domain-verification=";
 
-/// Resolves a DNS name to its TXT record values, or None when DNS could not answer.
 pub(crate) type TxtLookup =
     Arc<dyn Fn(String) -> BoxFuture<'static, Option<Vec<String>>> + Send + Sync>;
 

@@ -1,8 +1,3 @@
-//! Offline speaker diarization: sliding-window segmentation, masked speaker
-//! embeddings, agglomerative clustering, then reconstruction of who spoke
-//! when. Mirrors the structure of the pyannote.audio 3.1 pipeline, tuned for
-//! CPU batch use after a recording ends.
-
 use anlg_voiceprint::{
     MIN_UNIQUE_MARGIN, MIN_UNIQUE_SCORE, VoiceprintSpeakerKey, cosine_similarity,
     pick_unique_voiceprint_assignments,
@@ -17,37 +12,20 @@ use crate::segmentation::{
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct DiarizationConfig {
-    /// Hop between consecutive 10 s segmentation windows.
     pub step_seconds: f32,
-    /// Clean (non-overlapped) speech a local speaker needs inside a window
-    /// before its embedding is trusted as a clustering anchor.
     pub min_embedding_seconds: f32,
-    /// Speech a local speaker needs inside a window to be embedded at all;
-    /// shorter blips are attached to the nearest cluster instead of dropped.
     pub min_activity_seconds: f32,
-    /// Centroid-linkage cut on unit-normalised embeddings (euclidean).
     pub clustering_threshold: f32,
-    /// Clusters backed by fewer seconds of anchor windows are absorbed by
-    /// their neighbours. Expressed in seconds so it stays meaningful when the
-    /// step changes (pyannote's 12 anchors at a 1 s step).
     pub min_cluster_seconds: f32,
-    /// Drop speaker turns shorter than this after reconstruction.
     pub min_duration_on: f32,
-    /// Bridge same-speaker gaps shorter than this after reconstruction.
     pub min_duration_off: f32,
-    /// Grow the step on long recordings so compute stays bounded.
     pub max_windows: usize,
-    /// Cosine similarity a cluster centroid needs against a known voiceprint
-    /// before that voiceprint is allowed to steer clustering.
     pub known_speaker_min_score: f32,
 }
 
 impl Default for DiarizationConfig {
     fn default() -> Self {
         Self {
-            // 2 s keeps every frame under ~5 overlapping windows so majority
-            // voting suppresses per-window false speech; larger steps trade
-            // accuracy for speed roughly linearly (see eval/PROGRAM.md).
             step_seconds: 2.0,
             min_embedding_seconds: 1.0,
             min_activity_seconds: 0.3,
@@ -61,9 +39,6 @@ impl Default for DiarizationConfig {
     }
 }
 
-/// A voiceprint the caller already trusts (for example a meeting participant
-/// with confirmed exemplars). Used to merge fragmented clusters of the same
-/// voice and to name the resulting speaker.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnownSpeaker {
     pub id: String,
@@ -102,12 +77,8 @@ impl Diarization {
     }
 }
 
-/// Random-access mono 16 kHz audio. Implemented for in-memory buffers; the
-/// batch pipeline implements it over a WAV file so long recordings do not
-/// need to be resident.
 pub trait AudioSource {
     fn sample_count(&mut self) -> Result<usize, crate::Error>;
-    /// Fills `out` with samples starting at `start`, zero-padding past the end.
     fn read(&mut self, start: usize, out: &mut [f32]) -> Result<(), crate::Error>;
 }
 
@@ -140,8 +111,6 @@ pub struct DiarizeRequest<'a> {
     pub bounds: SpeakerBounds,
     pub known_speakers: &'a [KnownSpeaker],
     pub is_cancelled: Option<&'a dyn Fn() -> bool>,
-    /// Called after each window with the fraction of windows processed, so
-    /// callers can keep liveness signals flowing during long recordings.
     pub on_progress: Option<&'a dyn Fn(f32)>,
 }
 
@@ -328,10 +297,6 @@ impl Diarizer {
         (labels, centroids)
     }
 
-    /// Known voiceprints steer the result in two ways: clusters whose best
-    /// match is the same known voice are merged (fragmentation of one voice
-    /// is the most common local-diarization failure), and the survivors are
-    /// named when the match is unique on both sides.
     fn apply_known_speakers(
         &self,
         embeddings: &[WindowEmbedding],
@@ -344,7 +309,6 @@ impl Diarizer {
             return vec![None; centroids.len()];
         }
 
-        // Several exemplars may describe one person; score against the best.
         let mut ids: Vec<&str> = Vec::new();
         for speaker in known {
             if !ids.contains(&speaker.id.as_str()) {
@@ -444,9 +408,6 @@ impl Diarizer {
     }
 }
 
-/// Votes every window's local-speaker activity onto the global frame grid
-/// under its cluster label and turns the majority into speaker turns. Speakers
-/// that end up with no turn are dropped.
 fn reconstruct(
     config: &DiarizationConfig,
     total: usize,
@@ -600,9 +561,6 @@ fn renumber_by_first_appearance(diarization: &mut Diarization) {
     diarization.speakers.sort_by_key(|speaker| speaker.index);
 }
 
-/// Speaker for each `(start, end)` word: the speaker with the largest overlap,
-/// falling back to the nearest turn when the word lies in a gap. `None` only
-/// when there are no segments at all.
 pub fn assign_words(words: &[(f64, f64)], segments: &[SpeakerSegment]) -> Vec<Option<usize>> {
     words
         .iter()
@@ -752,7 +710,6 @@ mod tests {
         let first = diarizer
             .diarize(&mut audio.as_slice(), &DiarizeRequest::default())
             .unwrap();
-        // Two exemplars per person, as a real contact would have.
         let known: Vec<KnownSpeaker> = first
             .speakers
             .iter()

@@ -80,8 +80,6 @@ async function repairInterruptedWav(
     reader.close();
   }
   if (!format) return { status: "invalid" };
-  // Compare complete PCM frames, not raw file size, so a partial-frame
-  // crash on a resumed WAV does not re-transcribe unchanged audio.
   if (
     previousSizeBytes > 0 &&
     WAV_HEADER_BYTES + format.dataBytes <= previousSizeBytes
@@ -112,10 +110,6 @@ async function repairInterruptedWav(
     };
   }
 
-  // Write the frame-aligned WAV to a distinct final filename instead of
-  // overwriting the interrupted source in place: Expo's overwrite move removes
-  // the destination before moving on iOS, which can lose the recording if
-  // interrupted or if the move fails.
   const repairedFilename = `audio-recovered-${id()}.wav`;
   const repairedFile = new File(
     Paths.document,

@@ -36,20 +36,15 @@ use crate::meeting_automation::{
 };
 
 const POLL_INTERVAL: Duration = Duration::from_millis(100);
-/// Web views (Teams) hold thousands of elements; Zoom's toolbar buttons list themselves among their
-/// own children. A bound keeps one scan short either way.
 const MAX_SCAN_NODES: usize = 6_000;
 const MAX_SCAN_DEPTH: usize = 40;
-/// Labels of a camera entry sit at most this far below it (Zoom: row, cell, label).
 const ENTRY_LABEL_DEPTH: usize = 3;
 const RETURN_KEY_CODE: u16 = 36;
 const ESCAPE_KEY_CODE: u16 = 53;
 const SPACE_KEY_CODE: u16 = 49;
 const COMMA_KEY_CODE: u16 = 43;
-/// How long the picker may take to open, or to close and show the choice.
 const STEP_TIMEOUT: Duration = Duration::from_millis(2_000);
 
-/// The call's window and the camera picker in it.
 struct Call {
     window: CFRetained<AXUIElement>,
     picker: Option<CFRetained<AXUIElement>>,
@@ -149,7 +144,6 @@ pub(super) fn read_background(
 ) -> Result<BackgroundReading> {
     match app {
         NativeMeetingApp::Slack => return Err(Error::UnsupportedApp),
-        // Webex's background tiles take no Accessibility action and show no choice.
         NativeMeetingApp::Webex => return Ok(BackgroundReading::Unsupported),
         NativeMeetingApp::Zoom | NativeMeetingApp::Teams => {}
     }
@@ -208,9 +202,6 @@ pub(super) fn turn_off_background(
     )
 }
 
-/// Runs `act` on the call in process `pid` with the app at the front, under the lock every
-/// meeting-app automation takes, then gives the front back. `fallbacks` answer for no call, and
-/// for a call whose picker Anarlog couldn't find or bring forward.
 fn in_call<T>(
     app: NativeMeetingApp,
     pid: i32,
@@ -242,7 +233,6 @@ fn in_call<T>(
     outcome
 }
 
-/// Opens Teams' camera flyout (unless it is open), reads which background is in use, and closes it.
 fn teams_read_background(
     pid: i32,
     application: &AXUIElement,
@@ -264,15 +254,12 @@ fn teams_read_background(
     )
 }
 
-/// The background choices of Teams' camera flyout, opening it with the picker unless it is open;
-/// None when it shows none in time.
 fn open_teams_backgrounds(
     application: &AXUIElement,
     window: &AXUIElement,
     picker: &AXUIElement,
     deadline: Instant,
 ) -> Result<Option<Vec<TeamsChoice>>> {
-    // The picker toggles the flyout: pressing it while it is open would close it.
     if !camera_list_open(window)? && press(picker).is_err() {
         return Ok(None);
     }
@@ -286,8 +273,6 @@ fn open_teams_backgrounds(
     ))
 }
 
-/// Teams lists its backgrounds under the cameras in the same flyout, as menu items whose value is
-/// 1 for the one in use. Anarlog presses "No background effect" and reads it back as chosen.
 fn teams_background_off(
     pid: i32,
     application: &AXUIElement,
@@ -345,8 +330,6 @@ fn teams_background_off(
     })
 }
 
-/// Teams' flyout ignores Escape while its focus is outside it, which a background press leaves it
-/// in, so Anarlog focuses one of its choices first.
 fn close_teams_flyout(pid: i32, application: &AXUIElement, window: &AXUIElement) {
     if let Ok(choices) = teams_background_choices(application, window)
         && let Some((_, element, _)) = choices.first()
@@ -357,17 +340,14 @@ fn close_teams_flyout(pid: i32, application: &AXUIElement, window: &AXUIElement)
     close_with_escape(pid);
 }
 
-/// Escape in a call with no flyout open could leave full screen, so only an open flyout gets it.
 fn close_teams_flyout_if_open(pid: i32, application: &AXUIElement, window: &AXUIElement) {
     if camera_list_open(window).unwrap_or(false) {
         close_teams_flyout(pid, application, window);
     }
 }
 
-/// A background choice in Teams' flyout, its element, and whether it is in use.
 type TeamsChoice = (BackgroundChoice, CFRetained<AXUIElement>, bool);
 
-/// The background choices of Teams' open flyout, each with whether it is in use.
 fn teams_background_choices(
     application: &AXUIElement,
     window: &AXUIElement,
@@ -406,12 +386,6 @@ fn teams_background_choices(
     Ok(found)
 }
 
-/// Zoom's camera menu shows only whether blur is on; a background image shows only in Settings,
-/// as the Backgrounds tile read "Selected". Anarlog reads Settings (unless `known` says what it
-/// just read there), then clears the effect with the menu's "Blur my background" switch: switching
-/// blur off leaves Zoom on None, whatever was chosen before, so an image takes blur on, then off.
-/// Cancellation is honoured only before the first press: after it, the app's effect may already
-/// differ, so the turn-off finishes.
 #[allow(clippy::too_many_arguments)]
 fn zoom_background_off(
     pid: i32,
@@ -430,12 +404,9 @@ fn zoom_background_off(
             Some(BackgroundChoice::Effect(effect)) => effect,
         },
     };
-    // Until the blur switch is pressed nothing about the effect has changed: those failures are
-    // `Unavailable`, never `Unconfirmed`.
     if !bring_to_front(pid, application, Some(window)) {
         return Ok(BackgroundOutcome::Unavailable);
     }
-    // Zoom lists its windows only once it is active; a press before that opens nothing.
     let Some(before) = wait_for(deadline, || {
         windows(application)
             .ok()
@@ -485,9 +456,6 @@ fn zoom_background_off(
     Ok(BackgroundOutcome::TurnedOff(effect))
 }
 
-/// What Zoom Settings shows as the chosen background, or None when Anarlog couldn't read it. Opens
-/// Settings from Zoom's app menu (⌘, posted to Zoom is sometimes ignored) on its Video & effects
-/// page, Backgrounds tab, and closes it again unless the person had it open.
 fn zoom_settings_background(
     pid: i32,
     application: &AXUIElement,
@@ -544,7 +512,6 @@ fn read_zoom_backgrounds(
     Ok(wait_for(step, || zoom_chosen_tile(settings).ok().flatten()))
 }
 
-/// The chosen tile of Zoom's Backgrounds list.
 fn zoom_chosen_tile(settings: &AXUIElement) -> Result<Option<BackgroundChoice>> {
     let mut stack = vec![(retain_element(settings), 0_usize)];
     let mut visited = 0_usize;
@@ -571,12 +538,10 @@ fn zoom_chosen_tile(settings: &AXUIElement) -> Result<Option<BackgroundChoice>> 
     Ok(None)
 }
 
-/// Presses the item of the app's own menu (the one named after the app) whose title matches.
 fn press_app_menu_item(application: &AXUIElement, matches: impl Fn(&str) -> bool) -> Result<bool> {
     let Some(bar) = element_attribute(application, "AXMenuBar")? else {
         return Ok(false);
     };
-    // The first menu is Apple's; the app's own menu follows it.
     let Some(app_menu) = children(&bar)?.into_iter().nth(1) else {
         return Ok(false);
     };
@@ -590,7 +555,6 @@ fn press_app_menu_item(application: &AXUIElement, matches: impl Fn(&str) -> bool
     Ok(false)
 }
 
-/// Zoom's Settings window, which it lists as its focused window while it is the front app.
 fn zoom_settings_window(application: &AXUIElement) -> Result<Option<CFRetained<AXUIElement>>> {
     let mut candidates = windows(application)?;
     if let Some(focused) = element_attribute(application, "AXFocusedWindow")? {
@@ -604,7 +568,6 @@ fn zoom_settings_window(application: &AXUIElement) -> Result<Option<CFRetained<A
     Ok(None)
 }
 
-/// The first element below `root` whose role and labels (title first) match.
 fn descendant_where(
     root: &AXUIElement,
     matches: impl Fn(&str, &[String]) -> bool,
@@ -628,9 +591,6 @@ fn descendant_where(
     Ok(None)
 }
 
-/// Zoom draws its camera list as a table in a window of its own ("Menu window"). Its rows take no
-/// press and show no checkmark to Accessibility, so Anarlog selects the row and presses Return, as
-/// the keyboard does, and counts the camera as chosen when the menu closes on that row.
 fn switch_zoom(
     pid: i32,
     application: &AXUIElement,
@@ -640,7 +600,6 @@ fn switch_zoom(
     deadline: Instant,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<Outcome> {
-    // Zoom lists its windows only once it is active; a press before that opens nothing.
     let Some(before) = wait_for(deadline, || {
         windows(application)
             .ok()
@@ -673,7 +632,6 @@ fn switch_zoom(
     let selection = CFArray::from_objects(&[&*row]);
     set_attribute(&table, "AXSelectedRows", selection.as_ref());
     let selected = element_list(&table, "AXSelectedRows")?;
-    // Return goes only to Zoom at the front, with the menu open on exactly this camera.
     let on_target = selected.len() == 1 && *selected[0] == *row;
     if !on_target || frontmost_pid() != Some(pid) || !is_open(application, &menu)? {
         close_with_escape(pid);
@@ -699,8 +657,6 @@ fn switch_zoom(
     }
 }
 
-/// Teams opens a flyout listing the cameras in the call's web view. Anarlog presses the camera's
-/// entry, then reads the entry back as checked, opening the flyout again if pressing closed it.
 fn switch_teams(
     pid: i32,
     application: &AXUIElement,
@@ -713,7 +669,6 @@ fn switch_teams(
     if press(picker).is_err() {
         return Ok(Outcome::PickerUnavailable);
     }
-    // The flyout lists every camera at once: once it is open, a camera it doesn't show is missing.
     if wait_for(deadline, || {
         camera_list_open(window).ok().filter(|open| *open)
     })
@@ -749,7 +704,6 @@ fn switch_teams(
             .map(|_| ())
     })
     .is_some();
-    // Choosing closed the flyout: open it once more to read the choice, then close it again.
     if !confirmed && camera_entry(application, window, camera)?.is_none() && press(picker).is_ok() {
         let reopened = wait_for(deadline.min(Instant::now() + STEP_TIMEOUT), || {
             camera_entry(application, window, camera).ok().flatten()
@@ -766,9 +720,6 @@ fn switch_teams(
     })
 }
 
-/// Webex lists its cameras in a popover window whose rows take no press, so Anarlog selects the
-/// camera's row and presses Space, as the keyboard does. Choosing closes the list; Anarlog opens it
-/// once more to read the row back as checked, then closes it with the same button.
 fn switch_webex(
     pid: i32,
     application: &AXUIElement,
@@ -792,7 +743,6 @@ fn switch_webex(
         return Ok(Outcome::Switched);
     }
     set_attribute(&row, "AXSelected", CFBoolean::new(true).as_ref());
-    // Space goes only to Webex at the front, with the list open on exactly this camera.
     let on_target = bool_attribute(&row, "AXSelected")? == Some(true);
     if !on_target || frontmost_pid() != Some(pid) || webex_camera_menu(application)?.is_none() {
         close_webex_menu(application, picker);
@@ -837,7 +787,6 @@ fn switch_webex(
     })
 }
 
-/// Webex's open camera list, among its windows or as its focused window.
 fn webex_camera_menu(application: &AXUIElement) -> Result<Option<CFRetained<AXUIElement>>> {
     let mut candidates = windows(application)?;
     if let Some(focused) = element_attribute(application, "AXFocusedWindow")? {
@@ -853,7 +802,6 @@ fn webex_camera_menu(application: &AXUIElement) -> Result<Option<CFRetained<AXUI
     Ok(None)
 }
 
-/// The row of the open Webex list that is the camera named `camera`.
 fn webex_camera_row(menu: &AXUIElement, camera: &str) -> Result<Option<CFRetained<AXUIElement>>> {
     let Some(table) = first_descendant(menu, |role| role == "AXTable")? else {
         return Ok(None);
@@ -866,7 +814,6 @@ fn webex_camera_row(menu: &AXUIElement, camera: &str) -> Result<Option<CFRetaine
     Ok(None)
 }
 
-/// Closes Webex's camera list with the button that opened it, which toggles it, if it is open.
 fn close_webex_menu(application: &AXUIElement, picker: &AXUIElement) {
     if webex_camera_menu(application).ok().flatten().is_some() {
         let _ = press(picker);
@@ -874,7 +821,6 @@ fn close_webex_menu(application: &AXUIElement, picker: &AXUIElement) {
     }
 }
 
-/// The call and its picker, bringing the app to the front first when it shows its call only there.
 fn find_call_at_front(
     app: NativeMeetingApp,
     pid: i32,
@@ -895,7 +841,6 @@ fn find_call_at_front(
     Ok(shown.or(found))
 }
 
-/// The window holding a call, and the camera picker inside it.
 fn find_call(app: NativeMeetingApp, application: &AXUIElement) -> Result<Option<Call>> {
     let mut found = None;
     for window in app_windows(application)? {
@@ -934,8 +879,6 @@ fn find_call(app: NativeMeetingApp, application: &AXUIElement) -> Result<Option<
                 }
             }
         }
-        // Teams floats a compact view of the call, with its controls but no camera picker, while
-        // it isn't at the front: a call window that holds the picker wins over it.
         if call && picker.is_some() {
             return Ok(Some(Call { window, picker }));
         }
@@ -946,7 +889,6 @@ fn find_call(app: NativeMeetingApp, application: &AXUIElement) -> Result<Option<
     Ok(found)
 }
 
-/// The entry naming `camera` in an open Teams flyout, in the call's window or a window of its own.
 fn camera_entry(
     application: &AXUIElement,
     window: &AXUIElement,
@@ -982,7 +924,6 @@ fn camera_entry(
     Ok(None)
 }
 
-/// Whether the call's window shows a camera list: a menu, or Teams' flyout of camera list items.
 fn camera_list_open(window: &AXUIElement) -> Result<bool> {
     let mut stack = vec![(retain_element(window), 0_usize)];
     let mut visited = 0_usize;
@@ -1006,7 +947,6 @@ fn camera_list_open(window: &AXUIElement) -> Result<bool> {
     Ok(false)
 }
 
-/// A window that wasn't open before the picker was pressed and holds a table: Zoom's menu.
 fn new_window_with_table(
     application: &AXUIElement,
     before: &[CFRetained<AXUIElement>],
@@ -1065,8 +1005,6 @@ fn labels_of(element: &AXUIElement) -> Result<Vec<String>> {
     Ok(labels)
 }
 
-/// The labels of an element and of what sits up to `depth` levels below it, where list rows and
-/// menu items keep their names.
 fn labels_below(element: &AXUIElement, depth: usize) -> Result<Vec<String>> {
     let mut labels = Vec::new();
     let mut stack = vec![(retain_element(element), 0_usize)];

@@ -35,8 +35,6 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
-# Channel 0 is the microphone and channel 1 is system audio in the app's live session. Each
-# channel walks its own script, one sentence per few seconds of speech it receives.
 CHANNEL_SCRIPTS = {
     0: [
         "The microphone fixture opens the meeting with the release plan.",
@@ -49,7 +47,6 @@ CHANNEL_SCRIPTS = {
         "The system audio fixture promises to keep the fixtures deterministic.",
     ],
 }
-# int16 RMS of about -40 dBFS: silence from a null sink stays far below it, speech far above.
 SPEECH_RMS = 330
 SECONDS_PER_SENTENCE = 3.0
 SUMMARY = "\n".join(

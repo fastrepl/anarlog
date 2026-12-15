@@ -21,11 +21,9 @@ from faster_whisper import WhisperModel
 film, out = sys.argv[1], sys.argv[2]
 script = open(sys.argv[3]).read() if len(sys.argv) > 3 and sys.argv[3] != "-" else None
 if script:
-    # Voice directions ("[short pause]", "[1s pause]") steer the TTS and are never spoken.
     script = re.sub(r"\[[^\]]*\]", " ", script)
 max_chars = int(sys.argv[4]) if len(sys.argv) > 4 else 30
 
-# Decode with ffmpeg ourselves: faster-whisper's own PyAV decoder breaks across av versions.
 pcm = subprocess.run(
     [
         "ffmpeg",
@@ -70,7 +68,6 @@ if script:
     for block in matcher.get_matching_blocks():
         for k in range(block.size):
             times[block.a + k] = heard[block.b + k][1:]
-    # Words Whisper heard differently ("to-do" vs "todo") sit between matched neighbours.
     for i, t in enumerate(times):
         if t is None:
             prev = next((times[j][1] for j in range(i - 1, -1, -1) if times[j]), 0.0)
@@ -85,7 +82,6 @@ def chars(ws):
     return len(" ".join(w for w, _, _ in ws))
 
 
-# Phrases end at a sentence, a real pause, or a comma once there is enough to read.
 phrases, cur = [], []
 for i, (w, a, b) in enumerate(words):
     cur.append((w, a, b))
@@ -99,7 +95,6 @@ if cur:
     phrases.append(cur)
 
 
-# A phrase too long for one line splits into even parts, so no cue is a lone word.
 def split(p, n):
     if n <= 1:
         return [p]

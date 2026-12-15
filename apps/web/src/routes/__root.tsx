@@ -65,9 +65,6 @@ export const Route = createRootRouteWithContext<RouterContext>()({
         content: DEFAULT_OG_IMAGE_URL,
       },
     ],
-    // Stylesheets are placed directly in the shell JSX (RootDocument) before
-    // <HeadContent /> so the browser discovers them before TanStack Router's
-    // modulepreload links. Only non-blocking links belong here.
     links: [
       { rel: "icon", href: "/favicon.ico", sizes: "any" },
       {

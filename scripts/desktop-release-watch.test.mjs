@@ -137,7 +137,6 @@ test("the release watch skips until QUIET_UPDATER names a release", async () => 
   );
 });
 
-// Answers the Sentry API like the fastrepl organization does, and records each request.
 function mockSentry(t, { sessions, events, releases }) {
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {

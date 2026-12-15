@@ -119,13 +119,6 @@ export function FormatToolbar({
   const toolbarRef = useRef<HTMLDivElement>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
 
-  // An active IME composition makes the DOM selection a range covering the
-  // composed text; that is not a real selection, so keep the toolbar hidden
-  // for the composition's lifetime. ProseMirror applies the committed text
-  // and final selection within its own ~20ms endComposition timer, so the
-  // gate releases on the first post-compositionend state update that
-  // changes the selection, or once that settle window has passed —
-  // afterwards a selected range can no longer be the provisional one.
   const [isComposing, setIsComposing] = useState(false);
   const compositionEndState = useRef<EditorState | null>(null);
   const releaseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -185,9 +178,6 @@ export function FormatToolbar({
 
     const { from, to } = view.state.selection;
     const referenceEl = createSelectionVirtualElement(view, from, to);
-    // Portaled toolbars clip to the viewport by default, which includes window
-    // chrome. Stay inside the editor scrollport so the menu flips below the
-    // first line instead of covering traffic lights.
     const boundary = getClipBoundary(view.dom);
 
     const update = () => {

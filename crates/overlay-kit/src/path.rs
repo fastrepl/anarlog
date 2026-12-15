@@ -1,5 +1,3 @@
-//! Platform-neutral vector path descriptions used by native overlay renderers.
-
 use crate::layout::{LayoutPoint, LayoutRect, LayoutSize};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -104,7 +102,6 @@ pub struct PathTransform {
 }
 
 impl PathTransform {
-    /// Maps a path point into top-left-origin layout coordinates.
     pub fn point(self, point: LayoutPoint) -> LayoutPoint {
         LayoutPoint::new(
             self.x + point.x * self.scale_x,
@@ -113,8 +110,6 @@ impl PathTransform {
     }
 }
 
-/// Parses the absolute SVG commands used by overlay artwork: `M`, `L`, `H`,
-/// `V`, `C`, and `Z`. Relative and arc commands intentionally fail closed.
 pub fn parse_svg_path(
     data: &str,
     view_box: LayoutSize,

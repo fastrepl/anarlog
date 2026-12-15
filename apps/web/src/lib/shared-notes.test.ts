@@ -820,7 +820,6 @@ test("canonicalizes web-edit bodies without masking unsupported content", () => 
     ],
   });
 
-  // Unsupported nodes, unsafe links, and disallowed attachments stay intact for API rejection.
   const unsupported = {
     type: "doc",
     content: [

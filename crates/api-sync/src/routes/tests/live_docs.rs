@@ -14,16 +14,11 @@ use crate::live_docs::{decode_hex, encode_hex};
 
 const SHARE_ID: &str = "11111111-1111-4111-8111-111111111111";
 
-// A live document's poller keeps querying Supabase until the test's runtime
-// stops, so a poll can still be in flight when the test ends. A dedicated server
-// goes down with the test; a pooled one would hand that request to whichever
-// test takes the server next.
 async fn live_supabase() -> MockServer {
     MockServer::builder().start().await
 }
 
 fn live_test_state(server: &MockServer) -> AppState {
-    // Live documents run entirely on Supabase, with SQLite Cloud retired.
     AppState::new(SyncConfig::new(server.uri(), "anon-key", "service-role-key").unwrap())
 }
 
@@ -46,8 +41,6 @@ async fn mock_access(server: &MockServer, user_id: &str, capability: &str) {
         .await;
 }
 
-/// In-memory stand-in for the Supabase live-document log, shared by every
-/// "instance" (AppState) pointed at the same mock server.
 #[derive(Default)]
 struct FakeLog {
     updates: Vec<(i64, Vec<u8>)>,
@@ -270,7 +263,6 @@ async fn next_text(socket: &mut Socket) -> Value {
     }
 }
 
-/// Performs the handshake as a client would: read `ready`, step1, step2.
 async fn handshake(socket: &mut Socket, doc: &Doc) -> Value {
     let ready = next_text(socket).await;
     let step1 = next_binary(socket).await;
@@ -384,7 +376,6 @@ async fn relays_updates_between_editors_and_persists_them() {
 
     let doc_b = Doc::new();
     let mut socket_b = connect(&base, ticket_b["ticket"].as_str().unwrap()).await;
-    // Second joiner may race the append; poll until the seed is visible.
     let ready_b = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let ready = handshake(&mut socket_b, &doc_b).await;
@@ -441,7 +432,6 @@ async fn viewers_receive_state_but_cannot_publish() {
     assert_eq!(ready["seedRequired"], false);
     assert_eq!(body_text(&doc), "seeded");
 
-    // Answering the relay's sync step 1 is part of the protocol, not an edit.
     let step2 = Message::Sync(SyncMessage::SyncStep2(
         doc.transact()
             .encode_state_as_update_v1(&StateVector::default()),
@@ -524,8 +514,6 @@ async fn compaction_by_another_instance_does_not_lose_updates() {
     handshake(&mut socket, &doc).await;
     assert_eq!(body_text(&doc), "one ");
 
-    // Another instance appends, compacts everything so far, then appends again
-    // before this instance polls: seq 2 only survives inside the compacted state.
     let _ = text_update(&source, "two ");
     let three = text_update(&source, "three");
     {
@@ -620,7 +608,6 @@ async fn racing_seeds_reset_the_losing_peer() {
     let ready = handshake(&mut socket, &doc).await;
     assert_eq!(ready["seedRequired"], true);
 
-    // Another instance seeds the log before this peer's seed lands.
     {
         let winner = Doc::new();
         winner
@@ -636,8 +623,6 @@ async fn racing_seeds_reset_the_losing_peer() {
         .send(update_frame(text_update(&doc, "loser")))
         .await
         .unwrap();
-    // The relay may have already polled the winning seed and relayed it as an
-    // update; skip any binary frames until the reset control message.
     let reset = tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             match socket.next().await.unwrap().unwrap() {
@@ -664,8 +649,6 @@ async fn racing_seeds_reset_the_losing_peer() {
 
 #[tokio::test]
 async fn revoked_readers_receive_neither_handshake_broadcasts_nor_requested_state() {
-    // Each iteration's poller runs until the test ends, so its server stays up
-    // too; a later bind could otherwise reuse the port it polls.
     let mut servers = Vec::new();
     for trigger in ["handshake", "local", "remote", "diff", "unavailable"] {
         let server = live_supabase().await;
@@ -752,14 +735,12 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
     let ready_a = handshake(&mut socket_a, &doc_a).await;
     assert_eq!(ready_a["seedRequired"], true);
 
-    // y-protocols answers the server's SyncStep1 with a 2-byte empty SyncStep2 ([0, 0]).
     let empty_step2 = Message::Sync(SyncMessage::SyncStep2(Update::EMPTY_V1.to_vec())).encode_v1();
     socket_a
         .send(WsMessage::Binary(empty_step2.into()))
         .await
         .unwrap();
 
-    // Follow up with a real seed; neither an empty DB row nor a Reset loop may occur.
     socket_a
         .send(update_frame(text_update(&doc_a, "real seed")))
         .await
@@ -779,12 +760,6 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
     assert_eq!(ready_b["seedRequired"], false);
     assert_eq!(body_text(&doc_b), "real seed");
 
-    // Verify a legacy vacuous live log (both uncompacted empty update row and
-    // compacted empty state) still requests snapshot seeding so reopening and
-    // editing preserves the saved note body instead of overwriting it blank,
-    // while still resetting a concurrent losing seeder.
-    // Each iteration's poller runs until the test ends, so its server stays up
-    // too; a later bind could otherwise reuse the port it polls.
     let mut legacy_servers = Vec::new();
     for (label, seed_legacy_store, expected_seed_seq) in [
         (
@@ -817,7 +792,6 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
         let ticket_a = issue_ticket(authed_router(instance_a, "editor-a")).await;
         let ticket_b = issue_ticket(authed_router(instance_b, "editor-b")).await;
 
-        // Both instances open the vacuous note before either seeds it.
         let doc_a = Doc::new();
         let mut socket_a = connect(&base_a, ticket_a["ticket"].as_str().unwrap()).await;
         let ready_a = handshake(&mut socket_a, &doc_a).await;
@@ -828,7 +802,6 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
         let ready_b = handshake(&mut socket_b, &doc_b).await;
         assert_eq!(ready_b["seedRequired"], true, "{label}");
 
-        // Editor A imports the saved snapshot body and edits on top of it.
         socket_a
             .send(update_frame(text_update(&doc_a, "saved paragraph")))
             .await
@@ -842,7 +815,6 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
         .unwrap();
         assert_eq!(legacy_store.seq(), expected_seed_seq, "{label}");
 
-        // Concurrent second seeder on instance B must be reset to Editor A's seed.
         socket_b
             .send(update_frame(text_update(&doc_b, "duplicate seed")))
             .await
@@ -869,8 +841,6 @@ async fn empty_sync_step2_does_not_brick_subsequent_seed() {
         }
         assert_eq!(body_text(&reset_doc_b), "saved paragraph", "{label}");
 
-        // Editor A follows up with a real edit; reopening on a fresh instance
-        // must preserve both the saved snapshot and the new edit.
         socket_a
             .send(update_frame(text_update(&doc_a, " + edit")))
             .await
@@ -919,7 +889,6 @@ async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_dupli
     let ticket_alice = issue_ticket(authed_router(state.clone(), "alice")).await;
     let ticket_bob = issue_ticket(authed_router(state, "bob")).await;
 
-    // Both editors join the same relay before either seeds the legacy 0000 log.
     let doc_alice = Doc::new();
     let mut socket_alice = connect(&base, ticket_alice["ticket"].as_str().unwrap()).await;
     let ready_alice = handshake(&mut socket_alice, &doc_alice).await;
@@ -930,7 +899,6 @@ async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_dupli
     let ready_bob = handshake(&mut socket_bob, &doc_bob).await;
     assert_eq!(ready_bob["seedRequired"], true);
 
-    // Alice's seed lands and marks the relay's document Seeded before Bob's seed arrives.
     socket_alice
         .send(update_frame(text_update(&doc_alice, "Meeting notes")))
         .await
@@ -942,11 +910,8 @@ async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_dupli
     })
     .await
     .unwrap();
-    // Wait until Bob's socket receives Alice's broadcast, proving the relay already applied it.
     let _ = next_binary(&mut socket_bob).await;
 
-    // Bob sends his independent seed followed immediately by the in-flight handshake
-    // SyncStep2 echoing that same seed (matching SharedNoteLiveClient's wire order).
     let bob_seed = text_update(&doc_bob, "Meeting notes");
     let bob_step2 = Message::Sync(SyncMessage::SyncStep2(
         doc_bob
@@ -973,7 +938,6 @@ async fn same_relay_concurrent_seeders_on_legacy_vacuous_doc_reset_without_dupli
     assert_eq!(body_text(&reset_doc_bob), "Meeting notes");
     assert_eq!(store.seq(), 2);
 
-    // Bob can edit normally on his fresh post-reset document with zero duplication.
     socket_bob
         .send(update_frame(text_update(&reset_doc_bob, " + follow-up")))
         .await
@@ -1012,8 +976,6 @@ async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_emp
     let ticket_alice = issue_ticket(authed_router(state.clone(), "alice")).await;
     let ticket_bob = issue_ticket(authed_router(state, "bob")).await;
 
-    // Both editors open a title-only note (empty body) and signal seedSkipped
-    // because importing the snapshot produces no Yjs update.
     let doc_alice = Doc::new();
     let mut socket_alice = connect(&base, ticket_alice["ticket"].as_str().unwrap()).await;
     let ready_alice = handshake(&mut socket_alice, &doc_alice).await;
@@ -1032,7 +994,6 @@ async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_emp
         .await
         .unwrap();
 
-    // Alice types first; Bob receives her edit.
     socket_alice
         .send(update_frame(text_update(&doc_alice, "old Budget")))
         .await
@@ -1046,7 +1007,6 @@ async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_emp
     }
     assert_eq!(body_text(&doc_bob), "old Budget");
 
-    // Bob appends text: must merge and relay to Alice without resetting Bob.
     socket_bob
         .send(update_frame(text_update(&doc_bob, " draft")))
         .await
@@ -1060,7 +1020,6 @@ async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_emp
     }
     assert_eq!(body_text(&doc_alice), "old Budget draft");
 
-    // Bob performs a delete-only edit ("old " -> ""): must not be silently dropped.
     let delete_update = {
         let field = doc_bob.get_or_insert_text("body");
         let mut txn = doc_bob.transact_mut();
@@ -1080,12 +1039,10 @@ async fn title_only_editors_preserve_insertions_and_deletions_after_skipping_emp
     assert_eq!(body_text(&doc_alice), "Budget draft");
     assert_eq!(store.seq(), 3);
 
-    // Ensure Bob never received a spurious Reset control frame.
     let unexpected =
         tokio::time::timeout(std::time::Duration::from_millis(150), socket_bob.next()).await;
     assert!(unexpected.is_err(), "Bob must not receive a spurious Reset");
 
-    // Reopening on a fresh instance preserves both Bob's insertion and deletion.
     let reopened_state = live_test_state(&server);
     let reopened_base = serve(authed_router(reopened_state.clone(), "bob")).await;
     let reopened_ticket = issue_ticket(authed_router(reopened_state, "bob")).await;
@@ -1154,8 +1111,6 @@ async fn compaction_with_empty_update_tail_reaches_peers_without_idle_reload_spi
     handshake(&mut socket, &doc).await;
     assert_eq!(body_text(&doc), "one ");
 
-    // Another instance appends seq 2 and compacts through seq 2 leaving an EMPTY
-    // update tail (no seq 3). The peer must still observe "one two".
     let _ = text_update(&source, "two");
     {
         let mut log = store.0.lock().unwrap();
@@ -1182,8 +1137,6 @@ async fn compaction_with_empty_update_tail_reaches_peers_without_idle_reload_spi
     .await
     .unwrap();
 
-    // Wait past another poll interval while idle and confirm full document state
-    // is not re-fetched once compacted_through_seq matches our cursor.
     let reads_after_converge = store.read_document_calls();
     tokio::time::sleep(std::time::Duration::from_millis(2200)).await;
     assert_eq!(store.read_document_calls(), reads_after_converge);
@@ -1236,7 +1189,6 @@ async fn draining_rejects_new_live_sockets_while_holding_permits_for_active_edit
 
     gate.draining.store(true, Ordering::SeqCst);
 
-    // New live-doc upgrades during drain must be rejected with 503 + fly-replay.
     let err = tokio_tungstenite::connect_async(format!(
         "{base}/shares/{SHARE_ID}/live?ticket={}",
         ticket_b["ticket"].as_str().unwrap()
@@ -1253,7 +1205,6 @@ async fn draining_rejects_new_live_sockets_while_holding_permits_for_active_edit
     }
     assert_eq!(gate.active.load(Ordering::SeqCst), 1);
 
-    // Existing connected editor continues working while draining.
     socket_a
         .send(update_frame(text_update(&doc_a, "while draining")))
         .await
@@ -1266,7 +1217,6 @@ async fn draining_rejects_new_live_sockets_while_holding_permits_for_active_edit
     .await
     .unwrap();
 
-    // Closing the active editor releases the drain permit.
     socket_a.close(None).await.unwrap();
     drop(socket_a);
     tokio::time::timeout(std::time::Duration::from_secs(5), async {

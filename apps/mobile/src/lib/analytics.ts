@@ -49,8 +49,6 @@ type AnalyticsSession = { id: string; lastEventAt: number };
 type AnalyticsIdentity = {
   accountUserId: string | null;
   anonymousId: string;
-  // The account the anonymous id may have been linked to: null when it was
-  // never linked, undefined when the stored record could not be read.
   linkedUserId: string | null | undefined;
   session: AnalyticsSession;
 };
@@ -65,8 +63,6 @@ let accountUserId: string | null | undefined;
 let accountChanges = 0;
 let lifecycleStarted = false;
 
-// Only UUIDs become distinct ids, so a corrupted value such as an email
-// never reaches PostHog or Sentry.
 function validId(value: unknown) {
   return typeof value === "string" && UUID_PATTERN.test(value) ? value : null;
 }
@@ -184,9 +180,6 @@ async function captureIdentity() {
   return eventIdentity(await currentIdentity());
 }
 
-// Changes whenever the account changes. Undefined while no identity may be
-// attached: analytics off, PostHog not configured, or auth restore not yet
-// reported, since the saved account may be stale.
 export function analyticsIdentityGeneration() {
   return enabled &&
     accountUserId !== undefined &&
@@ -195,9 +188,6 @@ export function analyticsIdentityGeneration() {
     : undefined;
 }
 
-// The distinct id events would use now, without sending an event or touching
-// the session, while the identity is still the one `generation` was taken
-// under.
 export async function analyticsDistinctId(generation: unknown) {
   if (
     generation === undefined ||

@@ -12,9 +12,6 @@ use anlg_cloudsync::ReservedConnection;
 
 use super::*;
 
-/// Catches a deadlocked pool or worker, not slow I/O: a replacement pool connection
-/// reloads and revalidates the sqlite-sync extension, which costs far more than a
-/// query's worth of time on Windows CI.
 const LIVENESS_TIMEOUT: Duration = Duration::from_secs(5);
 
 async fn db_with_oversized_pending_payload() -> Db {
@@ -351,10 +348,6 @@ async fn tracked_table_cleanup_interrupt_drains_before_local_write() {
         .await
         .expect("native CloudSync table cleanup interruption crashed the pinned SQLite worker");
     let tracking_schema_after = tracking_schema(&db).await;
-    // cloudsync_cleanup() can finish after interrupt() is observed: the
-    // extension may not return SQLITE_INTERRUPT, and a late interrupt is
-    // then a no-op. Require either a rolled-back interrupt or a complete
-    // cleanup — never a torn tracking schema.
     if cleanup.is_err() {
         assert_eq!(
             tracking_schema_after, tracking_schema_before,
@@ -399,8 +392,6 @@ async fn tracked_table_cleanup_interrupt_drains_before_local_write() {
 ))]
 #[tokio::test]
 async fn populated_table_init_interrupt_drains_before_local_write() {
-    // Interrupted initialization may retire a connection; app data must survive
-    // that replacement, which an in-memory database cannot model.
     let directory = tempfile::tempdir().unwrap();
     let db_path = directory.path().join("init-interrupt.db");
     let db = Arc::new(
@@ -791,7 +782,6 @@ async fn confirmed_large_version_recovery_needs_no_additional_network_request() 
                 .await
                 .unwrap();
         }
-        // The confirmed status is sufficient; a third request must not be needed.
     });
 
     let db = Db::connect_memory().await.unwrap();

@@ -19,11 +19,6 @@ use crate::adapter::{
 use crate::error::Error;
 use crate::polling::{PollingConfig, PollingResult, poll_until};
 
-// API
-// https://www.assemblyai.com/docs/api-reference/transcripts/submit.md
-// https://www.assemblyai.com/docs/api-reference/transcripts/get.md
-// Model & Language
-// https://www.assemblyai.com/docs/pre-recorded-audio/select-the-speech-model.md
 impl BatchSttAdapter for AssemblyAIAdapter {
     fn provider_name(&self) -> &'static str {
         "assemblyai"
@@ -142,16 +137,12 @@ impl AssemblyAIAdapter {
     pub(super) fn resolve_batch_speech_models(model: Option<&str>) -> Vec<String> {
         let current = || vec!["assemblyai-stt-3-7".to_string(), "universal-2".to_string()];
         match model {
-            // Universal-3.5 Pro and Universal-3 Pro are deprecated for recorded audio but still
-            // served; only a saved choice of one still asks for it.
             Some("universal-3-5-pro" | "universal-3-5-pro-realtime") => {
                 vec!["universal-3-5-pro".to_string(), "universal-2".to_string()]
             }
             Some("universal-3-pro") => {
                 vec!["universal-3-pro".to_string(), "universal-2".to_string()]
             }
-            // The retired u3-rt-pro, and 3.6 Pro, which AssemblyAI serves only for streaming,
-            // take STT 3.7 like the stt-3-7 ids do.
             Some(
                 "assemblyai-stt-3-7"
                 | "assemblyai-stt-3-7-realtime"
@@ -267,8 +258,6 @@ impl AssemblyAIAdapter {
             speaker_options,
             multichannel: Some(params.channels > 1),
             keyterms_prompt: params.keywords.clone(),
-            // STT 3.7 keeps fillers and false starts unless told not to; Universal-3.5 Pro and
-            // Universal-2 dropped them.
             disfluencies: false,
         };
 
@@ -366,11 +355,6 @@ impl AssemblyAIAdapter {
                 .into_iter()
                 .map(|word| Self::convert_word(word, &mut speaker_ids, &mut next_speaker_id))
                 .collect();
-            // Channel 0 (DirectMic) renders as exactly one speaker, the local
-            // user. Keep solo recordings there, but move a mixed single-track
-            // upload with several voices to the mixed-capture channel so their
-            // speaker labels survive. Unlabeled words move too, like the Mistral
-            // adapter, so they render as unknown speech instead of the user.
             if speaker_ids.len() > 1 {
                 for word in &mut words {
                     word.channel = MIXED_CAPTURE_CHANNEL;
@@ -614,12 +598,8 @@ mod tests {
         let words = &result.results.channels[0].alternatives[0].words;
         assert_eq!(words[0].speaker, Some(0));
         assert_eq!(words[1].speaker, Some(1));
-        // Must land on the mixed-capture channel, not channel 0 (DirectMic) —
-        // the render pipeline treats DirectMic as always exactly one speaker
-        // and collapses every diarized label back into one there.
         assert_eq!(words[0].channel, MIXED_CAPTURE_CHANNEL);
         assert_eq!(words[1].channel, MIXED_CAPTURE_CHANNEL);
-        // Unlabeled speech in a mixed recording must not render as the local user.
         assert_eq!(words[2].channel, MIXED_CAPTURE_CHANNEL);
         assert_eq!(words[2].speaker, None);
     }
@@ -648,7 +628,6 @@ mod tests {
 
         let result = AssemblyAIAdapter::convert_to_batch_response(response);
 
-        // A solo recording keeps DirectMic so it still renders as the local user.
         let words = &result.results.channels[0].alternatives[0].words;
         assert!(words.iter().all(|word| word.channel == 0));
         assert!(words.iter().all(|word| word.speaker == Some(0)));

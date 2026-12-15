@@ -2,11 +2,8 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ListSessions<'a> {
-    /// Case-insensitive substring matched against the session title or id.
     pub query: Option<&'a str>,
-    /// Exact recurring-series id match.
     pub series_id: Option<&'a str>,
-    /// Exact folder path match, including meetings in its subfolders.
     pub folder_path: Option<&'a str>,
     pub limit: u32,
     pub offset: u32,

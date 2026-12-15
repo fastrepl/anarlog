@@ -62,7 +62,6 @@ export function changelogBaseline(
         ) {
           throw new Error(`Invalid mobile publication record: ${file}`);
         }
-        // Beta records predate public store releases and are not baselines.
         return record.channel === "stable"
           ? [{ version: record.version, source: record.sourceSha }]
           : [];

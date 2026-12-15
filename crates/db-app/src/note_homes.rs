@@ -63,8 +63,6 @@ pub enum NoteHomeError {
     AttachmentBackups,
 }
 
-/// The device home has its own id, never the sync binding's: older builds claim
-/// rows that carry the binding id, and no keyring ever holds a key for this one.
 pub async fn ensure_device_home(pool: &SqlitePool) -> Result<String, sqlx::Error> {
     sqlx::query(
         "INSERT INTO app_settings (id, value_json) VALUES (?, json_quote(?))
@@ -80,8 +78,6 @@ pub async fn ensure_device_home(pool: &SqlitePool) -> Result<String, sqlx::Error
         .await
 }
 
-/// Personal is the library's sync workspace: what every new note got before
-/// homes existed, and what an unclaimed library becomes on its first sync.
 pub async fn list_note_homes(conn: &mut SqliteConnection) -> Result<Vec<NoteHome>, sqlx::Error> {
     let (personal, device): (Option<String>, Option<String>) = sqlx::query_as(
         "SELECT
@@ -107,8 +103,6 @@ pub async fn list_note_homes(conn: &mut SqliteConnection) -> Result<Vec<NoteHome
     .collect())
 }
 
-/// An explicit home must exist. Otherwise `new_note_homes` applies the rules
-/// and the default; a note for an unknown event gets the default.
 pub async fn resolve_note_home(
     conn: &mut SqliteConnection,
     origin: NewNoteOrigin<'_>,
@@ -127,8 +121,6 @@ pub async fn resolve_note_home(
     .ok_or(NoteHomeError::UnknownHome)
 }
 
-/// Personal is stored as no default, so the choice survives the first sync
-/// changing Personal's id.
 pub async fn set_note_home_default(
     conn: &mut SqliteConnection,
     workspace_id: &str,
@@ -153,7 +145,6 @@ pub async fn set_note_home_default(
     Ok(())
 }
 
-/// `None` removes the rule.
 pub async fn set_note_home_rule(
     conn: &mut SqliteConnection,
     kind: NoteHomeRuleKind,
@@ -188,10 +179,6 @@ pub async fn set_note_home_rule(
     Ok(())
 }
 
-/// Moves a note and everything recorded with it into `target`. Contacts and
-/// tags it links to are copied into the target home, reusing a copy already
-/// there, so a note never points at another home's rows. The next sync seals
-/// the note under the target's key and tombstones it in the old home.
 pub async fn move_session_home(
     pool: &SqlitePool,
     session_id: &str,
@@ -203,7 +190,6 @@ pub async fn move_session_home(
     Ok(())
 }
 
-/// Moves a folder of `from`, its subfolders and their notes into `target`.
 pub async fn move_folder_home(
     pool: &SqlitePool,
     from: &str,
@@ -259,8 +245,6 @@ async fn move_session(
     if from == target {
         return Ok(());
     }
-    // Backed-up attachments live in the old home's cloud storage and their
-    // transfer jobs stay bound to it, so they wait for the attachments phase.
     let backed_up: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM session_attachments
            WHERE session_id = ?1 AND deleted_at IS NULL
@@ -383,7 +367,6 @@ async fn move_session(
     .bind(session_id)
     .execute(&mut *conn)
     .await?;
-    // Exemplars stay with the contact they identify, like the contact itself.
     sqlx::query("UPDATE voiceprint_candidates SET workspace_id = ?1 WHERE source_session_id = ?2")
         .bind(&target)
         .bind(session_id)
@@ -402,8 +385,6 @@ async fn move_session(
     Ok(())
 }
 
-/// A contact or tag id stored on one of a note's rows, relinked to its copy in
-/// `home` as a move relinks it. The owner's own human is shared by every home.
 pub(crate) async fn relink_into_home(
     conn: &mut SqliteConnection,
     table: &str,
@@ -426,10 +407,6 @@ pub(crate) async fn relink_into_home(
     Ok(copy.map_or(value, Value::from))
 }
 
-/// A row another device adds to a note after this device moved the note away
-/// lands in the old home. It follows the note, as the move would have taken
-/// it. Attachments stay until the attachments phase can move their objects.
-/// A contact or tag that arrives after the rows linking to it relinks them.
 pub(crate) async fn follow_moved_note(
     conn: &mut SqliteConnection,
     workspace_id: &str,
@@ -544,10 +521,6 @@ pub(crate) async fn follow_moved_note(
     Ok(())
 }
 
-/// The id of `source_id`'s counterpart in `target`: a live row there with the
-/// same non-empty `match_column` value, or a copy whose id is derived from the
-/// source so repeated moves reuse it. `None` when the row is already in
-/// `target` or is gone.
 pub(crate) async fn copy_into_home(
     conn: &mut SqliteConnection,
     table: &str,
@@ -586,7 +559,6 @@ pub(crate) async fn copy_into_home(
     {
         return Ok(Some(existing));
     }
-    // Without a value to match on, a copy moving back finds the row it was copied from.
     if matched.is_empty() {
         let candidates: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM {table}

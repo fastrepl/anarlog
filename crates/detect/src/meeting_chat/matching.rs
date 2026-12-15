@@ -1,11 +1,5 @@
-//! Which Accessibility elements are a call's chat, from their labels alone, so the rules can be
-//! tested without a running call. Labels are the element's title, description, placeholder, help
-//! and DOM classes, compared lowercase. English labels only for now.
-
 use crate::meeting_automation::{NativeMeetingApp, matching::lower};
 
-/// A recipient other than everyone in the call. A notice must never go to one person or to the
-/// waiting room, so an input that names one is not the chat's input.
 const NARROW_RECIPIENTS: &[&str] = &[
     "waiting room",
     "private message",
@@ -13,7 +7,6 @@ const NARROW_RECIPIENTS: &[&str] = &[
     "direct message",
 ];
 
-/// The text input where a message goes to everyone in the call.
 pub(crate) fn is_chat_input(app: NativeMeetingApp, role: &str, labels: &[String]) -> bool {
     if role != "AXTextArea" && role != "AXTextField" {
         return false;
@@ -38,13 +31,10 @@ pub(crate) fn is_chat_input(app: NativeMeetingApp, role: &str, labels: &[String]
         NativeMeetingApp::Slack => {
             label == "ql-editor" || label.starts_with("message ") || label.starts_with("reply")
         }
-        // "Write a message to everyone, Shift + Enter for a new line"; the Direct tab names one
-        // person instead.
         NativeMeetingApp::Webex => label.starts_with("write a message to everyone,"),
     })
 }
 
-/// The button that shows the call's chat when it is closed.
 pub(crate) fn is_open_chat_control(
     app: NativeMeetingApp,
     role: &str,
@@ -68,7 +58,6 @@ pub(crate) fn is_open_chat_control(
         NativeMeetingApp::Slack => labels.iter().any(|label| {
             label.contains("threadbutton") || label.contains("huddle thread") || label == "thread"
         }),
-        // The same button reads "Hide chat panel" while the chat is open; that one closes it.
         NativeMeetingApp::Webex => {
             identifier == "callControl_message"
                 && labels.iter().any(|label| label == "open chat panel")
@@ -76,7 +65,6 @@ pub(crate) fn is_open_chat_control(
     }
 }
 
-/// A chat input's value that holds nothing the person typed: empty, or only its placeholder.
 pub(crate) fn is_empty_draft(value: &str, placeholder: &str) -> bool {
     let value = value.trim();
     value.is_empty() || value == placeholder.trim()
@@ -177,7 +165,6 @@ mod tests {
         ));
     }
 
-    /// Labels read live in Zoom 6 and Teams (personal) calls on 2026-11-16 (Char fixtures).
     #[test]
     fn live_call_labels() {
         assert!(is_chat_input(
@@ -214,7 +201,6 @@ mod tests {
         ));
     }
 
-    /// Labels read live in a solo Webex (46.11) meeting on 2026-11-16 (Char fixtures).
     #[test]
     fn live_webex_labels() {
         let app = NativeMeetingApp::Webex;
@@ -223,7 +209,6 @@ mod tests {
             "AXTextArea",
             &labels(&["Write a message to everyone, Shift + Enter for a new line"])
         ));
-        // A space in Webex's main window whose name starts with "Everyone" is not the call.
         assert!(!is_chat_input(
             app,
             "AXTextArea",

@@ -424,7 +424,7 @@ fn inline_bold(text: &str) -> StyledText {
     StyledText::new(plain).with_highlights(highlights)
 }
 
-fn pulse(element: impl IntoElement + 'static, id: &'static str) -> impl IntoElement {
+pub(super) fn pulse(element: impl IntoElement + 'static, id: &'static str) -> impl IntoElement {
     div().child(element).with_animation(
         id,
         Animation::new(Duration::from_secs(2)).repeat(),

@@ -15,9 +15,6 @@ pub(crate) fn capture_stop_session_predicate() -> String {
     )
 }
 
-/// Physical local deletion after the caller has locked the database and
-/// verified the exported snapshot. Refuse replicas and shared/cloud content;
-/// their deletion requires the owning sync protocol rather than a local purge.
 pub async fn purge_local_session(
     tx: &mut Transaction<'_, Sqlite>,
     id: &str,
@@ -36,8 +33,6 @@ pub async fn purge_local_session(
             "local purge requires unsynced local content".into(),
         ));
     }
-    // Resolve exact owners while transcript rows still exist. Prefix matching
-    // would include another session whose ID contains this ID plus a colon.
     sqlx::query(sqlx::AssertSqlSafe(format!(
         "DELETE FROM app_settings WHERE ({})",
         capture_stop_session_predicate()
@@ -45,16 +40,12 @@ pub async fn purge_local_session(
     .bind(id)
     .execute(&mut **tx)
     .await?;
-    // Live partials are keyed by transcript, not session. Removing only the
-    // final transcript would leave the original words in this journal.
     sqlx::query("DELETE FROM transcript_live_state WHERE transcript_id IN (SELECT id FROM transcripts WHERE session_id=?)")
         .bind(id).execute(&mut **tx).await?;
     sqlx::query("DELETE FROM voiceprint_exemplars WHERE source_session_id=?")
         .bind(id)
         .execute(&mut **tx)
         .await?;
-    // Only names enumerated by SQLite and quoted as identifiers are used.
-    // This includes document history, proposals and local attachment jobs.
     let tables: Vec<String> = sqlx::query_scalar(
         "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
     )

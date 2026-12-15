@@ -1,8 +1,3 @@
-# Installs the installers a desktop_cd.yaml build uploaded on clean Windows, macOS and Linux
-# runners, and checks that each one installs silently, reports its package, and launches to the
-# first onboarding screen. On Windows it also checks that no console window opens and that
-# dragging the title bar moves the window. desktop_release_train.yaml gates publication on it;
-# dispatch it with an earlier run's id to smoke-test that run's installers.
 name: Desktop install smoke
 
 on:
@@ -53,8 +48,6 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/desktop-install-smoke
-      # The smoke launches must not reach usage analytics; error reports are off through
-      # ANARLOG_DISABLE_SENTRY in the scripts.
       - run: |
           $hosts = "$env:SystemRoot\System32\drivers\etc\hosts"
           $block = 'us.i.posthog.com', 'eu.i.posthog.com', 'i.posthog.com', 'app.posthog.com'

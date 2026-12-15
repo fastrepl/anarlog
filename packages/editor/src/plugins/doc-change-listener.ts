@@ -19,7 +19,6 @@ export function docChangeListenerPlugin(
           return false;
         }
         if (transaction.docChanged && !appended && !previous) {
-          // This plugin precedes history so the first user edit after sync starts a group.
           closeHistory(transaction);
         }
         return transaction.docChanged || previous;

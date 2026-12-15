@@ -20,7 +20,6 @@ RUN cargo install cargo-chef --locked
 ENV APP_VERSION=${APP_VERSION}
 WORKDIR /app
 COPY --from=planner /app/recipe.json recipe.json
-# cargo-chef does not include this non-workspace path dependency in its recipe.
 COPY crates/tiptap/vendor crates/tiptap/vendor
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
@@ -70,7 +69,6 @@ COPY apps/stripe apps/stripe
 COPY packages/supabase packages/supabase
 COPY packages/user-error packages/user-error
 RUN pnpm install --filter @anlg/stripe --frozen-lockfile
-# The filtered Stripe runtime excludes mobile-only patched dependencies.
 RUN pnpm --config.allowUnusedPatches=true deploy --filter @anlg/stripe --prod --legacy /runtime
 
 FROM oven/bun:1 AS bun-runtime

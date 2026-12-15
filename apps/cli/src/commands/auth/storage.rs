@@ -196,8 +196,6 @@ impl AuthStore {
 
         #[cfg(target_os = "linux")]
         if self.use_secret_service {
-            // Keep an existing fallback current before updating Secret Service so a
-            // cleanup failure cannot restore the previous session later.
             let fallback_staged = self.stage_fallback(data)?;
             if save_secret_service(data).is_ok() {
                 let _ = self.remove_file();
@@ -270,8 +268,6 @@ impl AuthStore {
         match self.read_file() {
             Ok(data) => data,
             Err(_) => {
-                // A malformed fallback has no recoverable state and must not hide a
-                // usable Secret Service session.
                 let _ = self.remove_file();
                 None
             }

@@ -4,7 +4,6 @@ pub use error::{Error, Result};
 
 mod error;
 
-// https://docs.stripe.com/api/subscriptions/object#subscription_object-status
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SubscriptionStatus {

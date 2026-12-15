@@ -17,22 +17,43 @@ use super::{NoteEvent, NoteView, icon, is_dark};
 use crate::ui::a11y::Accessible;
 use crate::{
     chat::state::distance_to_now,
+    contracts::LaneContext,
     editor::EditorPane,
     ui::theme::{MEDIUM, Theme, radius},
 };
 
 const CONFLICTS_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_json,
-    c.created_at, COALESCE(note.body_format, 'prosemirror_json') AS body_format
+    c.created_at, c.resolved_at,
+    c.writer_id = (SELECT writer_id FROM e2ee_local_device WHERE id = 'local') AS from_here
   FROM e2ee_field_conflicts c
-  LEFT JOIN session_documents note
-    ON note.id = c.row_id AND note.kind = 'note' AND note.deleted_at IS NULL
-  WHERE c.row_id = ? AND c.resolved_at IS NULL
-    AND ((c.table_name = 'session_documents' AND c.field_name = 'body')
-      OR (c.table_name = 'sessions' AND c.field_name = 'title'))
+  WHERE c.resolved_at IS NULL
+    AND ((c.table_name = 'session_documents' AND c.field_name = 'body'
+        AND (c.row_id = ?1
+          OR c.row_id IN (SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note')))
+      OR (c.table_name = 'sessions' AND c.field_name = 'title' AND c.row_id = ?1))
   ORDER BY c.created_at DESC, c.id DESC";
 
+const DISMISSED_SQL: &str = "SELECT c.id, c.field_name, c.edited_at_ms, c.value_json,
+    c.created_at, c.resolved_at,
+    c.writer_id = (SELECT writer_id FROM e2ee_local_device WHERE id = 'local') AS from_here
+  FROM e2ee_field_conflicts c
+  WHERE c.resolved_at IS NOT NULL
+    AND c.table_name = 'session_documents' AND c.field_name = 'body'
+    AND (c.row_id = ?1
+      OR c.row_id IN (SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note'))
+  ORDER BY c.created_at DESC, c.id DESC
+  LIMIT 50";
+
+const CURRENT_SQL: &str = "SELECT title,
+    (SELECT body FROM session_documents
+      WHERE session_id = ?1 AND kind = 'note' AND deleted_at IS NULL
+      ORDER BY CASE WHEN id = ?1 THEN 0 ELSE 1 END, created_at, id LIMIT 1) AS body
+  FROM sessions WHERE id = ?1";
+
 const VERSIONS_SQL: &str = "SELECT id, body, body_format, source, created_at
-  FROM session_document_versions WHERE document_id = ?
+  FROM session_document_versions
+  WHERE document_id = ?1
+    OR document_id IN (SELECT id FROM session_documents WHERE session_id = ?1 AND kind = 'note')
   ORDER BY created_at DESC, id DESC LIMIT 50";
 
 const PREVIEW_LENGTH: usize = 160;
@@ -44,6 +65,9 @@ struct Conflict {
     at_ms: i64,
     value: Arc<str>,
     body_format: Arc<str>,
+    from_here: bool,
+    resolved: bool,
+    redundant: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -108,6 +132,8 @@ impl VersionOperation {
 #[derive(Default)]
 pub(super) struct Versions {
     conflicts: Vec<Conflict>,
+    current: Value,
+    viewing: Option<Viewing>,
     cancel: CancellationToken,
     memo_conflict: bool,
     memo_observer: Option<Subscription>,
@@ -143,13 +169,48 @@ impl Versions {
         true
     }
 
+    fn mark_redundant(&mut self) {
+        let current = &self.current;
+        for conflict in &mut self.conflicts {
+            let field = if conflict.title { "title" } else { "body" };
+            conflict.redundant = current[field].as_str().is_some_and(|current| {
+                already_in_note(
+                    &conflict.value,
+                    current,
+                    conflict.title,
+                    &conflict.body_format,
+                )
+            });
+        }
+    }
+
+    fn kept(&self) -> impl Iterator<Item = &Conflict> {
+        self.conflicts
+            .iter()
+            .filter(|conflict| !conflict.resolved && !conflict.redundant)
+    }
+
+    fn settle_viewing(&mut self, id: &str) {
+        if let Some(viewing) = &mut self.viewing {
+            viewing.title.take_if(|conflict| conflict.id.as_ref() == id);
+            viewing
+                .body
+                .take_if(|(conflict, _)| conflict.id.as_ref() == id);
+            if viewing.title.is_none() && viewing.body.is_none() {
+                self.viewing = None;
+            }
+        }
+    }
+
     pub(super) fn reset(&mut self) {
         self.cancel.cancel();
         self.cancel = CancellationToken::new();
         if let Some(history) = self.history.take() {
             history.cancel.cancel();
         }
+        self.viewing = None;
         self.conflicts.clear();
+        self.current = Value::Null;
         self.memo_conflict = false;
         self.memo_observer = None;
         self.operation = VersionOperation::Idle;
@@ -157,8 +218,17 @@ impl Versions {
     }
 }
 
+struct Viewing {
+    title: Option<Conflict>,
+    body: Option<(Conflict, Entity<EditorPane>)>,
+    copied: Option<Arc<str>>,
+    focus: FocusHandle,
+    return_focus: Option<FocusHandle>,
+}
+
 struct History {
     rows: Vec<Value>,
+    dismissed: Vec<Conflict>,
     entries: Vec<(Entry, SharedString)>,
     error: Option<String>,
     focus: FocusHandle,
@@ -184,12 +254,29 @@ impl NoteView {
             &self.runtime,
             CONFLICTS_SQL,
             vec![json!(id)],
+            cancel.clone(),
+            cx,
+            |this, rows, cx| {
+                if let Ok(rows) = rows {
+                    let mut conflicts: Vec<_> = rows.iter().filter_map(conflict).collect();
+                    conflicts.sort_by_key(|conflict| std::cmp::Reverse(conflict.at_ms));
+                    this.versions.conflicts = conflicts;
+                    this.versions.mark_redundant();
+                    this.refresh_history(cx);
+                    cx.notify();
+                }
+            },
+        );
+        watch_rows(
+            &self.runtime,
+            CURRENT_SQL,
+            vec![json!(id)],
             cancel,
             cx,
             |this, rows, cx| {
                 if let Ok(rows) = rows {
-                    this.versions.conflicts = rows.iter().filter_map(conflict).collect();
-                    this.refresh_history(cx);
+                    this.versions.current = rows.into_iter().next().unwrap_or_default();
+                    this.versions.mark_redundant();
                     cx.notify();
                 }
             },
@@ -234,6 +321,7 @@ impl NoteView {
         let focus = cx.focus_handle();
         self.versions.history = Some(History {
             rows: Vec::new(),
+            dismissed: Vec::new(),
             entries: Vec::new(),
             error: None,
             focus: focus.clone(),
@@ -242,6 +330,19 @@ impl NoteView {
             cancel: cancel.clone(),
         });
         focus.focus(window, cx);
+        watch_rows(
+            &self.runtime,
+            DISMISSED_SQL,
+            vec![json!(session.summary.id)],
+            cancel.clone(),
+            cx,
+            |this, rows, cx| {
+                if let (Some(history), Ok(rows)) = (&mut this.versions.history, rows) {
+                    history.dismissed = rows.iter().filter_map(conflict).collect();
+                    this.refresh_history(cx);
+                }
+            },
+        );
         watch_rows(
             &self.runtime,
             VERSIONS_SQL,
@@ -259,9 +360,10 @@ impl NoteView {
     }
 
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
-        let conflicts = &self.versions.conflicts;
+        let open = &self.versions.conflicts;
         if let Some(history) = &mut self.versions.history {
-            history.entries = entries(conflicts, &history.rows)
+            let conflicts: Vec<_> = open.iter().chain(&history.dismissed).cloned().collect();
+            history.entries = entries(&conflicts, &history.rows)
                 .into_iter()
                 .map(|entry| {
                     let preview = preview(&entry.body, &entry.body_format);
@@ -284,7 +386,11 @@ impl NoteView {
 
     #[cfg(test)]
     pub(crate) fn version_conflicts_len(&self) -> usize {
-        self.versions.conflicts.len()
+        self.versions
+            .conflicts
+            .iter()
+            .filter(|conflict| !conflict.resolved)
+            .count()
     }
 
     #[cfg(test)]
@@ -302,7 +408,12 @@ impl NoteView {
         for editor in self.conflicted_editors(cx) {
             editor.update(cx, |editor, cx| editor.keep_draft(cx));
         }
-        if self.versions.conflicts.is_empty() {
+        if self
+            .versions
+            .conflicts
+            .iter()
+            .all(|conflict| conflict.resolved)
+        {
             return;
         }
         let session_id = session.summary.id.clone();
@@ -313,6 +424,7 @@ impl NoteView {
                 session: session_id,
             },
             async move { reply?.receive().await },
+            |versions| versions.viewing = None,
             cx,
         );
     }
@@ -325,13 +437,115 @@ impl NoteView {
             editor.update(cx, |editor, cx| editor.use_external(cx));
             return;
         }
-        let (Some(session), Some(conflict)) = (&self.current, self.versions.conflicts.first())
-        else {
+        let newest = self.versions.kept().next().cloned();
+        if let Some(conflict) = newest {
+            self.restore_version(conflict, cx);
+        }
+    }
+
+    pub(super) fn view_kept_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.select_tab(super::NoteTab::Memos, cx);
+        let memo = self.memo();
+        let title = self
+            .versions
+            .kept()
+            .find(|conflict| conflict.title)
+            .cloned();
+        let body = self
+            .versions
+            .kept()
+            .find(|conflict| !conflict.title)
+            .cloned()
+            .and_then(|conflict| {
+                match EditorPane::stored_document(conflict.value.clone(), &conflict.body_format) {
+                    Ok(document) => {
+                        let context = LaneContext {
+                            runtime: self.runtime.clone(),
+                        };
+                        let return_focus = cx.focus_handle();
+                        let preview = cx.new(|cx| match &memo {
+                            Some(memo) => EditorPane::preview_of(memo, document, window, cx),
+                            None => EditorPane::external(
+                                context,
+                                document,
+                                true,
+                                return_focus,
+                                window,
+                                cx,
+                            ),
+                        });
+                        Some((conflict, preview))
+                    }
+                    Err(error) => {
+                        self.message = format!("Could not show the other version: {error}");
+                        None
+                    }
+                }
+            });
+        if title.is_some() || body.is_some() {
+            let focus = cx.focus_handle();
+            self.versions.viewing = Some(Viewing {
+                title,
+                body,
+                copied: None,
+                focus: focus.clone(),
+                return_focus: window.focused(cx),
+            });
+            focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn dismiss_kept_version(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(viewing) = self.versions.viewing.take() {
+            if let Some(focus) = viewing.return_focus {
+                focus.focus(window, cx);
+            }
+            cx.notify();
+        }
+    }
+
+    pub(super) fn close_kept_version(&mut self, cx: &mut Context<Self>) {
+        if self.versions.viewing.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn is_viewing_kept_version(&self) -> bool {
+        self.versions.viewing.is_some()
+    }
+
+    fn copy_kept_version(&mut self, title: bool, cx: &mut Context<Self>) {
+        let Some(viewing) = &mut self.versions.viewing else {
+            return;
+        };
+        if title {
+            let Some(conflict) = &viewing.title else {
+                return;
+            };
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(conflict.value.to_string()));
+            viewing.copied = Some(conflict.id.clone());
+        } else {
+            let Some((conflict, preview)) = &viewing.body else {
+                return;
+            };
+            preview.update(cx, |preview, cx| preview.copy_all(cx));
+            viewing.copied = Some(conflict.id.clone());
+        }
+        cx.notify();
+    }
+
+    fn restore_version(&mut self, conflict: Conflict, cx: &mut Context<Self>) {
+        if self.versions.is_busy() || self.is_writers_paused_or_closing() {
+            return;
+        }
+        let Some(session) = &self.current else {
             return;
         };
         let runtime = self.runtime.clone();
         let id = conflict.id.clone();
         if conflict.title {
+            let restored = id.clone();
             if self.has_unsaved_title(cx) || self.title_sync.is_reloading() {
                 self.message = "Save or restore your title before using the other version.".into();
                 cx.notify();
@@ -373,6 +587,7 @@ impl NoteView {
                             this.newer_session = None;
                             this.rename_state = super::RenameState::Idle;
                             cx.emit(NoteEvent::TitleUpdated(session));
+                            this.versions.settle_viewing(&restored);
                             resolved.err()
                         }
                         Err(error) => Some(error),
@@ -393,6 +608,7 @@ impl NoteView {
             let restore = memo.update(cx, |memo, cx| {
                 memo.restore(conflict.value.clone(), conflict.body_format.clone(), cx)
             });
+            let restored = id.clone();
             self.run_conflict_action(
                 move |generation| VersionOperation::RestoringBodyConflict {
                     generation,
@@ -404,6 +620,7 @@ impl NoteView {
                         .map_err(|error| ServiceError::Failed(error.into()))?;
                     resolve_one(&runtime, id)?.receive().await
                 },
+                move |versions| versions.settle_viewing(&restored),
                 cx,
             );
         }
@@ -413,6 +630,7 @@ impl NoteView {
         &mut self,
         build_op: impl FnOnce(u64) -> VersionOperation,
         action: impl Future<Output = Result<()>> + 'static,
+        done: impl FnOnce(&mut Versions) + 'static,
         cx: &mut Context<Self>,
     ) {
         let Some(shown) = self.session_id().cloned() else {
@@ -426,8 +644,11 @@ impl NoteView {
                 if this.session_id() != Some(&shown) || !this.versions.finish(generation, &shown) {
                     return;
                 }
-                if let Err(error) = result {
-                    this.message = format!("Could not resolve the conflict: {error}");
+                match result {
+                    Ok(()) => done(&mut this.versions),
+                    Err(error) => {
+                        this.message = format!("Could not resolve the conflict: {error}");
+                    }
                 }
                 this.settle_named_refresh(cx);
                 cx.notify();
@@ -486,102 +707,375 @@ impl NoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let synced = !self.versions.conflicts.is_empty();
-        if !synced && self.conflicted_editors(cx).is_empty() {
+        if !self.conflicted_editors(cx).is_empty() {
+            return Some(self.save_conflict_banner(colors, cx));
+        }
+        if self.versions.viewing.is_some() || self.versions.kept().next().is_none() {
             return None;
         }
+        Some(self.kept_version_notice(colors, cx))
+    }
+
+    fn save_conflict_banner(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
         let dark = is_dark(colors);
         let amber: Hsla = rgb(0xf59e0b).into();
         let busy = self.versions.is_busy();
-        let text = if synced {
-            crate::i18n::t(
-                "This note was edited on another device at the same time. The later edit was kept.",
-                cx,
-            )
-        } else {
-            "This note was changed somewhere else while you were editing. Your edits are not saved yet."
-        };
+        let text = "This note was changed somewhere else while you were editing. Your edits are not saved yet.";
         let keep_label = crate::i18n::t("Keep this version", cx);
         let use_other_label = crate::i18n::t("Use the other version", cx);
         let history_label = crate::i18n::t("History", cx);
-        Some(
-            div()
-                .flex_shrink_0()
-                .px(px(12.))
-                .pt_1()
-                .pb_2()
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .justify_between()
-                        .gap_3()
-                        .px_3()
-                        .py_2()
-                        .rounded(radius::LG)
-                        .border_1()
-                        .border_color(amber.opacity(0.35))
-                        .bg(amber.opacity(0.1))
-                        .child(
-                            div()
-                                .flex()
-                                .min_w_0()
-                                .items_start()
-                                .gap(px(10.))
-                                .child(
-                                    icon(
-                                        "sharing/TriangleAlertIcon.svg",
-                                        16.,
-                                        rgb(if dark { 0xfbbf24 } else { 0xd97706 }).into(),
-                                    )
-                                    .mt(px(2.)),
+        div()
+            .flex_shrink_0()
+            .px(px(12.))
+            .pt_1()
+            .pb_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .px_3()
+                    .py_2()
+                    .rounded(radius::LG)
+                    .border_1()
+                    .border_color(amber.opacity(0.35))
+                    .bg(amber.opacity(0.1))
+                    .child(
+                        div()
+                            .flex()
+                            .min_w_0()
+                            .items_start()
+                            .gap(px(10.))
+                            .child(
+                                icon(
+                                    "sharing/TriangleAlertIcon.svg",
+                                    16.,
+                                    rgb(if dark { 0xfbbf24 } else { 0xd97706 }).into(),
                                 )
-                                .child(
-                                    div()
-                                        .id("conflict-message")
-                                        .a11y_status(text, false)
-                                        .min_w_0()
-                                        .text_size(px(13.))
-                                        .line_height(px(20.))
-                                        .font_weight(MEDIUM)
-                                        .text_color(colors.foreground)
-                                        .child(text),
+                                .mt(px(2.)),
+                            )
+                            .child(
+                                div()
+                                    .id("conflict-message")
+                                    .a11y_status(text, false)
+                                    .min_w_0()
+                                    .text_size(px(13.))
+                                    .line_height(px(20.))
+                                    .font_weight(MEDIUM)
+                                    .text_color(colors.foreground)
+                                    .child(text),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .justify_end()
+                            .gap_2()
+                            .child(
+                                button("conflict-keep", keep_label, true, busy, colors).on_click(
+                                    cx.listener(|this, _, _, cx| this.keep_this_version(cx)),
                                 ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .justify_end()
-                                .gap_2()
-                                .child(
-                                    button("conflict-keep", keep_label, true, busy, colors)
+                            )
+                            .child(
+                                button("conflict-use-other", use_other_label, true, busy, colors)
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.use_other_version(cx)),
+                                    ),
+                            )
+                            .child(
+                                button("conflict-history", history_label, false, false, colors)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_history(window, cx)
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn kept_version_notice(&self, colors: Theme, cx: &mut Context<Self>) -> AnyElement {
+        let text = crate::i18n::t("Also edited on another device", cx);
+        let view_label = crate::i18n::t("View", cx);
+        let dismiss_label = crate::i18n::t("Dismiss", cx);
+        let busy = self.versions.is_busy();
+        div()
+            .flex_shrink_0()
+            .flex()
+            .px(px(12.))
+            .pt_1()
+            .pb_2()
+            .child(
+                div()
+                    .id("kept-version-notice")
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(28.))
+                    .pl(px(10.))
+                    .pr_1()
+                    .rounded(radius::FULL)
+                    .bg(colors.muted.opacity(0.6))
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(colors.muted_foreground)
+                    .child(icon("editor/HistoryIcon.svg", 13., colors.muted_foreground))
+                    .child(
+                        div()
+                            .id("kept-version-message")
+                            .a11y_status(text, false)
+                            .child(text),
+                    )
+                    .child("·")
+                    .child(
+                        div()
+                            .id("kept-version-view")
+                            .a11y_button(view_label)
+                            .font_weight(MEDIUM)
+                            .text_color(colors.foreground)
+                            .cursor_pointer()
+                            .hover(|style| style.opacity(0.7))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.view_kept_version(window, cx)
+                                }),
+                            )
+                            .child(view_label),
+                    )
+                    .child(
+                        div()
+                            .id("kept-version-dismiss")
+                            .a11y_button(dismiss_label)
+                            .a11y_disabled(busy)
+                            .size(px(20.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(radius::FULL)
+                            .when_else(
+                                busy,
+                                |button| button.opacity(0.5).cursor_not_allowed(),
+                                |button| {
+                                    button
+                                        .cursor_pointer()
+                                        .hover(|style| style.bg(colors.accent))
                                         .on_click(
                                             cx.listener(|this, _, _, cx| {
                                                 this.keep_this_version(cx)
                                             }),
-                                        ),
-                                )
-                                .child(
-                                    button(
-                                        "conflict-use-other",
-                                        use_other_label,
-                                        true,
-                                        busy,
-                                        colors,
-                                    )
-                                    .on_click(
-                                        cx.listener(|this, _, _, cx| this.use_other_version(cx)),
-                                    ),
-                                )
-                                .child(
-                                    button("conflict-history", history_label, false, false, colors)
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.open_history(window, cx)
-                                        })),
-                                ),
+                                        )
+                                },
+                            )
+                            .child(icon("editor/XIcon.svg", 12., colors.muted_foreground)),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn kept_version_view(
+        &self,
+        colors: Theme,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let viewing = self.versions.viewing.as_ref()?;
+        let shown = viewing
+            .body
+            .as_ref()
+            .map(|(conflict, _)| conflict)
+            .or(viewing.title.as_ref())?;
+        let label = crate::i18n::t(
+            if shown.from_here {
+                "Your version from this device"
+            } else {
+                "Version from another device"
+            },
+            cx,
+        );
+        let at = chrono::DateTime::from_timestamp_millis(shown.at_ms)
+            .filter(|_| shown.at_ms > 0)
+            .map(|at| distance_to_now(at, chrono::Utc::now()));
+        let busy = self.versions.is_busy();
+        let copy_label = |id: &Arc<str>| {
+            crate::i18n::t(
+                if viewing.copied.as_ref() == Some(id) {
+                    "Copied"
+                } else {
+                    "Copy"
+                },
+                cx,
+            )
+        };
+        let close_label = crate::i18n::t("Close", cx);
+        let border = colors.border.opacity(0.6);
+        let header = div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_between()
+            .gap_3()
+            .px(px(12.))
+            .py_2()
+            .bg(colors.muted.opacity(0.4))
+            .border_b_1()
+            .border_color(border)
+            .child(
+                div()
+                    .flex()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .child(icon("editor/HistoryIcon.svg", 14., colors.muted_foreground))
+                    .child(div().font_weight(MEDIUM).child(label))
+                    .children(at.map(|at| {
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .text_color(colors.muted_foreground)
+                            .child("·")
+                            .child(at)
+                    })),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_2()
+                    .when_some(viewing.body.as_ref(), |row, (conflict, _)| {
+                        row.child(
+                            button(
+                                "kept-version-copy",
+                                copy_label(&conflict.id),
+                                true,
+                                false,
+                                colors,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.copy_kept_version(false, cx)),
+                            ),
+                        )
+                        .child({
+                            let conflict = conflict.clone();
+                            button(
+                                "kept-version-restore",
+                                crate::i18n::t("Restore", cx),
+                                true,
+                                busy,
+                                colors,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.restore_version(conflict.clone(), cx),
+                            ))
+                        })
+                    })
+                    .child(
+                        div()
+                            .id("kept-version-close")
+                            .a11y_button(close_label)
+                            .size(px(28.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(radius::FULL)
+                            .cursor_pointer()
+                            .hover(|style| style.bg(colors.accent))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.dismiss_kept_version(window, cx)
+                            }))
+                            .child(icon("editor/XIcon.svg", 14., colors.foreground)),
+                    ),
+            );
+        let title = viewing.title.as_ref().map(|conflict| {
+            let restore = conflict.clone();
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .px(px(12.))
+                .py_2()
+                .border_b_1()
+                .border_color(border)
+                .child(
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_baseline()
+                        .gap_2()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_xs()
+                                .text_color(colors.muted_foreground)
+                                .child(crate::i18n::t("Title", cx)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(15.))
+                                .line_height(px(22.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(conflict.value.to_string()),
                         ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_shrink_0()
+                        .gap_2()
+                        .child(
+                            button(
+                                "kept-version-copy-title",
+                                copy_label(&conflict.id),
+                                true,
+                                false,
+                                colors,
+                            )
+                            .on_click(
+                                cx.listener(|this, _, _, cx| this.copy_kept_version(true, cx)),
+                            ),
+                        )
+                        .child(
+                            button(
+                                "kept-version-use-title",
+                                crate::i18n::t("Use this title", cx),
+                                true,
+                                busy,
+                                colors,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| this.restore_version(restore.clone(), cx),
+                            )),
+                        ),
+                )
+        });
+        Some(
+            div()
+                .id("kept-version")
+                .a11y_group(gpui::Role::Group, label)
+                .track_focus(&viewing.focus)
+                .size_full()
+                .flex()
+                .flex_col()
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.dismiss_kept_version(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .child(header)
+                .children(title)
+                .children(
+                    viewing
+                        .body
+                        .as_ref()
+                        .map(|(_, preview)| div().flex_1().min_h_0().pt_2().child(preview.clone())),
                 )
                 .into_any_element(),
         )
@@ -851,21 +1345,60 @@ fn button(
 }
 
 fn conflict(row: &Value) -> Option<Conflict> {
-    let text = |key: &str| Arc::<str>::from(row[key].as_str().unwrap_or_default());
     let raw = row["value_json"].as_str().unwrap_or("null");
-    let value = match serde_json::from_str::<Value>(raw) {
+    let value: Arc<str> = match serde_json::from_str::<Value>(raw) {
         Ok(Value::String(value)) => value.into(),
         _ => raw.into(),
     };
+    let title = row["field_name"] == "title";
+    let body_format: Arc<str> =
+        if serde_json::from_str::<Value>(&value).is_ok_and(|body| body["type"] == "doc") {
+            "prosemirror_json".into()
+        } else {
+            "markdown".into()
+        };
     Some(Conflict {
         id: row["id"].as_str()?.into(),
-        title: row["field_name"] == "title",
+        title,
         at_ms: row["edited_at_ms"]
             .as_i64()
             .unwrap_or_else(|| timestamp(row["created_at"].as_str().unwrap_or_default())),
         value,
-        body_format: text("body_format"),
+        body_format,
+        from_here: row["from_here"].as_i64() == Some(1),
+        resolved: !row["resolved_at"].is_null(),
+        redundant: false,
     })
+}
+
+fn already_in_note(version: &str, current: &str, title: bool, body_format: &str) -> bool {
+    if version == current {
+        return true;
+    }
+    if title {
+        return false;
+    }
+    if version.trim().is_empty() {
+        return true;
+    }
+    if body_format != "prosemirror_json" {
+        return false;
+    }
+    let blocks = |body: &str| {
+        let doc = serde_json::from_str::<Value>(body).ok()?;
+        (doc["type"] == "doc").then(|| doc["content"].as_array().cloned().unwrap_or_default())
+    };
+    let (Some(version), Some(current)) = (blocks(version), blocks(current)) else {
+        return false;
+    };
+    let mut current = current.iter();
+    version
+        .iter()
+        .filter(|block| {
+            block["type"] != "paragraph"
+                || block["content"].as_array().is_some_and(|c| !c.is_empty())
+        })
+        .all(|block| current.any(|candidate| candidate == block))
 }
 
 fn entries(conflicts: &[Conflict], versions: &[Value]) -> Vec<Entry> {
@@ -875,7 +1408,11 @@ fn entries(conflicts: &[Conflict], versions: &[Value]) -> Vec<Entry> {
         .filter(|conflict| !conflict.title)
         .map(|conflict| Entry {
             id: conflict.id.clone(),
-            label: "Other device's version",
+            label: if conflict.from_here {
+                "This device"
+            } else {
+                "Other device's version"
+            },
             at_ms: conflict.at_ms,
             body: conflict.value.clone(),
             body_format: conflict.body_format.clone(),
@@ -1009,7 +1546,7 @@ mod tests {
     use crate::test_support::wait_until;
 
     #[test]
-    fn history_lists_unresolved_body_conflicts_with_stored_versions_newest_first() {
+    fn history_lists_kept_body_versions_with_stored_versions_newest_first() {
         block_on(async {
             let directory = tempfile::tempdir().unwrap();
             let (runtime, ready) = RuntimeHandle::start(Profile {
@@ -1017,12 +1554,12 @@ mod tests {
             })
             .unwrap();
             ready.receive().await.unwrap();
-            let read = |sql: &'static str| {
+            let read = |sql: &'static str, params: Vec<Value>| {
                 runtime
                     .submit(move |services| async move {
                         services
                             .executor
-                            .execute(sql.into(), vec![json!("s")])
+                            .execute(sql.into(), params)
                             .await
                             .map_err(|error| ServiceError::Failed(error.to_string().into()))
                     })
@@ -1045,6 +1582,8 @@ mod tests {
                              '2023-11-14T22:20:00.000Z', NULL),
                            ('done', 'session_documents', 's', 'body', NULL, '\"old\"',
                              '2023-11-14T22:25:00.000Z', '2023-11-14T22:26:00.000Z'),
+                           ('done-title', 'sessions', 's', 'title', NULL, '\"Old title\"',
+                             '2023-11-14T22:27:00.000Z', '2023-11-14T22:28:00.000Z'),
                            ('elsewhere', 'session_documents', 't', 'body', NULL, '\"other\"',
                              '2023-11-14T22:25:00.000Z', NULL);
                          INSERT INTO session_document_versions
@@ -1062,20 +1601,29 @@ mod tests {
                 .receive()
                 .await
                 .unwrap();
-            let conflicts: Vec<_> = read(CONFLICTS_SQL)
-                .await
-                .unwrap()
-                .iter()
-                .filter_map(conflict)
-                .collect();
-            assert_eq!(
-                conflicts
+            let conflicts = async |sql| {
+                read(sql, vec![json!("s")])
+                    .await
+                    .unwrap()
                     .iter()
-                    .map(|c| (c.id.as_ref(), c.title))
+                    .filter_map(conflict)
+                    .collect::<Vec<_>>()
+            };
+            let open = conflicts(CONFLICTS_SQL).await;
+            let dismissed = conflicts(DISMISSED_SQL).await;
+            assert_eq!(
+                open.iter()
+                    .chain(&dismissed)
+                    .map(|c| (c.id.as_ref(), c.title, c.resolved))
                     .collect::<Vec<_>>(),
-                [("title", true), ("body", false)]
+                [
+                    ("title", true, false),
+                    ("body", false, false),
+                    ("done", false, true)
+                ]
             );
-            let entries = entries(&conflicts, &read(VERSIONS_SQL).await.unwrap());
+            let all: Vec<_> = open.into_iter().chain(dismissed).collect();
+            let entries = entries(&all, &read(VERSIONS_SQL, vec![json!("s")]).await.unwrap());
             assert_eq!(
                 entries
                     .iter()
@@ -1083,15 +1631,252 @@ mod tests {
                     .collect::<Vec<_>>(),
                 [
                     ("newer", "Synced"),
+                    ("done", "Other device's version"),
                     ("body", "Other device's version"),
                     ("older", "This device"),
                 ]
             );
-            assert_eq!(preview(&entries[1].body, &entries[1].body_format), "Theirs");
+            assert_eq!(preview(&entries[2].body, &entries[2].body_format), "Theirs");
             assert_eq!(
-                preview(&entries[2].body, &entries[2].body_format),
+                preview(&entries[3].body, &entries[3].body_format),
                 "First draft"
             );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn a_kept_markdown_body_is_read_as_markdown_after_the_memo_converted() {
+        let row = json!({
+            "id": "kept",
+            "field_name": "body",
+            "value_json": json!("# Agenda").to_string(),
+            "body_format": "prosemirror_json",
+            "created_at": "2023-11-14T22:10:00.000Z",
+        });
+        assert_eq!(conflict(&row).unwrap().body_format.as_ref(), "markdown");
+        let row = json!({
+            "id": "kept",
+            "field_name": "body",
+            "value_json": json!("{\"budget\":42}").to_string(),
+            "body_format": "prosemirror_json",
+            "created_at": "2023-11-14T22:10:00.000Z",
+        });
+        assert_eq!(conflict(&row).unwrap().body_format.as_ref(), "markdown");
+    }
+
+    #[test]
+    fn a_large_memo_and_kept_version_stay_within_the_watch_limit() {
+        block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("large.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            runtime
+                .submit(|services| async move {
+                    let pool = services.db.pool();
+                    sqlx::query("INSERT INTO sessions (id, title) VALUES ('s', 'Note')")
+                        .execute(pool)
+                        .await
+                        .map_err(failure)?;
+                    sqlx::query(
+                        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                         VALUES ('s', 's', 'note', 'markdown', ?)",
+                    )
+                    .bind("x".repeat(9_000_000))
+                    .execute(pool)
+                    .await
+                    .map_err(failure)?;
+                    sqlx::query(
+                        "INSERT INTO e2ee_field_conflicts
+                           (id, table_name, row_id, field_name, value_json, created_at)
+                         VALUES ('kept', 'session_documents', 's', 'body', json_quote(?),
+                           '2023-11-14T22:10:00.000Z')",
+                    )
+                    .bind("y".repeat(9_000_000))
+                    .execute(pool)
+                    .await
+                    .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            for sql in [CONFLICTS_SQL, CURRENT_SQL] {
+                let watch = runtime
+                    .watch_query(sql.into(), vec![json!("s")])
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap();
+                assert_eq!(watch.snapshots.borrow().rows.len(), 1);
+                let _ = watch.unsubscribe().await;
+            }
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn history_lists_versions_kept_under_a_legacy_memo_id() {
+        block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("legacy.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let rows = runtime
+                .submit(|services| async move {
+                    sqlx::raw_sql(
+                        "INSERT INTO sessions (id, title) VALUES ('s', 'Note');
+                         INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                           VALUES ('memo', 's', 'note', 'markdown', 'Now');
+                         INSERT INTO session_document_versions
+                           (id, document_id, session_id, body_format, body, source, created_at)
+                         VALUES ('kept', 'memo', 's', 'markdown', 'Before restore', 'local',
+                           '2023-11-14T22:10:00.000Z');",
+                    )
+                    .execute(services.db.pool())
+                    .await
+                    .map_err(failure)?;
+                    services
+                        .executor
+                        .execute(VERSIONS_SQL.into(), vec![json!("s")])
+                        .await
+                        .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert_eq!(
+                entries(&[], &rows)
+                    .iter()
+                    .map(|entry| entry.id.as_ref())
+                    .collect::<Vec<_>>(),
+                ["kept"]
+            );
+            runtime.shutdown().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn the_notice_offers_only_versions_the_note_lacks() {
+        block_on(async {
+            let directory = tempfile::tempdir().unwrap();
+            let (runtime, ready) = RuntimeHandle::start(Profile {
+                database: directory.path().join("kept.sqlite"),
+            })
+            .unwrap();
+            ready.receive().await.unwrap();
+            let doc = |texts: &[&str]| {
+                json!({"type": "doc", "content": texts.iter().map(|text| if text.is_empty() {
+                    json!({"type": "paragraph"})
+                } else {
+                    json!({"type": "paragraph", "content": [{"type": "text", "text": text}]})
+                }).collect::<Vec<_>>()})
+                .to_string()
+            };
+            let bodies = [
+                doc(&["Agenda", "Budget"]),
+                doc(&["Agenda", ""]),
+                doc(&["Old draft"]),
+                doc(&["Agenda", "Travel"]),
+                doc(&["Imported"]),
+            ];
+            runtime
+                .submit(move |services| async move {
+                    let pool = services.db.pool();
+                    sqlx::query("INSERT INTO sessions (id, title) VALUES ('s', 'First')")
+                        .execute(pool)
+                        .await
+                        .map_err(failure)?;
+                    sqlx::query(
+                        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                         VALUES ('memo', 's', 'note', 'prosemirror_json', ?)",
+                    )
+                    .bind(&bodies[0])
+                    .execute(pool)
+                    .await
+                    .map_err(failure)?;
+                    sqlx::query(
+                        "INSERT INTO session_documents (id, session_id, kind, body_format, body)
+                         VALUES ('other', 's', 'note', 'prosemirror_json', ?)",
+                    )
+                    .bind(&bodies[3])
+                    .execute(pool)
+                    .await
+                    .map_err(failure)?;
+                    sqlx::query(
+                        "INSERT INTO e2ee_field_conflicts
+                           (id, table_name, row_id, field_name, value_json, created_at)
+                         VALUES
+                           ('same-title', 'sessions', 's', 'title', '\"First\"',
+                             '2023-11-14T22:10:00.000Z'),
+                           ('contained', 'session_documents', 'memo', 'body', json_quote(?1),
+                             '2023-11-14T22:11:00.000Z'),
+                           ('older', 'session_documents', 'memo', 'body', json_quote(?2),
+                             '2023-11-14T22:12:00.000Z'),
+                           ('theirs', 'session_documents', 'memo', 'body', json_quote(?3),
+                             '2023-11-14T22:13:00.000Z'),
+                           ('on-other', 'session_documents', 'other', 'body', json_quote(?4),
+                             '2023-11-14T22:14:00.000Z')",
+                    )
+                    .bind(&bodies[1])
+                    .bind(&bodies[2])
+                    .bind(&bodies[3])
+                    .bind(&bodies[4])
+                    .execute(pool)
+                    .await
+                    .map_err(failure)?;
+                    Ok(())
+                })
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            let read = async |sql: &'static str| {
+                runtime
+                    .submit(move |services| async move {
+                        services
+                            .executor
+                            .execute(sql.into(), vec![json!("s")])
+                            .await
+                            .map_err(|error| ServiceError::Failed(error.to_string().into()))
+                    })
+                    .unwrap()
+                    .receive()
+                    .await
+                    .unwrap()
+            };
+            let kept = async || {
+                let mut versions = Versions::default();
+                versions.conflicts = read(CONFLICTS_SQL)
+                    .await
+                    .iter()
+                    .filter_map(conflict)
+                    .collect();
+                versions.current = read(CURRENT_SQL)
+                    .await
+                    .into_iter()
+                    .next()
+                    .unwrap_or_default();
+                versions.mark_redundant();
+                versions
+                    .kept()
+                    .map(|conflict| conflict.id.to_string())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(kept().await, ["on-other", "theirs", "older"]);
+            resolve_all(&runtime, SessionId("s".into()))
+                .unwrap()
+                .receive()
+                .await
+                .unwrap();
+            assert!(kept().await.is_empty());
             runtime.shutdown().await.unwrap();
         });
     }

@@ -10,9 +10,6 @@ use sqlx::{Executor, Sqlite, SqliteConnection};
 use crate::error::Error;
 use crate::locked::{OwnedSqliteConnection, RawArg, ReservedConnection, execute_on_locked_handle};
 
-// PRAGMA busy_timeout = 50 keeps SQLite's C busy-handler short so after_connect
-// does not park a Tokio worker. Retry SQLITE_BUSY asynchronously for the same
-// 5s budget used by the rest of the app instead of failing the pool connect.
 const EXTENSION_LOAD_BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 type ExtensionLoadLock = tokio::sync::Mutex<()>;
 
@@ -21,7 +18,6 @@ static EXTENSION_LOAD_LOCKS: OnceLock<std::sync::Mutex<HashMap<PathBuf, Weak<Ext
 static INITIALIZATION_FAILURE_REPORTER: OnceLock<fn(InitializationFailure)> = OnceLock::new();
 static REPORTED_INITIALIZATION_FAILURES: AtomicU16 = AtomicU16::new(0);
 
-/// The connection-initialization step that failed, without the error's text.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum InitializationFailure {
     ExtensionLoad,
@@ -51,8 +47,6 @@ impl InitializationFailure {
     }
 }
 
-/// sqlx retries a failed `after_connect` until the acquire deadline, so one deterministic
-/// failure repeats for as long as the pool tries to grow. `reporter` hears each kind once.
 pub fn report_initialization_failures(reporter: fn(InitializationFailure)) {
     let _ = INITIALIZATION_FAILURE_REPORTER.set(reporter);
 }
@@ -193,9 +187,6 @@ async fn load_and_validate_extension(
     connection: &mut SqliteConnection,
     extension_path: &Path,
 ) -> Result<(), Failed> {
-    // Loading the extension is per-connection and does not need a reserved
-    // lock. BEGIN IMMEDIATE here fights in-flight writers and makes sqlx log
-    // after_connect SQLITE_BUSY while the pool grows.
     sqlx::query("PRAGMA busy_timeout = 50")
         .execute(&mut *connection)
         .await
@@ -360,7 +351,6 @@ async fn load_extension(
     let mut handle = connection.lock_handle().await?;
     let database = handle.as_raw_handle().as_ptr();
 
-    // Loading is enabled only around the trusted bundled extension.
     let enable_result = unsafe {
         sqlite3_db_config(
             database,
@@ -416,7 +406,6 @@ async fn load_extension(
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-version
 pub async fn version<'e, E>(executor: E) -> Result<String, Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -426,7 +415,6 @@ where
         .await?)
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-init
 pub async fn init<'e, E>(
     executor: E,
     table_name: &str,
@@ -470,8 +458,6 @@ where
     Ok(())
 }
 
-/// Runs sqlite-sync on the locked handle because interrupted internal queries can report
-/// `SQLITE_MISUSE`, which sqlx-sqlite treats as a worker panic.
 pub async fn init_on_connection<C: OwnedSqliteConnection>(
     connection: &mut ReservedConnection<C>,
     table_name: &str,
@@ -523,7 +509,6 @@ pub async fn init_on_connection<C: OwnedSqliteConnection>(
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-begin-alter
 pub async fn begin_alter<'e, E>(executor: E, table_name: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -536,7 +521,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-enable
 pub async fn enable<'e, E>(executor: E, table_name: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -549,7 +533,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-disable
 pub async fn disable<'e, E>(executor: E, table_name: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -562,7 +545,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-is-enabled
 pub async fn is_enabled<'e, E>(executor: E, table_name: &str) -> Result<bool, Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -573,7 +555,6 @@ where
         .await?)
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-set-filter
 pub async fn set_filter<'e, E>(
     executor: E,
     table_name: &str,
@@ -590,7 +571,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-commit-alter
 pub async fn commit_alter<'e, E>(executor: E, table_name: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -603,7 +583,6 @@ where
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-cleanup
 pub async fn cleanup<'e, E>(executor: E, table_name: &str) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -616,8 +595,6 @@ where
     Ok(())
 }
 
-/// Runs sqlite-sync on the locked handle because interrupted internal queries can report
-/// `SQLITE_MISUSE`, which sqlx-sqlite treats as a worker panic.
 pub async fn cleanup_on_connection<C: OwnedSqliteConnection>(
     connection: &mut ReservedConnection<C>,
     table_name: &str,
@@ -631,7 +608,6 @@ pub async fn cleanup_on_connection<C: OwnedSqliteConnection>(
     Ok(())
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-siteid
 pub async fn siteid<'e, E>(executor: E) -> Result<Vec<u8>, Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -641,7 +617,6 @@ where
         .await?)
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-db-version
 pub async fn db_version<'e, E>(executor: E) -> Result<i64, Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -651,7 +626,6 @@ where
         .await?)
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-uuid
 pub async fn uuid<'e, E>(executor: E) -> Result<String, Error>
 where
     E: Executor<'e, Database = Sqlite>,
@@ -661,7 +635,6 @@ where
         .await?)
 }
 
-/// https://docs.sqlitecloud.io/docs/sqlite-sync-api-cloudsync-terminate
 pub async fn terminate<'e, E>(executor: E) -> Result<(), Error>
 where
     E: Executor<'e, Database = Sqlite>,

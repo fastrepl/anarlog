@@ -27,7 +27,6 @@ export async function withDatabaseRetry<T>(operation: () => Promise<T>) {
       return await operation();
     } catch (error) {
       const delay = delays[attempt];
-      // Only replay idempotent database work, and don't compound slow failures.
       if (
         delay === undefined ||
         performance.now() - startedAt + delay >= 10_000 ||

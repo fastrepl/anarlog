@@ -11,8 +11,6 @@ use super::direct::{
     DIRECT_BATCH_TIMEOUT_FLOOR, merge_segment_responses, run_direct_batch_with_timeout,
 };
 
-// Stay below the synchronous API's 60-second limit. Mono 16 kHz PCM segments
-// also fit comfortably within the 10 MB request limit after base64 encoding.
 const SEGMENT_DURATION: Duration = Duration::from_secs(55);
 
 pub(super) async fn run(
@@ -104,8 +102,6 @@ fn prepare_uploads(path: &str) -> Result<PreparedUploads, anlg_audio_utils::Erro
         sample_format: hound::SampleFormat::Int,
     };
 
-    // Decode/resample in bounded blocks; never collect the entire meeting in RAM.
-    // PCM WAV works on Google's stable v1 endpoint, unlike the shared MP3 splitter.
     anlg_audio_utils::for_each_resampled_channel_block::<_, anlg_audio_utils::Error>(
         source,
         TARGET_SAMPLE_RATE,

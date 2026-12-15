@@ -1,13 +1,3 @@
-# Watches every stable desktop release from six hours to a day after it was published. It compares
-# the release's crash-free sessions and its capture-start and summary failures per session in
-# Sentry against the previous release's week before (scripts/desktop-release-watch.mjs). When they
-# got worse, it holds the release train, tags the release desktop_regressed_v<version> and fails
-# so the failure notifies, and a person decides what happens to the release; the run summary lists
-# the choices. It never touches the updater feed: CrabNebula's only rollback, `cn release purge`,
-# deletes the release for good. A tagged release isn't watched again. When it can't read a
-# release's health from Sentry, it holds the train and fails as well. The watch starts with the
-# train: until QUIET_UPDATER in scripts/desktop-release-train.mjs names a release, every run skips,
-# because CI has no Sentry read token yet.
 name: Desktop release watch
 
 on:
@@ -44,7 +34,6 @@ jobs:
             exit 0
           fi
 
-          # Every stable release published six to 24 hours ago, with the release before it.
           gh release list --repo "$GITHUB_REPOSITORY" --limit 50 --exclude-drafts --exclude-pre-releases \
             --json tagName,publishedAt --jq '
               [.[] | select(.tagName | test("^desktop_v[0-9]+\\.[0-9]+\\.[0-9]+$"))

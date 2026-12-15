@@ -329,7 +329,6 @@ impl DownloadableModel for LocalModel {
         match self {
             LocalModel::Soniqo(model) => anlg_transcribe_soniqo::delete_model(*model)
                 .map_err(|e| Error::DeleteFailed(e.to_string())),
-            // Only the reservation is ours to give back; macOS owns the asset files.
             LocalModel::AppleSpeech(_) => {
                 let locale = anlg_transcribe_speechanalyzer::settings_locale()
                     .map_err(|e| Error::DeleteFailed(e.to_string()))?;

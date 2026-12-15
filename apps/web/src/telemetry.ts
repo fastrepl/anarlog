@@ -107,9 +107,6 @@ function getPropagationTargets(): string[] {
   return [...targets];
 }
 
-// Honeycomb's browser SDK records full page and request URLs, the referrer,
-// error text and DOM selectors. Keep each URL to its http(s) origin and route,
-// with identifier-like path segments masked, and drop everything else.
 const DROPPED_ATTRIBUTES = new Set([
   "http.status_text",
   "target_xpath",
@@ -223,7 +220,6 @@ export async function bootstrapBrowserTelemetry(options?: {
 
   const sdk = new HoneycombWebSDK({
     endpoint: normalizeUrl(endpoint),
-    // Sentry owns error reporting, with its own sanitizer.
     globalErrorsInstrumentationConfig: { enabled: false },
     entryPageAttributes: { hash: false, referrer: false },
     spanProcessors: [urlScrubbingSpanProcessor],

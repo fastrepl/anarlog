@@ -360,6 +360,10 @@ msgstr "Activity"
 msgid "Activity over the past year"
 msgstr "Activity over the past year"
 
+#: src/product/pages.rs
+msgid "Actual size"
+msgstr "Actual size"
+
 #: src/contacts/shared.tsx
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/dictionary/index.tsx
@@ -607,6 +611,10 @@ msgstr "All Set"
 msgid "All time"
 msgstr "All time"
 
+#: src/product/pages.rs
+msgid "Allow Accessibility access so dictation can type into other apps."
+msgstr "Allow Accessibility access so dictation can type into other apps."
+
 #: src/settings/team/index.tsx
 msgid "Allow anyone-with-the-link sharing"
 msgstr "Allow anyone-with-the-link sharing"
@@ -614,6 +622,10 @@ msgstr "Allow anyone-with-the-link sharing"
 #: src/settings/general/camera-watermark.tsx
 msgid "Allow camera"
 msgstr "Allow camera"
+
+#: src/product/pages.rs
+msgid "Allow microphone access to dictate."
+msgstr "Allow microphone access to dictate."
 
 #: src/product/pages.rs
 msgid "Allow notifications"
@@ -627,9 +639,25 @@ msgstr "Allow public indexing"
 msgid "Already taken"
 msgstr "Already taken"
 
+#: src/product/pages.rs
+msgid "Also used for dictation."
+msgstr "Also used for dictation."
+
+#: src/product/pages.rs
+msgid "Also used for meetings."
+msgstr "Also used for meetings."
+
+#: src/workspace/open_note/versions.rs
+msgid "Also edited on another device"
+msgstr "Also edited on another device"
+
 #: src/session/components/outer-header/overflow/always-on-top.tsx
 msgid "Always on Top"
 msgstr "Always on Top"
+
+#: src/product/pages.rs
+msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
 
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
@@ -1039,6 +1067,14 @@ msgstr "Blueprint"
 msgid "Blur"
 msgstr "Blur"
 
+#: src/product/pages.rs
+msgid "Body text"
+msgstr "Body text"
+
+#: src/product/pages.rs
+msgid "Bold"
+msgstr "Bold"
+
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
 msgid "Bounce app icon"
@@ -1059,6 +1095,10 @@ msgstr "Bring your meeting history"
 #: src/instruction/index.tsx
 msgid "Browser handoff not working? Paste the callback link instead"
 msgstr "Browser handoff not working? Paste the callback link instead"
+
+#: src/product/pages.rs
+msgid "Bulleted list"
+msgstr "Bulleted list"
 
 #: src/settings/stats/insights.tsx
 msgid "Busiest day"
@@ -1195,6 +1235,10 @@ msgstr "Capture shared screens in Memos"
 msgid "Capture your first conversation. Every collection starts somewhere."
 msgstr "Capture your first conversation. Every collection starts somewhere."
 
+#: src/product/pages.rs
+msgid "Change"
+msgstr "Change"
+
 #: src/calendar/components/event-chip.tsx
 msgid "Change auto-add folder"
 msgstr "Change auto-add folder"
@@ -1262,6 +1306,10 @@ msgstr "Checking trial eligibility..."
 #: src/settings/developers/cli.tsx
 msgid "Checking…"
 msgstr "Checking…"
+
+#: src/product/pages.rs
+msgid "Checklist"
+msgstr "Checklist"
 
 #: src/settings/general/notification.tsx
 msgid "Chime"
@@ -1403,6 +1451,10 @@ msgstr "Clean up legacy files?"
 msgid "Cleaning up..."
 msgstr "Cleaning up..."
 
+#: src/product/pages.rs
+msgid "Clear recording shortcut"
+msgstr "Clear recording shortcut"
+
 #: src/contacts/related-notes.tsx
 #: src/contacts/shared.tsx
 #: src/folders/sidebar.tsx
@@ -1515,6 +1567,10 @@ msgstr "Cloud sync resumes after this meeting finishes processing."
 #: src/settings/sync/index.tsx
 msgid "Cloud sync resumes when the current activity finishes."
 msgstr "Cloud sync resumes when the current activity finishes."
+
+#: src/product/pages.rs
+msgid "Code block"
+msgstr "Code block"
 
 #: src/product/cloud/sync_view.rs
 msgid "Codes match"
@@ -1767,6 +1823,10 @@ msgstr "Connecting..."
 #: src/settings/developers/cloud-api.tsx
 msgid "Connector"
 msgstr "Connector"
+
+#: src/product/profile.rs
+msgid "Contact email"
+msgstr "Contact email"
 
 #: src/contacts/contact-page-header.tsx
 msgid "Contact options"
@@ -2367,9 +2427,17 @@ msgstr "Devices"
 msgid "Dictation"
 msgstr "Dictation"
 
+#: src/product/pages.rs
+msgid "Dictation needs microphone access"
+msgstr "Dictation needs microphone access"
+
 #: src/settings/dictation-shortcut.tsx
 msgid "Dictation shortcut"
 msgstr "Dictation shortcut"
+
+#: src/product/pages.rs
+msgid "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts may fall back to Pro cloud transcription."
+msgstr "Dictation uses the model you pick in Voice. If that model can't transcribe a dictation, Pro accounts may fall back to Pro cloud transcription."
 
 #: src/settings/dictation.tsx
 #: src/settings/dictionary/index.tsx
@@ -2498,6 +2566,10 @@ msgstr "Each example must be 12,000 characters or fewer."
 #: src/session/components/version-history-dialog.tsx
 msgid "Earlier versions of this note, newest first."
 msgstr "Earlier versions of this note, newest first."
+
+#: src/product/account_view.rs
+msgid "Earn free months"
+msgstr "Earn free months"
 
 #: src/main/windows-title-bar.tsx
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
@@ -2783,6 +2855,14 @@ msgstr "Filename"
 msgid "Filled {filled} from {provider}."
 msgstr "Filled {filled} from {provider}."
 
+#: src/product/pages.rs
+msgid "Find"
+msgstr "Find"
+
+#: src/product/pages.rs
+msgid "Find and replace"
+msgstr "Find and replace"
+
 #: src/chat/components/body/empty.tsx
 msgid "Find key decisions."
 msgstr "Find key decisions."
@@ -2866,6 +2946,14 @@ msgstr "For enabled notifications"
 msgid "Forever"
 msgstr "Forever"
 
+#: src/product/pages.rs
+msgid "Formatting"
+msgstr "Formatting"
+
+#: src/product/pages.rs
+msgid "Forward"
+msgstr "Forward"
+
 #: src/settings/general/billing.tsx
 msgid "Free"
 msgstr "Free"
@@ -2932,6 +3020,14 @@ msgstr "Get Pro"
 #: src/sidebar/automations.tsx
 msgid "Get started"
 msgstr "Get started"
+
+#: src/product/navigation.rs
+msgid "Global shortcut"
+msgstr "Global shortcut"
+
+#: src/product/pages.rs
+msgid "Global shortcut to start a new meeting recording."
+msgstr "Global shortcut to start a new meeting recording."
 
 #: src/sidebar/timeline/index.tsx
 msgid "Go back to now"
@@ -3016,6 +3112,14 @@ msgstr "Having trouble?"
 msgid "Having trouble? Paste the redirect URL"
 msgstr "Having trouble? Paste the redirect URL"
 
+#: src/product/navigation.rs
+msgid "Heading"
+msgstr "Heading"
+
+#: src/product/pages.rs
+msgid "Heading 1–6"
+msgstr "Heading 1–6"
+
 #: src/settings/stats/badge-collection.tsx
 msgid "Hello, Anarlog"
 msgstr "Hello, Anarlog"
@@ -3063,6 +3167,10 @@ msgstr "Hide sync log"
 #: src/settings/ai/llm/select.tsx
 msgid "High"
 msgstr "High"
+
+#: src/product/pages.rs
+msgid "Highlight"
+msgstr "Highlight"
 
 #: src/session/components/note-conflict-banner.tsx
 msgid "History"
@@ -3144,6 +3252,18 @@ msgstr "Improve summary format"
 msgid "Improve with examples"
 msgstr "Improve with examples"
 
+#: src/product/pages.rs
+msgid "In a note"
+msgstr "In a note"
+
+#: src/product/pages.rs
+msgid "In Anarlog"
+msgstr "In Anarlog"
+
+#: src/product/pages.rs
+msgid "In any app"
+msgstr "In any app"
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "in {absDays} days"
 msgstr "in {absDays} days"
@@ -3176,6 +3296,10 @@ msgstr "Include meeting ID"
 #: src/settings/stats/index.tsx
 msgid "Includes imported transcripts. Deleted conversations are excluded."
 msgstr "Includes imported transcripts. Deleted conversations are excluded."
+
+#: src/product/pages.rs
+msgid "Inline code"
+msgstr "Inline code"
 
 #: src/templates/sections-editor.tsx
 msgid "Insert above"
@@ -3293,6 +3417,10 @@ msgstr "Invited to join"
 msgid "Invites remaining"
 msgstr "Invites remaining"
 
+#: src/product/pages.rs
+msgid "Italic"
+msgstr "Italic"
+
 #: src/crm/enrich-contact.tsx
 msgid "job title"
 msgstr "job title"
@@ -3381,6 +3509,10 @@ msgstr "Kept on this device for 24 hours. Anarlog never inserts these by itself.
 #: src/settings/developers/cloud-api.tsx
 msgid "Key name (e.g. Claude Code)"
 msgstr "Key name (e.g. Claude Code)"
+
+#: src/product/navigation.rs
+msgid "Keyboard shortcuts"
+msgstr "Keyboard shortcuts"
 
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Kimi Code API key"
@@ -3477,6 +3609,10 @@ msgstr "Less"
 #: src/session-sharing/attachment-controls.tsx
 msgid "Let people with access play the recording."
 msgstr "Let people with access play the recording."
+
+#: src/product/navigation.rs
+msgid "Library"
+msgstr "Library"
 
 #: src/auth/connect-local-library-dialog.tsx
 msgid "Library connected, but sync could not restart. Try again in sync settings."
@@ -3989,6 +4125,14 @@ msgstr "New meetings are imported automatically while Anarlog is running."
 msgid "New Note"
 msgstr "New Note"
 
+#: src/product/pages.rs
+msgid "New note"
+msgstr "New note"
+
+#: src/product/pages.rs
+msgid "New note and start recording"
+msgstr "New note and start recording"
+
 #. placeholder {0}: accessConfirmation?.label
 #: src/folders/folder-editor.tsx
 msgid "New notes in this folder will be shared with {0} once their summary is ready. Notes already in the folder are not changed."
@@ -4262,6 +4406,10 @@ msgstr "Not now"
 msgid "not receiving events"
 msgstr "not receiving events"
 
+#: src/product/pages.rs
+msgid "Not set up"
+msgstr "Not set up"
+
 #: src/resource-sharing/share-dialog.tsx
 msgid "Not shared with a Team"
 msgstr "Not shared with a Team"
@@ -4323,6 +4471,10 @@ msgstr "Notion update"
 #: src/sidebar/timeline/upcoming-meeting.ts
 msgid "Now"
 msgstr "Now"
+
+#: src/product/pages.rs
+msgid "Numbered list"
+msgstr "Numbered list"
 
 #: src/templates/template-icon-picker.tsx
 msgid "Objects"
@@ -4446,6 +4598,10 @@ msgstr "Open meeting"
 msgid "Open on GitHub"
 msgstr "Open on GitHub"
 
+#: src/product/pages.rs
+msgid "Open Permissions"
+msgstr "Open Permissions"
+
 #: src/crm/enrich-contact.tsx
 msgid "Open record"
 msgstr "Open record"
@@ -4461,6 +4617,10 @@ msgstr "Open Settings"
 #: src/settings/general/camera-watermark.tsx
 msgid "Open System Settings"
 msgstr "Open System Settings"
+
+#: src/product/account_view.rs
+msgid "Open Team"
+msgstr "Open Team"
 
 #: src/resource-sharing/share-dialog.tsx
 #: src/settings/general/billing.tsx
@@ -4669,6 +4829,10 @@ msgstr "Pick a model to download."
 msgid "Pin"
 msgstr "Pin"
 
+#: src/product/navigation.rs
+msgid "Plan and billing"
+msgstr "Plan and billing"
+
 #: src/settings/general/billing.tsx
 msgid "Plan limits"
 msgstr "Plan limits"
@@ -4684,6 +4848,10 @@ msgstr "Play a sound when a summary or sync finishes"
 #: src/session/components/note-input/transcript/renderer/selection-menu.tsx
 msgid "Play from here"
 msgstr "Play from here"
+
+#: src/product/pages.rs
+msgid "Play or pause the recording in Transcript"
+msgstr "Play or pause the recording in Transcript"
 
 #: src/settings/team/index.tsx
 msgid "Policies"
@@ -4714,6 +4882,14 @@ msgstr "Post the meeting summary to a channel you can access."
 msgid "Post to a channel"
 msgstr "Post to a channel"
 
+#: src/product/pages.rs
+msgid "Prepare a brief before meetings"
+msgstr "Prepare a brief before meetings"
+
+#: src/workspace/open_note/brief.rs
+msgid "Preparing a brief…"
+msgstr "Preparing a brief…"
+
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Preparing transcript..."
 msgstr "Preparing transcript..."
@@ -4734,6 +4910,10 @@ msgstr "Preview"
 #: src/session/components/note-input/search/bar.tsx
 msgid "Previous match"
 msgstr "Previous match"
+
+#: src/product/pages.rs
+msgid "Previous or next tab"
+msgstr "Previous or next tab"
 
 #: src/settings/referrals.tsx
 msgid "Previous referral offer · Reward applied"
@@ -4792,9 +4972,18 @@ msgstr "Pro trial started"
 msgid "Production"
 msgstr "Production"
 
+#: src/product/navigation.rs
+msgid "Profile"
+msgstr "Profile"
+
 #: src/settings/general/e2ee-setup.tsx
 msgid "Protect cloud sync"
 msgstr "Protect cloud sync"
+
+#. placeholder {0}: the workspace name
+#: src/product/account_view.rs
+msgid "provided by {0}"
+msgstr "provided by {0}"
 
 #: src/product/mod.rs
 msgid "Providers"
@@ -4803,6 +4992,10 @@ msgstr "Providers"
 #: src/session-sharing/general-access.tsx
 msgid "Public on the web"
 msgstr "Public on the web"
+
+#: src/product/pages.rs
+msgid "Quote"
+msgstr "Quote"
 
 #: src/session/components/note-input/transcript/screens/empty.tsx
 msgid "Re-transcribe"
@@ -4911,6 +5104,10 @@ msgstr "Record"
 msgid "Record scheduled meetings automatically"
 msgstr "Record scheduled meetings automatically"
 
+#: src/product/navigation.rs
+msgid "Recording"
+msgstr "Recording"
+
 #: src/session/components/note-input/transcript/actions.ts
 #: src/session/components/outer-header/overflow/index.tsx
 msgid "Recording not found. It may have been deleted."
@@ -4923,6 +5120,10 @@ msgstr "Recording not transcribed yet."
 #: src/product/pages.rs
 msgid "Recording reminders"
 msgstr "Recording reminders"
+
+#: src/product/pages.rs
+msgid "Recording shortcut"
+msgstr "Recording shortcut"
 
 #: src/settings/general/notification.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -4956,6 +5157,10 @@ msgstr "Refresh calendars"
 #: src/session/components/note-input/template-picker.tsx
 msgid "Regenerate"
 msgstr "Regenerate"
+
+#: src/workspace/open_note.rs
+msgid "Regenerate brief"
+msgstr "Regenerate brief"
 
 #: src/chat/components/message/normal.tsx
 msgid "Regenerate message"
@@ -5715,6 +5920,10 @@ msgstr "Sharing domain"
 msgid "Sharing paused to protect your edits"
 msgstr "Sharing paused to protect your edits"
 
+#: src/product/navigation.rs
+msgid "Shortcuts"
+msgstr "Shortcuts"
+
 #: src/sidebar/timeline/item.tsx
 msgid "Show All Recurring Events"
 msgstr "Show All Recurring Events"
@@ -5771,6 +5980,14 @@ msgstr "Show in menu bar"
 #: src/product/pages.rs
 msgid "Show in system tray"
 msgstr "Show in system tray"
+
+#: src/product/pages.rs
+msgid "Show or hide chat"
+msgstr "Show or hide chat"
+
+#: src/product/pages.rs
+msgid "Show or hide the sidebar"
+msgstr "Show or hide the sidebar"
 
 #: src/settings/general/app-settings.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -5928,6 +6145,18 @@ msgstr "Sign out and sign in again to resume cloud sync."
 msgid "Sign out of Anarlog?"
 msgstr "Sign out of Anarlog?"
 
+#: src/product/account_view.rs
+msgid "Sign-in"
+msgstr "Sign-in"
+
+#: src/product/account_view.rs
+msgid "Sign-in email"
+msgstr "Sign-in email"
+
+#: src/product/account_view.rs
+msgid "Sign-in methods"
+msgstr "Sign-in methods"
+
 #: src/onboarding/account/after-login.tsx
 #: src/onboarding/index.tsx
 #: src/settings/general/account.tsx
@@ -6035,6 +6264,10 @@ msgstr "Source: OpenRouter or the AI model provider"
 #: src/settings/general/notification.tsx
 msgid "Sparkle"
 msgstr "Sparkle"
+
+#: src/product/pages.rs
+msgid "Speech-to-text"
+msgstr "Speech-to-text"
 
 #: src/settings/general/storage/legacy-cleanup.tsx
 msgid "SQLite migration verification is incomplete"
@@ -6182,6 +6415,10 @@ msgstr "Storage"
 #: src/settings/stats/badge-collection.tsx
 msgid "Story Collector"
 msgstr "Story Collector"
+
+#: src/product/pages.rs
+msgid "Strikethrough"
+msgstr "Strikethrough"
 
 #: src/settings/general/camera-watermark.tsx
 msgid "Studio"
@@ -6331,6 +6568,10 @@ msgstr "System audio"
 #: src/onboarding/permissions.tsx
 msgid "System audio enabled"
 msgstr "System audio enabled"
+
+#: src/product/local/view.rs
+msgid "System permissions"
+msgstr "System permissions"
 
 #: src/settings/appearance/sidebar-item-fields.tsx
 #: src/sidebar/settings-nav-groups.ts
@@ -6549,6 +6790,10 @@ msgstr "Tip: Add teammate names, acronyms, company jargon, and product terms."
 msgid "Tip: The Anarlog team loves our users!"
 msgstr "Tip: The Anarlog team loves our users!"
 
+#: src/workspace/open_note/versions.rs
+msgid "Title"
+msgstr "Title"
+
 #: src/sidebar/timeline/utils/index.ts
 msgid "Today"
 msgstr "Today"
@@ -6654,6 +6899,10 @@ msgstr "Turn on Anarlog Camera in System Settings under Privacy & Security, Came
 msgid "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
 msgstr "Turn on Anarlog in System Settings → Privacy & Security → Calendars, then return here."
 
+#: src/product/pages.rs
+msgid "Turn on notifications in Notifications to get this prompt."
+msgstr "Turn on notifications in Notifications to get this prompt."
+
 #: src/settings/dictionary/replacements.tsx
 msgid "Type"
 msgstr "Type"
@@ -6673,6 +6922,10 @@ msgstr "Unavailable"
 #: src/settings/general/primary-recording-device.tsx
 msgid "Unavailable device"
 msgstr "Unavailable device"
+
+#: src/product/pages.rs
+msgid "Underline"
+msgstr "Underline"
 
 #: src/main/windows-title-bar.tsx
 #: src/sidebar/toast/undo-delete-toast.tsx
@@ -6919,6 +7172,10 @@ msgstr "Use the other version"
 msgid "Use this domain for links shared from this workspace."
 msgstr "Use this domain for links shared from this workspace."
 
+#: src/workspace/open_note/versions.rs
+msgid "Use this title"
+msgstr "Use this title"
+
 #: src/lock/screen.tsx
 msgid "Use Touch ID or enter your password to view."
 msgstr "Use Touch ID or enter your password to view."
@@ -6958,6 +7215,10 @@ msgstr "Verify domain"
 #: src/settings/general/storage/legacy-cleanup.tsx
 msgid "Verifying the SQLite migration status"
 msgstr "Verifying the SQLite migration status"
+
+#: src/workspace/open_note/versions.rs
+msgid "Version from another device"
+msgstr "Version from another device"
 
 #: src/session/components/outer-header/overflow/index.tsx
 #: src/session/components/version-history-dialog.tsx
@@ -7342,10 +7603,26 @@ msgstr "Your summary is ready."
 msgid "Your trial or paid subscription is extended by one month. No payment from your friend is required."
 msgstr "Your trial or paid subscription is extended by one month. No payment from your friend is required."
 
+#: src/workspace/open_note/versions.rs
+msgid "Your version from this device"
+msgstr "Your version from this device"
+
 #: src/settings/stats/insights.tsx
 msgid "Your week at a glance"
 msgstr "Your week at a glance"
 
+#: src/product/account_view.rs
+msgid "Your workspace provides this plan. Its owners and admins manage billing in Team."
+msgstr "Your workspace provides this plan. Its owners and admins manage billing in Team."
+
 #: src/templates/template-sidebar.tsx
 msgid "Z to A"
 msgstr "Z to A"
+
+#: src/product/pages.rs
+msgid "Zoom in"
+msgstr "Zoom in"
+
+#: src/product/pages.rs
+msgid "Zoom out"
+msgstr "Zoom out"

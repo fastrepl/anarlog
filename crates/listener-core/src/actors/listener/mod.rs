@@ -70,8 +70,6 @@ pub struct ListenerArgs {
     pub self_human_id: Option<String>,
     pub speaker_assignments: Vec<IdentityAssignment>,
     pub live_transcript: SharedLiveTranscript,
-    /// The mic-isolation verdict the streams opened with: every playing output is a headphone
-    /// and the mic was not swapped away from the user's Bluetooth headset.
     pub mic_isolated: bool,
 }
 
@@ -422,9 +420,6 @@ fn discard_final_stream_errors(responses: Vec<StreamResponse>) -> Vec<StreamResp
         .collect()
 }
 
-/// A reconnecting listener continues the session's transcript, so the audio the source replays
-/// into the new stream cannot finalize the same words twice and segments carry on across the gap.
-/// Identity inputs may have changed while no listener was attached, so they are re-applied.
 fn resume_transcript(args: &ListenerArgs, adapter_name: &str) -> LiveTranscriptEngine {
     let resumed = args
         .live_transcript

@@ -1,15 +1,10 @@
-//! Fixtures and checks every engine must pass, run through [`crate::run`]. They catch an engine
-//! that returns nothing, or too little, for audio that has speech.
-
 use crate::{Engine, TARGET_SAMPLE_RATE, Timing, run};
 
-/// The last transcribed word may end this much before the reference's last word.
 const TAIL_TOLERANCE_SECONDS: f64 = 2.0;
 
 pub struct Fixture {
     pub name: &'static str,
     pub samples: Vec<f32>,
-    /// Reference words, timed in seconds from the start of the fixture.
     pub reference: Vec<Timing>,
 }
 
@@ -18,7 +13,6 @@ enum Part {
     Speech(f64, f64),
 }
 
-/// H1, H3 and H4 from the FAS-425 design, cut from `anlg_data::english_1`.
 pub fn fixtures() -> Vec<Fixture> {
     use Part::{Silence, Speech};
 
@@ -27,8 +21,6 @@ pub fn fixtures() -> Vec<Fixture> {
             "h1_speech_silence_speech",
             &[Speech(10.0, 30.0), Silence(90.0), Speech(40.0, 60.0)],
         ),
-        // Speech fills the last 8 s of each 29.5 s window, where a model that drops the tail of
-        // its input loses it.
         fixture(
             "h3_speech_at_window_ends",
             &[
@@ -45,9 +37,6 @@ pub fn fixtures() -> Vec<Fixture> {
     ]
 }
 
-/// Runs `engine` over `fixture` and returns every problem found: a window that lost speech, text
-/// that stops before the speech does, timings out of order or past the audio, or a word error
-/// rate above `max_wer`.
 pub fn check(
     engine: &mut dyn Engine,
     fixture: &Fixture,
@@ -119,7 +108,6 @@ pub fn check(
     problems
 }
 
-/// Word-level edit distance over the reference length, ignoring case and punctuation.
 pub fn word_error_rate(reference: &str, hypothesis: &str) -> f64 {
     let reference = words(reference);
     let hypothesis = words(hypothesis);
@@ -219,7 +207,6 @@ mod tests {
 
     const PARAKEET_WINDOW: usize = TARGET_SAMPLE_RATE as usize * 59 / 2;
 
-    /// Returns the fixture's reference words for each window, optionally losing some of them.
     struct Scripted {
         words: Vec<Timing>,
         windows: usize,

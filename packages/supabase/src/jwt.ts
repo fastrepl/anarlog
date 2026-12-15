@@ -1,4 +1,3 @@
-// Mirrors crates/supabase-auth/src/claims.rs SubscriptionStatus
 export type SubscriptionStatus =
   | "incomplete"
   | "incomplete_expired"

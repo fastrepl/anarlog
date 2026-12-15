@@ -97,7 +97,6 @@ async fn unseen_recording_survives_stale_deletion_in_both_sync_orders() {
             .unwrap();
             assert!(words.contains("Useful meeting"));
         }
-        // Once the populated note has been seen, intentional deletion must stick.
         delete(a.pool(), "2100-01-01").await;
         sync(a.pool(), b.pool()).await;
         sync(b.pool(), a.pool()).await;

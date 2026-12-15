@@ -209,7 +209,10 @@ struct Panel {
     domain_claim: Option<client::DomainClaim>,
     auto_join: Load<AutoJoin>,
     auto_join_error: Option<String>,
-    auto_join_claim: Option<client::DomainClaim>,
+    domains: Load<Arc<[client::Domain]>>,
+    domain_loads: u64,
+    records: Vec<client::DomainClaim>,
+    new_domain: Entity<TextInput>,
     name: Entity<TextInput>,
     invite_email: Entity<TextInput>,
     slug: Option<SlugForm>,
@@ -220,6 +223,29 @@ struct Panel {
     dialog_error: Option<String>,
     subscriptions: Vec<Subscription>,
     blur: Option<Subscription>,
+}
+
+impl Panel {
+    fn keep_record(&mut self, claim: client::DomainClaim) {
+        if let Some(Ok(domains)) = &self.domains {
+            let claimed = client::Domain {
+                domain: claim.domain.clone(),
+                verified: claim.verified,
+            };
+            let listed = domains.iter().any(|domain| domain.domain == claim.domain);
+            let updated = domains.iter().map(|domain| {
+                if domain.domain == claim.domain {
+                    claimed.clone()
+                } else {
+                    domain.clone()
+                }
+            });
+            let added = (!listed).then(|| claimed.clone());
+            self.domains = Some(Ok(updated.chain(added).collect()));
+        }
+        self.records.retain(|record| record.domain != claim.domain);
+        self.records.push(claim);
+    }
 }
 
 pub struct TeamsView {
@@ -235,6 +261,7 @@ pub struct TeamsView {
     create_error: Option<String>,
     panel: Option<Panel>,
     generation: u64,
+    advanced: bool,
     _subscriptions: Vec<Subscription>,
     _poll: Task<()>,
 }
@@ -297,11 +324,19 @@ impl TeamsView {
             create_error: None,
             panel: None,
             generation: 0,
+            advanced: false,
             _subscriptions: subscriptions,
             _poll: poll,
         };
         this.refresh(cx);
         this
+    }
+
+    pub fn open_advanced(&mut self, cx: &mut Context<Self>) {
+        if !self.advanced {
+            self.advanced = true;
+            cx.notify();
+        }
     }
 
     pub fn has_unsaved(&self) -> bool {
@@ -343,6 +378,16 @@ impl TeamsView {
         }
     }
 
+    pub fn select_workspace(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
+        if self.has_unsaved() {
+            return;
+        }
+        self.creating = false;
+        self.selected = Some(id);
+        self.sync_panel(cx);
+        cx.notify();
+    }
+
     fn selected_workspace(&self) -> Option<MyWorkspace> {
         if self.creating {
             return None;
@@ -373,7 +418,19 @@ impl TeamsView {
             input
         });
         let invite_email = cx.new(|cx| TextInput::new("teammate@company.com", cx).inline());
+        let domain_label = i18n::t("Email domain", cx);
+        let new_domain = cx.new(|cx| {
+            TextInput::new("company.com", cx)
+                .inline()
+                .label(domain_label)
+        });
         let subscriptions = vec![
+            cx.subscribe(&new_domain, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Submitted) {
+                    this.add_domain(cx);
+                }
+                cx.notify();
+            }),
             cx.subscribe(&name, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Submitted) {
                     this.submit_rename(cx);
@@ -411,7 +468,10 @@ impl TeamsView {
             domain_claim: None,
             auto_join: None,
             auto_join_error: None,
-            auto_join_claim: None,
+            domains: None,
+            domain_loads: 0,
+            records: Vec::new(),
+            new_domain,
             name,
             invite_email,
             slug: Some(SlugForm {
@@ -450,14 +510,17 @@ impl TeamsView {
     }
 
     fn load_panel(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = &self.panel else {
+        let viewer = self.viewer_id();
+        let Some(panel) = &mut self.panel else {
             return;
         };
         let calls = self.calls.clone();
         let id = panel.workspace.id.clone();
         let role = panel.workspace.role;
-        let primary = self.viewer_id().as_ref() == Some(&panel.workspace.owner_user_id);
+        let primary = viewer.as_ref() == Some(&panel.workspace.owner_user_id);
         let generation = panel.generation;
+        panel.domain_loads += 1;
+        let domain_load = panel.domain_loads;
         cx.spawn(async move |this, cx| {
             let (access, members, ownership) = futures::join!(
                 client::access(&*calls, &id),
@@ -480,10 +543,14 @@ impl TeamsView {
             } else {
                 None
             };
-            let auto_join = if primary && caps.manage_members {
-                Some(client::auto_join(&*calls, &id).await)
+            let (auto_join, domains) = if primary && caps.manage_members {
+                let (auto_join, domains) = futures::join!(
+                    client::auto_join(&*calls, &id),
+                    client::domains(&*calls, &id)
+                );
+                (Some(auto_join), Some(domains))
             } else {
-                None
+                (None, None)
             };
             let _ = this.update(cx, |this, cx| {
                 let Some(panel) = this.panel.as_mut().filter(|p| p.generation == generation) else {
@@ -513,6 +580,12 @@ impl TeamsView {
                 }
                 if let Some(auto_join) = auto_join {
                     panel.auto_join = Some(auto_join.map_err(text));
+                }
+                if let Some(domains) = domains
+                    && domain_load == panel.domain_loads
+                    && (domains.is_ok() || panel.domains.is_none())
+                {
+                    panel.domains = Some(domains.map(Into::into).map_err(text));
                 }
                 cx.notify();
             });
@@ -911,29 +984,29 @@ impl TeamsView {
         self.mutate(Busy::Billing, open, |_, (), _| {}, cx);
     }
 
-    fn set_auto_join(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    fn auto_join_task<T: 'static>(
+        &mut self,
+        busy: Busy,
+        work: impl Future<Output = Result<T>> + 'static,
+        done: impl FnOnce(&mut Panel, T, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let Some(panel) = self.panel.as_mut().filter(|panel| panel.busy.is_none()) else {
             return;
         };
         panel.auto_join_error = None;
-        let id = panel.workspace.id.clone();
-        let calls = self.calls.clone();
+        panel.busy = Some(busy);
         let generation = panel.generation;
-        panel.busy = Some(Busy::AutoJoin);
         cx.spawn(async move |this, cx| {
-            let result = client::call(
-                &*calls,
-                "set_workspace_email_auto_join",
-                json!({"p_workspace_id": id.as_ref(), "p_enabled": enabled}),
-            )
-            .await;
+            let result = work.await;
             let _ = this.update(cx, |this, cx| {
                 let Some(panel) = this.panel.as_mut().filter(|p| p.generation == generation) else {
                     return;
                 };
                 panel.busy = None;
-                if let Err(error) = result {
-                    panel.auto_join_error = Some(error.to_string());
+                match result {
+                    Ok(value) => done(panel, value, cx),
+                    Err(error) => panel.auto_join_error = Some(error.to_string()),
                 }
                 this.load_panel(cx);
                 cx.notify();
@@ -941,6 +1014,114 @@ impl TeamsView {
         })
         .detach();
         cx.notify();
+    }
+
+    fn set_auto_join(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let no_domains = panel
+            .domains
+            .as_ref()
+            .and_then(|domains| domains.as_ref().ok())
+            .is_some_and(|domains| domains.is_empty());
+        let first = panel
+            .auto_join
+            .as_ref()
+            .and_then(|setting| setting.as_ref().ok())
+            .and_then(|setting| setting.domain.clone())
+            .filter(|_| enabled && no_domains);
+        let id = panel.workspace.id.clone();
+        let calls = self.calls.clone();
+        self.auto_join_task(
+            Busy::AutoJoin,
+            async move {
+                client::call(
+                    &*calls,
+                    "set_workspace_email_auto_join",
+                    json!({"p_workspace_id": id.as_ref(), "p_enabled": enabled}),
+                )
+                .await?;
+                match first {
+                    Some(domain) => client::verify_domain(&*calls, &id, &domain).await.map(Some),
+                    None => Ok(None),
+                }
+            },
+            |panel, claim, _| {
+                if let Some(claim) = claim {
+                    panel.keep_record(claim);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn verify_auto_join_domain(&mut self, domain: Arc<str>, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let id = panel.workspace.id.clone();
+        let calls = self.calls.clone();
+        self.auto_join_task(
+            Busy::Domain,
+            async move { client::verify_domain(&*calls, &id, &domain).await },
+            |panel, claim, _| panel.keep_record(claim),
+            cx,
+        );
+    }
+
+    fn add_domain(&mut self, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let domain = panel.new_domain.read(cx).buffer.text.trim().to_lowercase();
+        if domain.is_empty() {
+            return;
+        }
+        let id = panel.workspace.id.clone();
+        let calls = self.calls.clone();
+        let submitted = domain.clone();
+        self.auto_join_task(
+            Busy::Domain,
+            async move { client::verify_domain(&*calls, &id, &domain).await },
+            move |panel, claim, cx| {
+                panel.new_domain.update(cx, |input, cx| {
+                    if input.buffer.text.trim().to_lowercase() == submitted {
+                        input.set_text(String::new(), cx);
+                    }
+                });
+                panel.keep_record(claim);
+            },
+            cx,
+        );
+    }
+
+    fn remove_domain(&mut self, domain: Arc<str>, cx: &mut Context<Self>) {
+        let Some(panel) = &self.panel else {
+            return;
+        };
+        let id = panel.workspace.id.clone();
+        let calls = self.calls.clone();
+        self.auto_join_task(
+            Busy::Domain,
+            async move {
+                client::call(
+                    &*calls,
+                    "remove_workspace_domain",
+                    json!({"p_workspace_id": id.as_ref(), "p_domain": domain.as_ref()}),
+                )
+                .await
+                .map(|()| domain)
+            },
+            |panel, domain, _| {
+                panel.records.retain(|record| record.domain != domain);
+                if let Some(Ok(domains)) = &panel.domains {
+                    let kept = domains.iter().filter(|kept| kept.domain != domain);
+                    panel.domains = Some(Ok(kept.cloned().collect()));
+                }
+            },
+            cx,
+        );
     }
 
     fn save_policy(&mut self, cx: &mut Context<Self>) {
@@ -1002,32 +1183,6 @@ impl TeamsView {
             |this, claim, _| {
                 if let Some(panel) = &mut this.panel {
                     panel.domain_claim = Some(claim);
-                }
-            },
-            cx,
-        );
-    }
-
-    fn verify_auto_join_domain(&mut self, cx: &mut Context<Self>) {
-        let Some(panel) = &self.panel else {
-            return;
-        };
-        let Some(domain) = panel
-            .auto_join
-            .as_ref()
-            .and_then(|value| value.as_ref().ok())
-            .and_then(|setting| setting.domain.clone())
-        else {
-            return;
-        };
-        let id = panel.workspace.id.clone();
-        let calls = self.calls.clone();
-        self.mutate(
-            Busy::Domain,
-            async move { client::verify_domain(&*calls, &id, &domain).await },
-            |this, claim, _| {
-                if let Some(panel) = &mut this.panel {
-                    panel.auto_join_claim = Some(claim);
                 }
             },
             cx,
@@ -1338,8 +1493,18 @@ pub(super) fn button(
         })
 }
 
+fn waiting_record<'a>(
+    domain: &client::Domain,
+    records: &'a [client::DomainClaim],
+) -> Option<&'a client::DomainClaim> {
+    records
+        .iter()
+        .find(|record| record.domain == domain.domain && !record.verified)
+        .filter(|_| !domain.verified)
+}
+
 fn domain_record(
-    id: &'static str,
+    id: impl Into<gpui::ElementId>,
     claim: &client::DomainClaim,
     instructions: &str,
     colors: &Theme,
@@ -1930,6 +2095,16 @@ impl TeamsView {
 
         let members = self.render_members(panel, caps, primary, &ownership, colors, window, cx);
         let admin = self.render_admin(panel, caps, window, colors, cx);
+        let advanced = (primary && caps.manage_members).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(self.advanced_toggle(colors, cx))
+                .when(self.advanced, |view| {
+                    view.child(self.render_auto_join(panel, caps, colors, cx))
+                })
+        });
         let footer = div()
             .min_w_0()
             .flex()
@@ -1990,6 +2165,7 @@ impl TeamsView {
                 .children(billing)
                 .child(members)
                 .children(admin)
+                .children(advanced)
                 .child(footer),
         )
     }
@@ -2115,116 +2291,6 @@ impl TeamsView {
                 )
             });
 
-        let auto_join = (primary && caps.manage_members).then(|| {
-            let setting = panel.auto_join.as_ref().and_then(|value| value.as_ref().ok());
-            let domain = setting.and_then(|setting| setting.domain.clone());
-            let enabled = setting.is_some_and(|setting| setting.enabled);
-            let unverified = domain
-                .clone()
-                .filter(|_| setting.and_then(|setting| setting.verified) == Some(false));
-            let detail: Option<SharedString> = match (&domain, &panel.auto_join) {
-                (Some(domain), _) if unverified.is_none() => Some(
-                    i18n::tf(
-                        "People with a verified @{domain} email join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period.",
-                        &[("domain", domain.as_ref())],
-                        cx,
-                    )
-                    .into(),
-                ),
-                (Some(domain), _) if enabled => Some(
-                    i18n::tf(
-                        "Paused: no one joins automatically until you verify that your team owns {domain}.",
-                        &[("domain", domain.as_ref())],
-                        cx,
-                    )
-                    .into(),
-                ),
-                (Some(domain), _) => Some(
-                    i18n::tf(
-                        "Verify that your team owns {domain} to let people with a verified @{domain} email join when they sign in.",
-                        &[("domain", domain.as_ref())],
-                        cx,
-                    )
-                    .into(),
-                ),
-                (None, Some(Ok(_))) => Some(i18n::t_shared(
-                    "Use a verified work email to enable automatic joining. Personal email providers such as Gmail are excluded.",
-                    cx,
-                )),
-                _ => None,
-            };
-            let allowed = setting.is_some()
-                && busy.is_none()
-                && ((domain.is_some() && unverified.is_none()) || enabled);
-            let verify = unverified.clone().filter(|_| !caps.sso);
-            let claim = panel
-                .auto_join_claim
-                .clone()
-                .filter(|claim| verify.as_ref() == Some(&claim.domain));
-            let error = panel.auto_join_error.clone().or_else(|| {
-                panel
-                    .auto_join
-                    .as_ref()
-                    .and_then(|value| value.as_ref().err().cloned())
-            });
-            let auto_join_label = i18n::t_resolved("Join automatically with a work email", cx);
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(controls::setting_row(
-                    auto_join_label.text,
-                    detail,
-                    false,
-                    controls::switch(
-                        "auto-join-switch",
-                        enabled,
-                        allowed,
-                        colors,
-                        cx.listener(move |this, _, _, cx| this.set_auto_join(!enabled, cx)),
-                    )
-                    .aria_label(auto_join_label.text)
-                    .a11y_disabled_language(!allowed, auto_join_label.locale),
-                    colors,
-                ))
-                .when(verify.is_some(), |view| {
-                    let idle = busy.is_none();
-                    view.child(
-                        div().flex().child(
-                            button(
-                                "auto-join-verify-domain",
-                                i18n::t("Verify domain", cx),
-                                Variant::Outline,
-                                true,
-                                None,
-                                idle,
-                                colors,
-                            )
-                            .when(idle, |view| {
-                                view.on_click(cx.listener(|this, _, _, cx| {
-                                    this.verify_auto_join_domain(cx)
-                                }))
-                            }),
-                        ),
-                    )
-                })
-                .when_some(claim, |view, claim| {
-                    view.child(domain_record(
-                        "auto-join-domain-record",
-                        &claim,
-                        "Add this TXT record to the DNS for {0}, then select Verify domain again. Once it's verified, people with a verified @{0} email can join this team automatically.",
-                        colors,
-                        cx,
-                    ))
-                })
-                .children(error.map(|error| {
-                    div()
-                        .text_sm()
-                        .text_color(colors.destructive)
-                        .child(error)
-                }))
-        });
-
         let transfer_status = ownership.as_ref().map(|request| {
             let request = request.clone();
             let target = viewer.as_ref() == Some(&request.target_user_id);
@@ -2298,9 +2364,322 @@ impl TeamsView {
             .flex_col()
             .gap_4()
             .child(header)
-            .children(auto_join)
             .children(transfer_status)
             .child(table)
+    }
+
+    fn advanced_toggle(&self, colors: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let label = i18n::t_resolved("Advanced", cx);
+        controls::disclosure(
+            "advanced-team",
+            label.text,
+            self.advanced,
+            colors,
+            cx.listener(|this, _, _, cx| {
+                this.advanced = !this.advanced;
+                cx.notify();
+            }),
+        )
+        .a11y_language(label.locale)
+        .into_any_element()
+    }
+
+    fn render_auto_join(
+        &self,
+        panel: &Panel,
+        caps: Caps,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let idle = panel.busy.is_none();
+        let setting = panel
+            .auto_join
+            .as_ref()
+            .and_then(|value| value.as_ref().ok());
+        let enabled = setting.is_some_and(|setting| setting.enabled);
+        let records = &panel.records;
+        let any_verified = panel
+            .domains
+            .as_ref()
+            .and_then(|domains| domains.as_ref().ok())
+            .is_some_and(|domains| domains.iter().any(|domain| domain.verified));
+        let detail = setting.map(|_| {
+            i18n::t_shared(
+                match (enabled, any_verified) {
+                    (false, _) => {
+                        "People with a confirmed email on your company's domains join this team when they sign in."
+                    }
+                    (true, true) => {
+                        "People with a confirmed email on a verified domain join this team when they sign in. Billing starts when they join and is prorated for the remaining billing period."
+                    }
+                    (true, false) => {
+                        "Paused: no one joins automatically until you verify a domain."
+                    }
+                },
+                cx,
+            )
+        });
+        let label = i18n::t_resolved("Join automatically with a work email", cx);
+        let allowed = setting.is_some() && idle;
+        let switch_row = controls::setting_row(
+            label.text,
+            detail,
+            false,
+            controls::switch(
+                "auto-join-switch",
+                enabled,
+                allowed,
+                colors,
+                cx.listener(move |this, _, _, cx| this.set_auto_join(!enabled, cx)),
+            )
+            .aria_label(label.text)
+            .a11y_disabled_language(!allowed, label.locale),
+            colors,
+        );
+
+        let dark = colors.background.l < 0.5;
+        let emerald: gpui::Hsla = gpui::rgb(if dark { 0x34d399 } else { 0x059669 }).into();
+        let amber: gpui::Hsla = gpui::rgb(if dark { 0xfbbf24 } else { 0xb45309 }).into();
+        let status = |label: &'static str, color: gpui::Hsla| {
+            div()
+                .flex_shrink_0()
+                .h(px(20.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .rounded(radius::FULL)
+                .bg(color.opacity(0.1))
+                .text_xs()
+                .font_weight(MEDIUM)
+                .text_color(color)
+                .child(div().size(px(6.)).rounded(radius::FULL).bg(color))
+                .child(i18n::t(label, cx))
+        };
+        let domains = enabled.then(|| {
+            let list = match &panel.domains {
+                None => div()
+                    .h(px(52.))
+                    .border_b_1()
+                    .border_color(colors.border),
+                Some(Err(_)) => div()
+                    .px_4()
+                    .py_3()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(colors.muted_foreground)
+                            .child(i18n::t("Could not load domains.", cx)),
+                    )
+                    .child(
+                        button(
+                            "domains-retry",
+                            i18n::t("Try again", cx),
+                            Variant::Outline,
+                            true,
+                            None,
+                            true,
+                            colors,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.load_panel(cx))),
+                    ),
+                Some(Ok(domains)) => div().children(domains.iter().map(|domain| {
+                    let name = domain.domain.clone();
+                    let is_verified = domain.verified;
+                    let record = waiting_record(domain, records);
+                    let (state, color) = if is_verified {
+                        ("Verified", emerald)
+                    } else if record.is_some() {
+                        ("Waiting for DNS", amber)
+                    } else {
+                        ("Not verified", colors.muted_foreground)
+                    };
+                    let verify = name.clone();
+                    let remove = name.clone();
+                    div()
+                        .px_4()
+                        .py_3()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .border_b_1()
+                        .border_color(colors.border)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .items_center()
+                                        .gap_3()
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_sm()
+                                                .line_height(px(20.))
+                                                .font_weight(MEDIUM)
+                                                .child(SharedString::from(name.clone())),
+                                        )
+                                        .child(status(state, color)),
+                                )
+                                .when(!is_verified, |view| {
+                                    view.child(
+                                        button(
+                                            SharedString::from(format!("verify-domain-{name}")),
+                                            i18n::t(
+                                                if record.is_some() { "Check again" } else { "Verify" },
+                                                cx,
+                                            ),
+                                            Variant::Outline,
+                                            true,
+                                            None,
+                                            idle,
+                                            colors,
+                                        )
+                                        .a11y_button(i18n::tf(
+                                            if record.is_some() {
+                                                "Check {domain} again"
+                                            } else {
+                                                "Verify {domain}"
+                                            },
+                                            &[("domain", &name)],
+                                            cx,
+                                        ))
+                                        .a11y_disabled(!idle)
+                                        .when(idle, |view| {
+                                            view.on_click(cx.listener(move |this, _, _, cx| {
+                                                this.verify_auto_join_domain(verify.clone(), cx)
+                                            }))
+                                        }),
+                                    )
+                                })
+                                .child(
+                                    button(
+                                        SharedString::from(format!("remove-domain-{name}")),
+                                        i18n::t("Remove", cx),
+                                        Variant::Ghost,
+                                        true,
+                                        None,
+                                        idle,
+                                        colors,
+                                    )
+                                    .a11y_button(i18n::tf(
+                                        "Remove {domain}",
+                                        &[("domain", &name)],
+                                        cx,
+                                    ))
+                                    .a11y_disabled(!idle)
+                                    .when(idle, |view| {
+                                        view.on_click(cx.listener(move |this, _, _, cx| {
+                                            this.remove_domain(remove.clone(), cx)
+                                        }))
+                                    }),
+                                ),
+                        )
+                        .when_some(record, |view, record| {
+                            view.child(domain_record(
+                                SharedString::from(format!("domain-record-{name}")),
+                                record,
+                                "Add this TXT record to the DNS for {0}, then select Check again. DNS changes can take a few minutes to show up.",
+                                colors,
+                                cx,
+                            ))
+                        })
+                })),
+            };
+            let typed = !panel.new_domain.read(cx).buffer.text.trim().is_empty();
+            let add = typed && idle;
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .line_height(px(20.))
+                                .font_weight(MEDIUM)
+                                .child(i18n::t("Domains", cx)),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .line_height(px(16.))
+                                .text_color(colors.muted_foreground)
+                                .child(i18n::t(
+                                    if caps.sso {
+                                        "Add each email domain your team uses, then verify it with a DNS TXT record. On Enterprise, new sign-ups on a verified domain also join this team, and Require SSO applies to them."
+                                    } else {
+                                        "Add each email domain your team uses, then verify it with a DNS TXT record."
+                                    },
+                                    cx,
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .overflow_hidden()
+                        .rounded(radius::LG)
+                        .border_1()
+                        .border_color(colors.border)
+                        .child(list)
+                        .child(
+                            div()
+                                .px_4()
+                                .py_3()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .bg(colors.muted.opacity(0.4))
+                                .child(div().flex_1().min_w_0().child(field(&panel.new_domain, colors)))
+                                .child(
+                                    button(
+                                        "add-domain",
+                                        i18n::t("Add domain", cx),
+                                        Variant::Outline,
+                                        false,
+                                        Some("product/PlusIcon.svg"),
+                                        add,
+                                        colors,
+                                    )
+                                    .a11y_button(i18n::t("Add domain", cx))
+                                    .a11y_disabled(!add)
+                                    .when(add, |view| {
+                                        view.on_click(cx.listener(|this, _, _, cx| this.add_domain(cx)))
+                                    }),
+                                ),
+                        ),
+                )
+        });
+        let error = panel.auto_join_error.clone().or_else(|| {
+            panel
+                .auto_join
+                .as_ref()
+                .and_then(|value| value.as_ref().err().cloned())
+        });
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(switch_row)
+            .children(domains)
+            .children(
+                error.map(|error| div().text_sm().text_color(colors.destructive).child(error)),
+            )
     }
 
     fn render_table(
@@ -2865,7 +3244,6 @@ impl TeamsView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(small("Policies", cx))
                         .child(note("These rules apply to every member. Sharing changes fail closed on the server.", cx)),
                 )
                 .child(controls::setting_row(
@@ -3050,7 +3428,7 @@ impl TeamsView {
                 .flex()
                 .flex_col()
                 .gap_8()
-                .child(controls::section_title(i18n::t("Admin", cx)))
+                .child(controls::section_title(i18n::t("Policies", cx)))
                 .children(policy)
                 .children(domain)
                 .children(usage),
@@ -3267,7 +3645,233 @@ fn close_menu(this: &mut TeamsView) {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Mutex;
+
+    use desktop_runtime::ServiceError;
+    use futures::{channel::oneshot, future::BoxFuture};
+    use gpui::TestAppContext;
+    use serde_json::Value;
+    use zeroize::Zeroizing;
+
     use super::*;
+    use crate::product::{
+        account::{Account, User},
+        cloud::calls::{SyncCommand, SyncState},
+    };
+
+    const WORKSPACE: &str = "5d8f2c1a-7b3e-4f6a-9c2d-1e0b7a6f5c4d";
+    const VIEWER: &str = "7f1c2a9e-3b4d-4e5f-8a6b-9c0d1e2f3a4b";
+
+    struct Cloud {
+        hold: &'static [&'static str],
+        held: Mutex<Vec<(&'static str, oneshot::Sender<Value>)>>,
+    }
+
+    impl Cloud {
+        fn holding(hold: &'static [&'static str]) -> Arc<Self> {
+            Arc::new(Self {
+                hold,
+                held: Mutex::default(),
+            })
+        }
+
+        fn reply(&self, name: &'static str, value: Value) -> BoxFuture<'static, Result<Value>> {
+            if !self.hold.contains(&name) {
+                return Box::pin(async move { Ok(value) });
+            }
+            let (answer, answered) = oneshot::channel();
+            self.held.lock().unwrap().push((name, answer));
+            Box::pin(async move {
+                answered
+                    .await
+                    .map_err(|_| ServiceError::Failed("unanswered".into()))
+            })
+        }
+
+        fn take(&self, name: &str) -> oneshot::Sender<Value> {
+            let mut held = self.held.lock().unwrap();
+            let index = held
+                .iter()
+                .position(|(held, _)| *held == name)
+                .unwrap_or_else(|| panic!("no {name} call is waiting"));
+            held.remove(index).1
+        }
+    }
+
+    impl CloudCalls for Cloud {
+        fn rpc(&self, name: &'static str, _: Value) -> BoxFuture<'static, Result<Value>> {
+            let value = match name {
+                "get_workspace_access" => {
+                    json!([{"workspace_role": "owner", "workspace_tier": "team",
+                    "used_seats": 1, "seat_limit": 5, "capabilities": ["team.manage_members"]}])
+                }
+                "get_workspace_email_auto_join" => {
+                    json!([{"domain": "acme.co", "enabled": true}])
+                }
+                "remove_workspace_domain" => Value::Null,
+                _ => json!([]),
+            };
+            self.reply(name, value)
+        }
+        fn api(
+            &self,
+            _: reqwest::Method,
+            _: String,
+            _: Option<Value>,
+        ) -> BoxFuture<'static, Result<Value>> {
+            self.reply("verify_domain", Value::Null)
+        }
+        fn select(
+            &self,
+            _: &'static str,
+            _: Vec<(&'static str, String)>,
+        ) -> BoxFuture<'static, Result<Value>> {
+            Box::pin(async {
+                Ok(
+                    json!([{"id": WORKSPACE, "name": "Acme", "kind": "shared", "owner_user_id": VIEWER,
+                    "share_slug": null, "logo_data": null, "workspace_memberships": [{"role": "owner"}]}]),
+                )
+            })
+        }
+        fn open_web(
+            &self,
+            _: &'static str,
+            _: Vec<(&'static str, String)>,
+            _: Option<&'static str>,
+        ) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn copy_text(&self, _: Zeroizing<String>) -> BoxFuture<'static, Result<()>> {
+            Box::pin(async { Ok(()) })
+        }
+        fn invitation_url(&self, invitation: &str, token: &str) -> Result<String> {
+            Ok(format!(
+                "https://anarlog.invalid/team/invite/{invitation}/#token={token}"
+            ))
+        }
+        fn devices(&self) -> BoxFuture<'static, Result<Value>> {
+            Box::pin(async { Ok(json!({})) })
+        }
+        fn sync_state(&self) -> BoxFuture<'static, Result<SyncState>> {
+            Box::pin(async { Ok(SyncState::default()) })
+        }
+        fn sync(&self, _: SyncCommand) -> BoxFuture<'static, Result<Option<Zeroizing<String>>>> {
+            Box::pin(async { Ok(None) })
+        }
+        fn refresh_account(&self, _: &mut App) {}
+    }
+
+    fn open(cx: &mut TestAppContext, cloud: Arc<Cloud>) -> Entity<TeamsView> {
+        let view = cx.update(|cx| {
+            cx.set_global(Account {
+                user: Some(User {
+                    id: VIEWER.into(),
+                    email: Some("alex@acme.co".into()),
+                    created_at: None,
+                }),
+                ..Account::default()
+            });
+            cx.new(|cx| TeamsView::new(cloud, cx))
+        });
+        cx.run_until_parked();
+        view
+    }
+
+    fn domains(view: &Entity<TeamsView>, cx: &mut TestAppContext) -> Vec<String> {
+        view.read_with(cx, |view, _| {
+            let panel = view.panel.as_ref().expect("the workspace is open");
+            let Some(Ok(domains)) = &panel.domains else {
+                panic!("the domain list has not loaded");
+            };
+            domains
+                .iter()
+                .map(|domain| domain.domain.to_string())
+                .collect()
+        })
+    }
+
+    #[gpui::test]
+    fn a_domain_list_loaded_before_a_removal_does_not_bring_the_domain_back(
+        cx: &mut TestAppContext,
+    ) {
+        let cloud = Cloud::holding(&["list_workspace_domains"]);
+        let view = open(cx, cloud.clone());
+        let acme = json!([{"domain": "acme.co", "status": "verified"}]);
+        cloud
+            .take("list_workspace_domains")
+            .send(acme.clone())
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(domains(&view, cx), ["acme.co"]);
+
+        view.update(cx, |view, cx| view.load_panel(cx));
+        cx.run_until_parked();
+        let stale = cloud.take("list_workspace_domains");
+        view.update(cx, |view, cx| view.remove_domain("acme.co".into(), cx));
+        cx.run_until_parked();
+        cloud
+            .take("list_workspace_domains")
+            .send(json!([]))
+            .unwrap();
+        cx.run_until_parked();
+        stale.send(acme).unwrap();
+        cx.run_until_parked();
+        assert!(domains(&view, cx).is_empty());
+    }
+
+    #[gpui::test]
+    fn a_domain_typed_while_another_is_added_stays_in_the_field(cx: &mut TestAppContext) {
+        let cloud = Cloud::holding(&["verify_domain"]);
+        let view = open(cx, cloud.clone());
+        let input = view.read_with(cx, |view, _| {
+            view.panel
+                .as_ref()
+                .expect("the workspace is open")
+                .new_domain
+                .clone()
+        });
+        input.update(cx, |input, cx| input.set_text("acme.co".into(), cx));
+        view.update(cx, |view, cx| view.add_domain(cx));
+        cx.run_until_parked();
+        input.update(cx, |input, cx| input.set_text("example.com".into(), cx));
+        cloud
+            .take("verify_domain")
+            .send(json!({"domain": "acme.co", "status": "unverified",
+                "txt_record_name": "_anarlog-challenge.acme.co",
+                "txt_record_value": "anarlog-domain-verification=token"}))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(
+            input.read_with(cx, |input, _| input.buffer.text.clone()),
+            "example.com"
+        );
+    }
+
+    #[test]
+    fn a_domain_claimed_again_after_verifying_waits_for_verification_again() {
+        let verified = client::DomainClaim {
+            domain: "acme.co".into(),
+            verified: true,
+            record_name: "_anarlog-challenge.acme.co".into(),
+            record_value: "anarlog-domain-verification=old".into(),
+        };
+        let reclaimed = client::Domain {
+            domain: "acme.co".into(),
+            verified: false,
+        };
+        assert_eq!(
+            waiting_record(&reclaimed, std::slice::from_ref(&verified)),
+            None
+        );
+        let pending = client::DomainClaim {
+            verified: false,
+            ..verified
+        };
+        assert_eq!(
+            waiting_record(&reclaimed, std::slice::from_ref(&pending)),
+            Some(&pending)
+        );
+    }
 
     fn access(tier: WorkspaceTier, capabilities: &[&str]) -> Access {
         Access {

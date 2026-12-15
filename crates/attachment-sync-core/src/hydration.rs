@@ -99,8 +99,6 @@ fn plan_reconcile_action(mode: ReconcileMode, row: &ReconcileRow) -> ReconcileTr
         (false, true, AttachmentLocalPresence::Absent, _) => {
             ReconcileTransferAction::EnqueueDownload
         }
-        // Retention already evicted this local audio version; never restore it just to delete the
-        // cloud backup (which would destroy both copies) and never strand an unclaimable download.
         (false, true, AttachmentLocalPresence::RetentionEvicted, _) => {
             ReconcileTransferAction::None
         }
@@ -111,7 +109,6 @@ fn plan_reconcile_action(mode: ReconcileMode, row: &ReconcileRow) -> ReconcileTr
         (true, true, AttachmentLocalPresence::Absent, ReconcileMode::Full) => {
             ReconcileTransferAction::EnqueueDownload
         }
-        // Enabled retention-evicted audio is restored only on explicit user action.
         (true, true, AttachmentLocalPresence::RetentionEvicted, _) => ReconcileTransferAction::None,
         (true, _, _, _) => ReconcileTransferAction::None,
     }
@@ -314,9 +311,6 @@ async fn retire_obsolete_transfer_jobs(
         total = total.saturating_add(updated.rows_affected());
     }
 
-    // Retire obsolete uploads without enqueuing orphan remote deletes: unpromoted reservations
-    // expire under server GC, and promoted `current` backups are shared across devices by
-    // `(owner, version_ref)` and may be adopted by observation without server writes.
     let update_upload_sql = format!(
         "UPDATE attachment_transfer_jobs AS job
          SET
@@ -385,8 +379,6 @@ async fn enqueue_reconcile_rows(
     Ok(total)
 }
 
-/// Scans `session_attachments` and `attachment_local_state`, retires obsolete queued/retrying/failed
-/// transfers, and enqueues missing upload, cloud hydration download, and delete jobs.
 pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
     let now = now_iso8601();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -449,11 +441,6 @@ pub async fn reconcile_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
     Ok(total)
 }
 
-/// Scans `session_attachments`, retires obsolete transfers (including stale opt-out downloads for
-/// retention-evicted audio), and enqueues only pending remote delete jobs for tombstoned backups
-/// or locally-present opt-outs, plus preservation downloads needed before deleting an opted-out
-/// attachment whose local copy is absent (and not retention-evicted), without queueing uploads or
-/// ordinary hydrations.
 pub async fn reconcile_delete_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
     let now = now_iso8601();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -496,8 +483,6 @@ pub async fn reconcile_delete_transfer_jobs(pool: &SqlitePool) -> Result<u64> {
     Ok(total)
 }
 
-/// Returns whether at least one remote delete job or opt-out preservation download is currently
-/// due to run in `DeleteOnly` cleanup mode.
 pub async fn has_due_delete_transfer_job(pool: &SqlitePool) -> Result<bool> {
     let now = now_iso8601();
     let filter_sql = delete_only_job_filter_sql();
@@ -517,8 +502,6 @@ pub async fn has_due_delete_transfer_job(pool: &SqlitePool) -> Result<bool> {
     Ok(exists)
 }
 
-/// Returns distinct local `workspace_id` values for all due `DeleteOnly` jobs (remote deletes and
-/// opt-out preservation downloads).
 pub async fn list_due_delete_transfer_workspace_ids(pool: &SqlitePool) -> Result<Vec<String>> {
     let now = now_iso8601();
     let filter_sql = delete_only_job_filter_sql();
@@ -537,9 +520,6 @@ pub async fn list_due_delete_transfer_workspace_ids(pool: &SqlitePool) -> Result
     Ok(workspace_ids)
 }
 
-/// Enqueues a cloud hydration download job for a specific session attachment that has a
-/// cloud object key and is not yet present locally, requeuing a matching failed download
-/// if one already occupies the live-version slot.
 pub async fn enqueue_attachment_hydration(
     pool: &SqlitePool,
     session_id: &str,
@@ -867,8 +847,6 @@ pub async fn set_upload_reservation(
     let now = now_iso8601();
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let eligible_sql = upload_attachment_eligible_sql();
-    // Never store an observed-existing `current` object key on the upload job row; another device
-    // sharing `(owner, version_ref)` may depend on it.
     let (stored_object_id, stored_object_key) = match reservation_state {
         UploadReservationState::Unpromoted => (object_id, object_key),
         UploadReservationState::Current => ("", ""),
@@ -914,9 +892,6 @@ pub async fn set_upload_reservation(
         return Err(Error::InvalidTransferState);
     }
 
-    // Opt-out, tombstone, or retention absence happened while `client.reserve` was in flight.
-    // Never enqueue an orphan remote delete: unpromoted reservations expire under server GC, and
-    // `current` objects are shared by `(owner, version_ref)` and may be adopted by other devices.
     let outcome = match reservation_state {
         UploadReservationState::Current => UploadStepOutcome::AbortedObservedExisting,
         UploadReservationState::Unpromoted => UploadStepOutcome::AbortedUnpromoted,
@@ -1122,11 +1097,6 @@ pub async fn complete_upload(
             phase.as_str(),
             "preparing" | "ready" | "transferring" | "finalizing"
         );
-    // An in-flight upload may have been fenced by opt-out or retention/unlink absence after
-    // promoting or observing `object_key` on the server; finish cleanly without attaching
-    // `cloud_object_key` and without enqueuing an orphan remote delete, because a `current`
-    // backup for `(owner, version_ref)` may have been adopted by another device via observation
-    // without a server dependency write.
     let was_fenced = phase == "completed" && current_attempt > job.attempt_count;
     if !is_active_attempt && !was_fenced {
         return Err(Error::InvalidTransferState);
@@ -1465,9 +1435,6 @@ pub async fn defer_delete_for_preservation(
         i64::try_from(job.expected_size_bytes).map_err(|_| Error::InvalidMetadata)?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
 
-    // If audio retention already evicted this local version before a delete guard could be sealed,
-    // remote deletion was cancelled; finish the delete job without clearing `absent_sha256` or
-    // queueing a preservation download that would restore and destroy both copies.
     let retention_evicted_sql = format!(
         "SELECT EXISTS(
            SELECT 1
@@ -1565,9 +1532,6 @@ pub async fn defer_delete_for_preservation(
     .execute(&mut *tx)
     .await?;
 
-    // If a matching preservation download previously failed, requeue it inside
-    // the same transaction so the attachment is never stranded without a
-    // claimable restore path after remote deletion is cancelled.
     sqlx::query(
         "UPDATE attachment_transfer_jobs
          SET phase = 'queued',
@@ -2102,8 +2066,6 @@ where
             guard = acquire_commit_lock(&local_attachment) => guard,
         };
         operation.ensure_active()?;
-        // Revalidate the destination under the commit lock so a concurrent retention/restore
-        // cannot have moved or populated it with conflicting bytes during download/decryption.
         let destination = resolve_destination(&local_attachment)?;
 
         let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -2591,7 +2553,6 @@ mod tests {
         let obj_key =
             "11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222.anb1";
 
-        // 1. Remote-only synced attachment -> hydration download job.
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -2606,7 +2567,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 2. Local present, cloud sync enabled, not yet uploaded -> upload job.
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -2627,7 +2587,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 3. Tombstoned cloud attachment -> delete job.
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -2662,7 +2621,6 @@ mod tests {
             1
         )));
 
-        // Resetting process-local active attempts puts them back into retry_wait.
         let reset = reset_process_local_attempts(db.pool()).await.unwrap();
         assert_eq!(reset, 3);
     }
@@ -2700,7 +2658,6 @@ mod tests {
         .unwrap();
 
         let job = claim_next_transfer_job(db.pool()).await.unwrap().unwrap();
-        // Still cloud_sync_enabled = 1 and not deleted -> delete is superseded (must NOT delete).
         assert!(!prepare_delete_transfer(db.pool(), &job).await.unwrap());
         complete_cancelled_delete_transfer(db.pool(), &job)
             .await
@@ -2740,7 +2697,6 @@ mod tests {
                 .await
                 .unwrap()
         );
-        // Duplicate hydration enqueue is ignored by unique index.
         assert!(
             !enqueue_attachment_hydration(db.pool(), "s1", "att-cloud")
                 .await
@@ -2851,8 +2807,6 @@ mod tests {
             attachment_version_matches: true,
         };
 
-        // A failed matching preservation download is requeued atomically so the
-        // remote copy stays preserved and a real production claim can restore it.
         let del_job_1 = make_delete_job("job-del-1", "att-1", obj_key_1);
         defer_delete_for_preservation(db.pool(), &del_job_1)
             .await
@@ -2888,7 +2842,6 @@ mod tests {
         assert_eq!(claimed.direction, AttachmentTransferDirection::Download);
         assert_eq!(claimed.attempt_count, 3);
 
-        // If that download fails again later, explicit hydration enqueue also requeues it.
         fail_transfer_job(db.pool(), &claimed, "transient failure")
             .await
             .unwrap();
@@ -2904,7 +2857,6 @@ mod tests {
         assert_eq!(claimed_again.id, "job-dl-1");
         assert_eq!(claimed_again.attempt_count, 5);
 
-        // Running (transferring) matching download is also accepted.
         let del_job_2 = make_delete_job("job-del-2", "att-2", obj_key_2);
         defer_delete_for_preservation(db.pool(), &del_job_2)
             .await
@@ -2948,8 +2900,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 1. Retention-removed backed-up session_audio (cloud_sync_enabled = 1, local = 'absent'
-        // matching current sha256).
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -2972,8 +2922,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 2. Retention-removed disabled session_audio (cloud_sync_enabled = 0, local = 'absent'
-        // matching current sha256).
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -2996,7 +2944,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 3. Newly synced remote session_audio with no local state row yet.
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -3011,7 +2958,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 4. Tombstoned backed-up session_audio (local = 'absent') still schedules cloud delete.
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -3057,8 +3003,6 @@ mod tests {
             ]
         );
 
-        // Explicit user restore still queues a download for retention-removed audio and survives
-        // subsequent reconciliation passes.
         assert!(
             enqueue_attachment_hydration(
                 db.pool(),
@@ -3078,9 +3022,6 @@ mod tests {
         .unwrap();
         assert_eq!(explicit_phase, "queued");
 
-        // When a newer recording version arrives (e.g. recorded on mobile with a different sha256)
-        // under the same primary audio attachment id, the earlier versioned absence marker must
-        // NOT block automatic hydration.
         let new_sha = "f".repeat(64);
         let new_key =
             "11111111-1111-4111-8111-111111111111/88888888-8888-4888-8888-888888888888.anb1";
@@ -3166,8 +3107,6 @@ mod tests {
         .await
         .unwrap();
 
-        // Start a local HTTP server that pauses the first response until retention runs,
-        // simulating an in-flight `transferring` restore racing with retention cleanup.
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let supabase_url = format!("http://{addr}");
@@ -3242,7 +3181,6 @@ mod tests {
             .await
         });
 
-        // Wait until the first restore is actively transferring, then run retention absence write.
         first_started_rx.await.unwrap();
         anlg_db_app::mark_session_audio_absent(db.pool(), "s1", &sha)
             .await
@@ -3265,7 +3203,6 @@ mod tests {
         assert_eq!(avail_after_race, "absent");
         assert_eq!(absent_sha, sha);
 
-        // A subsequent explicit restore after retention cleanup must succeed cleanly.
         assert!(
             enqueue_attachment_hydration(db.pool(), "s1", attachment_id)
                 .await
@@ -3368,7 +3305,6 @@ mod tests {
         .execute(db.pool())
         .await
         .unwrap();
-        // Pre-existing ordinary hydration download for an enabled attachment must NOT be claimed.
         sqlx::query(
             "INSERT INTO attachment_transfer_jobs (
                id, attachment_id, session_id, workspace_id, direction,
@@ -3450,10 +3386,8 @@ mod tests {
 
         anlg_db_app::prepare_schema(&db).await.unwrap();
 
-        // Unchanged cloud recording that was previously evicted must NOT be requeued on upgrade.
         assert_eq!(reconcile_transfer_jobs(db.pool()).await.unwrap(), 0);
 
-        // Once a replacement recording arrives with a different sha256, reconciliation queues it.
         sqlx::query(
             "UPDATE session_attachments
              SET sha256 = ?, cloud_object_key = ?
@@ -3509,7 +3443,6 @@ mod tests {
         .await
         .unwrap();
 
-        // 1. Full mode: a stale queued disabled-download job is obsoleted and never claimed.
         sqlx::query(
             "INSERT INTO attachment_transfer_jobs (
                id, attachment_id, session_id, workspace_id, direction,
@@ -3534,15 +3467,12 @@ mod tests {
         .unwrap();
         assert_eq!(phase_2, "completed");
 
-        // Explicit hydration refuses to queue a download while opted-out + retention-evicted.
         assert!(
             !enqueue_attachment_hydration(pool, "s1", "session-audio:s1")
                 .await
                 .unwrap()
         );
 
-        // 2. `defer_delete_for_preservation` on retention-evicted audio completes the finalizing
-        // delete job without clearing `absent_sha256` or queueing a preservation download.
         sqlx::query(
             "INSERT INTO attachment_transfer_jobs (
                id, attachment_id, session_id, workspace_id, direction,
@@ -3758,7 +3688,6 @@ mod tests {
             .find(|j| j.id == "job-up-reserve-unpromoted")
             .unwrap();
 
-        // 1. Direct CloudSync opt-out while upload is finalizing.
         sqlx::query(
             "UPDATE session_attachments SET cloud_sync_enabled = 0 WHERE id = 'att-optout'",
         )
@@ -3770,7 +3699,6 @@ mod tests {
             UploadCommitOutcome::AbortedWithoutOrphanDelete
         );
 
-        // 2. Tombstone while upload is finalizing.
         sqlx::query(
             "UPDATE session_attachments SET deleted_at = '2026-11-30T00:00:00.000Z' WHERE id = 'att-tomb'",
         )
@@ -3784,7 +3712,6 @@ mod tests {
             UploadCommitOutcome::AbortedWithoutOrphanDelete
         );
 
-        // 3. Retention absence fences the active upload after promote already returned `key_fenced`.
         anlg_db_app::begin_session_audio_unlink(pool, "s-fenced", &sha)
             .await
             .unwrap();
@@ -3793,7 +3720,6 @@ mod tests {
             UploadCommitOutcome::AbortedWithoutOrphanDelete
         );
 
-        // 4. Opt-out fences an upload while `client.reserve` is in flight.
         assert!(
             anlg_db_app::set_attachment_cloud_sync_enabled(
                 pool,
@@ -3840,7 +3766,6 @@ mod tests {
             UploadStepOutcome::AbortedUnpromoted
         );
 
-        // None of the five attachments may receive a cloud_object_key or enqueue an orphan delete.
         for att_id in [
             "att-optout",
             "att-tomb",
@@ -4004,8 +3929,6 @@ mod tests {
             "retiring or completing upload jobs must not enqueue orphan deletes, got {enqueued_deletes:?}"
         );
 
-        // Even a pre-existing non-cataloged delete job must NOT treat local retention absence as
-        // delete intent when the attachment is still live and sync-enabled for the exact version.
         sqlx::query(
             "INSERT INTO session_attachments (
                id, workspace_id, session_id, filename, relative_path, content_type,
@@ -4091,7 +4014,6 @@ mod tests {
             .unwrap();
         tx.commit().await.unwrap();
 
-        // A preserved non-completed delete job in `retry_wait` still targets `key`.
         sqlx::query(
             "INSERT INTO attachment_transfer_jobs (
                id, attachment_id, session_id, workspace_id, direction,
@@ -4128,8 +4050,6 @@ mod tests {
             UploadCommitOutcome::Committed
         );
 
-        // Even though `cloud_object_key` is committed, the retention exemption must stay intact
-        // while the non-completed delete job still targets `key`.
         assert_eq!(
             anlg_db_app::get_session_audio_retention_exempt_sha(pool, "s-exempt")
                 .await
@@ -4144,8 +4064,6 @@ mod tests {
             Some(sha.clone())
         );
 
-        // Once the delete job runs, is superseded by the committed live backup, and completes via
-        // cancellation, no pending delete targets `key` and the retention exemption clears.
         sqlx::query(
             "UPDATE attachment_transfer_jobs
              SET next_attempt_at = '2000-01-01T00:00:00.000Z'
@@ -4249,15 +4167,12 @@ mod tests {
 
         reconcile_transfer_jobs(pool).await.unwrap();
 
-        // Matching live enabled backup with no pending delete clears the exemption without
-        // needing `complete_upload` to run on this device.
         assert_eq!(
             anlg_db_app::get_session_audio_retention_exempt_sha(pool, "s-synced")
                 .await
                 .unwrap(),
             None
         );
-        // Disabled sync, mismatched SHA, and pending delete must all preserve the exemption.
         assert_eq!(
             anlg_db_app::get_session_audio_retention_exempt_sha(pool, "s-disabled")
                 .await

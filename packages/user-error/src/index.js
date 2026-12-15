@@ -1,4 +1,3 @@
-// Keep in sync with USER_ERROR_MARKERS in crates/user-error/src/lib.rs.
 const USER_ERROR_MARKERS = [
   "billing_hard_limit_reached",
   "api key is invalid",

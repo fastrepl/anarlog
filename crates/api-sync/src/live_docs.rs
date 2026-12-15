@@ -1,13 +1,3 @@
-//! Live CRDT documents for shared notes.
-//!
-//! Each web-editable shared note may own a Yjs document that concurrent editors
-//! mutate through a WebSocket relay. Durable state lives in Supabase as a
-//! compacted state blob plus an ordered update log; every sync instance loads
-//! that state on demand, appends the updates it relays, and polls the log so
-//! peers connected to other Fly Machines converge without a shared broker. The
-//! existing snapshot/revision path stays the durable fallback: clients flush the
-//! CRDT document back into the snapshot through the regular web-edit route.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -399,15 +389,12 @@ async fn append_update(
 
 pub(crate) type PeerId = u64;
 
-/// A frame queued for one peer's socket writer.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Outbound {
     Binary(Vec<u8>),
     Control(String),
 }
 
-/// Frames a peer may have queued before it is considered stalled and dropped;
-/// a dropped peer reconnects and resyncs from the authoritative document.
 pub(crate) const PEER_OUTBOUND_CAPACITY: usize = 256;
 
 pub(crate) type PeerSender = mpsc::Sender<Outbound>;
@@ -441,10 +428,6 @@ struct SeededState {
     compaction: CompactionState,
 }
 
-/// Explicit persistence state synchronized with persisted rows in Supabase.
-/// Keeping cursor state on `Unseeded` lets notes with only legacy vacuous
-/// rows still request snapshot seeding (`seedRequired: true`) without
-/// re-polling already-seen vacuous sequences or losing monotonic cursors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SeedState {
     Unseeded {
@@ -474,8 +457,6 @@ impl SeedState {
                 compacted_through,
                 updates_since_compaction,
             } => {
-                // Only advance the poll cursor when our append is strictly
-                // contiguous with what we have already observed.
                 let (next_polled, next_updates) = if seq == polled_through + 1 {
                     (seq, updates_since_compaction.saturating_add(1))
                 } else {
@@ -489,9 +470,6 @@ impl SeedState {
                 });
             }
             Self::Seeded(ref mut seeded) => {
-                // Only advance the poll cursor when our append is strictly
-                // contiguous; otherwise keep polling from `polled_through` so
-                // updates from other instances are never skipped.
                 if seq == seeded.polled_through + 1 {
                     seeded.polled_through = seq;
                     seeded.updates_since_compaction =
@@ -687,8 +665,6 @@ fn update_carries_changes(decoded: &Update, current_sv: &StateVector, unseeded: 
     if has_new_insertions {
         return true;
     }
-    // Delete-only updates are valid edits against seeded content (e.g. Backspace),
-    // but cannot seed an unseeded document that has no items to delete.
     !unseeded && !decoded.delete_set().is_empty()
 }
 
@@ -734,16 +710,8 @@ fn reset_frames(doc: &Doc) -> Vec<Outbound> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum PeerSeedState {
-    /// Relay sent `seedRequired: true` to this peer; its first non-vacuous
-    /// update must either win the conditional append against an unseeded
-    /// document or reset the peer to the winner's state.
     AwaitingSeed,
-    /// This peer's seed attempt lost the race and the relay sent `Reset`;
-    /// ignore trailing in-flight frames (such as the handshake `SyncStep2`
-    /// echoing the rejected seed) from the discarded Yjs client(s) until the
-    /// peer edits from a fresh post-reset document.
     ResetSent { rejected_clients: Vec<ClientID> },
-    /// Peer is synchronized with the seeded document.
     Synced,
 }
 
@@ -785,9 +753,6 @@ impl LiveDocInner {
         });
     }
 
-    /// Atomically queues `frames` for `peer_id` while holding `LiveDocInner`.
-    /// Returns `false` and removes the peer if it is gone or its bounded queue
-    /// cannot accept every frame.
     fn enqueue_to_peer(&mut self, peer_id: PeerId, frames: Vec<Outbound>) -> bool {
         if frames.is_empty() {
             return true;
@@ -803,8 +768,6 @@ impl LiveDocInner {
                 true
             });
         if !delivered {
-            // A peer that cannot take a direct reply (stalled or gone) is
-            // dropped rather than left with a partial protocol exchange.
             self.peers.remove(&peer_id);
         }
         delivered
@@ -883,8 +846,6 @@ impl LiveDoc {
 
 #[derive(Clone, Default)]
 pub struct LiveDocs {
-    // Lock ordering invariant: whenever both locks are acquired, lock `docs`
-    // before `LiveDoc::inner`.
     docs: Arc<Mutex<HashMap<String, Arc<LiveDoc>>>>,
 }
 
@@ -897,7 +858,6 @@ pub(crate) fn decode_frame(frame: &[u8]) -> Result<Message> {
         .map_err(|_| SyncError::BadRequest("Live document message is invalid".to_string()))
 }
 
-/// What a connected peer receives after the handshake.
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
 pub(crate) enum ControlMessage {
@@ -910,7 +870,6 @@ pub(crate) enum ControlMessage {
     Reset,
 }
 
-/// Control messages a connected peer may send on the WebSocket text channel.
 #[derive(Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "type")]
 pub(crate) enum ClientControlMessage {
@@ -984,8 +943,6 @@ impl LiveDocs {
             }),
         });
         if page_full {
-            // The bootstrap RPC returns only the first page of uncompacted updates;
-            // page through the rest so long logs never need a single oversized read.
             self.refresh(state, &live).await?;
         }
         let mut docs = self.docs.lock().await;
@@ -996,8 +953,6 @@ impl LiveDocs {
         Ok(live)
     }
 
-    /// Registers a peer, returning its id, the handshake frames it must receive
-    /// first (sync step 1 + step 2) and whether the document still needs seeding.
     pub(crate) async fn join(
         &self,
         state: &AppState,
@@ -1020,8 +975,6 @@ impl LiveDocs {
                     return Ok((live, peer_id, frames, seed_required));
                 }
                 AttachOutcome::Unloaded(returned_sender) => {
-                    // Entry transitioned to `Unloaded` between map lookup and attach;
-                    // retry so we never attach a peer or poller to a detached doc.
                     sender = returned_sender;
                 }
             }
@@ -1032,7 +985,6 @@ impl LiveDocs {
         live.inner.lock().await.peers.remove(&peer_id);
     }
 
-    /// Handles one inbound JSON control message from `peer_id`.
     pub(crate) async fn handle_control(
         &self,
         live: &LiveDoc,
@@ -1055,8 +1007,6 @@ impl LiveDocs {
         }
     }
 
-    /// Handles one inbound binary frame from `peer_id`, queueing any direct
-    /// replies onto that peer's outbound channel while holding `live.inner`.
     pub(crate) async fn handle_frame(
         &self,
         state: &AppState,
@@ -1085,8 +1035,6 @@ impl LiveDocs {
             }
             Message::Sync(SyncMessage::SyncStep2(update)) => {
                 if capability != LiveCapability::Editor {
-                    // Viewers answer our sync step 1 with a step 2 that carries
-                    // nothing we accept; drop it instead of treating it as an edit.
                     return Ok(FrameOutcome::Continue);
                 }
                 self.apply_from_peer(state, live, peer_id, user_id, &update)
@@ -1099,10 +1047,7 @@ impl LiveDocs {
                 self.apply_from_peer(state, live, peer_id, user_id, &update)
                     .await
             }
-            Message::Awareness(_) | Message::AwarenessQuery => {
-                // Presence is a later phase; frames are ignored rather than relayed.
-                Ok(FrameOutcome::Continue)
-            }
+            Message::Awareness(_) | Message::AwarenessQuery => Ok(FrameOutcome::Continue),
             Message::Auth(_) | Message::Custom(_, _) => Err(SyncError::BadRequest(
                 "Live document message is invalid".to_string(),
             )),
@@ -1151,11 +1096,6 @@ impl LiveDocs {
                                 seed_clients,
                             }
                         } else {
-                            // Another peer already seeded this document on this
-                            // relay (or via polling). Queue Reset and its
-                            // snapshot while still holding `live.inner` so any
-                            // concurrent edit is either in the snapshot or
-                            // queued after it.
                             if let Some(peer) = inner.peers.get_mut(&peer_id) {
                                 peer.seed_state = PeerSeedState::ResetSent {
                                     rejected_clients: seed_clients,
@@ -1210,10 +1150,6 @@ impl LiveDocs {
         {
             AppendOutcome::Appended(seq) => seq,
             AppendOutcome::NotEmpty => {
-                // Another peer or instance seeded first; pull the authoritative
-                // document (including compacted state if its update tail is
-                // empty) so this peer resets to the winner instead of merging
-                // its local seed.
                 let synced = self.sync_from_compacted_document(state, live).await?;
                 if synced.page_full {
                     self.refresh(state, live).await?;
@@ -1249,8 +1185,6 @@ impl LiveDocs {
         Ok(FrameOutcome::Continue)
     }
 
-    /// Pulls updates appended by any instance (including this one) since the
-    /// last poll and fans new content out to local peers.
     pub(crate) async fn refresh(&self, state: &AppState, live: &LiveDoc) -> Result<()> {
         loop {
             let after_seq = live.inner.lock().await.seed_state.polled_through();
@@ -1303,8 +1237,6 @@ impl LiveDocs {
                 })
                 .any(|gap| gap);
             if has_gap {
-                // Another instance compacted past our cursor; reload the
-                // compacted state and its trailing updates before continuing.
                 let synced = self.sync_from_compacted_document(state, live).await?;
                 if synced.page_full && synced.polled_through > after_seq {
                     continue;
@@ -1340,9 +1272,6 @@ impl LiveDocs {
         }
     }
 
-    /// Reads the authoritative document row (compacted state + trailing updates),
-    /// merges any state newer than our local cursor, and reports whether the
-    /// update tail filled a full page together with the resulting cursor.
     async fn sync_from_compacted_document(
         &self,
         state: &AppState,
@@ -1626,8 +1555,6 @@ mod tests {
         use wiremock::matchers::{method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
-        // `join` starts a poller that can still have a request in flight when the
-        // test ends; a pooled server would hand it to the next test.
         let server = MockServer::builder().start().await;
         let share_id = "11111111-1111-4111-8111-111111111111";
         Mock::given(method("POST"))
@@ -1648,8 +1575,6 @@ mod tests {
         );
         let docs = LiveDocs::default();
 
-        // Simulate the race where an idle entry is unloaded after `load()` drops
-        // the map lock and before `join()` locks `live.inner`.
         let stale = docs.load(&state, share_id).await.unwrap();
         assert!(docs.unload_if_idle(&stale).await);
 
@@ -1661,7 +1586,6 @@ mod tests {
             }
         };
 
-        // Joining reloads a fresh Active entry and shares it across concurrent peers.
         let (live_a, peer_a, _, _) = docs
             .join(&state, share_id, LiveCapability::Editor, returned_tx)
             .await
@@ -1691,7 +1615,6 @@ mod tests {
 
         let (tx_full, mut rx_full) = mpsc::channel(2);
         let (tx_ok, mut rx_ok) = mpsc::channel(4);
-        // Leave only 1 free slot in `tx_full` so Reset + SyncStep2 (2 frames) cannot both fit.
         tx_full
             .try_send(Outbound::Binary(vec![0]))
             .expect("prefill 1 of 2 slots");
@@ -1743,7 +1666,6 @@ mod tests {
                 .encode_state_as_update_v1(&StateVector::default()),
         )));
 
-        // Peer 1 cannot accept both Reset and SyncStep2: disconnect without enqueuing a partial Reset.
         let outcome_full = docs
             .handle_frame(
                 &state,
@@ -1760,8 +1682,6 @@ mod tests {
         assert_eq!(rx_full.try_recv().unwrap(), Outbound::Binary(vec![0]));
         assert!(rx_full.try_recv().is_err());
 
-        // Peer 2 accepts both Reset and SyncStep2 before handle_frame releases `live.inner`,
-        // so any subsequent edit broadcasts AFTER the reset snapshot rather than before it.
         let outcome_ok = docs
             .handle_frame(
                 &state,
@@ -1775,7 +1695,6 @@ mod tests {
             .unwrap();
         assert_eq!(outcome_ok, FrameOutcome::Continue);
 
-        // Apply a subsequent edit under `live.inner` and broadcast it.
         {
             let mut inner = live.inner.lock().await;
             let before = inner.doc.transact().state_vector();
@@ -1788,7 +1707,6 @@ mod tests {
             inner.broadcast(None, &frame);
         }
 
-        // Peer 2 observes [Reset, SyncStep2("winner"), Update(" + next")] in strict order.
         let reset = rx_ok.try_recv().unwrap();
         assert_eq!(
             reset,
@@ -1891,7 +1809,6 @@ mod tests {
         assert!(docs.maybe_compact(&state, &live).await.is_err());
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
 
-        // Retry still meets the threshold after a failed compaction, then clears it on success.
         docs.maybe_compact(&state, &live).await.unwrap();
         assert_eq!(attempts.load(Ordering::SeqCst), 2);
         docs.maybe_compact(&state, &live).await.unwrap();

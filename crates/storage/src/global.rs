@@ -19,13 +19,10 @@ pub fn compute_default_base(bundle_id: &str) -> Option<PathBuf> {
     ))
 }
 
-/// `compute_default_base` for an explicit data directory and build kind.
 pub fn compute_default_base_in(data_dir: &Path, bundle_id: &str, is_debug: bool) -> PathBuf {
     data_dir.join(resolve_app_folder(data_dir, bundle_id, is_debug))
 }
 
-// This base holds settings, the store, and the vault config. Nightly keeps its
-// own; the desktop app maps only the database itself onto stable's folder.
 fn resolve_app_folder<'a>(data_dir: &Path, bundle_id: &'a str, is_debug: bool) -> &'a str {
     if is_debug || matches!(bundle_id, STAGING_BUNDLE_ID | NIGHTLY_BUNDLE_ID) {
         bundle_id

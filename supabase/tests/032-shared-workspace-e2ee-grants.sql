@@ -362,7 +362,6 @@ select results_eq(
 select tests.clear_authentication();
 select tests.authenticate_as_hyprnote_pro('grant_owner');
 
--- Rotation: mint a second generation covering only the remaining member.
 select lives_ok(
   $$
     select * from public.set_workspace_e2ee_key(

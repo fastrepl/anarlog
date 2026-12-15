@@ -101,8 +101,6 @@ function sanitizeTags(tags: Record<string, unknown> | undefined) {
   return Object.keys(safe).length > 0 ? safe : undefined;
 }
 
-// The SDK names Expo's production bundle frames after these, which hold no
-// device path and are what Sentry matches the uploaded source maps against.
 const APP_BUNDLES = new Set([
   "app:///main.jsbundle",
   "app:///index.android.bundle",

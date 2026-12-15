@@ -53,8 +53,6 @@ export function IntegrationsSection() {
 
   const connectionsQuery = useQuery({
     queryKey: connectionsQueryKey,
-    // Skip the SSR fetch: the browser-only access token throws on the
-    // server, and this data is session-scoped anyway.
     enabled: typeof window !== "undefined",
     queryFn: async () => {
       const client = await getAuthorizedApiClient();
@@ -80,8 +78,6 @@ export function IntegrationsSection() {
         </p>
       ) : connections.length === 0 ? (
         <p className="p-6 text-sm leading-6 text-[#756b5d] sm:p-8">
-          {/* The API gates /integration on any paid entitlement, so Lite users
-              already have access and must not see the upsell. */}
           {session.data?.billing.isPaid
             ? "Nothing connected yet. Connect calendars and tools from the desktop app."
             : "Integrations come with a paid plan and connect from the desktop app."}

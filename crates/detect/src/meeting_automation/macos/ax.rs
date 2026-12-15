@@ -46,7 +46,6 @@ pub(crate) fn windows(element: &AXUIElement) -> AxResult<Vec<CFRetained<AXUIElem
     element_array_attribute(element, "AXWindows")
 }
 
-/// The elements an attribute such as `AXRows` or `AXSelectedRows` holds.
 #[allow(dead_code, reason = "used by meeting_camera")]
 pub(crate) fn element_list(
     element: &AXUIElement,
@@ -88,8 +87,6 @@ pub(crate) fn dom_classes(element: &AXUIElement) -> AxResult<Vec<String>> {
     let Ok(array) = value.downcast::<CFArray>() else {
         return Ok(Vec::new());
     };
-    // SAFETY: AXDOMClassList is a CoreFoundation array whose entries are CF objects. Reinterpret
-    // the checked array and downcast each string entry.
     let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(array) };
     Ok(array
         .iter()
@@ -114,8 +111,6 @@ pub(crate) fn perform(element: &AXUIElement, action: &str) -> bool {
     unsafe { element.perform_action(&action) == AXError::Success }
 }
 
-/// An app's windows. Zoom leaves `AXWindows` empty while it isn't the front app, yet still names
-/// its main and focused windows, so those stand in when the list is empty.
 pub(crate) fn app_windows(application: &AXUIElement) -> AxResult<Vec<CFRetained<AXUIElement>>> {
     let listed = windows(application)?;
     if !listed.is_empty() {
@@ -132,8 +127,6 @@ pub(crate) fn app_windows(application: &AXUIElement) -> AxResult<Vec<CFRetained<
     Ok(found)
 }
 
-/// Whether a menu item, radio item, check box or row shows as chosen: a checkmark, a checked value
-/// (a boolean or 1), or selected.
 #[allow(dead_code, reason = "used by meeting_camera")]
 pub(crate) fn is_checked(element: &AXUIElement) -> AxResult<bool> {
     if string_attribute(element, "AXMenuItemMarkChar")?.is_some() {
@@ -164,8 +157,6 @@ fn element_array_attribute(
     let Ok(array) = value.downcast::<CFArray>() else {
         return Ok(Vec::new());
     };
-    // SAFETY: AXChildren and AXWindows are CoreFoundation arrays whose entries are CF objects.
-    // Reinterpret the checked array and downcast each entry.
     let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(array) };
     Ok(array
         .iter()
@@ -173,8 +164,6 @@ fn element_array_attribute(
         .collect())
 }
 
-/// A missing or unreadable attribute reads as absent: the scans treat an element they can't read
-/// as one that doesn't match.
 fn copy_attribute_value(
     element: &AXUIElement,
     attribute: &str,

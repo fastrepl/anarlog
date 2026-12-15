@@ -90,7 +90,6 @@ pub(crate) async fn connect_with_retry(
             ..
         } = e
         {
-            // Retry-After may replace a scheduled delay, but never adds an attempt past the limit.
             dur.map(|_| std::time::Duration::from_secs(*secs))
         } else {
             dur
@@ -155,7 +154,6 @@ async fn try_connect(
         }
     }
 
-    // AWS WAF and similar firewalls reject WebSocket upgrades without a User-Agent.
     if !req.headers().contains_key("user-agent") {
         req.headers_mut().insert(
             "user-agent",
@@ -212,12 +210,10 @@ async fn try_connect(
 }
 
 fn tunnel_proxy(proxy: &Matcher, uri: &Uri) -> Option<Intercept> {
-    // Plain ws endpoints are self-hosted intranet servers, which proxies won't CONNECT to.
     if uri.scheme_str() != Some("wss") {
         return None;
     }
     let host = uri.host()?;
-    // Local and LAN speech servers stay direct, since a corporate proxy usually can't reach them.
     let is_local = host.eq_ignore_ascii_case("localhost")
         || host
             .rsplit_once('.')
@@ -245,7 +241,6 @@ fn tunnel_proxy(proxy: &Matcher, uri: &Uri) -> Option<Intercept> {
         .path_and_query("/")
         .build()
         .ok()?;
-    // Only plain HTTP proxies can tunnel here; SOCKS and TLS proxies fall back to a direct connection.
     proxy
         .intercept(&lookup)
         .filter(|intercept| intercept.uri().scheme_str() == Some("http"))
@@ -274,7 +269,6 @@ async fn open_tunnel(
     request.extend_from_slice(b"\r\n");
     stream.write_all(&request).await?;
 
-    // Read byte by byte so no bytes of the tunnelled stream are consumed with the response.
     let mut response = Vec::new();
     while !response.ends_with(b"\r\n\r\n") {
         if response.len() >= 8192 {

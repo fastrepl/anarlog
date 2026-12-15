@@ -34,6 +34,7 @@ icons!(
     "ElectricPlugsIcon",
     "ExternalLinkIcon",
     "Key01Icon",
+    "KeyboardIcon",
     "GitMergeIcon",
     "GitPullRequestIcon",
     "GithubLogo",

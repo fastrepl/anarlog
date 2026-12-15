@@ -1,6 +1,3 @@
-// https://www.assemblyai.com/docs/universal-streaming/common-session-errors-and-closures.md
-// https://www.assemblyai.com/docs/api-reference/overview.md
-
 use serde::Deserialize;
 
 use crate::error_detection::ProviderError;

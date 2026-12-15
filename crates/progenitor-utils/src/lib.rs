@@ -28,10 +28,6 @@ impl OpenApiSpec {
         self
     }
 
-    /// Progenitor requires at most one typed response per operation.
-    /// - Strip content bodies from 204 responses (shouldn't carry a body).
-    /// - Strip content bodies from all error (non-2xx) responses so that
-    ///   inconsistent error schemas don't trip the assertion.
     pub fn normalize_responses(&mut self) -> &mut Self {
         for_each_operation(&mut self.inner, |op| {
             let Some(responses) = op.get_mut("responses").and_then(Value::as_object_mut) else {
@@ -47,10 +43,6 @@ impl OpenApiSpec {
         self
     }
 
-    /// Progenitor cannot handle `allOf` compositions (it panics with
-    /// "response_types.len() <= 1"). Walk the entire tree and replace every
-    /// `allOf` node with its last `$ref` member, which is typically the primary
-    /// type (the first tends to be `generic_id` or similar).
     pub fn flatten_all_of(&mut self) -> &mut Self {
         allof::flatten_all_of_value(&mut self.inner);
         self

@@ -1,6 +1,3 @@
-// Ported from packages/supabase/src/jwt.ts + billing.ts — @anlg/supabase pulls
-// in jose, which does not run on Hermes. Keep semantics in sync.
-
 export type SubscriptionStatus =
   | "incomplete"
   | "incomplete_expired"
@@ -47,7 +44,6 @@ export type BillingInfo = {
   plan: Plan;
 };
 
-// Unverified decode — display/gating only, never security.
 export function decodeJwtPayload(
   accessToken: string,
 ): SupabaseJwtPayload | null {
@@ -107,8 +103,6 @@ export function deriveBillingInfo(
   const hasProEntitlement = entitlements.includes("hyprnote_pro");
   const hasLiteEntitlement = entitlements.includes("hyprnote_lite");
   const isPaused = subscriptionStatus === "paused";
-  // Trial clocks and paused subscriptions override stale entitlements so every
-  // client fails closed consistently.
   const hasEffectiveProEntitlement =
     subscriptionStatus === "trialing"
       ? isTrialing

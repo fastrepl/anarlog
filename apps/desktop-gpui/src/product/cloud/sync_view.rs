@@ -1059,7 +1059,7 @@ impl SyncView {
                         }),
                     ),
             )
-            .children(state.and_then(|state| health(state, colors)))
+            .children(state.and_then(|state| health(state, i18n::current_locale(cx), colors)))
             .child(self.log(colors, cx))
     }
 
@@ -1842,39 +1842,31 @@ impl SyncView {
     }
 }
 
-fn health(state: &SyncState, colors: &Theme) -> Option<Div> {
+fn health(state: &SyncState, locale: &'static str, colors: &Theme) -> Option<Div> {
     let health = &state.health;
-    if health.conflicted_notes == 0 && health.pending_update == 0 && health.too_large == 0 {
+    if health.pending_update == 0 && health.too_large == 0 {
         return None;
     }
-    let plural =
-        |count: u32, one: &str, many: String| if count == 1 { one.to_owned() } else { many };
+    let plural = |count: u32, one: &'static str, many: &str| {
+        if count == 1 {
+            i18n::t_static(locale, one).to_owned()
+        } else {
+            i18n::tf_for(locale, many, &[("0", &count.to_string())])
+        }
+    };
     let mut lines = Vec::new();
-    if health.conflicted_notes > 0 {
-        lines.push(plural(
-            health.conflicted_notes,
-            "1 note has a version from another device",
-            format!(
-                "{} notes have a version from another device",
-                health.conflicted_notes
-            ),
-        ));
-    }
     if health.pending_update > 0 {
         lines.push(plural(
             health.pending_update,
             "1 record is waiting for an app update",
-            format!(
-                "{} records are waiting for an app update",
-                health.pending_update
-            ),
+            "{0} records are waiting for an app update",
         ));
     }
     if health.too_large > 0 {
         lines.push(plural(
             health.too_large,
             "1 record is too large to apply",
-            format!("{} records are too large to apply", health.too_large),
+            "{0} records are too large to apply",
         ));
     }
     let amber = amber();
@@ -1909,7 +1901,7 @@ fn health(state: &SyncState, colors: &Theme) -> Option<Div> {
                                     .text_sm()
                                     .line_height(px(20.))
                                     .font_weight(MEDIUM)
-                                    .child("Sync health"),
+                                    .child(i18n::t_static(locale, "Sync health")),
                             )
                             .child(
                                 div()

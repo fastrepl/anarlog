@@ -2,8 +2,6 @@ import { AwsClient } from "aws4fetch";
 import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
-// Anarlog's public images live under anarlog/ in the shared fastrepl R2 bucket and
-// are served at https://static.anarlog.so/<path> (alias of static.fastrepl.com/anarlog/<path>).
 export const BUCKET = "fastrepl-static-assets";
 export const PREFIX = "anarlog";
 
@@ -13,7 +11,6 @@ export const sha256 = (bytes) =>
 const encode = (path) => path.split("/").map(encodeURIComponent).join("/");
 export const publicUrl = (path) => `https://static.anarlog.so/${encode(path)}`;
 
-// False when nothing is published at the path; throws when different bytes are.
 export async function isPublished(path, { sha, contentType }, fetchImpl) {
   const { response, bytes } = await fetchPublic(path, "GET", fetchImpl);
   if (response.status === 404) return false;
@@ -67,7 +64,6 @@ export async function s3Put(
     },
   );
   await response.body?.cancel();
-  // Another publisher may have created the key; the caller verifies its bytes.
   if (!response.ok && response.status !== 412) {
     throw new Error(`Conditional R2 upload failed (HTTP ${response.status})`);
   }
@@ -108,8 +104,6 @@ export async function existsAt(path, fetchImpl = fetch) {
   return true;
 }
 
-// Uploads bytes once and verifies them through the public origin. Re-running with the
-// same bytes is a no-op; different bytes at a published path are refused.
 export async function publishObject(
   { path, bytes, contentType, cacheControl },
   { fetchImpl = fetch, put = s3Put } = {},

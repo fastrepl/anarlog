@@ -10,8 +10,6 @@ pub(crate) struct ActiveModel<M> {
     pub(crate) model: Arc<M>,
 }
 
-// Single lock for both fields: `get()` and the inactivity monitor previously
-// acquired two separate mutexes in opposite orders, which could deadlock.
 pub(crate) struct ManagerState<M> {
     pub(crate) active: Option<ActiveModel<M>>,
     pub(crate) last_activity: Option<tokio::time::Instant>,
@@ -91,8 +89,6 @@ impl<M: ModelLoader> ModelManager<M> {
             return Err(Error::ModelFileNotFound(path.display().to_string()));
         }
 
-        // Held across the load on purpose: concurrent gets for the same model
-        // must not load it twice.
         let mut state = self.state.lock().await;
         let now = tokio::time::Instant::now();
 

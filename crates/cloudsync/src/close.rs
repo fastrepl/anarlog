@@ -171,7 +171,6 @@ unsafe extern "C" fn observe_wal_commit(
         }
     }
 
-    // Registering a WAL hook replaces SQLite's default autocheckpoint callback.
     if !database.is_null() && frame_count >= DEFAULT_WAL_AUTOCHECKPOINT_PAGES {
         unsafe {
             sqlite3_wal_checkpoint(database, database_name);
@@ -220,7 +219,6 @@ fn strip_keyword<'a>(sql: &'a str, keyword: &str) -> Option<&'a str> {
 
 #[allow(unsafe_code)]
 unsafe fn terminate_cloudsync(connection: *mut sqlite3) {
-    // SQLite invokes this trace before checking for the statements held by SQLite Sync.
     unsafe {
         sqlite3_exec(
             connection,

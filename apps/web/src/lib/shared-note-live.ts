@@ -22,9 +22,7 @@ export const LIVE_SOCKET_OPEN = 1;
 export const LIVE_SOCKET_CLOSED = 3;
 
 const MESSAGE_SYNC = 0;
-/** Transaction origin used when this client seeds an empty relay document. */
 export const LIVE_SEED_ORIGIN = Symbol("shared-note-live-seed");
-/** Transaction origin used when recording durable revision provenance on the Y.Doc. */
 export const LIVE_REVISION_META_ORIGIN = Symbol(
   "shared-note-live-revision-meta",
 );
@@ -130,7 +128,6 @@ export function buildSharedNoteLiveSocketUrl(
   return url.toString();
 }
 
-/** The subset of `WebSocket` the live client drives; injectable for tests. */
 export interface LiveSocket {
   readonly readyState: number;
   binaryType: BinaryType;
@@ -155,15 +152,8 @@ export type SharedNoteLiveConnection =
   | { status: "error" };
 
 export interface SharedNoteLiveClientOptions {
-  /** Mints a ticket and opens a socket; returns `forbidden` to stop retrying. */
   connect: () => Promise<SharedNoteLiveConnection>;
-  /** Called once per connection when the relay reports an empty document. */
   seed: (fragment: Y.XmlFragment) => void;
-  /**
-   * Called when the relay rejected this peer's seed because another peer
-   * seeded first. The client has already replaced its `doc` and entered
-   * `"resetting"` to resync; the editor must rebind to the new doc once synced.
-   */
   onReset?: () => void;
   onStatus?: (status: SharedNoteLiveStatus) => void;
   onRemoteRevision?: (contentRevision: number) => void;
@@ -238,11 +228,6 @@ function encodeSyncStep1(doc: Y.Doc): Uint8Array {
   return encoding.toUint8Array(encoder);
 }
 
-/**
- * Relays Yjs sync messages between a `Y.Doc` and the api-sync live route.
- * Frames follow y-protocols/sync (message type 0); JSON text frames carry
- * control messages. Awareness is not sent in this phase.
- */
 export class SharedNoteLiveClient {
   doc: Y.Doc;
   private state: LiveClientState = { phase: "connecting", socket: null };
@@ -435,9 +420,7 @@ export class SharedNoteLiveClient {
     socket.binaryType = "arraybuffer";
     socket.onopen = () => this.handleOpen(socket);
     socket.onmessage = (event) => this.handleMessage(socket, event.data);
-    socket.onerror = () => {
-      /* onclose follows */
-    };
+    socket.onerror = () => {};
     socket.onclose = () => {
       if (this.destroyed || this.currentSocket() !== socket) return;
       socket.onopen = null;
@@ -770,11 +753,6 @@ function snapshotTarget(
   };
 }
 
-/**
- * Stamps durable revision provenance onto the live `Y.Doc` so other peers and
- * reloaded tabs can tell whether a nonempty relay document incorporates a given
- * stored snapshot revision without trusting historical body matches alone.
- */
 export function recordLiveDocRevision(
   doc: Y.Doc | null | undefined,
   snapshot: Pick<SharedNoteSnapshot, "contentRevision" | "title" | "body">,
@@ -877,24 +855,10 @@ export interface SharedNoteFlushControllerOptions {
   fallbackTitle: string;
   attachmentIds: readonly string[];
   initialRevision: number;
-  /**
-   * Stored durable snapshot loaded with the page. When supplied, the controller
-   * keeps live saves blocked until the collaborative `Y.Doc` is proven to
-   * incorporate this snapshot (via seeding, matching content, or recorded
-   * revision provenance) so reloading into a stale nonempty relay cannot
-   * overwrite newer out-of-band desktop edits.
-   */
   initialSnapshot?: Pick<
     SharedNoteSnapshot,
     "contentRevision" | "title" | "body"
   >;
-  /**
-   * Optional body seeder paired with `readBody` (matching the live client's
-   * `seed` implementation). When supplied, stored snapshot bodies are
-   * normalized through an ephemeral `seedBody` -> `readBody` round-trip before
-   * computing `seededBodyHash`, so schema-defaulted attributes and live
-   * serializer output compare equal to an unstamped relay document.
-   */
   seedBody?: (body: SharedNoteDocument, fragment: Y.XmlFragment) => void;
   readBody: (fragment: Y.XmlFragment) => unknown;
   save: (input: SharedNoteWebEditInput) => Promise<SharedNoteWebEditResult>;
@@ -906,23 +870,6 @@ export interface SharedNoteFlushControllerOptions {
   clearTimeoutFn?: typeof clearTimeout;
 }
 
-/**
- * Serialized CAS flush state machine for `SharedNoteLiveSurface`.
- *
- * Enforces:
- * - At most one flush in flight at a time (`idle` -> `flushing` -> `flush_queued`).
- * - Binds `draftBaseRevision` strictly to revisions proven to be incorporated in
- *   the active `Y.Doc`; reloading into an older nonempty relay doc keeps saves
- *   blocked until the live document reconciles with the newer stored snapshot.
- * - Requires revision-specific provenance or current/latest synced baseline match
- *   (never superseded historical bodies) before adopting a newer conflicting revision.
- * - Ignores save results from replaced (`reset`) or destroyed documents so stale
- *   responses never advance the replacement document's CAS base.
- * - Re-evaluates conflict blocks once reconnect or remote updates incorporate the
- *   conflicting revision into the live document.
- * - `flushAndDestroy()` captures unsaved edits before teardown and retains the
- *   final draft across bounded retries on transient save errors.
- */
 export class SharedNoteFlushController {
   private readonly client: SharedNoteLiveClient;
   private readonly shareId: string;
@@ -1042,8 +989,6 @@ export class SharedNoteFlushController {
   }
 
   observeRemoteRevision(contentRevision: number): void {
-    // Only record what the server reported; never advance `draftBaseRevision`
-    // without proving that revision's content is incorporated in the live Y.Doc.
     const previous = this.observedRemoteRevision;
     this.observedRemoteRevision = Math.max(
       this.observedRemoteRevision,
@@ -1113,7 +1058,6 @@ export class SharedNoteFlushController {
       return;
     }
     if (!this.canFlushNow()) {
-      // Keep `dirty = true` with no timer so reconnecting to `"ready"` drains it.
       this.clearFlushTimer();
       return;
     }
@@ -1134,11 +1078,6 @@ export class SharedNoteFlushController {
     this.startDrainLoop();
   }
 
-  /**
-   * Captures any unsaved edits synchronously before the editor/Y.Doc tears down,
-   * detaches UI subscriptions, and lets an outliving drain publish the final
-   * draft after any in-flight save settles.
-   */
   flushAndDestroy(): Promise<void> {
     if (this.destroyed) {
       return this.drainPromise ?? Promise.resolve();
@@ -1304,9 +1243,6 @@ export class SharedNoteFlushController {
     const expectedTarget = this.initialSnapshotTarget;
     const expectedRevision = expectedTarget.revision;
     const recordedRevisions = readLiveDocRevisions(this.client.doc);
-    // Compare the unstamped live editor body directly against the exact seeded
-    // representation (`withoutDuplicateLeadingTitle(body, title)`) so leading
-    // section headings are not misinterpreted as a changed title.
     const matchesInitial = this.matchesTargetContent(
       draft.signatureHash,
       draft.bodyHash,
@@ -1363,12 +1299,6 @@ export class SharedNoteFlushController {
       return;
     }
 
-    // Relay served an existing nonempty Y.Doc that does not prove it
-    // incorporates the newer stored snapshot from the page loader. Keep saves
-    // blocked and bind the base only to a proven older revision (or unbound).
-    // If the live doc or relay has already advanced past `initialSnapshot`
-    // (for example after a reset re-seeded by another peer), recheck the
-    // authoritative stored snapshot before reconciling.
     const signalRevision = this.currentRevisionSignal(recordedRevisions);
     const hasNewerRevisionSignal = signalRevision > expectedRevision;
     this.draftBaseRevision = highestRecordedRevisionBelow(
@@ -1567,7 +1497,6 @@ export class SharedNoteFlushController {
           this.flushNow();
         }
       } catch {
-        // Keep conflict blocked until the next reconnect/sync can verify.
       } finally {
         if (
           this.conflictRecheckGeneration === generation &&
@@ -1626,8 +1555,6 @@ export class SharedNoteFlushController {
       }
       return;
     }
-    // Only edits authored in this tab are flushed: remote peers flush their
-    // own, and relay/seed/revision-meta updates carry dedicated origins.
     if (origin === LIVE_SEED_ORIGIN || origin === LIVE_REVISION_META_ORIGIN) {
       return;
     }
@@ -1761,9 +1688,6 @@ export class SharedNoteFlushController {
       if (this.draftBaseRevision === null) {
         return { status: "conflict" };
       }
-      // Re-read the live fragment right before every request so conflict retries
-      // never overwrite newer edits with a stale pre-conflict body snapshot, and
-      // mark already-captured queued edits as included in this request.
       const body = this.canonicalizeSaveBody(
         this.readBody(this.client.fragment),
       );
@@ -2119,7 +2043,6 @@ export class SharedNoteFlushController {
             this.notify();
             continue;
           }
-          // Socket dropped while flushing: keep dirty so reconnect drains it.
           this.dirty = true;
           this.phase = "idle";
           this.notify();

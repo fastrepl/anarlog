@@ -66,12 +66,8 @@ import {
   readBoundedTranscriptionResponse,
 } from "./transcription-response";
 
-// Client-driven batch STT, mirroring desktop's useRunBatch: POST the audio to
-// the transcribe proxy, then persist the transcript exactly like desktop's
-// createTranscript (source batch_transcription, whole-session replace).
 export type TranscriptionState = "idle" | "running" | "failed";
 
-// Failures the person resolves in transcription settings rather than by retrying.
 export type TranscriptionSetupFailure =
   | "on_device_unavailable"
   | "on_device_language_unsupported"
@@ -81,11 +77,7 @@ const states = new Map<string, TranscriptionState>();
 const setupFailures = new Map<string, TranscriptionSetupFailure>();
 const inflight = new Map<string, Promise<void>>();
 const automaticRetryBlocked = new Set<string>();
-// The main language each recording failed with on device. Automatic retries
-// skip it while On device is the provider and that language is still selected.
 const onDeviceLanguageBlocks = new Map<string, string>();
-// Recordings whose on-device run was stopped by the person or by iOS. They
-// resume only while the app is in the foreground.
 const stoppedOnDevice = new Set<string>();
 const listeners = new Set<() => void>();
 const MAX_RETAINED_FAILED_STATES = 100;
@@ -124,9 +116,6 @@ function setState(
   for (const listener of listeners) listener();
 }
 
-// On success the committed transcript rows re-render the note screen via the
-// live query; clearing without notifying avoids a one-frame "Tap to
-// transcribe" flash between the idle notification and the query refresh.
 function clearStateSilently(sessionId: string) {
   states.delete(sessionId);
   setupFailures.delete(sessionId);
@@ -290,8 +279,6 @@ WHERE id = ? AND session_id = ? AND source_type = 'session_audio'
   AND source_id = 'primary' AND deleted_at IS NULL
 `;
 
-// Touches the archive only once a desktop has flagged audio it recorded without
-// transcription, so a result transaction expecting no change rolls back.
 const LEFT_TO_DESKTOP_GUARD_SQL = `
 UPDATE session_attachments
 SET updated_at = updated_at
@@ -306,10 +293,6 @@ WHERE id = ? AND deleted_at IS NULL
   AND COALESCE(json_extract(CASE WHEN json_valid(metadata_json) THEN metadata_json ELSE '{}' END, '$.untranscribed_audio'), 0) = 1
 `;
 
-/**
- * Saves a transcription result unless a desktop flagged the archive while it
- * ran: that audio waits for the desktop, so nothing of this run is written.
- */
 async function persistTranscriptionResult(
   sessionId: string,
   statements: TransactionStatement[],
@@ -358,8 +341,6 @@ type HintRecord = {
   value: string;
 };
 
-// Desktop's synthetic_text fallback (batch.ts wordEntriesFromTranscript):
-// providers like OpenAI/Mistral may return a transcript with no word timings.
 const SYNTHETIC_TEXT_WORD_MS = 400;
 
 function syntheticWords(
@@ -484,8 +465,6 @@ function mapBatchResponse(
 
 const REQUEST_TIMEOUT_BASE_MS = 60_000;
 const REQUEST_TIMEOUT_MAX_MS = 900_000;
-// Upload on a slow link, plus the provider transcribing the same audio before
-// the synchronous response comes back.
 const UPLOAD_MS_PER_KIB = 8;
 const PROCESSING_MS_PER_KIB = 8;
 type TranscriptionStage =
@@ -556,9 +535,6 @@ function transcriptionSetupFailure(
 }
 
 function requestTimeoutMs(sizeBytes: number): number {
-  // The abort covers the whole /stt/listen round trip, not just the upload, so
-  // budgeting for transfer alone aborts long recordings the provider is still
-  // transcribing and reports them as failures.
   const kib = sizeBytes / 1024;
   return Math.min(
     REQUEST_TIMEOUT_BASE_MS +
@@ -567,9 +543,6 @@ function requestTimeoutMs(sizeBytes: number): number {
   );
 }
 
-// Native uses File.upload (streams from disk, honors explicit Content-Type,
-// iOS background session survives the 60s idle timeout). Web passes the Blob
-// directly so the browser can stream it without first materializing its bytes.
 async function requestTranscription(
   file: File,
   contentType: string,
@@ -643,10 +616,6 @@ async function requestTranscription(
         body: await readBoundedTranscriptionResponse(response),
       };
     } else {
-      // Expo's native upload API streams the request from disk but returns the
-      // response as one materialized string and exposes no response-size option.
-      // The proxy cap is therefore the hard native boundary; this assertion also
-      // rejects a misconfigured or older proxy after it returns.
       const result = await file.upload(url, {
         httpMethod: "POST",
         headers,
@@ -855,8 +824,6 @@ async function runTranscription(
     }
 
     const selected = await resolveProvider("stt");
-    // On-device transcription sends nothing to an AI provider, so it needs no
-    // AI data-sharing consent.
     const recipient =
       selected.provider === ON_DEVICE_TRANSCRIPTION_PROVIDER
         ? null
@@ -963,9 +930,6 @@ async function runTranscription(
   payload = null;
   if (words.length === 0) {
     if (continuation && explicitNoSpeech) {
-      // Validated no-speech continuation: preserve prior transcripts and clear
-      // the continuation marker so silence in an appended segment does not
-      // permanently block future resumes.
       const now = nowIso();
       return persistTranscriptionResult(sessionId, [
         {
@@ -975,8 +939,6 @@ async function runTranscription(
         clearTranscriptionContinuationStatement(sessionId),
       ]);
     }
-    // Never mark complete on an empty result — transcript_status stays
-    // 'processing' so the tap-to-retry affordance remains reachable.
     throw transcriptionFailure("STT returned no words", "response", {
       code: "stt_empty_result",
     });
@@ -1129,9 +1091,6 @@ export function transcribeSession(
   return task;
 }
 
-// Cloud retries run from the sync lifecycle, which needs Pro. On-device
-// transcription needs no account features, so pending recordings resume on
-// launch and whenever the app becomes active, for any account.
 export async function retryPendingOnDeviceTranscriptions(): Promise<void> {
   const provider = await resolveProvider("stt").catch(() => null);
   if (provider?.provider !== ON_DEVICE_TRANSCRIPTION_PROVIDER) return;
@@ -1141,8 +1100,6 @@ export async function retryPendingOnDeviceTranscriptions(): Promise<void> {
 let pendingRetryPass: Promise<void> | null = null;
 let retryRequested = false;
 
-// A retry requested while a pass runs starts another pass after it, so a
-// recording that stopped during the pass doesn't wait for the next launch.
 export function retryPendingTranscriptions(): Promise<void> {
   retryRequested = true;
   pendingRetryPass ??= runRetryPasses();
@@ -1162,7 +1119,6 @@ async function runRetryPasses(): Promise<void> {
   pendingRetryPass = null;
 }
 
-// Works through the backlog in batches, trying each recording once per pass.
 async function retryPendingPass(): Promise<void> {
   const attempted = new Set<string>();
   for (;;) {
@@ -1193,8 +1149,6 @@ async function retryPendingPass(): Promise<void> {
     if (rows.length === 0) return;
     await Promise.all(
       rows.map(({ session_id }) => {
-        // A run already in flight is awaited, then tried again if the
-        // recording is still pending.
         if (!inflight.has(session_id)) attempted.add(session_id);
         return transcribeSession(session_id, { automatic: true });
       }),

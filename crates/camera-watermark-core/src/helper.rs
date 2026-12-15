@@ -1,9 +1,3 @@
-//! Anarlog Camera's two processes, from Anarlog's side (`tools/camera-watermark`). The login agent
-//! (`anarlog-camera agent`) shows the person's camera whenever an app uses Anarlog Camera; it reads
-//! what to show from `state.json` and reports in `status.json`. `anarlog-camera serve`, run here
-//! for a moment at a time, adds the extension and registers the agent. Neither file nor process
-//! is shared with Char Camera.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -14,12 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::prefs::CameraBackground;
 
-/// The agent rewrites its status at least every 2 s; older than this, it isn't running.
 pub const AGENT_STALE: Duration = Duration::from_secs(6);
-/// How long `serve` stays up after its last request.
 pub const BORROWED_SERVE: Duration = Duration::from_secs(20);
 
-/// `AgentFiles.directory` in WatermarkKit.
 pub fn agent_directory() -> Option<PathBuf> {
     std::env::var_os("HOME")
         .map(PathBuf::from)
@@ -41,7 +32,6 @@ pub enum CameraAccess {
     NotAsked,
 }
 
-/// The Camera Extension as macOS reported it after the last request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ExtensionState {
@@ -51,7 +41,6 @@ pub enum ExtensionState {
     Removed,
 }
 
-/// The agent's launchd registration, as `SMAppService` reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentRegistration {
@@ -61,7 +50,6 @@ pub enum AgentRegistration {
     NotFound,
 }
 
-/// The agent's `status` line.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct AgentStatus {
     #[serde(default)]
@@ -78,11 +66,8 @@ pub struct AgentStatus {
     pub source_camera: Option<String>,
     #[serde(default)]
     pub problem: Option<String>,
-    /// What the agent asks each new frame to draw. Frames already on their way may still show the
-    /// last one, so this alone never lets Anarlog remove a meeting app's effect.
     #[serde(default)]
     pub background: Option<String>,
-    /// The request whose frames hide the room and went out lately (`ProtectedOutput`).
     #[serde(default)]
     pub protected_background_id: Option<String>,
 }
@@ -91,7 +76,6 @@ fn not_asked() -> CameraAccess {
     CameraAccess::NotAsked
 }
 
-/// One line on `serve`'s stdout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HelperEvent {
     Ready,
@@ -153,22 +137,16 @@ pub fn parse_status(line: &str) -> Option<AgentStatus> {
     Some(status)
 }
 
-/// What Anarlog knows about Anarlog Camera right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
-    /// The agent reported within `AGENT_STALE`.
     pub running: bool,
     pub status: Option<AgentStatus>,
     pub extension: Option<(ExtensionState, Option<String>)>,
     pub agent: Option<(AgentRegistration, Option<String>)>,
-    /// Whether `serve` last found the device (`check`); None until it looked.
     pub camera_found: Option<bool>,
-    /// The agent's camera access as it last reported it, kept between its reports.
     pub camera_permission: Option<CameraAccess>,
-    /// The Background last written for the agent, and that request's id (`background_id`).
     pub background: CameraBackground,
     pub background_id: String,
-    /// When the agent wrote the status above (ms since the epoch).
     pub status_written_at_ms: Option<u64>,
 }
 
@@ -207,14 +185,12 @@ struct Inner {
 pub struct Helper {
     executable: Option<PathBuf>,
     directory: PathBuf,
-    /// How long `serve` stays up after its last request.
     idle: Duration,
     inner: Mutex<Inner>,
     events: tokio::sync::broadcast::Sender<HelperEvent>,
 }
 
 impl Helper {
-    /// `executable` is `anarlog-camera`, None when this build has no Anarlog Camera.
     pub fn new(executable: Option<PathBuf>, directory: PathBuf) -> Arc<Self> {
         Self::with_idle(executable, directory, BORROWED_SERVE)
     }
@@ -245,20 +221,16 @@ impl Helper {
         self.executable.as_deref().is_some_and(Path::exists)
     }
 
-    /// The camera on: the agent runs and shows the camera whenever an app uses it.
     pub fn start(self: &Arc<Self>) {
         self.change(|inner| inner.enabled = true);
         self.send(HelperCommand::EnableAgent);
     }
 
-    /// The camera off: the badge and the camera stop at once and the agent is removed. An app
-    /// still showing Anarlog Camera gets the idle frame.
     pub fn stop(self: &Arc<Self>) {
         self.change(|inner| inner.enabled = false);
         self.send(HelperCommand::DisableAgent);
     }
 
-    /// Anarlog is closing: the agent keeps showing the camera, without the badge.
     pub fn close(&self) {
         self.change(|inner| inner.recording = false);
         self.end_serve();
@@ -271,8 +243,6 @@ impl Helper {
         }
     }
 
-    /// Tells the agent what to put behind the person under a new request id, which only frames
-    /// drawn for this request can answer with a receipt. Returns that id.
     pub fn set_background(&self, background: CameraBackground) -> String {
         let id = uuid::Uuid::new_v4().to_string();
         self.change(|inner| {
@@ -282,7 +252,6 @@ impl Helper {
         id
     }
 
-    /// Has the agent ask macOS for camera access, which it reads the camera under.
     pub fn request_camera(&self) {
         self.change(|inner| inner.camera_request = now_ms());
     }
@@ -316,8 +285,6 @@ impl Helper {
         }
     }
 
-    /// Runs `serve` for a request; it stops again once it has been idle for `idle`. A `serve`
-    /// that exited meanwhile is started again once.
     pub fn send(self: &Arc<Self>, command: HelperCommand) {
         let Some(executable) = self.executable.clone().filter(|path| path.exists()) else {
             return;
@@ -400,20 +367,14 @@ impl Helper {
         let _ = self.events.send(event);
     }
 
-    /// Closing stdin is `serve`'s signal to exit.
     fn end_serve(&self) {
         let serve = self.lock().serve.take();
         reap(serve);
     }
 
-    /// Tells the agent what to show, written whole so it never reads half a file. Callers hold
-    /// the lock until the file is in place: the observer, settings and the switch change this
-    /// from different threads, and an older state must never land after a newer one or share
-    /// the temporary file with it.
     fn write_state(&self, inner: &Inner) {
         let state = serde_json::json!({
             "enabled": inner.enabled,
-            // Off, the camera never shows the badge.
             "recording": inner.enabled && inner.recording,
             "owner_pid": std::process::id(),
             "background": inner.background.wire(),
@@ -432,7 +393,6 @@ impl Helper {
         }
     }
 
-    /// The agent's latest status and when it wrote it, or None when it hasn't reported lately.
     fn read_status(&self) -> (Option<AgentStatus>, Option<u64>) {
         let path = self.directory.join("status.json");
         let Ok(modified) = std::fs::metadata(&path).and_then(|meta| meta.modified()) else {
@@ -462,7 +422,6 @@ impl Helper {
     }
 }
 
-/// Closes `serve`'s stdin, its signal to exit, and waits for it off this thread.
 fn reap(serve: Option<(Child, ChildStdin)>) {
     if let Some((mut child, stdin)) = serve {
         drop(stdin);
@@ -539,7 +498,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let helper = Helper::new(None, dir.path().into());
         helper.start();
-        // The recording lifecycle moves the badge while the person changes their Background.
         let badge = {
             let (helper, dir) = (helper.clone(), dir.path().to_path_buf());
             std::thread::spawn(move || {

@@ -601,8 +601,6 @@ async fn torn_no_transaction_cloudsync_alter_surfaces_abort_failure() {
         }
     ));
 
-    // A torn standalone alter window keeps its dirty claim so subsequent opens
-    // fail closed instead of re-applying on top of a partially altered table.
     let retry_err = migrate(&db, schema(CLOUDSYNC_ALTER_STEPS, widgets_synced))
         .await
         .unwrap_err();

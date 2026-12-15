@@ -1,7 +1,3 @@
-//! Diarization error rate with an optimal one-to-one speaker mapping and a
-//! collar around reference boundaries, matching the pyannote.metrics
-//! conventions (`collar` is the total width, split evenly on both sides).
-
 use std::collections::BTreeMap;
 
 use crate::SpeakerSegment;
@@ -17,7 +13,6 @@ pub struct ReferenceTurn {
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct DerReport {
-    /// Reference speech scored, in seconds.
     pub total: f64,
     pub missed: f64,
     pub false_alarm: f64,
@@ -148,8 +143,6 @@ pub fn diarization_error_rate(
     report
 }
 
-/// Hungarian algorithm on a rectangular weight matrix; returns `(row, col)`
-/// pairs maximising total weight.
 fn max_weight_matching(weights: &[Vec<f64>]) -> Vec<(usize, usize)> {
     let rows = weights.len();
     let cols = weights.first().map_or(0, |row| row.len());

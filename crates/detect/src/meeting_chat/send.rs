@@ -1,38 +1,24 @@
-//! The last step of posting a notice, once the call's chat input is found: put Anarlog's text in,
-//! send only exactly that text, and tell a message that can't have gone out from one that might
-//! have. The app is behind `ChatInput`, so these rules are tested without a call.
-
 use super::{Outcome, matching::is_empty_draft};
 
-/// The chat input of one call, as the poster drives it.
 pub(crate) trait ChatInput {
     fn value(&self) -> String;
     fn placeholder(&self) -> String;
-    /// Sets the text directly, where the app takes a value; false where it doesn't.
     fn set_value(&self, text: &str) -> bool;
     fn focus(&self);
-    /// Keys reach this input: its app is at the front and this input has focus.
     fn can_type(&self) -> bool;
     fn paste(&self, text: &str) -> bool;
-    /// Select All, then Delete.
     fn erase(&self) -> bool;
-    /// The one send action reaches this input's chat now. For Return that is `can_type`.
     fn can_send(&self) -> bool;
-    /// Presses Return. Called at most once per delivery.
     fn send(&self) -> bool;
-    /// Polls `ready` until it holds or one step's time passes.
     fn wait_until(&self, ready: &mut dyn FnMut() -> bool) -> bool;
 }
 
-/// Puts `message` in the empty input and sends it. Only `Sent` and `Unconfirmed` follow the send
-/// action; every other outcome means Anarlog sent nothing, and its text was taken back out.
 pub(crate) fn deliver(
     input: &impl ChatInput,
     message: &str,
     cancelled: &dyn Fn() -> bool,
 ) -> Outcome {
     let message = message.trim();
-    // The person may have started typing while the app came to the front.
     if !is_empty_draft(&input.value(), &input.placeholder()) {
         return Outcome::DraftInProgress;
     }
@@ -40,7 +26,6 @@ pub(crate) fn deliver(
         return Outcome::Cancelled;
     }
     let outcome = insert_and_send(input, message, cancelled);
-    // Anarlog's text must not stay behind in the person's chat box for them to send by accident.
     if outcome != Outcome::Sent && input.value().trim() == message {
         take_back(input, message);
     }
@@ -49,7 +34,6 @@ pub(crate) fn deliver(
 
 fn insert_and_send(input: &impl ChatInput, message: &str, cancelled: &dyn Fn() -> bool) -> Outcome {
     input.focus();
-    // A native text view takes the value directly; a web view needs a paste.
     let set = input.set_value(message) && input.wait_until(&mut || input.value().trim() == message);
     if !set {
         if cancelled() {
@@ -62,21 +46,18 @@ fn insert_and_send(input: &impl ChatInput, message: &str, cancelled: &dyn Fn() -
     }
     let value = input.value();
     if value.trim() != message {
-        // Typed into while Anarlog waited: the text is the person's now.
         return if is_empty_draft(&value, &input.placeholder()) {
             Outcome::NotSent
         } else {
             Outcome::DraftInProgress
         };
     }
-    // A recording that stopped meanwhile takes its notice back, up to the moment it is sent.
     if cancelled() {
         return Outcome::Cancelled;
     }
     if !input.can_send() || !input.send() {
         return Outcome::NotSent;
     }
-    // From here the message may have gone out, so it is never posted again, whatever this says.
     if input.wait_until(&mut || !input.value().contains(message)) {
         Outcome::Sent
     } else {
@@ -84,8 +65,6 @@ fn insert_and_send(input: &impl ChatInput, message: &str, cancelled: &dyn Fn() -
     }
 }
 
-/// Empties the input while it still holds exactly `message`: directly where the app takes a value,
-/// else with Select All and Delete, only while keys reach the input.
 fn take_back(input: &impl ChatInput, message: &str) {
     if input.set_value("") && input.wait_until(&mut || input.value().trim() != message) {
         return;
@@ -105,17 +84,14 @@ mod tests {
 
     type Change = Box<dyn FnMut(&mut String)>;
 
-    /// A chat input that takes text by paste only, as the web views do, and clears on send.
     struct Fake {
         value: RefCell<String>,
         takes_value: bool,
         focused: Cell<bool>,
         clears_on_send: bool,
-        /// The paste shows only once Anarlog waits on it.
         slow_paste: bool,
         pending_paste: RefCell<Option<String>>,
         sends: Cell<usize>,
-        /// What the person or the app does to the text while Anarlog waits on it.
         meanwhile: RefCell<Option<Change>>,
     }
 
@@ -216,7 +192,6 @@ mod tests {
             Outcome::Unconfirmed
         );
         assert_eq!(input.sends.get(), 1);
-        // Taken back out, so the person can't send it again by accident.
         assert_eq!(input.value(), "");
     }
 
@@ -255,7 +230,6 @@ mod tests {
     fn a_stop_before_return_takes_the_notice_back() {
         let input = Fake::new();
         let checks = Cell::new(0);
-        // Live for the checks before the paste, stopped by the one before Return.
         let cancelled = || {
             checks.set(checks.get() + 1);
             checks.get() > 2
@@ -272,7 +246,6 @@ mod tests {
             clears_on_send: false,
             ..Fake::new()
         };
-        // Cancelled from the moment Return was pressed: too late to take back.
         let cancelled = || input.sends.get() > 0;
         assert_eq!(deliver(&input, NOTICE, &cancelled), Outcome::Unconfirmed);
         assert_eq!(input.sends.get(), 1);

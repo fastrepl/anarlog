@@ -69,7 +69,6 @@ fn an_earlier_recording_of_the_same_session_cannot_act_for_the_next() {
         Err(MeetingError::Stale)
     );
     assert_eq!(runtime.link(&first, MEET), Err(MeetingError::Stale));
-    // A late finish of the earlier capture leaves the current one running.
     runtime.finish(&first, CaptureEndReason::CaptureFailed);
     assert!(runtime.is_current(&second));
 }
@@ -80,7 +79,6 @@ fn signing_out_or_switching_ends_the_capture_at_once_but_signing_in_keeps_a_loca
     let recorded = Arc::new(Recorded::default());
     runtime.register_observer(recorded.clone());
 
-    // Recording signed out, in a library whose owner is not the account that then signs in.
     let local = runtime
         .begin("local-owner", "s1", LifecycleOwner::App)
         .unwrap();
@@ -90,7 +88,6 @@ fn signing_out_or_switching_ends_the_capture_at_once_but_signing_in_keeps_a_loca
     assert!(runtime.is_current(&local));
     assert_eq!(runtime.confirmed_call(&local), meet_call().call().cloned());
 
-    // Signing out ends it before returning, and observers hear why.
     assert_eq!(runtime.set_account(None), Some(local.clone()));
     assert!(!runtime.is_current(&local));
     assert_eq!(
@@ -110,7 +107,6 @@ fn signing_out_or_switching_ends_the_capture_at_once_but_signing_in_keeps_a_loca
         ))
     ));
 
-    // A mismatched library still records under the signed-in account; a switch ends it.
     runtime.set_account(Some("acct".into()));
     let mismatched = runtime
         .begin("other-library", "s2", LifecycleOwner::App)
@@ -127,9 +123,6 @@ fn signing_out_or_switching_ends_the_capture_at_once_but_signing_in_keeps_a_loca
     assert_eq!(runtime.set_account(Some("other".into())), None);
 }
 
-/// Only the record path's begin carrying the reserved request id, for the reserved note, takes
-/// the reservation; the person's own start of that note stays the app's, and a withdrawn,
-/// replaced or account-changed request is refused rather than begun as anything else.
 #[test]
 fn an_extension_reservation_is_taken_only_by_its_own_requests_begin() {
     let (_dir, runtime) = runtime();
@@ -140,7 +133,6 @@ fn an_extension_reservation_is_taken_only_by_its_own_requests_begin() {
         Err(MeetingError::CaptureActive)
     );
 
-    // The person's own start of the reserved note, before the window's.
     let own = runtime.begin_recording("acct", "note", None).unwrap();
     assert_eq!(runtime.active().unwrap().owner, LifecycleOwner::App);
     assert_eq!(
@@ -155,7 +147,6 @@ fn an_extension_reservation_is_taken_only_by_its_own_requests_begin() {
     );
     assert!(runtime.active().is_none());
 
-    // Another request, or this request for another note, never takes it.
     let capture_id_2 = runtime.reserve_extension_start("tab-2", "note").unwrap();
     assert_ne!(capture_id, capture_id_2);
     for (session, request) in [("note", "tab"), ("another", "tab-2")] {
@@ -169,13 +160,11 @@ fn an_extension_reservation_is_taken_only_by_its_own_requests_begin() {
         .unwrap();
     assert_eq!(tab.capture_id, capture_id_2);
     assert_eq!(runtime.active().unwrap().owner, LifecycleOwner::Extension);
-    // Taken once: cancelling now names exactly that capture.
     assert_eq!(runtime.cancel_extension_start("tab"), None);
     assert_eq!(runtime.cancel_extension_start("tab-2"), Some(tab.clone()));
     runtime.finish(&tab, CaptureEndReason::UserStopped);
     assert_eq!(runtime.cancel_extension_start("tab-2"), None);
 
-    // Any account change drops it, signing in included.
     runtime.reserve_extension_start("tab-3", "note").unwrap();
     runtime.set_account(Some("other".into()));
     runtime.set_account(None);
@@ -225,7 +214,6 @@ fn only_the_confirmed_meet_call_can_be_linked_and_relinking_stales_the_old_tab()
     assert_eq!(runtime.resolve_link(&old), Err(MeetingError::StaleLink));
     assert_eq!(runtime.resolve_link(&new), Ok(capture.clone()));
 
-    // Detaching an app-owned recording keeps it, and the extension keeps the call's actions.
     assert_eq!(runtime.detach(&new), Ok(DetachOutcome::KeepRecording));
     assert!(runtime.is_current(&capture));
     assert!(runtime.extension_handles_actions(&capture));
@@ -380,7 +368,6 @@ fn observers_hear_the_confirmed_start_and_a_final_end() {
     ));
 }
 
-/// Ends the capture from inside its own start notification, as an observer reacting at once would.
 struct FinishOnStart(Weak<MeetingRuntime>);
 
 impl MeetingLifecycleObserver for FinishOnStart {
@@ -448,10 +435,8 @@ impl MeetingCaptureControl for FakeControl {
 #[derive(Default)]
 struct FakeEngine {
     selects_microphone: bool,
-    /// No helper is installed.
     unavailable: AtomicBool,
     fail: bool,
-    /// Helper events after the first observation, for every open.
     events: Vec<MeetingCaptureEvent>,
     requests: StdMutex<Vec<(ScopeRequest, std::path::PathBuf)>>,
     controls: StdMutex<Vec<Arc<FakeControl>>>,
@@ -579,8 +564,6 @@ async fn the_default_input_records_natively_when_the_helper_is_installed_and_kee
     let (_dir, audio, router) = router(FakeEngine::default());
     let runtime = router.runtime().clone();
 
-    // Without the helper the existing engine records, says why, and keeps recording the whole
-    // capture even once a helper appears.
     audio.engine.unavailable.store(true, Ordering::SeqCst);
     let capability = router.capability(None);
     assert_eq!(capability.engine, CaptureEngine::Legacy);
@@ -609,7 +592,6 @@ async fn the_default_input_records_natively_when_the_helper_is_installed_and_kee
     );
     router.open_capture(config(None)).unwrap();
     assert_eq!(audio.legacy_opens.load(Ordering::SeqCst), 2);
-    // A helper lost mid-capture fails the reopen; it never reopens as the existing engine.
     audio.engine.unavailable.store(true, Ordering::SeqCst);
     assert!(matches!(
         router.open_capture(config(None)),
@@ -657,7 +639,6 @@ async fn a_named_microphone_stays_on_the_engine_that_can_select_it() {
     let (_dir, audio, router) = router(FakeEngine::default());
     assert_eq!(router.capability(None).engine, CaptureEngine::NativeMeeting);
     assert_eq!(router.capability(Some("USB")).engine, CaptureEngine::Legacy);
-    // Naming today's default still pins it: the native engine would follow the next default.
     assert_eq!(
         router.capability(Some("Built-in")).engine,
         CaptureEngine::Legacy
@@ -740,7 +721,6 @@ async fn pausing_reaches_the_native_helper_and_is_refused_for_legacy_captures() 
     assert!(!runtime.active().unwrap().paused);
     router.finish_capture(&legacy, CaptureEndReason::UserStopped);
 
-    // Whoever hears the start already sees a capture that can pause.
     let pausable = Arc::new(StdMutex::new(None));
     struct SeesPause(Weak<MeetingAudioRouter>, Arc<StdMutex<Option<bool>>>);
     impl MeetingLifecycleObserver for SeesPause {
@@ -766,7 +746,6 @@ async fn pausing_reaches_the_native_helper_and_is_refused_for_legacy_captures() 
     let control = audio.engine.controls.lock().unwrap()[0].clone();
     assert_eq!(control.paused.load(Ordering::SeqCst), 1, "already paused");
 
-    // A helper replacing a paused capture's helper pauses again.
     router.open_capture(config(None)).unwrap();
     tokio::task::yield_now().await;
     let reopened = audio.engine.controls.lock().unwrap()[1].clone();
@@ -851,8 +830,6 @@ async fn signing_out_stops_the_helper_and_refuses_late_audio_opens() {
     let control = audio.engine.controls.lock().unwrap()[0].clone();
     assert_eq!(control.stopped.load(Ordering::SeqCst), 1);
     assert!(!router.can_pause(&capture));
-    // A source task can reach the audio router after the capture ended, even if the root
-    // admitted its start earlier. It must not reopen as whole-system legacy capture.
     for opened in [
         router.open_capture(config(None)),
         router.open_speaker_capture(16_000, 320),
@@ -871,7 +848,6 @@ async fn a_reopened_helper_reports_on_the_captures_timeline_not_its_own() {
     tokio::task::yield_now().await;
     tokio::time::sleep(std::time::Duration::from_millis(60)).await;
 
-    // Both helpers report an observation at their own frame 0.
     router.open_capture(config(None)).unwrap();
     tokio::task::yield_now().await;
     let observations = runtime.observations(&capture);
@@ -888,7 +864,6 @@ async fn a_reopened_helper_reports_on_the_captures_timeline_not_its_own() {
 fn begin_recording_for_account_checks_active_account_under_lock() {
     let (_dir, runtime) = runtime();
 
-    // Signed out maps to the local account and refuses stale signed-in snapshots.
     assert_eq!(
         runtime.begin_recording_for_account("acct-1", "local", "s1", None),
         Err(MeetingError::AccountMismatch)
@@ -901,7 +876,6 @@ fn begin_recording_for_account_checks_active_account_under_lock() {
     assert_eq!(local.account_id, "local");
     runtime.finish(&local, CaptureEndReason::UserStopped);
 
-    // Signed-in account must match the active account; switching or signing out rejects stale starts.
     runtime.set_account(Some("acct-1".into()));
     assert_eq!(
         runtime.begin_recording_for_account("local", "local", "s2", None),
@@ -949,7 +923,6 @@ fn reserve_extension_start_for_account_binds_reservation_to_active_account() {
     assert_eq!(capture.account_id, "acct-a");
     runtime.finish(&capture, CaptureEndReason::UserStopped);
 
-    // Switching accounts drops the reservation and rejects a stale account before reserving.
     runtime
         .reserve_extension_start_for_account("req-2", "s2", "acct-a", "local")
         .unwrap();
@@ -971,7 +944,6 @@ fn signing_in_ends_unconfirmed_local_and_extension_starts_before_audio_opens() {
     let recorded = Arc::new(Recorded::default());
     runtime.register_observer(recorded.clone());
 
-    // Signed-out extension start still preparing (not yet confirmed) must end on sign-in.
     runtime
         .reserve_extension_start_for_account("req-local", "s1", "local", "local")
         .unwrap();
@@ -995,7 +967,6 @@ fn signing_in_ends_unconfirmed_local_and_extension_starts_before_audio_opens() {
         )) if capture == &pending_ext
     ));
 
-    // Signed-out unconfirmed app capture also ends on sign-in before audio opens.
     runtime.set_account(None);
     let pending_app = runtime
         .begin_recording_for_account("local", "local", "s2", None)
@@ -1007,7 +978,6 @@ fn signing_in_ends_unconfirmed_local_and_extension_starts_before_audio_opens() {
     assert!(!runtime.is_current(&pending_app));
     assert!(runtime.active().is_none());
 
-    // Signed-out extension capture confirmed but not yet linked also ends on sign-in.
     runtime.set_account(None);
     runtime
         .reserve_extension_start_for_account("req-unlinked", "s3", "local", "local")

@@ -85,8 +85,6 @@ test("new session installation waits for account A's key removal and failing sig
     onDeviceKeyRemovalError() {},
   });
 
-  // Sign out of account A: in-memory state and sync suspend synchronously
-  // while the SDK logout call stays in flight.
   const signOutPromise = operations.signOut();
   assert.equal(machine.getState().status, "signed_out");
   assert.deepEqual(events.slice(0, 2), [
@@ -97,7 +95,6 @@ test("new session installation waits for account A's key removal and failing sig
   await new Promise((resolve) => setImmediate(resolve));
   assert.ok(resolveSignOut);
 
-  // User immediately signs into account B before A's failing signOut returns.
   const installPromise = operations.installDeepLinkSession(
     "token-b",
     "refresh-token-b",
@@ -105,7 +102,6 @@ test("new session installation waits for account A's key removal and failing sig
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(events.includes("set_session:token-b"), false);
 
-  // Account A's signOut fails and runs its local storage fallback cleanup.
   resolveSignOut({ error: new Error("network timeout") });
 
   const [, installed] = await Promise.all([signOutPromise, installPromise]);
@@ -278,8 +274,6 @@ test("duplicate SDK SIGNED_OUT events during a draining logout do not discard a 
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(events.includes("set_session:token-b"), false);
 
-  // First SDK SIGNED_OUT from a failing in-flight refresh before the queued
-  // local signOut emits its own SIGNED_OUT.
   const refreshSignOut = machine.applyAuthStateChange("SIGNED_OUT", null);
   assert.equal(refreshSignOut.applied, false);
   assert.equal(machine.getSignOutEpoch(), signOutEpoch);
@@ -376,14 +370,11 @@ test("sign-out triggered while setSession is actively in flight runs afterward a
   assert.ok(resolveSetSession);
   assert.deepEqual(events, ["set_session_start"]);
 
-  // User signs out while setSession is actively in flight.
   const signOutPromise = operations.signOut();
   assert.equal(machine.getState().status, "signed_out");
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(events.includes("sdk_sign_out"), false);
 
-  // In-flight setSession finishes and writes credentials; queued signOut must
-  // execute afterward and wipe them.
   resolveSetSession();
   const [installed] = await Promise.all([installPromise, signOutPromise]);
 

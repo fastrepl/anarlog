@@ -5,8 +5,6 @@ import {
   readCookieConsent,
 } from "./cookie-consent.ts";
 
-// Coarse first-touch labels for a desktop download, handed to the app at its next sign-in.
-// Stored only with analytics consent, and nothing in them identifies the visitor or the visit.
 const DOWNLOAD_ATTRIBUTION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const LABEL_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PATTERNS = {
@@ -88,7 +86,6 @@ export function forgetDownloadAttribution() {
   } catch {}
 }
 
-// The page this tab's document first loaded, which client-side navigation leaves in place.
 function firstTouch(): Record<string, unknown> {
   const [navigation] = performance.getEntriesByType?.("navigation") ?? [];
   let landing: URL;
@@ -128,7 +125,6 @@ function toLabel(value: string | null) {
     .slice(0, 64);
 }
 
-// A UUID or a long hex id, even split by separators, could single out a visitor.
 function hidesIdentifier(value: string) {
   return /[0-9a-f]{24,}/i.test(value.replace(/[._:/-]/g, ""));
 }

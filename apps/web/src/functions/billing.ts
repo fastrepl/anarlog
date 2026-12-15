@@ -160,8 +160,6 @@ const getBillingReturnUrl = (scheme?: z.infer<typeof desktopSchemeSchema>) => {
 
 export const portalIntentSchema = z.enum(["manage", "payment_method_update"]);
 
-// Cardless trials pause unless a card is added, so add-card CTAs must land on
-// the card form. The portal home page leads with "Cancel subscription".
 const paymentMethodUpdateFlow = (
   returnUrl: string,
 ): Stripe.BillingPortal.SessionCreateParams.FlowData => ({
@@ -575,11 +573,6 @@ export const createCheckoutSession = createServerFn({ method: "POST" })
             await releaseTrialReservation(user.id, reservationId);
           }
 
-          // Resuming reuses the subscription's existing price. Checkout entry
-          // points without an explicit period must not rewrite a paused yearly
-          // trial; an explicitly chosen period on an active subscription goes
-          // through Stripe's confirm-update page instead.
-
           if (ycPromotion) {
             const result = await applyYcPromotionToCustomer({
               stripe,
@@ -627,8 +620,6 @@ export const createCheckoutSession = createServerFn({ method: "POST" })
                 ),
               };
             }
-            // Stripe's portal can reactivate a trial that ended in `paused`.
-            // Trialing subscriptions only need the focused add-card form.
             const portalSession = await stripe.billingPortal.sessions.create({
               customer: stripeCustomerId,
               return_url: returnUrl,
@@ -927,8 +918,6 @@ export const createPlanSwitchSession = createServerFn({ method: "POST" })
       });
     }
 
-    // Stripe rejects a no-op subscription_update_confirm flow, and paused
-    // subscriptions must use the portal's Start subscription flow to resume.
     if (route === "portal") {
       const portalSession = await stripe.billingPortal.sessions.create({
         customer: stripeCustomerId,

@@ -11,7 +11,6 @@ type Action =
   | { type: "reserve" | "end" | "expire" }
   | { type: "register"; stop: Stop };
 
-// A note that never mounts never registers or ends its reservation.
 const STOP_WAIT_MS = 10_000;
 
 const captures = new Map<string, Capture>();

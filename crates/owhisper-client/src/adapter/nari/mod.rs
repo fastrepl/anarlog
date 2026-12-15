@@ -66,7 +66,6 @@ struct ProviderFailure {
     message: String,
 }
 
-// Nari retired the `:free` beta IDs on 2026-09-16; each maps to its GA model.
 fn ga_model(model: &str) -> &str {
     model.strip_suffix(":free").unwrap_or(model)
 }
@@ -317,8 +316,6 @@ fn transcript_response(
     is_final: bool,
     language: Option<String>,
 ) -> StreamResponse {
-    // Nari exposes utterance timing, not word alignment. Preserve one timed
-    // segment so the transcript store retains the text without invented word times.
     let words = if text.is_empty() {
         vec![]
     } else {

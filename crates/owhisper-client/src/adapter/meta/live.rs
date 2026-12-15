@@ -23,7 +23,6 @@ struct Turn {
     speaker: Option<i32>,
 }
 
-// https://dev.meta.ai/docs/api-reference/voice/realtime
 #[derive(Deserialize)]
 #[serde(tag = "type")]
 enum Event {
@@ -95,7 +94,6 @@ impl RealtimeSttAdapter for MetaAdapter {
         url
     }
 
-    // The realtime endpoint ignores HTTP headers; the key rides in the handshake.
     fn build_auth_header(&self, _api_key: Option<&str>) -> Option<(&'static str, String)> {
         None
     }
@@ -136,7 +134,6 @@ impl RealtimeSttAdapter for MetaAdapter {
         let event: Event = match serde_json::from_str(raw) {
             Ok(event) => event,
             Err(_) => {
-                // The session ack `{"sessionId":...}` is the only untyped frame.
                 tracing::debug!(
                     anarlog.payload.size_bytes = raw.len() as u64,
                     "meta_untyped_frame"
@@ -174,8 +171,6 @@ impl RealtimeSttAdapter for MetaAdapter {
                     .and_then(|id| state.turns.get(id))
                     .map(|turn| turn.start_ms)
                     .unwrap_or(audio_processed_ms);
-                // ponytail: the speaker label arrives after the span, so partials
-                // carry the previous turn's label; finals use the turn's own label.
                 build_response(
                     &transcript,
                     start_ms,
@@ -203,8 +198,6 @@ impl RealtimeSttAdapter for MetaAdapter {
                     }
                 } as i32;
                 state.speaker = Some(index);
-                // Observed order: speaker, speechEnd, speechComplete, all for the
-                // turn that is still open, so the label belongs to that turn.
                 if let Some(turn) = state
                     .open_turn
                     .clone()

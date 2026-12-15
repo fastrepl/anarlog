@@ -119,7 +119,6 @@ export default function HomeScreen() {
       },
     ],
   }));
-  // Ref, not state: two taps in the same frame both pass a state check.
   const busyRef = useRef(false);
 
   const handleDelete = async (session: TimelineSession) => {

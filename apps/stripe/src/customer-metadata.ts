@@ -37,8 +37,6 @@ export function getCustomerOwner(metadata: Record<string, string> | null) {
   return null;
 }
 
-// Char bills through Autumn on the same Stripe account, and Autumn stamps
-// `autumn_id` on every customer it creates. Those customers are not Anarlog's.
 export function isAutumnManagedCustomer(
   metadata: Record<string, string> | null | undefined,
 ) {

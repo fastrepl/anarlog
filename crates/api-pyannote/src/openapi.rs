@@ -45,8 +45,6 @@ pub fn openapi() -> OpenApiDoc {
         }
     }
 
-    // Account-wide job listing, media downloads, and `/v1/test` expose capabilities
-    // of the shared server-side Pyannote account and are not public.
     for item in doc.paths.paths.values_mut() {
         with_each_operation(item, |operation| {
             operation.security = None;

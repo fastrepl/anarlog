@@ -57,7 +57,6 @@ pub struct AEC {
     block_shift: usize,
     fft: Arc<dyn RealToComplex<f32>>,
     ifft: Arc<dyn ComplexToReal<f32>>,
-    // streaming state
     states_1: Array4<f32>,
     states_2: Array4<f32>,
     in_buffer: CircularBuffer,
@@ -209,8 +208,6 @@ impl AEC {
         let mic_input = &mic_input[..len_audio];
         let lpb_input = &lpb_input[..len_audio];
 
-        // For streaming, we don't add padding to each chunk
-        // Only process if we have enough samples
         if len_audio == 0 {
             return Ok(vec![]);
         }
@@ -229,7 +226,6 @@ impl AEC {
         let mic_input = &mic_input[..len_audio];
         let lpb_input = &lpb_input[..len_audio];
 
-        // Add padding for non-streaming mode
         let padding = vec![0.0f32; self.block_len - self.block_shift];
         let mut audio = Vec::with_capacity(padding.len() * 2 + len_audio);
         audio.extend(&padding);
@@ -243,7 +239,6 @@ impl AEC {
 
         let result = self._process_internal(&audio, &lpb, true)?;
 
-        // Cut audio to original length
         let start_idx = self.block_len - self.block_shift;
         Ok(result[start_idx..start_idx + len_audio].to_vec())
     }
@@ -256,20 +251,16 @@ impl AEC {
     ) -> Result<Vec<f32>, crate::Error> {
         let mut out_file = vec![0.0f32; audio.len()];
 
-        // Calculate number of frames
         let effective_len = if with_padding {
             audio.len() - (self.block_len - self.block_shift)
         } else {
-            // For streaming, we might not have a full final block
             audio.len()
         };
         let num_blocks = effective_len / self.block_shift;
 
-        // Create processing context with all buffers
         let mut ctx = ProcessingContext::new(self.block_len, &self.fft, &self.ifft);
 
         for idx in 0..num_blocks {
-            // Shift values and write to buffer of the input audio
             let start = idx * self.block_shift;
             let end = (start + self.block_shift).min(audio.len());
             let chunk_len = end - start;
@@ -279,7 +270,6 @@ impl AEC {
                 self.in_buffer_lpb.push_chunk(&lpb[start..end]);
             }
 
-            // Calculate FFT of input block
             self.calculate_fft_magnitude(
                 self.in_buffer.data(),
                 &mut ctx.in_buffer_fft,
@@ -288,7 +278,6 @@ impl AEC {
                 &mut ctx.in_mag,
             )?;
 
-            // Calculate FFT of lpb block
             self.calculate_fft_magnitude(
                 self.in_buffer_lpb.data(),
                 &mut ctx.lpb_buffer_fft,
@@ -299,19 +288,16 @@ impl AEC {
 
             self.run_model_1(&mut ctx)?;
 
-            // Apply mask and calculate IFFT
             for (c, &m) in ctx.in_block_fft.iter_mut().zip(ctx.out_mask.iter()) {
                 *c *= m;
             }
 
-            // IFFT
             self.ifft.process_with_scratch(
                 &mut ctx.in_block_fft,
                 &mut ctx.estimated_block_vec,
                 &mut ctx.ifft_scratch,
             )?;
 
-            // Normalize IFFT result and copy to Array3 for second model (fused)
             let norm_factor = 1.0 / self.block_len as f32;
             let est_slice = ctx.estimated_block.as_slice_mut().unwrap();
             for (d, &s) in est_slice.iter_mut().zip(ctx.estimated_block_vec.iter()) {
@@ -326,7 +312,6 @@ impl AEC {
 
             self.out_buffer.shift_and_accumulate(&ctx.out_block);
 
-            // Write to output file
             let out_start = idx * self.block_shift;
             let out_end = (out_start + self.block_shift).min(out_file.len());
             let out_chunk_len = out_end - out_start;
@@ -349,12 +334,6 @@ impl AEC {
     }
 }
 
-// cargo test -p aec --no-default-features --features onnx,128
-// cargo test -p aec --no-default-features --features onnx,256
-// cargo test -p aec --no-default-features --features onnx,512
-// cargo bench -p aec --no-default-features --features onnx,128
-//
-// Set UPDATE_SNAPSHOTS=1 to regenerate baseline snapshots.
 #[cfg(test)]
 mod tests {
     use super::*;

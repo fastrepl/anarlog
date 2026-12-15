@@ -216,7 +216,6 @@ function isSensitivePropertyKey(key: string) {
     normalized.endsWith("_id") ||
     normalized.endsWith("_path") ||
     normalized.endsWith("_url") ||
-    // Search terms posthog-js extracts from a search engine referrer.
     normalized.endsWith("ph_keyword")
   );
 }
@@ -347,8 +346,6 @@ function normalizeUrl(value: string, origin: string) {
   return `${location}${normalizeSearch(url.search)}`;
 }
 
-// Referrers keep only the referring site, so the page someone came from (a
-// search, a thread, a profile) never reaches analytics.
 function normalizeReferrer(value: string, origin?: string) {
   if (value === "$direct") return value;
   if (!value.trim()) return undefined;
@@ -534,7 +531,6 @@ export function sanitizePostHogEvent(
     event: sanitizeAnalyticsEventName(event.event),
     properties: {
       ...sanitizePostHogProperties({ ...event.properties }, origin),
-      // PostHog authenticates capture with this public project key in the body.
       token: projectToken,
     },
     ...(event.$set && { $set: sanitizePostHogProperties(event.$set, origin) }),
@@ -544,10 +540,6 @@ export function sanitizePostHogEvent(
   };
 }
 
-// posthog-js sends the stored landing referrer and URL, plus any person
-// property overrides from $set, with every /flags/ request, which before_send
-// never sees. Its search term comes from the live document.referrer whenever
-// the stored referrer is a search engine, so flags get it overridden instead.
 export function sanitizePostHogPersistence(client: PostHog, origin: string) {
   const persistence = client.persistence;
   if (!persistence) return;

@@ -2409,14 +2409,6 @@ fn device(fingerprint: &str) -> Result<&str> {
 
 async fn health(services: &Services) -> SyncHealth {
     let pool = services.db.pool();
-    let conflicted_notes = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(DISTINCT row_id) FROM e2ee_field_conflicts WHERE resolved_at IS NULL \
-         AND ((table_name = 'session_documents' AND field_name = 'body') \
-         OR (table_name = 'sessions' AND field_name = 'title'))",
-    )
-    .fetch_one(pool)
-    .await
-    .unwrap_or_default();
     let parked = sqlx::query_as::<_, (String, i64)>(
         "SELECT reason, COUNT(*) FROM e2ee_parked_records GROUP BY reason",
     )
@@ -2431,7 +2423,6 @@ async fn health(services: &Services) -> SyncHealth {
             .sum::<i64>() as u32
     };
     SyncHealth {
-        conflicted_notes: conflicted_notes as u32,
         pending_update: count(&["unknown_table", "unknown_field"]),
         too_large: count(&["too_large"]),
     }

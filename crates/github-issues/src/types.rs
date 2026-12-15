@@ -3,8 +3,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "utoipa")]
 use utoipa::ToSchema;
 
-// === Request types ===
-
 #[derive(Debug, Clone, Default)]
 pub struct ListIssuesRequest {
     pub owner: String,
@@ -25,8 +23,6 @@ pub struct ListReposRequest {
     pub sort: Option<String>,
 }
 
-// === Enums ===
-
 #[derive(Debug, Clone, Copy)]
 pub enum IssueStateFilter {
     Open,
@@ -43,8 +39,6 @@ impl IssueStateFilter {
         }
     }
 }
-
-// === Response types ===
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "utoipa", derive(ToSchema))]

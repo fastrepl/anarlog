@@ -3,10 +3,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::{BotState, CaptureEvent, CaptureProviderKind, MeetingReference};
 
-// Exact capture protocol wire shapes shared by the enterprise control plane
-// (server) and capture workers (clients). Serialization only: retries, HTTP
-// clients, storage, and domain behavior stay with each consumer.
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CaptureJob {

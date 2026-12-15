@@ -6,8 +6,6 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 const sourceRoot = new URL("../", import.meta.url);
-// The installed @sentry/react-native, whose global error handlers and Sentry
-// core client the reports below go through.
 const sentryReactNative = pathToFileURL(
   createRequire(new URL("../../package.json", import.meta.url)).resolve(
     "@sentry/react-native",
@@ -81,8 +79,6 @@ registerHooks({
       specifier.startsWith(".") &&
       context.parentURL?.startsWith(new URL(".", sentryReactNative).href)
     ) {
-      // Metro-style imports without extensions; the React Native library
-      // table needs Metro's require and none of it is used here.
       if (specifier.endsWith("/rnlibraries"))
         return {
           url: "data:text/javascript,export const ReactNativeLibraries = {};",
@@ -100,7 +96,6 @@ registerHooks({
       };
     if (specifier.startsWith("@/")) {
       const url = new URL(`${specifier.slice(2)}.ts`, sourceRoot);
-      // A relaunched module gets its own copy of the app modules it loads.
       url.search = new URL(context.parentURL).search;
       return { url: url.href, shortCircuit: true };
     }
@@ -143,9 +138,6 @@ async function launch(name) {
   return app;
 }
 
-// Reports an operational error, or captures the given event, and returns the
-// event the Sentry transport sent. Each operational error gets its own
-// operation so repeat reports are not held back.
 let syntheticReports = 0;
 async function report(event) {
   fixture.envelopes.length = 0;
@@ -415,8 +407,6 @@ test("a global JS error carries only the id of the identity it was raised under"
   );
   const client = Sentry.getClient();
   const buildEvent = client.eventFromException.bind(client);
-  // React Native's handler builds the event before it captures it; hold that
-  // step so a change can land in between.
   const raise = async (whileBuilding = () => {}) => {
     fixture.envelopes.length = 0;
     let built;
@@ -545,13 +535,9 @@ test("an error object raised again, or captured another way first, never takes a
 test("a global error gets no user when the SDK builds its event after the handler returns", async () => {
   const accountA = randomUUID();
   fixture.storage.set(PRIVACY_KEY, SHARING_ON);
-  // React Native's handler installs on the first Sentry init, so it must be in
-  // place before the stub that wraps it.
   await launch("deferred-global-errors-primed");
   const previous = ErrorUtils.getGlobalHandler();
   try {
-    // A handler that, unlike React Native 8.20.0, waits before it builds the
-    // event.
     ErrorUtils.setGlobalHandler((error) =>
       setImmediate(async () => {
         const client = Sentry.getClient();

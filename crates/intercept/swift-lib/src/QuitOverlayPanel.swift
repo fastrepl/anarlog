@@ -67,8 +67,6 @@ extension QuitInterceptor {
     return label
   }
 
-  // MARK: - Panel Visibility
-
   func showOverlay() {
     if panel == nil {
       panel = makePanel()

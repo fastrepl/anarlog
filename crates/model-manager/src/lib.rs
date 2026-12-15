@@ -147,10 +147,6 @@ mod tests {
         }
     }
 
-    // Regression for the lock inversion between get() and the inactivity
-    // monitor: get() held `active` then `last_activity` while the monitor
-    // acquired them in the opposite order. This drives both paths into the
-    // former deadlock interleaving with barriers instead of timing sleeps.
     #[tokio::test(start_paused = true)]
     async fn concurrent_get_and_monitor_eviction_do_not_deadlock() {
         let path = temp_model_path();
@@ -165,14 +161,11 @@ mod tests {
         let mgr1 = mgr.clone();
         let g1 = tokio::spawn(async move { mgr1.get(Some("a")).await });
 
-        // Wait until the first load is running, i.e. get() holds its lock(s).
         let enter = std::sync::Arc::clone(enter);
         tokio::task::spawn_blocking(move || enter.wait())
             .await
             .unwrap();
 
-        // Fire a monitor tick with the eviction condition satisfied so it
-        // queues on the manager state while get() still holds it.
         tokio::time::advance(Duration::from_millis(150)).await;
         for _ in 0..10 {
             tokio::task::yield_now().await;
@@ -189,8 +182,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Under the old two-lock layout this interleaving deadlocked; the
-        // paused clock auto-advances into the timeout instead of hanging.
         let joined = tokio::time::timeout(Duration::from_secs(300), async {
             g1.await.unwrap().unwrap();
             g2.await.unwrap().unwrap();

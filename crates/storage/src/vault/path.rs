@@ -21,10 +21,6 @@ fn expand_path(path: &str, default_base: Option<&Path>) -> PathBuf {
     PathBuf::from(expanded.into_owned())
 }
 
-/// The custom storage location still recorded in the vault config, if one
-/// has not been consolidated into `default_base` yet. The recorded path is
-/// only cleared after the copy completes, so anything still present here is
-/// a pending migration source — nothing writes to it.
 pub fn recorded_vault_path(global_base: &Path, default_base: &Path) -> Option<PathBuf> {
     let config = load_config(global_base)?;
     config
@@ -33,23 +29,11 @@ pub fn recorded_vault_path(global_base: &Path, default_base: &Path) -> Option<Pa
         .map(|path| expand_path(path, Some(default_base)))
 }
 
-/// The recorded custom storage location whose notes and recordings
-/// [`consolidate_custom_vault`] still has to move into `default_base`: an
-/// existing folder other than `default_base`. A recorded folder that is
-/// missing, such as an unmounted drive, or is `default_base` itself has
-/// nothing to move; consolidation only clears its override.
 pub fn pending_vault_path(global_base: &Path, default_base: &Path) -> Option<PathBuf> {
     recorded_vault_path(global_base, default_base)
         .filter(|path| holds_separate_data(path, default_base))
 }
 
-/// Moves the notes and recordings of a custom storage location into
-/// `default_base` and clears the override that pointed at it. Returns the
-/// folder that was consolidated, if there was one.
-///
-/// The copy finishes before the override is cleared, so an interrupted or
-/// failed launch leaves the recorded path in place and retries next time.
-/// Only artifacts the app owns are removed from the old folder afterwards.
 pub fn consolidate_custom_vault(
     global_base: &Path,
     default_base: &Path,
@@ -81,7 +65,6 @@ pub fn consolidate_custom_vault(
     )?;
 
     if has_separate_data {
-        // Best-effort: the data is already safe at the default base.
         let _ = super::fs::remove_owned_items(&custom_path);
     }
 
@@ -281,7 +264,6 @@ mod tests {
             let vault = temp.path().join("vault");
             fs::create_dir_all(&global_base).unwrap();
             seed_vault(&vault);
-            // A file where the sessions directory must go makes the copy fail.
             fs::write(global_base.join("sessions"), "not a directory").unwrap();
             write_config(
                 &global_base,

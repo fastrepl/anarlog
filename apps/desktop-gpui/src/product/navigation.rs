@@ -58,9 +58,6 @@ pub const PAGES: &[Page] = &[
             "Folder",
             "Tags",
             "App icon",
-            "Storage",
-            "Data location",
-            "Export location",
             "About",
             "What's new",
             #[cfg(target_os = "linux")]
@@ -73,100 +70,6 @@ pub const PAGES: &[Page] = &[
             "Quit Anarlog",
         ],
         false,
-    ),
-    page_entry(
-        "meetings",
-        "App",
-        "Meetings",
-        "product/Video01Icon.svg",
-        &[
-            "Who can open new meeting notes",
-            "Default sharing",
-            "Record scheduled meetings automatically",
-            "Start when meeting begins",
-            "Open the meeting link when recording starts",
-            "Join scheduled meetings",
-            "Stop recording when the meeting ends",
-            "Stop when meeting ends",
-            "Ask to record when a call starts",
-            "Microphone detection",
-            "Post a recording notice in the meeting chat",
-            "Post recording disclosure in meeting chat",
-            "Save the meeting chat to Memos",
-            "Capture meeting chat in Memos",
-            "Save shared screens to Memos",
-            "Capture shared screens in Memos",
-            "Show the floating recording bar",
-            "Show floating bar",
-            "Recording shortcut",
-            "Microphone",
-            "Ask after the microphone is in use for",
-            "Detection delay",
-            "Apps to ignore",
-            "Exclude apps from detection",
-            "Anarlog Camera",
-        ],
-        false,
-    ),
-    page_entry(
-        "transcription",
-        "App",
-        "Voice",
-        "product/AudioWaveformIcon.svg",
-        &[
-            "AI",
-            "Transcription",
-            "Model",
-            "Model being used",
-            "Your own providers",
-            "Configure Providers",
-            "Add model",
-            "Add a provider",
-            "API Key",
-            "Vocabulary",
-            "Dictionary",
-            "Add names, jargon, or product terms to prefer",
-            "On-device models",
-            "Local models",
-            "Manage local models",
-        ],
-        false,
-    ),
-    page_entry(
-        "intelligence",
-        "App",
-        "Intelligence",
-        "product/SparkleIcon.svg",
-        &[
-            "AI",
-            "Summaries and chat",
-            "Model",
-            "Model being used",
-            "Your own providers",
-            "Configure Providers",
-            "Add model",
-            "Add a provider",
-            "API Key",
-            "Reasoning effort",
-            "On-device models",
-            "Local models",
-        ],
-        false,
-    ),
-    page_entry(
-        "dictation",
-        "App",
-        "Dictation",
-        "product/Mic01Icon.svg",
-        &[
-            "Enable dictation",
-            "Microphone",
-            "Live transcript preview",
-            "Hands-free dictation",
-            "Click here, then use your dictation shortcut.",
-            "Last dictation",
-        ],
-        true,
     ),
     page_entry(
         "notifications",
@@ -194,8 +97,147 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "privacy",
+        "shortcuts",
         "App",
+        "Shortcuts",
+        "product/KeyboardIcon.svg",
+        &[
+            "Keyboard shortcuts",
+            "In any app",
+            "Global shortcut",
+            "Dictation shortcut",
+            "Fn / Globe",
+            "Right Command",
+            "Recording shortcut",
+            "In Anarlog",
+            "New note",
+            "New note and start recording",
+            "Search",
+            "Show or hide chat",
+            "Show or hide the sidebar",
+            "Back",
+            "Forward",
+            "Zoom in",
+            "Zoom out",
+            "Actual size",
+            "In a note",
+            "Find",
+            "Find and replace",
+            "Previous or next tab",
+            "Play or pause the recording in Transcript",
+            "Formatting",
+            "Bold",
+            "Italic",
+            "Underline",
+            "Strikethrough",
+            "Highlight",
+            "Inline code",
+            "Heading",
+            "Body text",
+            "Bulleted list",
+            "Numbered list",
+            "Checklist",
+            "Quote",
+        ],
+        false,
+    ),
+    page_entry(
+        "meetings",
+        "Recording",
+        "Meetings",
+        "product/Video01Icon.svg",
+        &[
+            "Who can open new meeting notes",
+            "Default sharing",
+            "Record scheduled meetings automatically",
+            "Start when meeting begins",
+            "Open the meeting link when recording starts",
+            "Join scheduled meetings",
+            "Stop recording when the meeting ends",
+            "Stop when meeting ends",
+            "Ask to record when a call starts",
+            "Microphone detection",
+            "Post a recording notice in the meeting chat",
+            "Post recording disclosure in meeting chat",
+            "Save the meeting chat to Memos",
+            "Capture meeting chat in Memos",
+            "Save shared screens to Memos",
+            "Capture shared screens in Memos",
+            "Show the floating recording bar",
+            "Show floating bar",
+            "Microphone",
+            "Ask after the microphone is in use for",
+            "Detection delay",
+            "Apps to ignore",
+            "Exclude apps from detection",
+            "Anarlog Camera",
+        ],
+        false,
+    ),
+    page_entry(
+        "dictation",
+        "Recording",
+        "Dictation",
+        "product/Mic01Icon.svg",
+        &[
+            "Enable dictation",
+            "Microphone",
+            "Live transcript preview",
+            "Hands-free dictation",
+            "Speech-to-text",
+            "Click here, then use your dictation shortcut.",
+            "Last dictation",
+        ],
+        true,
+    ),
+    page_entry(
+        "transcription",
+        "AI",
+        "Voice",
+        "product/AudioWaveformIcon.svg",
+        &[
+            "AI",
+            "Transcription",
+            "Model",
+            "Model being used",
+            "Your own providers",
+            "Configure Providers",
+            "Add model",
+            "Add a provider",
+            "API Key",
+            "Vocabulary",
+            "Dictionary",
+            "Add names, jargon, or product terms to prefer",
+            "On-device models",
+            "Local models",
+            "Manage local models",
+        ],
+        false,
+    ),
+    page_entry(
+        "intelligence",
+        "AI",
+        "Intelligence",
+        "product/SparkleIcon.svg",
+        &[
+            "AI",
+            "Summaries and chat",
+            "Model",
+            "Model being used",
+            "Your own providers",
+            "Configure Providers",
+            "Add model",
+            "Add a provider",
+            "API Key",
+            "Reasoning effort",
+            "On-device models",
+            "Local models",
+        ],
+        false,
+    ),
+    page_entry(
+        "privacy",
+        "Data",
         "Privacy and data",
         "product/ShieldCheckIcon.svg",
         &[
@@ -210,7 +252,12 @@ pub const PAGES: &[Page] = &[
             "Choose how long recordings stay on this device.",
             "Require unlocking to open Anarlog",
             "Lock app",
+            "Storage",
+            "Data location",
+            "Notes database",
+            "Export location",
             "Permissions",
+            "System permissions",
             "Microphone",
             "System audio",
             "Accessibility",
@@ -220,10 +267,11 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "sync",
-        "App",
-        "Notes and sync",
+        "Data",
+        "Sync",
         "product/RefreshIcon.svg",
         &[
+            "Notes and sync",
             "Cloud sync",
             "Devices",
             "Sync now",
@@ -233,7 +281,7 @@ pub const PAGES: &[Page] = &[
     ),
     page_entry(
         "developers",
-        "App",
+        "Data",
         "Integrations",
         "product/CodeIcon.svg",
         &[
@@ -255,22 +303,47 @@ pub const PAGES: &[Page] = &[
         false,
     ),
     page_entry(
-        "account",
+        "profile",
         "Account",
-        "Account and billing",
+        "Profile",
         "product/UserIcon.svg",
         &[
             "Account",
             "Your info",
+            "Name",
+            "Job Title",
+            "Contact email",
+            "Phone",
+            "LinkedIn",
+            "Company",
+            "Sign in",
+            "Sign-in",
+            "Sign-in email",
+            "Sign-in methods",
             "Connected accounts",
             "Manage sign-in methods",
             "Sign out",
+            "Activity",
+            "Your insights",
+        ],
+        false,
+    ),
+    page_entry(
+        "plan",
+        "Account",
+        "Plan and billing",
+        "product/CreditCardIcon.svg",
+        &[
             "Billing",
             "Your plan",
+            "Plan limits",
+            "Compare plans",
             "Manage billing",
             "Add payment method",
+            "Start free trial",
+            "Get Pro",
+            "Earn free months",
             "Invite friends",
-            "Your insights",
         ],
         false,
     ),
@@ -279,8 +352,45 @@ pub const PAGES: &[Page] = &[
         "Account",
         "Team",
         "product/UserGroupIcon.svg",
-        &["Teams", "Members", "Join automatically with a work email"],
+        &[
+            "Teams",
+            "Members",
+            "Join automatically with a work email",
+            "Policies",
+        ],
         true,
+    ),
+    page_entry(
+        "folders",
+        "Library",
+        "Folders",
+        "workspace/Folder01Icon.svg",
+        &[],
+        false,
+    ),
+    page_entry(
+        "calendar",
+        "Library",
+        "Calendar",
+        "workspace/Calendar03Icon.svg",
+        &[],
+        false,
+    ),
+    page_entry(
+        "contacts",
+        "Library",
+        "Contacts",
+        "workspace/UsersIcon.svg",
+        &[],
+        false,
+    ),
+    page_entry(
+        "templates",
+        "Library",
+        "Templates",
+        "workspace/FileTextIcon.svg",
+        &[],
+        false,
     ),
     page_entry(
         "referrals",
@@ -296,38 +406,6 @@ pub const PAGES: &[Page] = &[
         "Insights",
         "product/ChartLineData01Icon.svg",
         &["Hours transcribed", "Daily conversations"],
-        false,
-    ),
-    page_entry(
-        "folders",
-        "App",
-        "Folders",
-        "workspace/Folder01Icon.svg",
-        &[],
-        false,
-    ),
-    page_entry(
-        "calendar",
-        "App",
-        "Calendar",
-        "workspace/Calendar03Icon.svg",
-        &[],
-        false,
-    ),
-    page_entry(
-        "contacts",
-        "App",
-        "Contacts",
-        "workspace/UsersIcon.svg",
-        &[],
-        false,
-    ),
-    page_entry(
-        "templates",
-        "App",
-        "Templates",
-        "workspace/FileTextIcon.svg",
-        &[],
         false,
     ),
     page_entry(
@@ -364,21 +442,10 @@ pub const PAGES: &[Page] = &[
     ),
 ];
 
+pub const GROUPS: &[&str] = &["Account", "App", "Recording", "AI", "Data", "Library"];
+
 const ADVANCED: &[(&str, &[&str])] = &[
-    (
-        "app",
-        &[
-            "Timezone",
-            "Week starts on",
-            "Notes list",
-            "Folder",
-            "Tags",
-            "App icon",
-            "Storage",
-            "Data location",
-            "Export location",
-        ],
-    ),
+    ("app", &["Notes list", "Folder", "Tags", "App icon"]),
     (
         "notifications",
         &[
@@ -400,6 +467,7 @@ const ADVANCED: &[(&str, &[&str])] = &[
             "Anarlog Camera",
         ],
     ),
+    ("team", &["Join automatically with a work email"]),
     (
         "developers",
         &[
@@ -450,8 +518,10 @@ pub fn in_sidebar(page: Page) -> bool {
 pub fn former_labels(page: Page) -> &'static [&'static str] {
     match page.id {
         "app" => &["Appearance"],
-        "account" => &["Billing"],
+        "profile" => &["Account and billing"],
+        "plan" => &["Account and billing"],
         "privacy" => &["Permissions"],
+        "sync" => &["Notes and sync"],
         "developers" => &["Developers"],
         "transcription" => &["AI", "Transcription", "Dictionary"],
         "intelligence" => &["AI", "Summaries and chat"],
@@ -478,14 +548,13 @@ pub fn page(id: &str) -> Page {
         "appearance" => "app",
         "stats" => "insights",
         "permissions" => "privacy",
-        "billing" => "account",
+        "account" => "profile",
+        "billing" => "plan",
+        "keyboard" | "hotkeys" => "shortcuts",
         id => id,
     };
-    PAGES
-        .iter()
-        .find(|page| page.id == id)
-        .copied()
-        .unwrap_or(PAGES[0])
+    let find = |id: &str| PAGES.iter().find(|page| page.id == id).copied();
+    find(id).or_else(|| find("app")).unwrap_or(PAGES[0])
 }
 
 pub fn matches(page: Page, query: &str, locale: &str) -> bool {
@@ -558,7 +627,9 @@ mod tests {
             ("appearance", "app"),
             ("stats", "insights"),
             ("permissions", "privacy"),
-            ("billing", "account"),
+            ("account", "profile"),
+            ("billing", "plan"),
+            ("keyboard", "shortcuts"),
         ] {
             assert_eq!(page(alias), page(canonical));
         }
@@ -577,8 +648,17 @@ mod tests {
         assert_eq!(found("reasoning effort"), ["intelligence"]);
         assert_eq!(found("summaries"), ["intelligence"]);
         assert_eq!(found("teams"), ["team"]);
+        assert_eq!(found("sign out"), ["profile"]);
+        assert_eq!(found("manage billing"), ["plan"]);
+        assert_eq!(found("global shortcut"), ["shortcuts"]);
+        assert_eq!(found("recording shortcut").first(), Some(&"shortcuts"));
+        assert_eq!(found("dictation shortcut"), ["shortcuts", "dictation"]);
         assert_eq!(found("app lock"), ["privacy"]);
         assert_eq!(found("retention"), ["privacy"]);
+        assert_eq!(found("data location"), ["privacy"]);
+        assert_eq!(found("speech-to-text"), ["dictation"]);
+        assert_eq!(found("notes and sync"), ["sync"]);
+        assert_eq!(found("policies"), ["team"]);
         assert_eq!(found("microphone"), ["meetings", "dictation", "privacy"]);
         assert!(found("no such setting").is_empty());
         assert_eq!(found("").len(), PAGES.len());
@@ -587,18 +667,19 @@ mod tests {
     #[test]
     fn search_naming_an_advanced_row_opens_advanced() {
         let general = page("app");
-        assert!(opens_advanced(general, "week", crate::i18n::SOURCE_LOCALE));
+        assert!(opens_advanced(general, "tags", crate::i18n::SOURCE_LOCALE));
         assert!(opens_advanced(
             general,
-            "general week",
+            "general tags",
             crate::i18n::SOURCE_LOCALE
         ));
         assert!(opens_advanced(
             general,
-            "data location",
+            "app icon",
             crate::i18n::SOURCE_LOCALE
         ));
         assert!(!opens_advanced(general, "tray", crate::i18n::SOURCE_LOCALE));
+        assert!(!opens_advanced(general, "week", crate::i18n::SOURCE_LOCALE));
         assert!(!opens_advanced(
             general,
             "general",

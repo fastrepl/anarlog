@@ -285,9 +285,6 @@ async fn create_replica_credentials(
     if !auth.claims.is_pro() {
         return Err(SyncError::ProPlanRequired);
     }
-    // Builds that predate `accepted_replica` bundle sqlite-sync 1.2.0, whose
-    // license does not cover syncing without SQLite Cloud, so they are told
-    // to update (ANLG-554).
     if !client_runs_accepted_replica(&headers) {
         tracing::info!(
             anarlog.operation = "replica_credentials.retired.upgrade_required",
@@ -374,8 +371,6 @@ async fn get_devices(
     if !auth.claims.is_pro() {
         return Err(SyncError::ProPlanRequired);
     }
-    // Released clients seal the recovery key for every pending device they see, so only
-    // clients that ask the user first get the pending list.
     let explicit_approval = client_approves_devices_explicitly(&headers);
     let (devices, pending_devices, max_devices) = tokio::try_join!(
         list_sync_devices(&state, &auth.claims.sub),
@@ -542,10 +537,6 @@ async fn create_credentials(
     ))
 }
 
-/// One countable event per `/sync/token` decision. It carries no account or
-/// workspace identity; the request span already scopes it. The decision goes
-/// out as one `anarlog.operation` token because the API's log sanitizer drops
-/// string fields under any key it does not list.
 fn record_token_outcome(headers: &HeaderMap, outcome: &'static str) {
     let capability = if client_runs_accepted_replica(headers) {
         "accepted_replica"

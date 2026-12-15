@@ -1,8 +1,6 @@
 app = 'anarlog-billing-api'
 primary_region = 'sjc'
 kill_signal = 'SIGTERM'
-# Fly caps this at 300s. Accepted billing work can last longer, so api_cd uses
-# cordoned replacement Machines + SIGUSR1 and leaves old Machines up until requests and seat jobs finish.
 kill_timeout = 300
 swap_size_mb = 512
 

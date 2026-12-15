@@ -51,7 +51,6 @@ async fn do_transcribe_file(
         .part("file", file_part)
         .text("model", model.to_string());
 
-    // The API pins one ISO 639-1 code or auto-detects when it is omitted.
     if let [language] = params.languages.as_slice() {
         form = form.text("language", language.iso639_code().to_string());
     }

@@ -43,7 +43,6 @@ function setTableCellAttrs(node: { attrs: Record<string, any> }) {
   return attrs;
 }
 
-// Node names keep legacy JSON content compatibility.
 const nodes: Record<string, NodeSpec> = {
   doc: { content: "block+" },
 
@@ -137,8 +136,6 @@ const nodes: Record<string, NodeSpec> = {
       },
     ],
     toDOM(node) {
-      // Markers are drawn from a CSS counter, which cannot read `start`; seed
-      // it inline so a non-1 start is visible and not just serialized.
       return node.attrs.start === 1
         ? ["ol", 0]
         : [

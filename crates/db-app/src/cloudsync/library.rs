@@ -46,8 +46,6 @@ pub(super) async fn activate_connection(
         if already_active {
             return Ok(true);
         }
-        // Legacy recovery uses singleton settings. Preserve them with their account
-        // before making a different connection visible to the sync runtime.
         let previous: Option<String> = sqlx::query_scalar(
             "SELECT account_user_id FROM local_library_connections
              WHERE active = 1 OR account_user_id = ? ORDER BY active DESC LIMIT 1",
@@ -88,8 +86,6 @@ pub(super) async fn activate_connection(
         .bind(account_user_id)
         .execute(&mut **transaction)
         .await?;
-        // Transfer attempts carry account-specific remote reservations. Reconcile
-        // fresh attempts from the destination's attachment state after switching.
         sqlx::query(
             "UPDATE attachment_transfer_jobs SET phase = 'completed',
                attempt_count = attempt_count + 1, completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -125,7 +121,6 @@ pub async fn connect_local_library(
     if binding.workspace_id != expected_library_workspace_id {
         return Err(CloudsyncWorkspaceError::AccountMismatch);
     }
-    // A shared workspace can never be adopted as a personal sync destination.
     let foreign_workspace: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM workspaces WHERE id = ? AND kind != 'personal')",
     )
@@ -138,9 +133,6 @@ pub async fn connect_local_library(
     if let Some(previous) = binding.account_user_id.as_deref() {
         save_connection(&mut transaction, previous, &binding.workspace_id).await?;
     }
-    // Older clients cannot interpret separate local and remote identities, even
-    // for the first connection. Installing the migration alone remains safe;
-    // explicitly connecting a distinct account opts into the new semantics.
     if account_user_id != binding.workspace_id {
         sqlx::query("UPDATE _anlg_schema_compat SET min_supported_version = MAX(min_supported_version, 20260916043000) WHERE id = 0")
             .execute(&mut *transaction).await?;
@@ -205,7 +197,6 @@ async fn save_connection(
     Ok(())
 }
 
-/// Resolve the encryption namespace without changing the local attachment path.
 pub async fn local_library_remote_workspace(
     pool: &SqlitePool,
     library_workspace_id: &str,

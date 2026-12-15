@@ -78,7 +78,11 @@ pub struct ProductPane {
     add_model: bool,
     active: navigation::Page,
     account_ui: account_view::AccountUi,
-    profile: Option<(profile::ProfileKey, Entity<profile::ProfileCard>)>,
+    profile: Option<(
+        profile::ProfileKey,
+        Entity<profile::ProfileCard>,
+        Subscription,
+    )>,
     onboarding: Option<Entity<OnboardingView>>,
     onboarding_root: Option<Entity<crate::i18n::LocalizedRoot<OnboardingView>>>,
     notice: String,
@@ -229,7 +233,7 @@ impl ProductPane {
     }
 
     pub fn can_close(&mut self, cx: &mut Context<Self>) -> bool {
-        if let Some((_, card)) = &self.profile {
+        if let Some((_, card, _)) = &self.profile {
             card.update(cx, |card, cx| card.flush(cx));
         }
         if self.show_unsaved_provider(cx)
@@ -260,11 +264,11 @@ impl ProductPane {
             ProductRoute::Settings => ("app", None),
             ProductRoute::Transcription => ("transcription", None),
             ProductRoute::Intelligence => ("intelligence", None),
-            ProductRoute::Account => ("account", None),
-            ProductRoute::Billing => ("account", None),
+            ProductRoute::Account => ("profile", None),
+            ProductRoute::Billing => ("plan", None),
             ProductRoute::CloudSync => ("sync", Some(Surface::CloudSync)),
             ProductRoute::Permissions => ("privacy", None),
-            ProductRoute::Share(_) => ("account", Some(Surface::Sharing)),
+            ProductRoute::Share(_) => ("profile", Some(Surface::Sharing)),
             ProductRoute::Export(_) => ("app", Some(Surface::Exports)),
             ProductRoute::Import => ("imports", None),
             ProductRoute::Models => ("transcription", None),
@@ -688,6 +692,7 @@ impl ProductPane {
             .iter()
             .copied()
             .filter(|page| navigation::in_sidebar(*page))
+            .filter(|page| searching || page.id != "profile")
             .filter(|page| navigation::matches(*page, &query, locale))
         {
             match groups.iter_mut().find(|(group, _)| *group == page.group) {
@@ -695,6 +700,7 @@ impl ProductPane {
                 None => groups.push((page.group, vec![page])),
             }
         }
+        groups.sort_by_key(|(group, _)| navigation::GROUPS.iter().position(|name| name == group));
         let muted = colors.muted_foreground;
         let go_home = crate::i18n::t_resolved("Go home", cx);
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
@@ -791,6 +797,8 @@ impl ProductPane {
             })
             .children(groups.into_iter().map(|(group, pages)| {
                 let group_label = crate::i18n::t_resolved(group, cx);
+                let identity = (group == "Account" && !searching)
+                    .then(|| self.identity_row(&account, colors, cx));
                 div()
                     .id(group)
                     .a11y_group(gpui::Role::List, group_label.text)
@@ -798,16 +806,19 @@ impl ProductPane {
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(
-                        div()
-                            .px_2()
-                            .pb_1()
-                            .text_size(px(11.))
-                            .line_height(px(16.5))
-                            .font_weight(crate::ui::theme::MEDIUM)
-                            .text_color(muted.opacity(0.6))
-                            .child(group_label.text.to_uppercase()),
-                    )
+                    .when(identity.is_none(), |view| {
+                        view.child(
+                            div()
+                                .px_2()
+                                .pb_1()
+                                .text_size(px(11.))
+                                .line_height(px(16.5))
+                                .font_weight(crate::ui::theme::MEDIUM)
+                                .text_color(muted.opacity(0.6))
+                                .child(group_label.text.to_uppercase()),
+                        )
+                    })
+                    .children(identity)
                     .children(pages.into_iter().map(|page| {
                         let active = page.id == self.active.id;
                         let locked = account::locked(page.id, page.requires_pro, &account);
@@ -861,6 +872,93 @@ impl ProductPane {
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(list),
+            )
+    }
+
+    fn identity_row(
+        &self,
+        account: &account::Account,
+        colors: &Theme,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let active = self.active.id == "profile";
+        let email = account
+            .user
+            .as_ref()
+            .and_then(|user| user.email.as_deref())
+            .map(str::trim)
+            .filter(|email| !email.is_empty())
+            .map(str::to_owned);
+        let name = self
+            .profile
+            .as_ref()
+            .map(|(_, card, _)| card.read(cx).label(cx))
+            .filter(|name| !name.is_empty());
+        let (title, detail) = if account.signed_in() {
+            let title = name
+                .clone()
+                .or_else(|| email.clone())
+                .unwrap_or_else(|| crate::i18n::t("Profile", cx).to_owned());
+            let detail = email.filter(|email| *email != title);
+            (title, detail)
+        } else {
+            let sign_in = crate::i18n::t("Sign in to Anarlog", cx).to_owned();
+            match name.clone() {
+                Some(name) => (name, Some(sign_in)),
+                None => (sign_in, None),
+            }
+        };
+        let label = match &detail {
+            Some(detail) => format!("{title}, {detail}"),
+            None => title.clone(),
+        };
+        div()
+            .id("settings-identity")
+            .debug_selector(|| "settings-identity".into())
+            .a11y_row(label, active)
+            .mb_2()
+            .px_2()
+            .py(px(6.))
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(radius::LG)
+            .cursor_pointer()
+            .when(active, |row| row.bg(colors.sidebar_accent))
+            .when(!active, |row| {
+                row.hover(|style| style.bg(colors.sidebar_accent.opacity(0.5)))
+            })
+            .on_click(
+                cx.listener(|this, _, _, cx| this.select_page(navigation::page("profile"), cx)),
+            )
+            .child(profile::avatar(
+                name.as_deref().unwrap_or_default(),
+                32.,
+                colors,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(13.))
+                            .line_height(px(18.))
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(title),
+                    )
+                    .children(detail.map(|detail| {
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .line_height(px(16.))
+                            .text_color(colors.muted_foreground)
+                            .child(detail)
+                    })),
             )
     }
 
@@ -932,7 +1030,13 @@ impl ProductPane {
         let preferences = self.service.is_none()
             && matches!(
                 self.active.id,
-                "app" | "notifications" | "meetings" | "privacy" | "dictation" | "todo"
+                "app"
+                    | "notifications"
+                    | "shortcuts"
+                    | "meetings"
+                    | "privacy"
+                    | "dictation"
+                    | "todo"
             );
         if preferences && let Some(view) = self.preferences.clone() {
             let permissions = self.permissions.as_ref().map(|(view, _)| view.clone());
@@ -1144,6 +1248,8 @@ impl Render for ProductPane {
             window.appearance(),
             WindowAppearance::Dark | WindowAppearance::VibrantDark
         );
+        let account = account::current(cx);
+        self.profile(&account, cx);
         let sidebar = self.sidebar(&colors, window, cx);
         let header = self.header(&colors, cx);
         let page = self.page(&colors, cx);
@@ -1323,10 +1429,16 @@ mod tests {
 
         for (route, hub, link, selector) in [
             (
-                ProductRoute::Billing,
-                "account",
+                ProductRoute::Account,
+                "profile",
                 "insights",
                 "page-link-insights",
+            ),
+            (
+                ProductRoute::Billing,
+                "plan",
+                "referrals",
+                "page-link-referrals",
             ),
             (
                 ProductRoute::Integrations,
@@ -1378,7 +1490,7 @@ mod tests {
             while !pane.read_with(cx, |pane, cx| {
                 pane.profile
                     .as_ref()
-                    .is_none_or(|(_, card)| card.read(cx).loaded_for_test())
+                    .is_none_or(|(_, card, _)| card.read(cx).loaded_for_test())
             }) {
                 assert!(
                     std::time::Instant::now() < deadline,

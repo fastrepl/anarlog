@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Installs the desktop .deb with apt and checks that the app reports the expected package and
-# launches to the first onboarding screen in a throwaway desktop session.
-#
-#   linux.sh <deb> <channel> <version> <out-dir> <python>
 set -euo pipefail
 
 deb=$(realpath "$1")
@@ -15,7 +11,6 @@ mkdir -p "$out"
 
 sudo apt-get install -y "$deb" >"$out/apt.log" 2>&1
 package=$(dpkg-deb --field "$deb" Package)
-# The bundler names the app's binary after the package; the package also ships anarlog-cli.
 exe="/usr/bin/$package"
 
 failures=()

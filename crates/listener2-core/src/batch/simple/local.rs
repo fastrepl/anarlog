@@ -31,7 +31,6 @@ pub(super) const SONIQO_PROGRESS_MAX: f64 = 0.95;
 pub(super) const SONIQO_DIRECT_MIC_MIN_RMS: f64 = 0.0008;
 pub(super) const MAX_LOCAL_BATCH_CHANNELS: usize = 8;
 const SONIQO_SPEECH_REDEMPTION_TIME: Duration = Duration::from_millis(150);
-/// About −80 dBFS: digital silence or dither, with no speech for VAD to find.
 const SILENT_WINDOW_MAX_RMS: f64 = 0.0001;
 pub(super) const LOCAL_BATCH_CANCELLED: &str = "Local transcription was cancelled.";
 
@@ -52,17 +51,9 @@ where
     resample_audio_to_channel_files_until(source_path, source, || false)
 }
 
-/// How a two-channel recording may be reduced to one channel file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(in crate::batch) enum ChannelCollapse {
-    /// Collapse when the average sample difference is tiny. Cheap, but a
-    /// silent mic with sparse remote speech also qualifies, so the remote
-    /// channel is lost. Fine for local models that score the mix anyway.
     MeanDifference,
-    /// Collapse only when the channels are sample-for-sample identical (a mono
-    /// capture stored as stereo). Any distinct audio on either channel, however
-    /// short or quiet next to shared audio, keeps both. Used for hosted
-    /// channel-split uploads and their diarization.
     Identical,
 }
 
@@ -164,9 +155,6 @@ where
         ChannelCollapse::MeanDifference => {
             stereo_samples > 0 && stereo_difference / (stereo_samples as f64) < 0.0005
         }
-        // Resampling identical channels yields identical samples, so any
-        // difference at all is distinct audio. An averaged threshold would let
-        // a long silence dilute quiet, sparse speech below it.
         ChannelCollapse::Identical => stereo_samples > 0 && stereo_difference == 0.0,
     };
     if files.len() == 2 && collapsible {
@@ -277,7 +265,6 @@ pub(in crate::batch) async fn run_apple_speech_batch(
     .await
 }
 
-/// Transcribes each recorded channel separately so mic and system audio stay attributable.
 fn transcribe_apple_speech_file(
     file_path: &str,
     locale: &str,
@@ -1157,7 +1144,6 @@ where
     ))
 }
 
-/// Seconds of detected speech in a window, and where the last of it ends.
 fn detect_speech(
     samples: &[f32],
 ) -> std::result::Result<(f64, Option<f64>), anlg_audio_chunking::Error> {
@@ -1315,8 +1301,6 @@ mod empty_on_speech_tests {
             .collect()
     }
 
-    /// H3 truncation canary: speech sits at the end of each 29.5 s Parakeet window, where a
-    /// model that drops the tail of its input loses it.
     fn window_ending_in_speech() -> Vec<f32> {
         let speech = speech(8);
         let mut window = vec![0.0; SONIQO_PARAKEET_MAX_CHUNK_SAMPLES - speech.len()];

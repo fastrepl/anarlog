@@ -156,7 +156,6 @@ export async function startSubscriptionConnect(
     });
     return {
       kind: "code",
-      // Anthropic's authorization page rejects form-style '+' scope separators.
       url: `https://claude.ai/oauth/authorize?${params.toString().replace(/\+/g, "%20")}`,
       verifier: pkce.verifier,
       state: pkce.state,

@@ -37,7 +37,6 @@ fn timestamp_after(seconds: i64) -> String {
 }
 
 fn test_state(server: &MockServer) -> AppState {
-    // Attachment backups run entirely on Supabase, with SQLite Cloud retired.
     AppState::new(SyncConfig::new(server.uri(), "anon-key", "service-role-key").unwrap())
 }
 

@@ -518,7 +518,7 @@ impl Render for LocalSettingsView {
                 .flex()
                 .flex_col()
                 .gap_4()
-                .child(controls::section_title(i18n::t("Permissions", cx)))
+                .child(controls::section_title(i18n::t("System permissions", cx)))
                 .when(!self.error.is_empty(), |view| {
                     view.child(
                         div()

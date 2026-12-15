@@ -4,10 +4,6 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 
 pub const ANARLOG_USER_AGENT: &str = "Anarlog";
 
-/// Whether a URL's host (IPv6 in brackets) is this machine, including the unspecified address
-/// local servers listen on. Clients skip the system proxy for it, as browsers do: no proxy can
-/// reach this machine's servers, and reqwest doesn't honour Windows' `<local>` and `127.*` proxy
-/// bypass entries.
 pub fn is_loopback_host(host: &str) -> bool {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     if host == "localhost" || host.ends_with(".localhost") {

@@ -10,7 +10,6 @@ export type AccountAnalyticsEvent = {
 const ACCOUNT_GROUP_TYPE = "account";
 const INTERNAL_EMAIL_DOMAINS = ["fastrepl.com", "hyprnote.com", "anarlog.so"];
 
-// The outbox row carries the email for is_internal only; the email itself never reaches PostHog.
 function accountProperties(event: AccountAnalyticsEvent) {
   const { $set, ...properties } = event.properties;
   const { email, ...setProperties } =

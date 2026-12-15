@@ -124,7 +124,6 @@ async fn run_single(
 
     loop {
         tokio::select! {
-            // Audio queued before Stop is transcribed before finalize.
             biased;
 
             maybe_msg = stream.next() => {
@@ -177,7 +176,6 @@ async fn run_dual(
 
     loop {
         tokio::select! {
-            // Audio queued before Stop is transcribed before finalize.
             biased;
 
             maybe_msg = stream.next() => {
@@ -316,7 +314,6 @@ async fn finalize_source(
     Ok(session)
 }
 
-/// Results carry their own timeline from the analyzer, so no cursor bookkeeping is needed.
 async fn send_partials(
     partials: Vec<anlg_transcribe_speechanalyzer::LivePartial>,
     response_tx: &ResponseSender,

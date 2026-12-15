@@ -1,10 +1,6 @@
 import type { NodeSpec } from "prosemirror-model";
 import { Plugin, PluginKey } from "prosemirror-state";
 
-// ---------------------------------------------------------------------------
-// YouTube URL parsing utilities
-// ---------------------------------------------------------------------------
-
 export function parseYouTubeClipId(url: string): string | null {
   const match = url
     .trim()
@@ -131,10 +127,6 @@ export function parseYouTubeEmbedSnippet(
   return src ? parseYouTubeUrl(src) : null;
 }
 
-// ---------------------------------------------------------------------------
-// Node spec
-// ---------------------------------------------------------------------------
-
 export const clipNodeSpec: NodeSpec = {
   group: "block",
   atom: true,
@@ -175,10 +167,6 @@ export const clipNodeSpec: NodeSpec = {
   },
 };
 
-// ---------------------------------------------------------------------------
-// Plugin
-// ---------------------------------------------------------------------------
-
 export function clipPastePlugin() {
   return new Plugin({
     key: new PluginKey("clipPaste"),
@@ -199,7 +187,6 @@ export function clipPastePlugin() {
           return true;
         }
 
-        // Bare URLs stay editable links; only explicit embed markup becomes a clip.
         return false;
       },
     },

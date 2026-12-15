@@ -13,7 +13,6 @@ export async function runScheduledJob(
   ) {
     return new Response("Unauthorized", { status: 401, headers });
   }
-  // Keep the new scheduler idle until the previous host's jobs are disabled.
   if (environment.CRON_JOBS_ENABLED !== "true") {
     return Response.json({ skipped: true }, { headers });
   }

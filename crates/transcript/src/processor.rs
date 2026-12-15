@@ -11,27 +11,6 @@ use super::channel_state::{MAX_PARTIAL_TEXT_BYTES, MAX_PARTIAL_WORDS};
 use super::types::{FinalizedWord, PartialWord, TranscriptDelta, WordState};
 use super::words::assemble;
 
-/// Stateful processor that converts raw `StreamResponse`s into
-/// `TranscriptDelta`s and manages correction jobs from any source.
-///
-/// # Correction sources
-///
-/// All correction flows follow the same lifecycle:
-///
-/// 1. Words are finalized (with state `Pending` or `Final`)
-/// 2. A correction source processes them asynchronously
-/// 3. Correction resolves: pending words are replaced with corrected finals
-/// 4. On bounded-state pressure or session end: pending words become final
-///    with their original text
-///
-/// The processor supports two integration patterns:
-///
-/// - **Inline** cloud handoff: the streaming protocol itself carries
-///   handoff/correction metadata. Handled automatically inside `process()`.
-///
-/// - **External** (LLM postprocessor, future sources): the caller finalizes
-///   words via `process()`, then calls `submit_correction` / `apply_correction`
-///   to manage the pending→final lifecycle.
 pub struct TranscriptProcessor {
     channels: BTreeMap<i32, ChannelState>,
     pending_corrections: HashMap<u64, PendingCorrection>,
@@ -122,21 +101,17 @@ impl TranscriptProcessor {
         }
     }
 
-    /// Disable this for providers whose partials are UI snapshots rather than
-    /// commit-worthy transcript words.
     pub fn with_partial_finalization(mut self, finalize_partials: bool) -> Self {
         self.finalize_partials = finalize_partials;
         self.flush_partials = finalize_partials;
         self
     }
 
-    /// Control whether remaining partials are committed when the session ends.
     pub fn with_flush_partial_finalization(mut self, flush_partials: bool) -> Self {
         self.flush_partials = flush_partials;
         self
     }
 
-    /// Disable for complete utterances that cannot receive word-level continuations.
     pub fn with_final_word_stitching(mut self, stitch_final_words: bool) -> Self {
         self.stitch_final_words = stitch_final_words;
         self
@@ -245,10 +220,6 @@ impl TranscriptProcessor {
         }
     }
 
-    // ── Generic correction API ──────────────────────────────────────────────
-
-    /// Finalize everything pending while keeping each channel's delivery position, so a stream
-    /// that resumes over replayed audio (a listener reconnect) does not emit those words again.
     pub fn checkpoint(&mut self) -> TranscriptDelta {
         let mut new_words = vec![];
 
@@ -267,14 +238,11 @@ impl TranscriptProcessor {
         }
     }
 
-    /// Drain all remaining state at session end.
     pub fn flush(&mut self) -> TranscriptDelta {
         let delta = self.checkpoint();
         self.channels.clear();
         delta
     }
-
-    // ── Internal ────────────────────────────────────────────────────────────
 
     fn register_job(&mut self, job_id: u64, words: &[FinalizedWord]) -> CorrectionPromotion {
         let mut promotion = CorrectionPromotion::default();
@@ -737,8 +705,6 @@ mod tests {
             "the held word and the pending partial are delivered before the stream is replaced"
         );
 
-        // The replacement stream replays the same audio and re-transcribes it with jittered
-        // timing; only the speech after the checkpoint is new.
         let channel = processor.channels.get_mut(&0).expect("channel survives");
         let partial = channel.apply_partial(vec![word(" world", 930, 1_340)], true);
         assert!(partial.is_empty());
@@ -991,11 +957,9 @@ mod tests {
             channel_index: vec![0, 1],
         };
 
-        // Without an existing preview, an untimed provisional replacement is a no-op.
         assert!(processor.process(&empty_provisional("unaligned")).is_none());
         assert!(processor.channels.is_empty());
 
-        // Emit a pending commit plus a provisional preview after it.
         let pending_extra = Some(HashMap::from([
             (
                 PENDING_COMMIT_EXTRA_KEY.to_string(),
@@ -1013,7 +977,6 @@ mod tests {
             .expect("provisional preview delta");
         assert_eq!(preview_delta.partials.len(), 2);
 
-        // An untimed provisional replacement clears the obsolete preview while keeping the pending commit.
         let cleared = processor
             .process(&empty_provisional("revised unaligned text"))
             .expect("obsolete preview should clear");
@@ -1021,10 +984,8 @@ mod tests {
         assert_eq!(cleared.partials.len(), 1);
         assert_eq!(cleared.partials[0].text, " word-0");
 
-        // Repeating with nothing left to clear returns None.
         assert!(processor.process(&empty_provisional("")).is_none());
 
-        // A provisional preview followed by a replacement whose words fall below the watermark also clears.
         let final_delta = processor
             .process(&stream_response(2, true, None))
             .expect("final delta advances watermark");
@@ -1145,7 +1106,6 @@ mod tests {
                 }
             };
 
-        // Uncorrelated final (0.1-0.8) retains a touching later pending commit (0.8-1.2).
         let pending_only = Some(HashMap::from([(
             PENDING_COMMIT_EXTRA_KEY.to_string(),
             serde_json::json!(true),
@@ -1187,7 +1147,6 @@ mod tests {
             ["Second."]
         );
 
-        // Exact pending_commit_id replaces a shifted unindexed pending commit without duplicating it.
         let mut shifted = TranscriptProcessor::new()
             .with_partial_finalization(false)
             .with_final_word_stitching(false);

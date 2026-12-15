@@ -489,8 +489,11 @@ mod tests {
     fn merged_settings_pages_are_found_by_their_former_labels() {
         for (query, page) in [
             ("appearance", "app"),
-            ("Billing", "account"),
+            ("Billing", "plan"),
+            ("account and billing", "profile"),
+            ("account and billing", "plan"),
             ("permissions", "privacy"),
+            ("notes and sync", "sync"),
             ("developers", "developers"),
             ("transcription", "transcription"),
             ("voice", "transcription"),
@@ -530,7 +533,7 @@ mod tests {
             ["All Notes", "Shared roadmap"]
         );
         let settings = rows(&library(), &[], "settings");
-        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 17);
+        assert_eq!(settings.iter().filter(|row| row.selectable()).count(), 19);
         assert_eq!(
             settings[1].destination(),
             Some((Route::Settings("app".into()), true))

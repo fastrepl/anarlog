@@ -1,10 +1,3 @@
-//! Anarlog's native meeting engine: the `anarlog-meeting-capture` helper (tools/meeting-capture)
-//! records the microphone and the call's process tap on one host clock, journals both 48 kHz
-//! tracks to the runtime's staging directory, and streams them here. This adapter converts the
-//! audio once to the live rate, pads pauses and gaps with `Gap`, cancels a raw microphone's echo
-//! against the call track, and reports the call, provenance, track health and roster observations
-//! through `anlg_audio::meeting`.
-
 mod convert;
 mod dispatch;
 mod echo;
@@ -39,17 +32,14 @@ use wire::Message;
 
 pub const HELPER_NAME: &str = "anarlog-meeting-capture";
 pub const HELPER_ENV: &str = "ANARLOG_MEETING_CAPTURE_HELPER";
-/// Qualification only: `voice`, `voice-advanced-ducking` or `plain` instead of `automatic`.
 pub const MIC_PROCESSING_ENV: &str = "ANARLOG_MEETING_MIC_PROCESSING";
 const PROTOCOL_VERSION: &str = "1";
 const STREAM_CAPACITY: usize = 64;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Timeouts {
-    /// Microphone settling and one accessibility read happen before `started`.
     pub start: Duration,
     pub control: Duration,
-    /// Finishing tracks can include padding a long pause to the stop time.
     pub stop: Duration,
     pub probe: Duration,
 }
@@ -65,8 +55,6 @@ impl Default for Timeouts {
     }
 }
 
-/// The helper executable, if this install has one. The environment override is for
-/// qualification; packaged apps carry it beside the main executable (Tauri `externalBin`).
 pub fn helper_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(HELPER_ENV) {
         return Some(PathBuf::from(path)).filter(|path| path.is_file());
@@ -78,7 +66,6 @@ pub fn helper_path() -> Option<PathBuf> {
     None
 }
 
-/// The process-wide engine `ActualAudio` hands out, so the helper probe runs once.
 pub fn shared_engine() -> Arc<NativeMeetingEngine> {
     static ENGINE: OnceLock<Arc<NativeMeetingEngine>> = OnceLock::new();
     ENGINE
@@ -114,7 +101,6 @@ impl NativeMeetingEngine {
         Ok(self.helper.as_deref().expect("availability checked"))
     }
 
-    /// Runs the helper once to check it starts on this macOS and speaks this protocol.
     fn probe(&self, helper: &Path) -> Result<(), String> {
         let messages = run_to_end(helper, &["version"], self.timeouts.probe)?;
         let version = messages.iter().find_map(|message| match message {
@@ -142,7 +128,6 @@ impl MeetingCaptureEngine for NativeMeetingEngine {
             };
         };
         match self.probe.get_or_init(|| self.probe(helper)) {
-            // The helper records only the Mac's default input; it never switches it.
             Ok(()) => EngineAvailability::Available {
                 selects_microphone: false,
             },
@@ -248,7 +233,6 @@ impl MeetingCaptureEngine for NativeMeetingEngine {
             "native_meeting_capture_started"
         );
         Ok(MeetingCapture {
-            // The listener turns cancellation off while every output is headphones.
             stream: CaptureStream::with_events(NativeStream {
                 rx: stream_rx,
                 shared: shared.clone(),
@@ -306,8 +290,6 @@ fn record_arguments(request: &MeetingCaptureRequest) -> Vec<String> {
     args
 }
 
-/// `open` is synchronous and usually called from a Tokio worker: let the runtime move other
-/// tasks off this thread while the helper settles the microphone.
 fn wait_blocking<T>(wait: impl FnOnce() -> T) -> T {
     match tokio::runtime::Handle::try_current() {
         Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
@@ -317,7 +299,6 @@ fn wait_blocking<T>(wait: impl FnOnce() -> T) -> T {
     }
 }
 
-/// One-shot helper commands (`version`, `calls`), bounded in time.
 fn run_to_end(helper: &Path, args: &[&str], timeout: Duration) -> Result<Vec<Message>, String> {
     let mut child = Command::new(helper)
         .args(args)
@@ -376,7 +357,6 @@ struct Shared {
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
     pending: Mutex<Option<AckWaiter>>,
-    /// Keeps the stream open after a user stop, so the listener sees no false failure.
     parked: Mutex<Option<mpsc::Sender<Result<CaptureEvent, Error>>>>,
     finished: watch::Receiver<Finished>,
     staging_dir: PathBuf,
@@ -397,7 +377,6 @@ impl Shared {
             .map_err(|error| Error::MeetingCaptureFailed(error.to_string()))
     }
 
-    /// Asks the helper to finish its tracks. Idempotent; closing stdin is the same request.
     fn request_stop(&self) {
         let mut stdin = self
             .stdin
@@ -513,7 +492,6 @@ impl Reader {
         }
     }
 
-    /// Bounded: a helper that closed stdout is exiting; one that does not is killed.
     fn wait_exit(&self) -> Result<std::process::ExitStatus, String> {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
@@ -543,8 +521,6 @@ impl Reader {
                         let _ = started.send(result);
                     }
                 }
-                // Bounded: a listener that stops reading backs up into the helper, which then
-                // fails the capture loudly instead of dropping audio.
                 Output::Stream(item) => {
                     if let Some(stream) = &self.stream
                         && stream.blocking_send(item).is_err()
@@ -585,7 +561,6 @@ impl Stream for NativeStream {
     }
 }
 
-/// The listener let go of the audio: finish the tracks, and kill a helper that will not.
 impl Drop for NativeStream {
     fn drop(&mut self) {
         self.shared
@@ -673,8 +648,6 @@ impl MeetingCaptureControl for NativeControl {
         .boxed()
     }
 
-    /// The runtime calls this only after Anarlog adopted the audio. A running helper still
-    /// owns its files.
     fn release_staging(&self) -> Result<(), Error> {
         if !self.shared.is_finished() {
             return Err(Error::MeetingCaptureFailed(
@@ -690,6 +663,5 @@ impl MeetingCaptureControl for NativeControl {
     }
 }
 
-// The fake helper is a POSIX shell script.
 #[cfg(all(test, unix))]
 mod tests;

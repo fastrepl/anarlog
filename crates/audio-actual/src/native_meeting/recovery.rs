@@ -1,8 +1,3 @@
-//! Rebuilds a capture from the files its helper left in staging, for when Anarlog or the helper
-//! died before the live audio was durably saved. Both CAF tracks start at frame 0 and hold silence
-//! wherever no audio arrived, so they are read side by side and converted with the live
-//! converter: recovered audio matches what the live stream would have delivered.
-
 use std::collections::VecDeque;
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
@@ -15,20 +10,16 @@ use super::convert::Converter;
 use super::wire::{EventLine, Track};
 
 const BLOCK_FRAMES: usize = 48_000;
-/// `kCAFLinearPCMFormatFlagIsFloat | kCAFLinearPCMFormatFlagIsLittleEndian`.
 const FLOAT_LITTLE_ENDIAN: u32 = 3;
 
-/// What the journal says about a staged capture.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StagedJournal {
     pub capture_id: Option<String>,
-    /// The helper finished and padded both tracks; false after a crash or force quit.
     pub finalized: bool,
     pub end_reason: Option<String>,
     pub pauses: Vec<(CaptureInstant, Option<CaptureInstant>)>,
 }
 
-/// Reads `capture.journal`. A torn last line (a crash mid-write) is ignored.
 pub fn read_journal(dir: &Path) -> io::Result<StagedJournal> {
     let mut journal = StagedJournal {
         capture_id: None,
@@ -59,8 +50,6 @@ pub fn read_journal(dir: &Path) -> io::Result<StagedJournal> {
     Ok(journal)
 }
 
-/// Both staged tracks converted to `sample_rate`, in `chunk_size` frames, from frame 0 to the end
-/// of the longer track.
 pub fn recover_tracks(
     dir: &Path,
     sample_rate: u32,
@@ -91,7 +80,6 @@ pub struct RecoveredTracks {
 }
 
 impl RecoveredTracks {
-    /// Source frames at 48 kHz.
     pub fn frames(&self) -> u64 {
         self.frames
     }
@@ -148,8 +136,6 @@ struct CafTrack {
 }
 
 impl CafTrack {
-    /// A missing track is silence. A crash leaves the data size unset (-1): the samples then run
-    /// to the end of the file, and a half-written last sample is dropped.
     fn open(path: &Path) -> io::Result<Self> {
         let mut file = match File::open(path) {
             Ok(file) => file,
@@ -198,7 +184,6 @@ impl CafTrack {
                     if !described {
                         return Err(invalid("track data before its format"));
                     }
-                    // Four bytes of edit count, then the samples.
                     let start = body + 4;
                     let end = if length < 0 {
                         size
@@ -250,8 +235,6 @@ mod tests {
     use super::*;
     use crate::native_meeting::wire::EventLine as Line;
 
-    /// The layout AVAudioFile writes for the helper's tracks: a `desc`, a `free` pad, then `data`
-    /// whose size stays -1 until the file is closed.
     fn caf(samples: &[f32], finalized: bool) -> Vec<u8> {
         let mut bytes = b"caff\x00\x01\x00\x00".to_vec();
         bytes.extend(b"desc");
@@ -298,7 +281,6 @@ mod tests {
     #[test]
     fn a_crashed_capture_is_rebuilt_from_its_unfinished_tracks() {
         let dir = staging("crash");
-        // The microphone ran 1 s; the call 0.5 s from 0.25 s on. A torn final sample is dropped.
         let mic = vec![0.25; 48_000];
         let mut remote = vec![0.0; 12_000];
         remote.extend(vec![0.5; 24_000]);
@@ -330,7 +312,6 @@ mod tests {
         let remote: Vec<f32> = frames.iter().flat_map(|f| f.raw_speaker.to_vec()).collect();
         assert_eq!((mic.len(), remote.len()), (16_000, 16_000));
         assert!((mic[8_000] - 0.25).abs() < 0.001);
-        // The call stays where it was heard: silent before 0.25 s and after 0.75 s.
         assert!(remote[..3_900].iter().all(|s| s.abs() < 1e-6));
         assert!((remote[8_000] - 0.5).abs() < 0.001);
         assert!(remote[12_100..].iter().all(|s| s.abs() < 1e-6));

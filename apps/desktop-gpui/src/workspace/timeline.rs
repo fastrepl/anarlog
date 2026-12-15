@@ -384,6 +384,15 @@ pub enum Row {
     },
 }
 
+impl Row {
+    fn label(&self) -> Option<&Arc<str>> {
+        match self {
+            Row::Section { label, .. } | Row::Heading { label, .. } => Some(label),
+            Row::Upcoming | Row::Item { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpcomingDay {
     pub date: NaiveDate,
@@ -420,6 +429,23 @@ impl Timeline {
                 Row::Heading { label, .. } => Some((index, label)),
                 _ => None,
             })
+    }
+
+    pub fn label_for(&self, row: usize) -> Option<(usize, &Arc<str>)> {
+        self.rows
+            .get(..=row.min(self.rows.len().checked_sub(1)?))?
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(index, row)| row.label().map(|label| (index, label)))
+    }
+
+    pub fn label_after(&self, row: usize) -> Option<(usize, &Arc<str>)> {
+        self.rows
+            .iter()
+            .enumerate()
+            .skip(row + 1)
+            .find_map(|(index, row)| row.label().map(|label| (index, label)))
     }
 
     pub fn sticky(&self, row: usize) -> Option<(usize, &Arc<str>, Option<usize>)> {

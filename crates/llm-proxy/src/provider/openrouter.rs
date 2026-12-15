@@ -12,7 +12,6 @@ use super::{GenerationMetadata, Provider, ProviderError, StreamAccumulator};
 pub const OPENROUTER_URL: &str = "https://openrouter.ai/api/v1/chat/completions";
 pub const OPENROUTER_EU_URL: &str = "https://eu.openrouter.ai/api/v1/chat/completions";
 
-// App attribution per https://openrouter.ai/docs/app-attribution
 pub const APP_REFERER: &str = "https://anarlog.so";
 pub const APP_TITLE: &str = "Anarlog";
 pub const APP_CATEGORIES: &str = "writing-assistant,personal-agent";
@@ -101,8 +100,6 @@ impl Provider for OpenRouterProvider {
         let provider_prefs = ProviderPreferences {
             sort: Some(ProviderSortUnion::Simple(ProviderSort::Latency)),
             preferred_min_throughput: None,
-            // Enforce no training / no retention on every request we send through
-            // OpenRouter, regardless of account-wide dashboard defaults.
             data_collection: Some(DataCollectionMode::Deny),
             zdr: Some(true),
             ..Default::default()
@@ -232,8 +229,6 @@ mod tests {
         assert_eq!(accumulator.cost, Some(0.25));
     }
 
-    // Feeding one byte at a time exercises every possible chunk boundary,
-    // including splits inside multibyte UTF-8 characters and JSON tokens.
     #[test]
     fn stream_parsing_is_invariant_to_chunk_boundaries() {
         let provider = OpenRouterProvider::default();

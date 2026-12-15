@@ -220,7 +220,6 @@ beforeEach(async () => {
 test("local-only recording resumes locally without marking audio complete and later manual transcription covers both takes", async () => {
   db.exec("INSERT INTO sessions (id) VALUES ('local-resume')");
 
-  // Take 1: local-only recording (100 ms = 3200 PCM bytes).
   const first = await prepareSessionRecording("local-resume", {
     localOnly: true,
   });
@@ -255,12 +254,10 @@ test("local-only recording resumes locally without marking audio complete and la
   assert.equal(afterTake1.skip_auto_transcription, true);
   assert.equal(afterTake1.skip_auto_summary, true);
 
-  // Granting STT consent elsewhere must NOT auto-transcribe the local-only recording.
   await grantAiDataSharingConsent(["stt:openai"]);
   await retryPendingTranscriptions();
   assert.equal(fixture.uploaded.length, 0);
 
-  // Take 2: real prepareSessionRecording allows local-only resume while keeping untranscribed offset at 0.
   const second = await prepareSessionRecording("local-resume", {
     localOnly: true,
   });
@@ -308,11 +305,9 @@ test("local-only recording resumes locally without marking audio complete and la
     undefined,
   );
 
-  // Scheduled retries still skip the resumed local-only recording.
   await retryPendingTranscriptions();
   assert.equal(fixture.uploaded.length, 0);
 
-  // Explicit manual Transcribe uploads BOTH takes (all 9644 bytes) and skips automatic summary.
   await transcribeSession("local-resume");
   assert.equal(fixture.uploaded.length, 1);
   assert.equal(fixture.uploaded[0].bytes.length, 44 + 3200 + 6400);
@@ -342,7 +337,6 @@ test("local-only recording resumes locally without marking audio complete and la
 test("resuming a transcribed recording twice in local-only mode retains the transcribed boundary so manual transcription covers both appended takes", async () => {
   db.exec("INSERT INTO sessions (id) VALUES ('partial-local')");
 
-  // Take 1: completed audio (100 ms = 3200 PCM bytes) with its transcript.
   const first = await prepareSessionRecording("partial-local", {
     localOnly: false,
   });
@@ -365,7 +359,6 @@ test("resuming a transcribed recording twice in local-only mode retains the tran
       WHERE session_id = 'partial-local';
   `);
 
-  // Take 2: resume in local-only mode (adds 100 ms = 3200 PCM bytes).
   const second = await prepareSessionRecording("partial-local", {
     localOnly: true,
   });
@@ -385,8 +378,6 @@ test("resuming a transcribed recording twice in local-only mode retains the tran
     skipAutoSummary: true,
   });
 
-  // Take 3: resume in local-only mode again (adds 100 ms = 3200 PCM bytes);
-  // transcribedOffset must remain at Take 1's end (3244 / 100ms), NOT Take 2's end (6444 / 200ms).
   const third = await prepareSessionRecording("partial-local", {
     localOnly: true,
   });
@@ -408,7 +399,6 @@ test("resuming a transcribed recording twice in local-only mode retains the tran
     skipAutoSummary: true,
   });
 
-  // Later manual transcription uploads BOTH Take 2 and Take 3 (6400 bytes) while keeping Take 1's transcript.
   await grantAiDataSharingConsent(["stt:openai"]);
   fixture.responseBody = JSON.stringify({ text: "Take two and three" });
   await transcribeSession("partial-local");
@@ -436,7 +426,6 @@ test("prepareSessionRecording preserves missing-file, incompatible-WAV, in-fligh
     "INSERT INTO sessions (id) VALUES ('missing-local'), ('missing-disk'), ('bad-wav'), ('inflight'), ('pending-ai'), ('ai-resume-local')",
   );
 
-  // Helper to seed a local-only WAV attachment.
   const seedLocalOnly = async (sessionId, extra = {}) => {
     const prepared = await prepareSessionRecording(sessionId, {
       localOnly: true,
@@ -458,7 +447,6 @@ test("prepareSessionRecording preserves missing-file, incompatible-WAV, in-fligh
     return prepared.writer.file;
   };
 
-  // 1. Missing local availability in DB is rejected even in local-only mode.
   await seedLocalOnly("missing-local");
   db.exec(
     "DELETE FROM attachment_local_state WHERE session_id = 'missing-local'",
@@ -468,7 +456,6 @@ test("prepareSessionRecording preserves missing-file, incompatible-WAV, in-fligh
     RecordingResumeError,
   );
 
-  // 2. Missing file on disk is rejected even in local-only mode.
   const missingDiskFile = await seedLocalOnly("missing-disk");
   fixture.files.delete(missingDiskFile.path);
   await assert.rejects(
@@ -476,7 +463,6 @@ test("prepareSessionRecording preserves missing-file, incompatible-WAV, in-fligh
     RecordingResumeError,
   );
 
-  // 3. Corrupt/incompatible audio file is rejected even in local-only mode.
   const badWavFile = await seedLocalOnly("bad-wav");
   fixture.files.set(badWavFile.path, new Uint8Array(128).fill(0xff));
   await assert.rejects(
@@ -484,7 +470,6 @@ test("prepareSessionRecording preserves missing-file, incompatible-WAV, in-fligh
     RecordingResumeError,
   );
 
-  // 4. In-flight transcription blocks local-only resume.
   await seedLocalOnly("inflight");
   await grantAiDataSharingConsent(["stt:openai"]);
   let releaseUpload;
@@ -503,7 +488,6 @@ test("prepareSessionRecording preserves missing-file, incompatible-WAV, in-fligh
   fixture.uploadWait = null;
   await inflightTask;
 
-  // 5. Non-local-only pending audio cannot resume in local-only mode.
   await seedLocalOnly("pending-ai", {
     skipAutoTranscription: false,
     skipAutoSummary: false,
@@ -513,7 +497,6 @@ test("prepareSessionRecording preserves missing-file, incompatible-WAV, in-fligh
     RecordingResumeError,
   );
 
-  // 6. Untranscribed local-only audio cannot resume with live transcription enabled (localOnly: false).
   await seedLocalOnly("ai-resume-local");
   await assert.rejects(
     prepareSessionRecording("ai-resume-local", { localOnly: false }),

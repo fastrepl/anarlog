@@ -67,16 +67,6 @@ enum PendingFinalizeState {
     Released { generation: u64 },
 }
 
-/// Coordinates two mono upstream streams merged into a single stereo downstream stream.
-///
-/// Downstream clients treat the proxy as native stereo and stop collecting on the first
-/// `from_finalize: true` response. Because split upstreams without an explicit completion
-/// event (such as Soniox) can emit multiple finalize-bearing frames before closing, the
-/// coordinator keeps the latest finalize-bearing response buffered while its emitting
-/// channel remains open, and releases it as terminal once both split upstreams have closed
-/// cleanly (including via a configured completion event such as DashScope `task-finished`)
-/// or the emitting channel closes cleanly after its sibling has answered the same finalize
-/// generation.
 pub(super) struct SplitCoordinator {
     channels: [SplitChannelState; 2],
     finalize: PendingFinalizeState,
@@ -220,8 +210,6 @@ impl SplitCoordinator {
         code: u16,
         reason: String,
     ) -> Vec<CoordinatorAction> {
-        // The downstream reader has already observed EOF/error/Close, so queued
-        // transcript frames can no longer be delivered to the client.
         self.discard_pending();
         vec![CoordinatorAction::ShutdownUpstreams(
             ShutdownSignal::Close { code, reason },
@@ -433,8 +421,6 @@ mod tests {
         assert_eq!(spk_actions.len(), 1);
         assert_finalize_action(spk_actions.into_iter().next().unwrap(), "mic-done", false);
 
-        // Channel 0 closes cleanly while channel 1 (the emitting channel) is still open
-        // and has trailing finalize-bearing speech.
         let mic_close = coordinator.handle_upstream_closed(0, 1000, "mic done".to_string());
         assert!(
             mic_close.is_empty(),
@@ -469,19 +455,15 @@ mod tests {
         assert_eq!(mic_actions.len(), 1);
         assert_finalize_action(mic_actions.into_iter().next().unwrap(), "spk-done", false);
 
-        // Mic closes cleanly after speaker already answered the same finalize generation,
-        // while speaker remains open.
         let mic_close = coordinator.handle_upstream_closed(0, 1000, "mic done".to_string());
         assert_eq!(mic_close.len(), 1);
         assert_finalize_action(mic_close.into_iter().next().unwrap(), "mic-done", true);
 
-        // Any late finalize from the still-open speaker in the same generation stays non-terminal.
         let late_same_gen =
             coordinator.handle_text(1, Some(finalize_result("spk-late", 1)), None, None);
         assert_eq!(late_same_gen.len(), 1);
         assert_finalize_action(late_same_gen.into_iter().next().unwrap(), "spk-late", false);
 
-        // A subsequent finalize generation can still emit its own terminal finalize when speaker closes.
         coordinator.handle_finalize_requested();
         assert!(
             coordinator
@@ -571,7 +553,6 @@ mod tests {
         assert_close_downstream(iter.next().unwrap(), 1000, "upstream_task_finished");
         assert_shutdown_close(iter.next().unwrap(), 1000, "upstream_task_finished");
 
-        // Any hypothetical late finalize after terminal release stays non-terminal.
         let late = coordinator.handle_text(0, Some(finalize_result("late", 0)), None, None);
         assert_eq!(late.len(), 1);
         assert_finalize_action(late.into_iter().next().unwrap(), "late", false);

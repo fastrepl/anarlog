@@ -101,8 +101,6 @@ fn transcription_config(params: &ListenParams) -> serde_json::Value {
         Some(model) if !crate::providers::is_meta_model(model) => model,
         _ => "enhanced",
     };
-    // Speechmatics labels speakers only when asked, and meetings arrive without a speaker
-    // count, so every speaker would share one label.
     let mut transcription_config = serde_json::json!({
         "language": language,
         "model": model,
@@ -314,9 +312,6 @@ fn convert_response(transcript: SpeechmaticsTranscript) -> Response {
         }
     }
 
-    // Channel 0 (DirectMic) renders as exactly one speaker, the local user. Speechmatics
-    // diarizes the mixed upload, so several voices move to the mixed-capture channel to keep
-    // their labels, unlabeled words included, as the AssemblyAI adapter does.
     let speakers: std::collections::HashSet<usize> =
         words.iter().filter_map(|word| word.speaker).collect();
     if speakers.len() > 1 {

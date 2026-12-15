@@ -133,6 +133,41 @@ fn sidebar_names_its_controls_and_lists_the_timeline() {
 }
 
 #[test]
+fn the_timeline_scenario_passes_either_side_of_midnight() {
+    for (hour, minute) in [(23, 59), (0, 30)] {
+        let output = desktop_gpui::platform::process::command(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "scenarios::sidebar_names_its_controls_and_lists_the_timeline",
+            ])
+            .env("TZ", zone_where_it_is(hour, minute))
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "at {hour:02}:{minute:02}: {}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+}
+
+fn zone_where_it_is(hour: i64, minute: i64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let west = now % 86_400 - (hour * 3600 + minute * 60);
+    let sign = if west < 0 { '-' } else { '+' };
+    let west = west.unsigned_abs();
+    format!(
+        "ANLG{sign}{:02}:{:02}:{:02}",
+        west / 3600,
+        west / 60 % 60,
+        west % 60
+    )
+}
+
+#[test]
 fn the_dock_leads_with_new_on_home_and_the_notes_record_on_its_page() {
     let app = Harness::start();
     let tree = app.tree();
@@ -333,6 +368,20 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
 }
 
 #[test]
+fn enter_on_scroll_to_top_leaves_the_selected_note_closed() {
+    let app = Harness::start();
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.focus(app.tree().find(Role::List, "Timeline").id);
+    app.keys(&["shift-down", "tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focus, tree.find(Role::Button, "Scroll to top").id);
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Home);
+    app.tree().find(Role::Heading, "Upcoming");
+}
+
+#[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();
     let meeting = app
@@ -420,7 +469,7 @@ fn a_click_on_the_pinned_heading_does_not_open_the_note_under_it() {
     app.click(heading);
     assert_eq!(current_route(&app), Route::Home);
 
-    let faded = gpui::point(heading.x, heading.y + gpui::px(32.));
+    let faded = gpui::point(heading.x, heading.y + gpui::px(40.));
     assert!(note_at(&app.tree(), faded).is_some());
     app.click(faded);
     assert_ne!(current_route(&app), Route::Home);
@@ -504,6 +553,58 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
         .unwrap();
     app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
     assert_eq!(app.title_bar_double_clicks(), 2);
+
+    app.wheel(center(timeline), 100.);
+    app.wheel(center(timeline), 20.);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.double_click(gpui::point(
+        gpui::px((calendar.x1 + 40.) as f32),
+        center(calendar).y,
+    ));
+    assert_eq!(app.title_bar_double_clicks(), 3);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn home_starts_in_the_title_row_only_clear_of_its_controls() {
+    let app = Harness::start();
+    let bounds = |role, label| app.tree().find(role, label).raw().bounds().unwrap();
+    let toggle = bounds(Role::Button, "Hide sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    let row = f32::from(
+        app.app
+            .update(|cx| desktop_gpui::zoom::title_bar_height(cx)),
+    );
+    let meetings = bounds(Role::List, "Upcoming");
+    assert!(
+        meetings.y0 >= f64::from(row),
+        "{meetings:?} under the {row}px row"
+    );
+
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
+    assert!(upcoming.x0 > toggle.x1, "{upcoming:?} clear of {toggle:?}");
+
+    app.app.update(|cx| {
+        app.window
+            .update(cx, |_, window, cx| {
+                window.resize(gpui::size(gpui::px(600.), gpui::px(600.)));
+                window.bounds_changed(cx);
+            })
+            .unwrap()
+    });
+    app.settle();
+    let toggle = bounds(Role::Button, "Show sidebar");
+    let upcoming = bounds(Role::Heading, "Upcoming");
+    assert!(upcoming.y0 >= toggle.y1, "{upcoming:?} under {toggle:?}");
 }
 
 #[cfg(target_os = "macos")]
@@ -711,6 +812,22 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         "a scroll on past the top isn't a firm pull"
     );
     app.wheel(notes, 20.);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .expect("Open calendar after a firm pull past the top");
+    let bar = app
+        .tree()
+        .find(Role::Button, "Ask anything")
+        .raw()
+        .bounds()
+        .expect("a laid-out Ask bar");
+    app.click(gpui::point(gpui::px(bar.x0 as f32 + 40.), center(bar).y));
+    app.tree().find(Role::Complementary, "Chat");
+    app.click(center(calendar));
+    assert_eq!(current_route(&app), Route::Home);
     app.press(open_calendar(&app).expect("Open calendar after a firm pull past the top"));
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);
@@ -766,10 +883,11 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         ("Templates", Route::Templates),
     ] {
         app.open(Route::settings("app"));
+        app.scroll_at(gpui::point(gpui::px(100.), gpui::px(400.)), -600.);
         let tree = app.tree();
         let row = tree
             .find(Role::Navigation, "Settings")
-            .find(Role::List, "App")
+            .find(Role::List, "Library")
             .find(Role::Button, name);
         app.press(row.id);
         assert_eq!(current_route(&app), page, "{name}");
@@ -975,21 +1093,23 @@ fn settings_navigation_and_controls_are_named() {
     assert_eq!(
         rows.iter().map(|row| row.label()).collect::<Vec<_>>(),
         [
+            "Alex Rivera, Sign in to Anarlog",
+            "Plan and billing",
+            "Team, Requires Anarlog Pro",
             "General",
+            "Notifications",
+            "Shortcuts",
             "Meetings",
+            "Dictation, Requires Anarlog Pro",
             "Voice",
             "Intelligence",
-            "Dictation, Requires Anarlog Pro",
-            "Notifications",
             "Privacy and data",
-            "Notes and sync, Requires Anarlog Pro",
+            "Sync, Requires Anarlog Pro",
             "Integrations",
             "Folders",
             "Calendar",
             "Contacts",
             "Templates",
-            "Account and billing",
-            "Team, Requires Anarlog Pro",
         ],
         "{}",
         nav.outline()
@@ -1076,6 +1196,8 @@ fn every_page_names_its_controls() {
     }
     for page in [
         "app",
+        "profile",
+        "plan",
         "account",
         "billing",
         "referrals",
@@ -1084,6 +1206,7 @@ fn every_page_names_its_controls() {
         "sync",
         "appearance",
         "notifications",
+        "shortcuts",
         "ai",
         "dictation",
         "meetings",
@@ -1785,7 +1908,7 @@ fn korean_localization_smoke_updates_settings_ui_menus_and_accesskit_language() 
     assert_eq!(updates_switch.effective_language(), Some("en"));
     assert_eq!(go_home.effective_language(), Some("en"));
 
-    app.open(Route::Settings("account".into()));
+    app.open(Route::Settings("plan".into()));
     assert_eq!(
         app.tree()
             .find(Role::Button, "Invite friends, Open")

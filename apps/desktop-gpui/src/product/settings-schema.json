@@ -152,6 +152,14 @@
     ],
     "default": false
   },
+  "auto_pre_meeting_brief": {
+    "type": "boolean",
+    "path": [
+      "general",
+      "auto_pre_meeting_brief"
+    ],
+    "default": true
+  },
   "floating_bar_enabled": {
     "type": "boolean",
     "path": [

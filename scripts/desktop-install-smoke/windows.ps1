@@ -1,7 +1,3 @@
-# Installs the desktop NSIS installer silently and checks that the app launches from its Start menu
-# shortcut without a console window, shows the first onboarding screen, moves when its title bar
-# is dragged, and reports the expected package. Writes result.json and screenshots to -Out and
-# exits non-zero when a check fails.
 param(
   [Parameter(Mandatory)][string]$Installer,
   [Parameter(Mandatory)][string]$Channel,
@@ -60,7 +56,6 @@ function Uia-Names {
   $names = @()
   foreach ($p in @(Get-Process -Name $exeName -ErrorAction SilentlyContinue)) {
     if ($p.MainWindowHandle -eq 0) { continue }
-    # Elements can go away while the window lays out; the caller walks the tree again.
     try {
       $root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
       $all = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
@@ -75,7 +70,6 @@ function Finish {
   exit 0
 }
 
-# Launches from Explorer inherit the user environment, so set it there and tell Explorer.
 [Environment]::SetEnvironmentVariable('ANARLOG_DISABLE_SENTRY', '1', 'User')
 $res = [UIntPtr]::Zero
 [void][W]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$res)

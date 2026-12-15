@@ -1,6 +1,3 @@
-// https://elevenlabs.io/docs/api-reference/speech-to-text/v-1-speech-to-text-realtime
-// https://elevenlabs.io/docs/developers/resources/error-messages
-
 use serde::Deserialize;
 
 use crate::error_detection::ProviderError;

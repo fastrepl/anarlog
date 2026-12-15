@@ -56,8 +56,6 @@ function nextPkgbuildPkgrel(pkgbuild, version, checksums) {
   return checksumsChanged ? current + 1 : current;
 }
 
-// PKGBUILD interpolates ${pkgver} into every source URL, so only the version
-// and the checksums change between releases.
 export function bumpPkgbuild(pkgbuild, { version, checksums }) {
   const pkgrel = nextPkgbuildPkgrel(pkgbuild, version, checksums);
   let next = replaceOnce(
@@ -88,8 +86,6 @@ export function bumpPkgbuild(pkgbuild, { version, checksums }) {
   );
 }
 
-// .SRCINFO stores the expanded values, so its source URLs carry the literal
-// version and have to be rewritten alongside the checksums.
 export function bumpSrcinfo(srcinfo, { version, previousVersion, checksums }) {
   const checksumsChanged = Object.entries(checksums).some(([key, checksum]) => {
     const field = key === "license" ? "sha256sums" : `sha256sums_${key}`;

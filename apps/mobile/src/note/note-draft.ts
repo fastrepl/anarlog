@@ -36,7 +36,6 @@ export function createNoteDraft({
     base: NoteDocument;
   } | null = null;
   let savedBody: string | undefined;
-  // Live queries may deliver earlier autosave echoes after a later save finishes.
   const previousBodies = new Set<string>();
   let revision = 0;
   const listeners = new Set<() => void>();
@@ -104,7 +103,6 @@ export function createNoteDraft({
     let write: Promise<string | null | void>;
     const bodyFormat = draft.bodyFormat ?? bodyDraft?.format ?? note.bodyFormat;
     if (draft.body !== undefined && bodyDraft) {
-      // Live-query results can lag our writes; a body save must keep the latest title.
       const title = draft.title ?? savedTitle ?? note.title;
       savedTitle = title;
       write = saveNote({

@@ -119,7 +119,6 @@ impl AudioProvider for ActualAudio {
         Ok(())
     }
 
-    /// Offered on macOS only; whether a capture may use it is the meeting runtime's decision.
     fn meeting_engine(
         &self,
     ) -> Option<std::sync::Arc<dyn anlg_audio::meeting::MeetingCaptureEngine>> {

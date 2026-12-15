@@ -5,10 +5,6 @@ use sqlx::SqlitePool;
 use crate::DependencyTarget;
 use crate::schema::{CatalogStore, DependencyResolutionError};
 
-/// # Safety
-///
-/// `sql` is interpolated into `format!("EXPLAIN QUERY PLAN {sql}")` and executed directly.
-/// Only pass SQL from trusted code, never user input.
 pub async fn extract_dependencies(
     pool: &SqlitePool,
     sql: &str,
