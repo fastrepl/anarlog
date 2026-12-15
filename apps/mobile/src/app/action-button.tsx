@@ -50,6 +50,7 @@ export default function ActionButtonScreen() {
           icon="back"
           iconSize={22}
           onPress={handleBack}
+          variant="glass"
         />
         <Text style={styles.headerTitle}>Action Button</Text>
         <View style={styles.headerSpacer} />

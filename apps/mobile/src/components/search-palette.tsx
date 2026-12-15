@@ -1,8 +1,4 @@
-import {
-  GlassView,
-  isGlassEffectAPIAvailable,
-  isLiquidGlassAvailable,
-} from "expo-glass-effect";
+import { GlassView } from "expo-glass-effect";
 import { useRef, useState } from "react";
 import {
   FlatList,
@@ -20,6 +16,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/auth/context";
 import { SessionCard } from "@/components/session-card";
+import { useGlass } from "@/components/ui/glass";
 import { IconButton } from "@/components/ui/icon-button";
 import { NativeIcon } from "@/components/ui/native-icon";
 import { CornerCurve, Radius, Spacing, Typography } from "@/constants/theme";
@@ -70,7 +67,7 @@ export function SearchPalette({
   const inputRef = useRef<TextInput>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hasQuery = query.trim() !== "";
-  const hasGlass = isGlassEffectAPIAvailable() && isLiquidGlassAvailable();
+  const hasGlass = useGlass();
 
   useMountEffect(() => () => {
     if (timerRef.current) clearTimeout(timerRef.current);

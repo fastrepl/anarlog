@@ -14,10 +14,11 @@ import { NoteActionsSheet } from "@/components/note-actions-sheet";
 import { NoteConflictBanner } from "@/components/note-conflict-banner";
 import { SessionTranscript } from "@/components/session-transcript";
 import { StartListeningButton } from "@/components/start-listening-button";
+import { useGlass } from "@/components/ui/glass";
 import { IconButton } from "@/components/ui/icon-button";
 import { PillTabs } from "@/components/ui/pill-tabs";
 import { VersionHistorySheet } from "@/components/version-history-sheet";
-import { Spacing, Typography } from "@/constants/theme";
+import { ControlSize, Spacing, Typography } from "@/constants/theme";
 import { useNoteAttachments } from "@/data/note-attachment-catalog";
 import { pickAndCatalogNoteAttachment } from "@/data/note-attachments";
 import { deleteSession, useSessionDetail } from "@/data/session";
@@ -83,6 +84,10 @@ export function NoteScreen({
   const closeSheet = (name: typeof sheet) =>
     setSheet((current) => (current === name ? null : current));
   const keyboardVisible = useKeyboardVisible();
+  const glass = useGlass();
+  const [tabsHeight, setTabsHeight] = useState<number>(
+    ControlSize.default + Spacing.xs * 2,
+  );
   const recorder = useSessionRecorder(id, false);
   const hasRecordingHistory =
     Boolean(audio.data) || transcriptState.data === true;
@@ -96,6 +101,8 @@ export function NoteScreen({
     selection,
   });
   const showMemos = current.type === "raw";
+  const floatingTabs = glass && tabs.length > 1;
+  const contentInset = floatingTabs ? tabsHeight + Spacing.md * 2 : 0;
   const showEmptyNoteCta =
     !active &&
     !editorFocused &&
@@ -273,6 +280,35 @@ export function NoteScreen({
     setSheet("actions");
   };
 
+  const tabBar = tabs.length > 1 && (
+    <View
+      style={floatingTabs ? styles.floatingTabs : styles.tabs}
+      onLayout={
+        floatingTabs
+          ? (event) => setTabsHeight(event.nativeEvent.layout.height)
+          : undefined
+      }
+    >
+      <PillTabs
+        labels={tabs.map((tab) =>
+          tab.type === "enhanced"
+            ? "Summary"
+            : tab.type === "raw"
+              ? "Memos"
+              : "Transcript",
+        )}
+        selectedIndex={selectedIndex}
+        onChange={(index) => {
+          void flush();
+          Keyboard.dismiss();
+          setEditorFocused(false);
+          const view = tabs[index];
+          if (view) setSelection({ sessionId: id, active, view });
+        }}
+      />
+    </View>
+  );
+
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.header}>
@@ -281,6 +317,7 @@ export function NoteScreen({
           icon="back"
           iconSize={22}
           onPress={() => void handleBack()}
+          variant="glass"
         />
         {!isLoading && data ? (
           <TextInput
@@ -310,32 +347,13 @@ export function NoteScreen({
           onPress={handleMoreActions}
           testID="note-actions"
           tone="muted"
+          variant="glass"
         />
       </View>
 
       {!isLoading && data && (
         <View key={data.id} style={styles.editor}>
-          {tabs.length > 1 && (
-            <View style={styles.tabs}>
-              <PillTabs
-                labels={tabs.map((tab) =>
-                  tab.type === "enhanced"
-                    ? "Summary"
-                    : tab.type === "raw"
-                      ? "Memos"
-                      : "Transcript",
-                )}
-                selectedIndex={selectedIndex}
-                onChange={(index) => {
-                  void flush();
-                  Keyboard.dismiss();
-                  setEditorFocused(false);
-                  const view = tabs[index];
-                  if (view) setSelection({ sessionId: id, active, view });
-                }}
-              />
-            </View>
-          )}
+          {!floatingTabs && tabBar}
           <NoteSummary
             sessionId={id}
             active={active}
@@ -346,6 +364,7 @@ export function NoteScreen({
             hasTranscript={transcriptState.data === true}
             audio={audio}
             onBeforeGenerate={() => flush(true)}
+            topInset={contentInset}
           />
           {current.type === "transcript" && (
             <SessionTranscript
@@ -367,9 +386,16 @@ export function NoteScreen({
                   />
                 )
               }
+              topInset={contentInset}
             />
           )}
-          <View style={[styles.editor, !showMemos && styles.hidden]}>
+          <View
+            style={[
+              styles.editor,
+              !showMemos && styles.hidden,
+              { paddingTop: contentInset },
+            ]}
+          >
             <NoteFiles sessionId={id} attachments={noteAttachments} />
             {data.document && !data.plainEditable && (
               <View style={styles.readOnlyChip}>
@@ -408,6 +434,18 @@ export function NoteScreen({
               />
             )}
           </View>
+          {floatingTabs && (
+            <>
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.scrollEdge,
+                  { height: Spacing.md + tabsHeight / 2 },
+                ]}
+              />
+              {tabBar}
+            </>
+          )}
         </View>
       )}
 
@@ -482,6 +520,19 @@ const useStyles = createStyleHook((Colors) => ({
     color: Colors.ink,
   },
   tabs: { marginHorizontal: Spacing.md, marginVertical: Spacing.md },
+  floatingTabs: {
+    position: "absolute",
+    top: Spacing.md,
+    left: Spacing.md,
+    right: Spacing.md,
+  },
+  scrollEdge: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    experimental_backgroundImage: `linear-gradient(to bottom, ${Colors.background} 0%, ${Colors.background} 40%, ${Colors.background}00 100%)`,
+  },
   hidden: { display: "none" },
   readOnlyChip: {
     flexDirection: "row",

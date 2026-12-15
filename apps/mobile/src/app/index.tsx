@@ -190,12 +190,14 @@ export default function HomeScreen() {
             icon="new-note"
             onPress={() => void createAndOpen()}
             testID="new-note"
+            variant="glass"
           />
           <IconButton
             accessibilityLabel="Search meetings"
             icon="search"
             onPress={() => setSearching(true)}
             testID="search-notes"
+            variant="glass"
           />
         </View>
       </View>

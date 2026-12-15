@@ -38,6 +38,7 @@ export function NoteSummary({
   hasTranscript,
   audio,
   onBeforeGenerate,
+  topInset = 0,
 }: {
   sessionId: string;
   active: boolean;
@@ -48,6 +49,7 @@ export function NoteSummary({
   hasTranscript: boolean;
   audio: ReturnType<typeof useNoteAudio>;
   onBeforeGenerate: () => Promise<void> | void;
+  topInset?: number;
 }) {
   const styles = useStyles();
   const router = useRouter();
@@ -148,7 +150,8 @@ export function NoteSummary({
   return (
     <ScrollView
       style={styles.summaryScroll}
-      contentContainerStyle={styles.summary}
+      contentContainerStyle={[styles.summary, { paddingTop: topInset }]}
+      scrollIndicatorInsets={{ top: topInset }}
     >
       {summary && (
         <View>

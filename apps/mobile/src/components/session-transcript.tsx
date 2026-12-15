@@ -13,6 +13,7 @@ export function SessionTranscript({
   sessionId,
   live,
   recordingDetails,
+  topInset = 0,
 }: {
   sessionId: string;
   live?: {
@@ -20,6 +21,7 @@ export function SessionTranscript({
     text: string;
   };
   recordingDetails?: ReactNode;
+  topInset?: number;
 }) {
   const styles = useStyles();
   const { segments, isLoading, error } = useSessionTranscripts(sessionId, true);
@@ -30,7 +32,8 @@ export function SessionTranscript({
     <FlatList
       ref={listRef}
       style={styles.list}
-      contentContainerStyle={styles.content}
+      contentContainerStyle={[styles.content, { paddingTop: topInset }]}
+      scrollIndicatorInsets={{ top: topInset }}
       data={segments}
       keyExtractor={(item) => item.id}
       onScroll={({

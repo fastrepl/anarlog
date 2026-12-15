@@ -405,7 +405,12 @@ export function ProScreen({
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <IconButton accessibilityLabel="Back" icon="back" onPress={onClose} />
+      <IconButton
+        accessibilityLabel="Back"
+        icon="back"
+        onPress={onClose}
+        variant="glass"
+      />
       <View style={styles.body}>
         <View style={styles.titleRow}>
           <Text style={styles.paywallTitle}>More with Anarlog Pro</Text>
