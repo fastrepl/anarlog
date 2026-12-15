@@ -635,6 +635,10 @@ msgstr "Also edited on another device"
 msgid "Always on Top"
 msgstr "Always on Top"
 
+#: src/product/pages.rs
+msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
 msgstr "An unexpected error occurred."
@@ -4738,6 +4742,14 @@ msgstr "Post the meeting summary to a channel you can access."
 msgid "Post to a channel"
 msgstr "Post to a channel"
 
+#: src/product/pages.rs
+msgid "Prepare a brief before meetings"
+msgstr "Prepare a brief before meetings"
+
+#: src/workspace/open_note/brief.rs
+msgid "Preparing a brief…"
+msgstr "Preparing a brief…"
+
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Preparing transcript..."
 msgstr "Preparing transcript..."
@@ -4993,6 +5005,10 @@ msgstr "Refresh calendars"
 #: src/session/components/note-input/template-picker.tsx
 msgid "Regenerate"
 msgstr "Regenerate"
+
+#: src/workspace/open_note.rs
+msgid "Regenerate brief"
+msgstr "Regenerate brief"
 
 #: src/chat/components/message/normal.tsx
 msgid "Regenerate message"

@@ -1442,7 +1442,7 @@ impl ApplicationView {
         self.writers_paused = true;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
-        self.cancel_brief_schedule();
+        self.cancel_brief_schedule(cx);
         let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
             .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
         let drain_chat = cx
@@ -1771,6 +1771,7 @@ impl ApplicationView {
                 cx,
             );
             editor.configure_attachments(self.editor_vault.clone(), cx);
+            editor.take_remote_revisions_when_blank();
             if self.writers_paused || self.closing {
                 editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
             }
@@ -2321,7 +2322,7 @@ impl ApplicationView {
         self.drain_timed_out = false;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();
-        self.cancel_brief_schedule();
+        self.cancel_brief_schedule(cx);
         let drain_summaries = crate::workspace::SummaryJobs::try_global(cx)
             .map(|jobs| jobs.update(cx, |jobs, cx| jobs.pause_all(cx)));
         let drain_chat = cx

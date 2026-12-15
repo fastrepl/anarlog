@@ -269,6 +269,10 @@ impl EditorModel {
         self.composition.is_some()
     }
 
+    pub fn has_history(&self) -> bool {
+        !self.undo.is_empty() || !self.redo.is_empty()
+    }
+
     pub fn replace(&mut self, range: Range<usize>, text: &str) -> EditResult<()> {
         self.replace_inner(range, text).map(|_| ())
     }

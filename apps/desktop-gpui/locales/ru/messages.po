@@ -595,6 +595,10 @@ msgstr ""
 msgid "Always on Top"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "An hour before a meeting, writes a short brief from related earlier notes, such as past meetings with the same people or the same recurring series. Your AI model receives the meeting's details and those notes."
+msgstr ""
+
 #: src/shared/control.tsx
 msgid "An unexpected error occurred."
 msgstr ""
@@ -4617,6 +4621,14 @@ msgstr ""
 msgid "Post to a channel"
 msgstr ""
 
+#: src/product/pages.rs
+msgid "Prepare a brief before meetings"
+msgstr ""
+
+#: src/workspace/open_note/brief.rs
+msgid "Preparing a brief…"
+msgstr ""
+
 #: src/session/components/outer-header/overflow/export-modal.tsx
 msgid "Preparing transcript..."
 msgstr ""
@@ -4855,6 +4867,10 @@ msgstr ""
 
 #: src/session/components/note-input/template-picker.tsx
 msgid "Regenerate"
+msgstr ""
+
+#: src/workspace/open_note.rs
+msgid "Regenerate brief"
 msgstr ""
 
 #: src/chat/components/message/normal.tsx

@@ -32,6 +32,7 @@ pub(crate) const GENERAL_SETTINGS_KEYS: &[&str] = &[
     "automatic_updates",
     "auto_join_scheduled_meetings",
     "auto_start_scheduled_meetings",
+    "auto_pre_meeting_brief",
     "auto_stop_meetings",
     "floating_bar_enabled",
     "show_app_in_dock",

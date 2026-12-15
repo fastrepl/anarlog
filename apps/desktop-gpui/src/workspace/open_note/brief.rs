@@ -30,6 +30,7 @@ use crate::{
         model::failure,
     },
     ui::theme::{Theme, radius},
+    workspace::automation_runner::{PreparingBrief, RunGuard, hold_pre_meeting_brief},
     workspace::calendar::parse_instant,
 };
 
@@ -48,7 +49,8 @@ const ERROR: &str = "Could not create the pre-meeting brief. Try again.";
 const EMPTY_MEMO_DOC: &str = r#"{"type":"doc","content":[{"type":"paragraph"}]}"#;
 
 /// Shipping's `useSessionCalendarEvent` (`SESSION_EVENT_MATCH`, `SESSION_EVENT_ORDER`).
-pub(super) const SESSION_EVENT_SQL: &str = "SELECT event.title, event.started_at, event.ended_at,
+pub(super) const SESSION_EVENT_SQL: &str =
+    "SELECT event.id, event.title, event.started_at, event.ended_at,
        event.is_all_day, event.location, event.description, event.participants_json
      FROM sessions AS session
      JOIN events AS event ON event.deleted_at IS NULL AND (event.id = session.event_id OR (
@@ -124,6 +126,7 @@ pub(super) struct PastNote {
 pub(super) struct Brief {
     /// The linked calendar event (`useSessionCalendarEvent`).
     event: Option<BriefEvent>,
+    event_id: Option<Arc<str>>,
     /// The note's title and people, briefed when there is no calendar event.
     fallback: BriefEvent,
     has_participants: bool,
@@ -137,6 +140,12 @@ impl Brief {
             Some(event) => should_show(event, now),
             None => self.has_participants,
         }) && !source_notes(&self.notes).is_empty()
+    }
+
+    fn upcoming(&self, now: DateTime<Utc>) -> bool {
+        self.event
+            .as_ref()
+            .is_some_and(|event| parse_instant(&event.started_at).is_some_and(|start| start > now))
     }
 }
 
@@ -160,6 +169,8 @@ struct ActiveBrief {
     editor: Entity<EditorPane>,
     cancellation: CancellationToken,
     last_written_body: Option<String>,
+    restore_body: String,
+    _run: RunGuard,
 }
 
 impl Drop for ActiveBrief {
@@ -188,6 +199,8 @@ impl BriefJob {
         &mut self,
         session: SessionId,
         editor: Entity<EditorPane>,
+        replacing: Option<String>,
+        run: RunGuard,
     ) -> (u64, CancellationToken) {
         self.next_generation = self.next_generation.wrapping_add(1);
         let generation = self.next_generation;
@@ -197,7 +210,11 @@ impl BriefJob {
             session,
             editor,
             cancellation: cancellation.clone(),
-            last_written_body: None,
+            restore_body: replacing
+                .clone()
+                .unwrap_or_else(|| EMPTY_MEMO_DOC.to_owned()),
+            last_written_body: replacing,
+            _run: run,
         });
         (generation, cancellation)
     }
@@ -314,7 +331,7 @@ async fn load_with_event(
             let explicit_event = if let Some(ref event_id) = event_id {
                 executor
                     .execute(
-                        "SELECT title, started_at, ended_at, is_all_day, location, description,
+                        "SELECT id, title, started_at, ended_at, is_all_day, location, description,
                                 participants_json
                          FROM events
                          WHERE id = ? AND deleted_at IS NULL
@@ -326,20 +343,24 @@ async fn load_with_event(
                     .map_err(failure)?
                     .into_iter()
                     .next()
-                    .map(|row| brief_event_from_row(&row))
             } else {
                 None
             };
-            let event = match explicit_event {
-                Some(event) => Some(event),
+            let event_row = match explicit_event {
+                Some(row) => Some(row),
                 None => executor
                     .execute(SESSION_EVENT_SQL.into(), vec![json!(session)])
                     .await
                     .map_err(failure)?
                     .into_iter()
-                    .next()
-                    .map(|row| brief_event_from_row(&row)),
+                    .next(),
             };
+            let event = event_row.as_ref().map(brief_event_from_row);
+            let event_id = event_row
+                .as_ref()
+                .and_then(|row| row["id"].as_str())
+                .filter(|id| !id.is_empty())
+                .map(Arc::from);
             let participants = executor
                 .execute(PARTICIPANTS_SQL.into(), vec![])
                 .await
@@ -415,6 +436,7 @@ async fn load_with_event(
             }
             Ok(Brief {
                 event,
+                event_id,
                 fallback,
                 has_participants,
                 notes: past_notes(&sessions, &participants, &summaries, &key_facts, &session.0),
@@ -562,6 +584,7 @@ pub(super) async fn load_for_event(
             Ok(Some(Brief {
                 fallback: brief_event.clone(),
                 event: Some(brief_event),
+                event_id: Some(event_id.clone()),
                 has_participants,
                 notes,
             }))
@@ -1942,13 +1965,18 @@ pub(in crate::workspace) async fn save_brief_if_empty(
             let live_now_sql = crate::workspace::calendar::LIVE_NOW_MS_SQL;
             if base.is_unsaved() {
                 let mut sql = String::from(
-                    "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, created_by, updated_by)
-                     SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, owner_user_id, owner_user_id
+                    "INSERT INTO session_documents (id, workspace_id, session_id, kind, body_format, body, generation_metadata_json, created_by, updated_by)
+                     SELECT ?, workspace_id, id, 'note', 'prosemirror_json', ?, json_object('pre_meeting_brief', ?), owner_user_id, owner_user_id
                      FROM sessions
                      WHERE id = ? AND deleted_at IS NULL
                        AND NOT EXISTS (SELECT 1 FROM session_documents WHERE session_id = sessions.id AND kind = 'note' AND deleted_at IS NULL)",
                 );
-                let mut params = vec![json!(base.id), json!(body), json!(base.session_id)];
+                let mut params = vec![
+                    json!(base.id),
+                    json!(body),
+                    json!(brief_marker(&body)),
+                    json!(base.session_id),
+                ];
                 if let Some((ref guard_event_id, ref guard_started_at)) = event_guard {
                     sql.push_str(
                         " AND EXISTS (SELECT 1 FROM events WHERE id = ? AND deleted_at IS NULL AND is_all_day = 0 AND started_at = ?)",
@@ -1965,6 +1993,7 @@ pub(in crate::workspace) async fn save_brief_if_empty(
                        kind = 'note',
                        body_format = excluded.body_format,
                        body = excluded.body,
+                       generation_metadata_json = excluded.generation_metadata_json,
                        updated_by = excluded.updated_by,
                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'),
                        deleted_at = NULL
@@ -1990,9 +2019,10 @@ pub(in crate::workspace) async fn save_brief_if_empty(
                 services.observe_document(&base.id, &base.session_id);
                 return Ok(BriefOutcome::Written);
             }
-            let mut sql = String::from(
+            let mut sql = format!(
                 "UPDATE session_documents
                  SET body = ?, body_format = 'prosemirror_json',
+                     generation_metadata_json = {BRIEF_MARKER_SQL},
                      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
                  WHERE id = ? AND session_id = ? AND body = ? AND body_format = ? AND updated_at = ?
                    AND deleted_at IS NULL
@@ -2000,6 +2030,7 @@ pub(in crate::workspace) async fn save_brief_if_empty(
             );
             let mut params = vec![
                 json!(body),
+                json!(brief_marker(&body)),
                 json!(base.id),
                 json!(base.session_id),
                 json!(base.body),
@@ -2057,9 +2088,32 @@ pub(crate) async fn prepare_brief_for_session(
         None,
         crm_filter,
         start_ms,
+        false,
         cancellation,
     )
     .await
+}
+
+async fn brief_language(runtime: &RuntimeHandle, auto_only: bool) -> Result<String> {
+    let settings = match crate::meeting::config::preferences(runtime).await {
+        Ok(settings) => Some(settings),
+        Err(_) if auto_only => return Err(ServiceError::Cancelled),
+        Err(_) => None,
+    };
+    if let Some(settings) = &settings
+        && (settings.value("intelligence_disabled") == &Value::Bool(true)
+            || auto_only && settings.value("auto_pre_meeting_brief") == &Value::Bool(false))
+    {
+        return Err(ServiceError::Cancelled);
+    }
+    let language = settings
+        .map(|settings| settings.text("ai_language"))
+        .unwrap_or_default();
+    Ok(if language.is_empty() {
+        "en".into()
+    } else {
+        language
+    })
 }
 
 async fn prepare_brief_for_session_inner(
@@ -2070,6 +2124,7 @@ async fn prepare_brief_for_session_inner(
     event_id: Option<Arc<str>>,
     crm_filter: &CrmSourceFilter,
     start_ms: Option<i64>,
+    auto_only: bool,
     cancellation: CancellationToken,
 ) -> Result<BriefOutcome> {
     if cancellation.is_cancelled() {
@@ -2126,15 +2181,7 @@ async fn prepare_brief_for_session_inner(
         }
         return Ok(BriefOutcome::SkippedNoContext);
     }
-    let language = crate::meeting::config::preferences(runtime)
-        .await
-        .map(|settings| settings.text("ai_language"))
-        .unwrap_or_default();
-    let language = if language.is_empty() {
-        "en".into()
-    } else {
-        language
-    };
+    let language = brief_language(runtime, auto_only).await?;
     let observe: StreamObserver = Arc::new(|_| {});
     let Some(markdown) = generate(
         ai,
@@ -2180,6 +2227,7 @@ pub(crate) async fn prepare_brief_for_event(
     viewer: Option<Arc<str>>,
     crm_filter: &CrmSourceFilter,
     start_ms: Option<i64>,
+    auto_only: bool,
     cancellation: CancellationToken,
 ) -> Result<(BriefOutcome, Option<SessionId>)> {
     if cancellation.is_cancelled() {
@@ -2208,6 +2256,7 @@ pub(crate) async fn prepare_brief_for_event(
             Some(event_id),
             crm_filter,
             start_ms,
+            auto_only,
             cancellation,
         )
         .await?;
@@ -2237,15 +2286,7 @@ pub(crate) async fn prepare_brief_for_event(
         }
         return Ok((BriefOutcome::SkippedNoContext, None));
     }
-    let language = crate::meeting::config::preferences(runtime)
-        .await
-        .map(|settings| settings.text("ai_language"))
-        .unwrap_or_default();
-    let language = if language.is_empty() {
-        "en".into()
-    } else {
-        language
-    };
+    let language = brief_language(runtime, auto_only).await?;
     let observe: StreamObserver = Arc::new(|_| {});
     let Some(markdown) = generate(
         ai,
@@ -2293,6 +2334,32 @@ pub(crate) async fn prepare_brief_for_event(
     })
 }
 
+pub(in crate::workspace) const BRIEF_MARKER_SQL: &str = "json_set(CASE WHEN json_valid(generation_metadata_json) THEN generation_metadata_json ELSE '{}' END, '$.pre_meeting_brief', ?)";
+
+pub(in crate::workspace) fn brief_marker(body: &str) -> String {
+    source_hash(body)
+}
+
+async fn mark_brief(runtime: &RuntimeHandle, session: SessionId, body: String) -> Result<()> {
+    runtime
+        .submit(move |services| async move {
+            services
+                .executor
+                .execute(
+                    format!(
+                        "UPDATE session_documents SET generation_metadata_json = {BRIEF_MARKER_SQL}
+                         WHERE session_id = ? AND kind = 'note' AND deleted_at IS NULL AND body = ?"
+                    ),
+                    vec![json!(brief_marker(&body)), json!(session), json!(body)],
+                )
+                .await
+                .map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await
+}
+
 fn markdown_body(markdown: &str) -> Option<String> {
     anlg_tiptap::md_to_tiptap_json(markdown)
         .ok()
@@ -2330,11 +2397,48 @@ impl NoteView {
                 .is_locked_by_other_than(EditorReadOnlyReason::BriefGenerating, cx)
     }
 
+    fn brief_preparing(&self, cx: &gpui::App) -> bool {
+        self.brief
+            .as_ref()
+            .and_then(|brief| brief.event_id.as_deref())
+            .is_some_and(|id| PreparingBrief::event(cx) == Some(id))
+    }
+
+    fn memo_holds_brief(&self) -> bool {
+        let (body, _) = &self.details.memo;
+        !body.is_empty() && self.details.memo_brief.as_deref() == Some(&*brief_marker(body))
+    }
+
+    pub(super) fn regenerate_brief_row(&self, cx: &gpui::App) -> Option<bool> {
+        (self.memo_holds_brief()
+            && self
+                .brief
+                .as_ref()
+                .is_some_and(|brief| brief.upcoming(Utc::now())))
+        .then(|| !self.brief_regenerable(cx))
+    }
+
+    fn brief_regenerable(&self, cx: &gpui::App) -> bool {
+        self.memo_holds_brief()
+            && self.brief_available(cx)
+            && self
+                .brief
+                .as_ref()
+                .is_some_and(|brief| brief.upcoming(Utc::now()))
+            && self.memo_editor().is_some_and(|editor| {
+                let editor = editor.read(cx);
+                !editor.is_dirty()
+                    && self.details.memo_brief.as_deref()
+                        == Some(&*brief_marker(editor.base_body()))
+            })
+    }
+
     /// Shipping's `useCreatePreMeetingBrief` `available`.
     fn brief_available(&self, cx: &gpui::App) -> bool {
         let pro = crate::product::account::is_pro(cx);
         self.mode == SessionMode::Inactive
             && !self.brief_job.is_generating()
+            && !self.brief_preparing(cx)
             && !self.is_writers_paused_or_closing()
             && !self.session_id().is_some_and(|id| NoteHolds::held(cx, id))
             && !self.memo_editor().is_some_and(|editor| {
@@ -2357,6 +2461,38 @@ impl NoteView {
         colors: Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        if self.brief_preparing(cx) {
+            let label = crate::i18n::t_resolved("Preparing a brief…", cx);
+            return Some(
+                div()
+                    .id("preparing-brief")
+                    .a11y_text(label.text)
+                    .a11y_language(label.locale)
+                    .mb_6()
+                    .ml(px(-12.))
+                    .h_8()
+                    .max_w_full()
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_color(colors.muted_foreground)
+                    .child(super::summary::pulse(
+                        icon("editor/SparkleIcon.svg", 16., colors.muted_foreground),
+                        "preparing-brief-pulse",
+                    ))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .font_weight(crate::ui::theme::MEDIUM)
+                            .child(SharedString::new_static(label.text)),
+                    )
+                    .into_any_element(),
+            );
+        }
         if !self.brief_available(cx) {
             return None;
         }
@@ -2449,30 +2585,51 @@ impl NoteView {
             BriefPhase::Generating(job) if &job.editor != editor => Some((
                 std::mem::replace(&mut job.editor, editor.clone()),
                 job.last_written_body.clone(),
+                job.restore_body.clone(),
             )),
             _ => None,
         };
-        if let Some((previous, preview)) = adopted {
+        if let Some((previous, preview, restore)) = adopted {
             if let Some(preview) = preview.as_deref() {
                 previous.update(cx, |editor, cx| {
-                    editor.clear_brief_preview(preview, EMPTY_MEMO_DOC, cx);
+                    editor.clear_brief_preview(preview, &restore, cx);
                 });
             }
             brief_editor(&previous, false, cx);
             brief_editor(editor, true, cx);
             if let Some(preview) = preview.as_deref() {
-                editor.update(cx, |editor, cx| {
-                    editor.set_brief_preview(None, preview, cx);
+                let installed = editor.update(cx, |editor, cx| {
+                    editor.set_brief_preview(Some(&restore), preview, cx)
                 });
+                if let BriefPhase::Generating(job) = &mut self.brief_job.phase {
+                    job.last_written_body =
+                        installed.or_else(|| (restore != EMPTY_MEMO_DOC).then_some(restore));
+                }
             }
         }
     }
 
-    /// Shipping's `createBrief` and `runPreMeetingBriefJob`.
     fn create_brief(&mut self, cx: &mut Context<Self>) {
-        if !self.brief_available(cx) {
+        if self.brief_available(cx) {
+            self.start_brief(None, cx);
+        }
+    }
+
+    pub(super) fn regenerate_brief(&mut self, cx: &mut Context<Self>) {
+        if !self.brief_regenerable(cx) {
             return;
         }
+        let Some(current) = self
+            .memo_editor()
+            .and_then(|editor| editor.read(cx).document_body())
+        else {
+            return;
+        };
+        self.start_brief(Some(current), cx);
+    }
+
+    /// Shipping's `createBrief` and `runPreMeetingBriefJob`.
+    fn start_brief(&mut self, replacing: Option<String>, cx: &mut Context<Self>) {
         let (Some(session), Some(brief), Some(editor), Some(services)) = (
             self.current.as_ref().map(|s| s.summary.id.clone()),
             self.brief.clone(),
@@ -2492,7 +2649,12 @@ impl NoteView {
             .event
             .clone()
             .unwrap_or_else(|| brief.fallback.clone());
-        let (generation, cancellation) = self.brief_job.start(session.clone(), editor.clone());
+        let Some(run) = hold_pre_meeting_brief(&session) else {
+            return;
+        };
+        let (generation, cancellation) =
+            self.brief_job
+                .start(session.clone(), editor.clone(), replacing, run);
         let job_cancel = cancellation.clone();
         brief_editor(&editor, true, cx);
         cx.notify();
@@ -2649,19 +2811,18 @@ impl NoteView {
         let Some(job) = self.brief_job.active_mut(generation) else {
             return false;
         };
-        job.editor.update(cx, |editor, cx| {
+        let saved = job.editor.update(cx, |editor, cx| {
             if flush {
                 if editor.commit_brief_content(
                     job.last_written_body.as_deref(),
-                    EMPTY_MEMO_DOC,
+                    &job.restore_body,
                     &body,
                     cx,
                 ) {
                     job.last_written_body = editor.document_body();
-                    drop(editor.flush());
-                    true
+                    Some(editor.flush())
                 } else {
-                    false
+                    None
                 }
             } else {
                 if let Some(written) =
@@ -2669,9 +2830,23 @@ impl NoteView {
                 {
                     job.last_written_body = Some(written);
                 }
-                false
+                None
             }
-        })
+        });
+        let Some(saved) = saved else {
+            return false;
+        };
+        if let Some(body) = job.last_written_body.clone() {
+            let runtime = self.runtime.clone();
+            cx.background_executor()
+                .spawn(async move {
+                    if matches!(saved.await, Ok(Ok(()))) {
+                        crate::log_err!(mark_brief(&runtime, session, body).await);
+                    }
+                })
+                .detach();
+        }
+        true
     }
 }
 
@@ -2761,6 +2936,7 @@ impl NoteView {
         });
         self.brief = Some(Arc::new(Brief {
             event: None,
+            event_id: None,
             fallback: BriefEvent {
                 title: "Pricing sync".into(),
                 started_at: String::new(),
@@ -2793,7 +2969,7 @@ fn finish_aborted_brief(job: ActiveBrief, rollback: bool, cx: &mut gpui::App) {
     job.cancellation.cancel();
     if rollback && let Some(preview) = job.last_written_body.as_deref() {
         job.editor.update(cx, |editor, cx| {
-            editor.clear_brief_preview(preview, EMPTY_MEMO_DOC, cx);
+            editor.clear_brief_preview(preview, &job.restore_body, cx);
         });
     }
     brief_editor(&job.editor, false, cx);
@@ -3070,6 +3246,7 @@ mod tests {
 
         let upcoming = Arc::new(Brief {
             event: None,
+            event_id: None,
             fallback: BriefEvent {
                 title: "Pricing sync".into(),
                 started_at: String::new(),
@@ -3459,6 +3636,86 @@ mod tests {
         block_on(runtime.shutdown()).unwrap();
     }
 
+    struct MemoNote<'a> {
+        _directory: tempfile::TempDir,
+        runtime: RuntimeHandle,
+        open: desktop_runtime::OpenSession,
+        note: Entity<NoteView>,
+        memo: Entity<EditorPane>,
+        cx: &'a mut gpui::VisualTestContext,
+    }
+
+    fn memo_note<'a>(
+        cx: &'a mut gpui::TestAppContext,
+        provider: Arc<dyn crate::meeting::ai::ProviderAdapter>,
+        database: &str,
+    ) -> MemoNote<'a> {
+        use futures::executor::block_on;
+
+        use crate::contracts::{EditorInit, LaneContext};
+
+        cx.executor().allow_parking();
+        cx.update(crate::ui::theme::UiFonts::init);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join(database),
+        })
+        .unwrap();
+        block_on(ready.receive()).unwrap();
+        let open = block_on(
+            runtime
+                .create_note("Pricing sync".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let approvals = crate::meeting::tools::Approvals::default();
+        let ai_services = AiViewServices {
+            ai: Arc::new(
+                AiServices::new(
+                    runtime.clone(),
+                    Arc::new(move |_| {
+                        let provider = provider.clone();
+                        Box::pin(async move { Ok(provider) })
+                    }),
+                    crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None),
+                    Arc::new(|_| false),
+                )
+                .unwrap(),
+            ),
+            context: crate::meeting::context::resolver(runtime.clone()),
+            approvals,
+        };
+        cx.update(|cx| cx.set_global(ai_services));
+
+        let (note, cx) =
+            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
+        let init = EditorInit {
+            session_id: open.summary.id.clone(),
+            document: open.note.clone().unwrap(),
+            return_focus: cx.update(|_, cx| cx.focus_handle()),
+        };
+        let lane = LaneContext {
+            runtime: runtime.clone(),
+        };
+        let memo = cx.update(|window, cx| cx.new(|cx| EditorPane::new(lane, init, window, cx)));
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if memo.read_with(cx, |editor, _| editor.is_pristine()) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        MemoNote {
+            _directory: directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        }
+    }
+
     #[gpui::test]
     fn streaming_brief_preview_preserves_memo_undo_history_across_abort_and_commit(
         cx: &mut gpui::TestAppContext,
@@ -3467,7 +3724,6 @@ mod tests {
 
         use futures::executor::block_on;
 
-        use crate::contracts::{EditorInit, LaneContext};
         use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
 
         struct ControlledBriefProvider {
@@ -3488,73 +3744,18 @@ mod tests {
             }
         }
 
-        cx.executor().allow_parking();
-        cx.update(crate::ui::theme::UiFonts::init);
-        let directory = tempfile::tempdir().unwrap();
-        let (runtime, ready) = RuntimeHandle::start(desktop_runtime::Profile {
-            database: directory.path().join("brief-undo-history.sqlite"),
-        })
-        .unwrap();
-        block_on(ready.receive()).unwrap();
-        let open = block_on(
-            runtime
-                .create_note("Pricing sync".into())
-                .unwrap()
-                .receive(),
-        )
-        .unwrap();
-        let session = open.summary.id.clone();
-
         let provider = Arc::new(ControlledBriefProvider {
             senders: Mutex::new(Vec::new()),
         });
-        let provider_handle = provider.clone();
-        let approvals = crate::meeting::tools::Approvals::default();
-        let ai_services = AiViewServices {
-            ai: Arc::new(
-                AiServices::new(
-                    runtime.clone(),
-                    Arc::new(move |_| {
-                        let provider = provider_handle.clone();
-                        Box::pin(async move { Ok(provider as Arc<dyn ProviderAdapter>) })
-                    }),
-                    crate::meeting::tools::executor(runtime.clone(), approvals.clone(), None),
-                    Arc::new(|_| false),
-                )
-                .unwrap(),
-            ),
-            context: crate::meeting::context::resolver(runtime.clone()),
-            approvals,
-        };
-        cx.update(|cx| cx.set_global(ai_services));
-
-        let (note, cx) =
-            cx.add_window_view(|window, cx| NoteView::new(runtime.clone(), window, cx));
-        let init = EditorInit {
-            session_id: session.clone(),
-            document: open.note.clone().unwrap(),
-            return_focus: cx.update(|_, cx| cx.focus_handle()),
-        };
-        let runtime_clone = runtime.clone();
-        let memo = cx.update(|window, cx| {
-            cx.new(|cx| {
-                EditorPane::new(
-                    LaneContext {
-                        runtime: runtime_clone,
-                    },
-                    init,
-                    window,
-                    cx,
-                )
-            })
-        });
-        for _ in 0..400 {
-            cx.run_until_parked();
-            if memo.read_with(cx, |editor, _| editor.is_pristine()) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(cx, provider.clone(), "brief-undo-history.sqlite");
+        let session = open.summary.id.clone();
 
         let flush_clean = |memo: &Entity<EditorPane>, cx: &mut gpui::VisualTestContext| {
             block_on(memo.update(cx, |editor, _| editor.flush()))
@@ -3703,6 +3904,291 @@ mod tests {
         );
 
         flush_clean(&memo, cx);
+        drop((memo, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn a_regeneration_lands_in_a_memo_reopened_before_it_loads(cx: &mut gpui::TestAppContext) {
+        use std::sync::Mutex;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::channel::mpsc::UnboundedSender;
+        use futures::executor::block_on;
+
+        use crate::contracts::{EditorInit, LaneContext};
+        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
+
+        type Held = Arc<Mutex<Option<UnboundedSender<Result<ProviderEvent>>>>>;
+        struct HeldSecondProvider(AtomicUsize, Held);
+
+        impl ProviderAdapter for HeldSecondProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
+            > {
+                let (tx, rx) = futures::channel::mpsc::unbounded();
+                if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                        r#"{"opener": "Confirm pricing", "bullets": ["Brief number 1", "Legal review open", "Confirm budget"]}"#.to_owned(),
+                    )));
+                } else {
+                    let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+                        r#"{"opener": "Confirm final pricing"#.to_owned(),
+                    )));
+                    *self.1.lock().unwrap() = Some(tx);
+                }
+                Box::pin(async move { Ok(rx.boxed()) })
+            }
+        }
+
+        let held: Held = Arc::default();
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(
+            cx,
+            Arc::new(HeldSecondProvider(AtomicUsize::new(0), held.clone())),
+            "brief-reopen.sqlite",
+        );
+        let session = open.summary.id.clone();
+        let wait = |cx: &mut gpui::VisualTestContext,
+                    what: &str,
+                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let executor = cx.executor();
+            crate::test_support::wait_until(executor, what, || done(cx));
+        };
+        let body_of = |editor: &Entity<EditorPane>, cx: &mut gpui::VisualTestContext| {
+            editor.read_with(cx, |editor, _| editor.document_body().unwrap_or_default())
+        };
+        note.update(cx, |note, cx| {
+            note.show(open, cx);
+            note.set_content(&session, memo.clone().into(), cx);
+        });
+        wait(cx, "the brief inputs to load", &|cx| {
+            note.read_with(cx, |note, _| note.brief_loaded_for_test())
+        });
+        note.update(cx, |note, cx| note.start_test_brief(cx));
+        wait(cx, "the first brief to save", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            })
+        });
+        note.update(cx, |note, _| {
+            let mut brief = (**note.brief.as_ref().unwrap()).clone();
+            let mut event = brief.fallback.clone();
+            event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+            brief.event = Some(event);
+            brief.event_id = Some("ev-upcoming".into());
+            note.brief = Some(Arc::new(brief));
+        });
+
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        wait(cx, "the regeneration preview", &|cx| {
+            body_of(&memo, cx).contains("Confirm final pricing")
+        });
+        let saved = block_on(
+            runtime
+                .open_session(session.clone(), desktop_runtime::CancellationToken::new())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let reopened = cx.update(|window, cx| {
+            let init = EditorInit {
+                session_id: session.clone(),
+                document: saved.note.unwrap(),
+                return_focus: cx.focus_handle(),
+            };
+            let lane = LaneContext {
+                runtime: runtime.clone(),
+            };
+            cx.new(|cx| EditorPane::new(lane, init, window, cx))
+        });
+        assert!(reopened.read_with(cx, |editor, _| editor.document_body().is_none()));
+        note.update(cx, |note, cx| {
+            note.set_content(&session, reopened.clone().into(), cx)
+        });
+        wait(cx, "the reopened memo to load", &|cx| {
+            body_of(&reopened, cx).contains("Brief number 1")
+        });
+
+        let tx = held.lock().unwrap().take().unwrap();
+        let _ = tx.unbounded_send(Ok(ProviderEvent::Text(
+            r#"", "bullets": ["Brief number 2", "Legal review open", "Confirm budget"]}"#
+                .to_owned(),
+        )));
+        drop(tx);
+        wait(cx, "the regenerated brief to save", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.details.memo.0.contains("Brief number 2")
+            })
+        });
+        assert!(body_of(&reopened, cx).contains("Brief number 2"));
+        drop((memo, reopened, note));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
+    fn regenerate_replaces_only_an_untouched_brief_and_a_scheduled_brief_hides_the_button(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use futures::executor::block_on;
+
+        use crate::meeting::ai::{ProviderAdapter, ProviderEvent, Request};
+        use crate::workspace::automation_runner::PreparingBrief;
+
+        struct NumberedProvider(AtomicUsize);
+
+        impl ProviderAdapter for NumberedProvider {
+            fn stream(
+                &self,
+                _request: Request,
+            ) -> futures::future::BoxFuture<
+                'static,
+                Result<futures::stream::BoxStream<'static, Result<ProviderEvent>>>,
+            > {
+                let call = self.0.fetch_add(1, Ordering::SeqCst) + 1;
+                let reply = format!(
+                    r#"{{"opener": "Confirm pricing", "bullets": ["Brief number {call}", "Legal review open", "Confirm budget"]}}"#
+                );
+                Box::pin(async move {
+                    Ok(futures::stream::iter(vec![Ok(ProviderEvent::Text(reply))]).boxed())
+                })
+            }
+        }
+
+        let provider = Arc::new(NumberedProvider(AtomicUsize::new(0)));
+        let MemoNote {
+            _directory,
+            runtime,
+            open,
+            note,
+            memo,
+            cx,
+        } = memo_note(cx, provider.clone(), "brief-regenerate.sqlite");
+        let session = open.summary.id.clone();
+        let wait = |cx: &mut gpui::VisualTestContext,
+                    what: &str,
+                    done: &dyn Fn(&mut gpui::VisualTestContext) -> bool| {
+            let executor = cx.executor();
+            crate::test_support::wait_until(executor, what, || done(cx));
+        };
+        note.update(cx, |note, cx| {
+            note.show(open, cx);
+            note.set_content(&session, memo.clone().into(), cx);
+        });
+        wait(cx, "the brief inputs to load", &|cx| {
+            note.read_with(cx, |note, _| note.brief_loaded_for_test())
+        });
+        let regenerate_row = |cx: &mut gpui::VisualTestContext| {
+            note.read_with(cx, |note, cx| {
+                note.menu_items(cx)
+                    .into_iter()
+                    .find(|item| item.action == super::super::MenuAction::RegenerateBrief)
+                    .map(|item| item.disabled)
+            })
+        };
+
+        note.update(cx, |note, cx| note.start_test_brief(cx));
+        wait(cx, "the first brief", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            })
+        });
+        assert!(memo.read_with(cx, |editor, _| {
+            editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("Brief number 1")
+        }));
+        assert_eq!(regenerate_row(cx), None);
+        let link_upcoming_event = |cx: &mut gpui::VisualTestContext| {
+            note.update(cx, |note, _| {
+                let mut brief = (**note.brief.as_ref().unwrap()).clone();
+                let mut event = brief.fallback.clone();
+                event.started_at = (Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
+                brief.event = Some(event);
+                brief.event_id = Some("ev-upcoming".into());
+                note.brief = Some(Arc::new(brief));
+            })
+        };
+        link_upcoming_event(cx);
+        assert_eq!(regenerate_row(cx), Some(false));
+
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        wait(cx, "the regenerated brief", &|cx| {
+            note.read_with(cx, |note, _| {
+                !note.brief_generating() && note.memo_holds_brief()
+            }) && note.read_with(cx, |note, _| note.details.memo.0.contains("Brief number 2"))
+        });
+        assert!(!memo.read_with(cx, |editor, _| {
+            editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("Brief number 1")
+        }));
+        let marked = note.read_with(cx, |note, _| {
+            (note.details.memo.clone(), note.details.memo_brief.clone())
+        });
+
+        let edited = json!({
+            "type": "doc",
+            "content": [{"type": "paragraph", "content": [{"type": "text", "text": "My own agenda"}]}]
+        })
+        .to_string();
+        memo.update(cx, |editor, cx| editor.replace_content(&edited, cx));
+        block_on(memo.update(cx, |editor, _| editor.flush()))
+            .unwrap()
+            .unwrap();
+        wait(cx, "the edit to save", &|cx| {
+            note.read_with(cx, |note, _| !note.memo_holds_brief())
+                && memo.read_with(cx, |editor, _| {
+                    !editor.is_dirty() && editor.base_body().contains("My own agenda")
+                })
+        });
+        link_upcoming_event(cx);
+        assert_eq!(regenerate_row(cx), None);
+
+        note.update(cx, |note, _| {
+            (note.details.memo, note.details.memo_brief) = marked.clone();
+        });
+        assert_eq!(regenerate_row(cx), Some(true));
+        note.update(cx, |note, cx| note.regenerate_brief(cx));
+        cx.run_until_parked();
+        assert_eq!(provider.0.load(Ordering::SeqCst), 2);
+        assert!(memo.read_with(cx, |editor, _| {
+            editor
+                .document_body()
+                .unwrap_or_default()
+                .contains("My own agenda")
+        }));
+
+        note.update(cx, |note, cx| assert!(note.brief_available(cx)));
+        let notified = std::rc::Rc::new(std::cell::Cell::new(0));
+        let _observer = cx.update(|_, cx| {
+            let notified = notified.clone();
+            cx.observe(&note, move |_, _| notified.set(notified.get() + 1))
+        });
+        cx.update(|_, cx| PreparingBrief::set(Some("ev-upcoming".into()), cx));
+        cx.run_until_parked();
+        assert!(notified.get() > 0);
+        note.update(cx, |note, cx| {
+            assert!(note.brief_preparing(cx));
+            assert!(!note.brief_available(cx));
+            PreparingBrief::set(None, cx);
+            assert!(note.brief_available(cx));
+        });
+
         drop((memo, note));
         block_on(runtime.shutdown()).unwrap();
     }
