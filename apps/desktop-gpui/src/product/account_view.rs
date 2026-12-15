@@ -551,13 +551,13 @@ impl ProductPane {
                 }
             }
             "plan" => {
-                let seat = account.workspace_tier().is_some();
+                let referrals = account.earns_referral_months();
                 body()
                     .when(!signed_in, |view| {
                         view.child(self.account(&account, colors, cx))
                     })
                     .child(self.billing(&account, colors, cx))
-                    .when(!seat, |view| {
+                    .when(referrals, |view| {
                         view.child(self.page_links(
                             "Earn free months",
                             &[("referrals", "Invite friends")],

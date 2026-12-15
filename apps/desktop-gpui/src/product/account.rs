@@ -230,11 +230,19 @@ impl Account {
     }
 
     /// Whether Plan and billing has a plan change to offer: on Free, in a personal trial, or once
-    /// it has ended. A workspace seat or a paid personal plan has nothing to compare.
+    /// it has ended. A workspace seat or a paid personal plan has nothing to compare, and neither
+    /// is known until the workspaces have loaded.
     pub fn can_change_plan(&self, now: i64) -> bool {
         let billing = self.billing(now);
-        self.workspace_tier().is_none()
+        self.workspaces.is_some()
+            && self.workspace_tier().is_none()
             && (!billing.is_paid || billing.is_trialing || billing.is_paused)
+    }
+
+    /// Whether Plan and billing offers free months for invites: signed out, or signed in
+    /// without a paid workspace seat once the workspaces have loaded.
+    pub fn earns_referral_months(&self) -> bool {
+        (!self.signed_in() || self.workspaces.is_some()) && self.workspace_tier().is_none()
     }
 
     /// Personal trials are offered only to unpaid accounts outside paid workspaces.
@@ -475,6 +483,9 @@ mod tests {
         }
         let seat = signed_in(Claims::default(), vec![workspace(WorkspaceTier::Team)]);
         assert!(!seat.can_change_plan(NOW));
+        assert!(!seat.earns_referral_months());
+        assert!(signed_in(Claims::default(), vec![]).earns_referral_months());
+        assert!(Account::default().earns_referral_months());
         assert_eq!(
             seat.paid_workspace()
                 .map(|workspace| workspace.name.as_ref()),
@@ -495,6 +506,8 @@ mod tests {
         };
         assert_eq!(loading.tier(NOW), None);
         assert!(!loading.can_start_trial(NOW));
+        assert!(!loading.can_change_plan(NOW));
+        assert!(!loading.earns_referral_months());
     }
 
     #[test]
