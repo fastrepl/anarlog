@@ -820,6 +820,18 @@ msgstr "Apply to memo"
 msgid "Apply to summary"
 msgstr "Apply to summary"
 
+#: src/product/cloud/sync_view.rs
+msgid "Approval cancelled"
+msgstr "Approval cancelled"
+
+#: src/product/cloud/sync_view.rs
+msgid "Approval denied"
+msgstr "Approval denied"
+
+#: src/product/cloud/sync_view.rs
+msgid "Approval was interrupted"
+msgstr "Approval was interrupted"
+
 #: src/session-sharing/access-management.tsx
 msgid "Approve"
 msgstr "Approve"
@@ -827,6 +839,10 @@ msgstr "Approve"
 #: src/settings/general/camera-watermark.tsx
 msgid "Approve Anarlog Camera in System Settings under Login Items & Extensions."
 msgstr "Approve Anarlog Camera in System Settings under Login Items & Extensions."
+
+#: src/product/cloud/sync_view.rs
+msgid "Approve from another device"
+msgstr "Approve from another device"
 
 #: src/product/pages.rs
 msgid "Apps to ignore"
@@ -1209,6 +1225,11 @@ msgstr "Chat"
 msgid "Chat history"
 msgstr "Chat history"
 
+#. placeholder {0}: grouped(&approval.code)
+#: src/product/cloud/sync_view.rs
+msgid "Check that your other device shows {0}, then approve it there."
+msgstr "Check that your other device shows {0}, then approve it there."
+
 #: src/settings/team/index.tsx
 msgid "Checking availability…"
 msgstr "Checking availability…"
@@ -1407,6 +1428,10 @@ msgstr "CLI & MCP"
 msgid "Click here, then use your dictation shortcut."
 msgstr "Click here, then use your dictation shortcut."
 
+#: src/product/cloud/sync_view.rs
+msgid "Clipboard copies clear after 60 seconds when supported."
+msgstr "Clipboard copies clear after 60 seconds when supported."
+
 #: src/shared/ui/resource-list/preview-header.tsx
 msgid "Clone"
 msgstr "Clone"
@@ -1486,6 +1511,10 @@ msgstr "Cloud sync resumes after this meeting finishes processing."
 #: src/settings/sync/index.tsx
 msgid "Cloud sync resumes when the current activity finishes."
 msgstr "Cloud sync resumes when the current activity finishes."
+
+#: src/product/cloud/sync_view.rs
+msgid "Codes match"
+msgstr "Codes match"
 
 #: src/session-sharing/comments.tsx
 msgid "Collaborator"
@@ -2366,6 +2395,10 @@ msgstr "Discard"
 msgid "Disconnect"
 msgstr "Disconnect"
 
+#: src/product/cloud/sync_view.rs
+msgid "Disconnect another device below. This device will continue automatically."
+msgstr "Disconnect another device below. This device will continue automatically."
+
 #: src/settings/todo/github.tsx
 msgid "Disconnect private repo access."
 msgstr "Disconnect private repo access."
@@ -3155,6 +3188,10 @@ msgstr "Install"
 #: src/settings/sync/index.tsx
 msgid "Install Anarlog and sign in with this account on the new device. Keep this device online and the new device will connect automatically."
 msgstr "Install Anarlog and sign in with this account on the new device. Keep this device online and the new device will connect automatically."
+
+#: src/product/cloud/sync_view.rs
+msgid "Install Anarlog and sign in with this account on the new device. This device will ask you to approve it after you check that both show the same code."
+msgstr "Install Anarlog and sign in with this account on the new device. This device will ask you to approve it after you check that both show the same code."
 
 #: src/settings/developers/skills.tsx
 msgid "Install to all agents"
@@ -5172,6 +5209,10 @@ msgstr "Retry Google Drive export"
 msgid "Retry setup"
 msgstr "Retry setup"
 
+#: src/product/cloud/sync_view.rs
+msgid "Review"
+msgstr "Review"
+
 #: src/session/components/pending-proposals-banner.tsx
 msgid "Review memo"
 msgstr "Review memo"
@@ -6564,6 +6605,10 @@ msgstr "Trigger"
 msgid "Try again"
 msgstr "Try again"
 
+#: src/product/cloud/sync_view.rs
+msgid "Try again to get a new code."
+msgstr "Try again to get a new code."
+
 #: src/settings/dictation.tsx
 msgid "Try dictation"
 msgstr "Try dictation"
@@ -6939,6 +6984,14 @@ msgstr "Wait until the transcript and note are complete."
 msgid "Waiting for an existing device"
 msgstr "Waiting for an existing device"
 
+#: src/product/cloud/sync_view.rs
+msgid "Waiting for approval"
+msgstr "Waiting for approval"
+
+#: src/product/cloud/sync_view.rs
+msgid "Waiting for approval on a device that's already syncing."
+msgstr "Waiting for approval on a device that's already syncing."
+
 #: src/settings/ai/llm/subscriptions/connect.tsx
 msgid "Waiting for authorization in your browser…"
 msgstr "Waiting for authorization in your browser…"
@@ -7087,6 +7140,11 @@ msgstr "You can undo this action for a short time."
 msgid "You can use up to three example summaries."
 msgstr "You can use up to three example summaries."
 
+#. placeholder {0}: grouped(&approval.code)
+#: src/product/cloud/sync_view.rs
+msgid "You confirmed {0}. Approve this device on your other device to finish."
+msgstr "You confirmed {0}. Approve this device on your other device to finish."
+
 #: src/onboarding/account/after-login.tsx
 msgid "You have an active plan"
 msgstr "You have an active plan"
@@ -7188,6 +7246,10 @@ msgstr "Your notes remain available locally. Anarlog will keep retrying."
 #: src/settings/sync/index.tsx
 msgid "Your notes remain available locally. Try again in a moment."
 msgstr "Your notes remain available locally. Try again in a moment."
+
+#: src/product/cloud/sync_view.rs
+msgid "Your other device denied this request."
+msgstr "Your other device denied this request."
 
 #: src/product/providers.rs
 msgid "Your own providers"
