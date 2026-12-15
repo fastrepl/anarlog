@@ -1454,14 +1454,7 @@ pub async fn resolve_with_endpoints(
     secret: String,
     endpoints: &OAuthEndpoints,
 ) -> Result<String> {
-    if !is_oauth_provider(provider) {
-        return Ok(secret);
-    }
-    let Some(credential) = parse(&secret) else {
-        return Ok(secret);
-    };
-    let now = now_ms();
-    if is_fresh_credential(&credential, now) {
+    if !needs_refresh(provider, &secret) {
         return Ok(secret);
     }
     // The provider rotates the refresh token once it accepts the request, so a refresh runs to
@@ -1476,6 +1469,30 @@ pub async fn resolve_with_endpoints(
         })?
         .receive()
         .await
+}
+
+pub async fn resolve_in_service(
+    services: &ProviderServices,
+    runtime_services: &desktop_runtime::Services,
+    provider: &str,
+    secret: String,
+    endpoints: &OAuthEndpoints,
+) -> Result<String> {
+    if !needs_refresh(provider, &secret) {
+        return Ok(secret);
+    }
+    desktop_runtime::shielded(refresh_stored_credential(
+        services,
+        runtime_services,
+        provider,
+        endpoints,
+    ))
+    .await
+}
+
+fn needs_refresh(provider: &str, secret: &str) -> bool {
+    is_oauth_provider(provider)
+        && parse(secret).is_some_and(|credential| !is_fresh_credential(&credential, now_ms()))
 }
 
 async fn refresh_stored_credential(
@@ -4345,6 +4362,69 @@ mod tests {
             .unwrap();
         assert_eq!(stored.refresh, "refresh-2");
         assert_eq!(stored.access, "access-2");
+    }
+
+    #[tokio::test]
+    async fn refreshes_from_every_busy_service_slot_do_not_wait_for_another_slot() {
+        let server = MockServer::start().await;
+        let endpoints = mock_endpoints(&server);
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, ready) = desktop_runtime::RuntimeHandle::start(desktop_runtime::Profile {
+            database: directory.path().join("library.sqlite"),
+        })
+        .unwrap();
+        ready.receive().await.unwrap();
+        let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> = Default::default();
+        let services = memory_services(&runtime, &secrets);
+        let expired = expired_claude_credential();
+        secrets
+            .lock()
+            .unwrap()
+            .insert((ProviderKind::Llm, "claude".into()), expired.clone());
+        Mock::given(method("POST"))
+            .and(path("/v1/oauth/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "access_token": "access-2",
+                "refresh_token": "refresh-2",
+                "expires_in": 28800
+            })))
+            .mount(&server)
+            .await;
+
+        let every_slot_busy = Arc::new(tokio::sync::Barrier::new(4));
+        let replies = (0..4)
+            .map(|_| {
+                let (services, endpoints, expired, every_slot_busy) = (
+                    services.clone(),
+                    endpoints.clone(),
+                    expired.clone(),
+                    every_slot_busy.clone(),
+                );
+                runtime
+                    .service(move |runtime_services| async move {
+                        every_slot_busy.wait().await;
+                        resolve_in_service(
+                            &services,
+                            &runtime_services,
+                            "claude",
+                            expired,
+                            &endpoints,
+                        )
+                        .await
+                    })
+                    .unwrap()
+                    .receive()
+            })
+            .collect::<Vec<_>>();
+        let resolved =
+            tokio::time::timeout(Duration::from_secs(20), futures::future::join_all(replies))
+                .await
+                .expect("refreshes waited for a service slot their own jobs hold");
+        for credential in resolved {
+            assert_eq!(parse(&credential.unwrap()).unwrap().access, "access-2");
+        }
+
+        runtime.shutdown().await.unwrap();
     }
 
     #[tokio::test]
