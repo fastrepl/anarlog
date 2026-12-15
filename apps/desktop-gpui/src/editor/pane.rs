@@ -251,6 +251,7 @@ pub struct EditorPane {
     external_mention_provider: bool,
     mention_cancel: Option<CancellationToken>,
     focused: bool,
+    takes_remote_when_blank: bool,
     /// Derived read-only flag: true whenever any lock reason is active, the document was
     /// remotely deleted, or a deletion holds the note.
     pub(super) read_only: bool,
@@ -555,6 +556,7 @@ impl EditorPane {
             external_mention_provider: false,
             mention_cancel: None,
             focused: false,
+            takes_remote_when_blank: false,
             caret,
             read_only,
             read_only_locks: {
@@ -925,6 +927,7 @@ impl EditorPane {
             external_mention_provider: false,
             mention_cancel: None,
             focused: true,
+            takes_remote_when_blank: false,
             caret,
             read_only,
             read_only_locks: EditorReadOnlyLocks::empty(),
@@ -3463,6 +3466,10 @@ impl EditorPane {
         }
     }
 
+    pub fn take_remote_revisions_when_blank(&mut self) {
+        self.takes_remote_when_blank = true;
+    }
+
     pub fn configure_attachments(&mut self, vault: std::path::PathBuf, cx: &mut Context<Self>) {
         let service = super::AttachmentService::new(self.context.runtime.clone(), vault);
         self.set_attachment_service(service, cx);
@@ -5076,7 +5083,7 @@ impl EditorPane {
     }
 
     fn defers_external_revision(&self) -> bool {
-        self.focused
+        (self.focused && !(self.takes_remote_when_blank && self.is_pristine()))
             || self.is_dirty()
             || self.link_input.is_some()
             || self.model.as_ref().is_some_and(EditorModel::composing)

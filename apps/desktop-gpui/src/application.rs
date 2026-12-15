@@ -1771,6 +1771,7 @@ impl ApplicationView {
                 cx,
             );
             editor.configure_attachments(self.editor_vault.clone(), cx);
+            editor.take_remote_revisions_when_blank();
             if self.writers_paused || self.closing {
                 editor.lock_read_only(crate::editor::EditorReadOnlyReason::WritersPaused, cx);
             }

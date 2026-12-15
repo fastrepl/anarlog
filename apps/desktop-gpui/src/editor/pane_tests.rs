@@ -1578,6 +1578,46 @@ fn link_editor_defers_remote_reload_and_modifier_click_hits_last_glyph_and_hard_
 }
 
 #[gpui::test]
+fn focused_blank_editor_takes_a_remote_revision_but_focused_text_defers_it(
+    cx: &mut TestAppContext,
+) {
+    let (fixture, cx) = fixture(cx, vec![json!({"type": "paragraph"})]);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |e, _| e.take_remote_revisions_when_blank());
+    let remote = |editor: &Entity<EditorPane>, cx: &mut VisualTestContext, at: &str, text: &str| {
+        let mut snapshot = editor.read_with(cx, |e, _| e.init.document.clone());
+        snapshot.observed_seq = None;
+        snapshot.updated_at = at.into();
+        snapshot.body = json!({"type": "doc", "content": [paragraph(text)]})
+            .to_string()
+            .into();
+        snapshot
+    };
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    editor.update_in(cx, |e, window, cx| e.focus.focus(window, cx));
+    frame(cx);
+
+    let brief = remote(&editor, cx, "2099-01-01T00:00:01.000Z", "Prepared brief");
+    editor.update_in(cx, |e, window, cx| {
+        e.apply_external_revision(brief, window, cx)
+    });
+    settle(cx, |cx| texts(&editor, cx) == ["Prepared brief"]);
+    assert_eq!(editor.read_with(cx, |e, _| e.message.clone()), "");
+
+    let newer = remote(&editor, cx, "2099-01-01T00:00:02.000Z", "Remote rewrite");
+    editor.update_in(cx, |e, window, cx| {
+        e.apply_external_revision(newer, window, cx)
+    });
+    frame(cx);
+    cx.run_until_parked();
+    assert_eq!(texts(&editor, cx), ["Prepared brief"]);
+    assert!(editor.read_with(cx, |e, _| {
+        e.message.starts_with("A remote revision is available")
+    }));
+}
+
+#[gpui::test]
 fn cut_after_select_all_and_shift_left_removes_leading_image_consistently(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture(
         cx,
