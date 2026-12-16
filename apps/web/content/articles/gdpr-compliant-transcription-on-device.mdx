@@ -32,7 +32,7 @@ What local processing does change is the meeting-content path:
 - If no transcription vendor receives the audio, that vendor is not a processor of that audio. [EDPB Guidelines 07/2020](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-072020-concepts-controller-and-processor-gdpr_en) treat a processor as someone who processes personal data on the controller's behalf. No audio, no processing of that audio on anyone's behalf.
 - If the audio never leaves the EEA workstation, there is no third-country transfer of that audio to assess under Chapter V. [Article 44](https://eur-lex.europa.eu/eli/reg/2016/679/oj) restricts transfers of personal data that "are undergoing processing or are intended for processing after transfer to a third country." No transfer of the meeting content means that article does not attach to that content.
 
-Those two points are a big deal for an EU team. They are not a certificate. Lawful basis, transparency, retention, security, and access requests still apply to the copy on the laptop. Anarlog's own [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) states that Fastrepl does not currently claim ISO 27001, SOC 2, or HIPAA certification. Neither does a local model.
+Those two points are a big deal for an EU team. They are not a certificate. Lawful basis, transparency, retention, security, and access requests still apply to the copy on the laptop. Anarlog's own [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) states that Fastrepl does not currently claim ISO 27001, SOC 2, or HIPAA certification. Running a model locally is not a certification either.
 
 ## What actually leaves the laptop in a "local" transcription setup?
 
@@ -120,7 +120,7 @@ Set a transcript and note retention rule in your own policy. Anarlog does not au
 
 Anarlog's [EU packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) states that local data relies on OS disk encryption (FileVault / BitLocker). That is the honest security story for a laptop-only path: MDM, full-disk encryption, screen lock, and a known inventory of which machines hold transcripts.
 
-The other side of the trade-off is a shared vendor database. In August 2026 a security researcher published that tl;dv's Firestore `meetings` collection had no tenant isolation, so any authenticated user could query meeting records across accounts. The researcher wrote that the issue was [reported on 28 January 2026](https://bobdahacker.com/blog/tldv-hack). The write-up describes meeting metadata (creator email, conference ID, provider, recording status, timestamps) as queryable that way. A [Hacker News discussion](https://news.ycombinator.com/item?id=49242739) followed. This page states only what that write-up says, attributed to the researcher. It does not name any organization whose meetings appear there, and it does not speculate on later fixes or legal consequences.
+The other side of the trade-off is a shared vendor database. In August 2026 a security researcher published that tl;dv's Firestore `meetings` collection had no tenant isolation, so any authenticated user could query meeting records across accounts. The researcher wrote that the issue was [reported on 28 January 2026](https://bobdahacker.com/blog/tldv-hack). The write-up describes meeting metadata (creator email, conference ID, provider, recording status, timestamps) as queryable that way. A [Hacker News discussion](https://news.ycombinator.com/item?id=49242739) followed.
 
 Access requests follow the data. Transcripts are personal data of the people speaking. [Article 15](https://eur-lex.europa.eu/eli/reg/2016/679/oj) gives the data subject the right to obtain confirmation of processing and access to the personal data. If the canonical copy lives on employee laptops, you need to know which laptops. The EU packet lists default Stable directories:
 
@@ -161,7 +161,7 @@ IT can drop `managed_settings.json` in the same directory as `app.db`. Every key
 
 The [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) includes a "fully local" recipe: Soniqo Parakeet Streaming, Ollama, `audio_retention` `none`, Cloud Sync off, telemetry off, crash reporting off. `none` still requires a live-streaming STT model, so that recipe uses Parakeet Streaming, not Batch and not On-device file.
 
-Anarlog does not currently claim ISO 27001, SOC 2, or HIPAA. Self-hosted Docker sync, self-hosted E2EE sync/auth, and a certified EU cloud SKU are not what this laptop path is. The laptop path is: local SQLite, local models, locked outbound features, OS encryption, and your own notice and retention policy.
+The laptop path is local SQLite, local models, locked outbound features, OS disk encryption, and your own notice and retention policy.
 
 ## What should a DPO check before calling a path "laptop-only"?
 
