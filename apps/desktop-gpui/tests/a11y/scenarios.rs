@@ -1096,15 +1096,22 @@ fn chat_restores_the_note_sidebar_independently_of_home() {
     use desktop_gpui::chat::state::ChatEvent;
     let app = Harness::start();
     app.press(app.tree().find(Role::Button, "Hide sidebar").id);
-    app.open(Route::Session(SessionId("s-sync".into())));
-    app.keys(&["secondary-\\"]);
-    app.tree().find(Role::Navigation, "Workspace");
-    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
-    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
-    app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
-    app.tree().find(Role::Navigation, "Workspace");
-    app.open(Route::Home);
-    app.tree().find(Role::Button, "Show sidebar");
+    for leave_note_first in [false, true] {
+        app.open(Route::Session(SessionId("s-sync".into())));
+        app.keys(&["secondary-\\"]);
+        app.tree().find(Role::Navigation, "Workspace");
+        app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+        assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+        if leave_note_first {
+            app.open(Route::Home);
+        }
+        app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+        if !leave_note_first {
+            app.tree().find(Role::Navigation, "Workspace");
+            app.open(Route::Home);
+        }
+        app.tree().find(Role::Button, "Show sidebar");
+    }
 }
 
 #[test]

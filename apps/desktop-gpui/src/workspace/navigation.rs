@@ -429,7 +429,7 @@ pub struct SidebarState {
     proportion: Option<f32>,
     pub expanded: bool,
     collapsed_by_layout: bool,
-    saved_expanded: Option<bool>,
+    saved_visibility: Option<(bool, bool)>,
     custom: bool,
     route: Option<Route>,
     note_body_width: Option<f32>,
@@ -443,7 +443,7 @@ impl Default for SidebarState {
             proportion: None,
             expanded: true,
             collapsed_by_layout: false,
-            saved_expanded: None,
+            saved_visibility: None,
             custom: false,
             route: None,
             note_body_width: None,
@@ -460,8 +460,8 @@ impl SidebarState {
     }
 
     pub(super) fn set_library_expanded(&mut self, expanded: bool) {
-        if let Some(saved) = &mut self.saved_expanded {
-            *saved = expanded;
+        if let Some(saved) = &mut self.saved_visibility {
+            *saved = (expanded, false);
         } else {
             self.expanded = expanded;
             self.collapsed_by_layout = false;
@@ -537,11 +537,12 @@ impl SidebarState {
         }
         self.custom = route.custom_sidebar();
         if self.custom || route.note() {
+            self.saved_visibility
+                .get_or_insert((self.expanded, self.collapsed_by_layout));
             self.collapsed_by_layout = false;
-            self.saved_expanded.get_or_insert(self.expanded);
             self.expanded = self.custom;
-        } else if let Some(saved) = self.saved_expanded.take() {
-            self.expanded = saved;
+        } else if let Some(saved) = self.saved_visibility.take() {
+            (self.expanded, self.collapsed_by_layout) = saved;
         }
     }
 
