@@ -13,8 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - side: fixed
-            commit: 31ffa3e444a19615322d63072226a0b69b41995a
+          - side: baseline
+            commit: f0b80f1177f4ec9e3293d766126b0d1812601989
     env:
       TARGET: x86_64-pc-windows-msvc
       ANARLOG_CHANNEL: staging
