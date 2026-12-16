@@ -414,6 +414,26 @@ fn clicking_scroll_to_top_does_not_open_the_note_under_it() {
 }
 
 #[test]
+fn resizing_deep_in_home_keeps_scroll_to_top_in_the_header() {
+    let app = Harness::start();
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.tree().find(Role::Button, "Scroll to top");
+    for width in [600., 910.] {
+        app.app.update(|cx| {
+            app.window
+                .update(cx, |_, window, cx| {
+                    window.resize(gpui::size(gpui::px(width), gpui::px(601.)));
+                    window.bounds_changed(cx);
+                })
+                .unwrap()
+        });
+        app.settle();
+        app.tree().find(Role::Button, "Scroll to top");
+    }
+}
+
+#[test]
 fn a_meeting_in_upcoming_opens_its_note_which_takes_its_place() {
     let app = Harness::start();
     let meeting = app

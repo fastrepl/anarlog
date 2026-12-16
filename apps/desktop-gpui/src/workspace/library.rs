@@ -189,7 +189,13 @@ fn row_keys(timeline: &Timeline, page: &LibraryPage, events: &EventWindow) -> Ve
 
 impl LibraryView {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let scroll = ListState::new(0, ListAlignment::Top, px(256.));
+        let max_viewport_height = cx
+            .displays()
+            .iter()
+            .map(|display| display.bounds().size.height / crate::zoom::STEPS[0])
+            .max()
+            .unwrap_or(px(256.));
+        let scroll = ListState::new(0, ListAlignment::Top, max_viewport_height);
         let entity = cx.entity().downgrade();
         scroll.set_scroll_handler(move |_, _, cx| {
             let _ = entity.update(cx, |this, cx| {
