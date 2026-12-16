@@ -6,14 +6,14 @@ on:
 permissions:
   contents: read
 env:
-  CONTROL_REF: d9196675d1977790c26590902d09f938cf4db0df
-  SQUIRCLE_REF: 2daf3e448e2207ae92507cd54f0eb469a938325d
+  CONTROL_REF: 262e92ca75d39c5659872e016e5e61b69c58f6a9
+  SQUIRCLE_REF: 30284fb9e7961549fd03b8b27af9a178f3c9c8db
 jobs:
   shots:
     strategy:
       fail-fast: false
       matrix:
-        side: [control, squircle]
+        side: [squircle]
     runs-on: windows-latest
     timeout-minutes: 150
     defaults:
