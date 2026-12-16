@@ -1,0 +1,66 @@
+{
+  "updates": {
+    "heading": "Updates that stay out of your way",
+    "alt": "Anarlog 2.0.16 is ready to install, with options to restart now or choose Later.",
+    "still": "toast",
+    "crop": [1151, 931, 634, 234],
+    "width": 960,
+    "height": 540,
+    "radius": 32,
+    "colors": ["#ffc79e", "#fff2d7", "#f68c83"],
+    "beats": [
+      ["toast", 500, 1050, 467],
+      ["paused", 1050, 1000, 398],
+      ["later", 1400, 489, 285],
+      [null, 410, 720, 394]
+    ]
+  },
+  "home": {
+    "heading": "A simpler Home and sidebar",
+    "alt": "Home shows upcoming meetings above yesterday’s notes, with folders in the sidebar.",
+    "still": "home",
+    "crop": [0, 81, 1220, 660],
+    "width": 1300,
+    "left": 78,
+    "top": 118,
+    "height": 720,
+    "colors": ["#a1cbfa", "#e8e4ff", "#827be5"]
+  },
+  "recording": {
+    "heading": "Recording that keeps going",
+    "alt": "A saved recording without a transcript offers Transcribe now, Open Settings or Upload transcript.",
+    "still": "audio",
+    "crop": [448, 533, 924, 435],
+    "width": 943,
+    "height": 540,
+    "colors": ["#ffc8c6", "#fff4d8", "#ee91ae"]
+  },
+  "people": {
+    "heading": "Find notes by who was there",
+    "alt": "Searching for “pip” finds Pip Example under People and two notes from meetings they attended.",
+    "still": "pip",
+    "crop": [438, 264, 952, 508],
+    "width": 986,
+    "height": 720,
+    "colors": ["#c7baf6", "#fae5ee", "#8187ea"],
+    "beats": [
+      ["pip", 1600, 535, 297],
+      ["pip", 300, 289, 157],
+      ["pi", 110, 289, 157],
+      ["p", 100, 289, 157],
+      ["search", 740, 289, 157],
+      ["p", 210, 470, 168],
+      ["pi", 250, 470, 168],
+      ["pip", 580, 470, 168]
+    ]
+  },
+  "privacy": {
+    "heading": "Privacy and control",
+    "alt": "Cloud Sync setup explains that a recovery key encrypts synced notes before they leave the device.",
+    "still": "setup",
+    "crop": [595, 277, 630, 327],
+    "width": 842,
+    "height": 540,
+    "colors": ["#a4e8dc", "#effbd3", "#58bfc5"]
+  }
+}
