@@ -1024,6 +1024,11 @@ impl ChatView {
 
     fn empty_state(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let colors = theme(window);
+        let hover_text = if self.mode == ChatMode::FloatingOpen {
+            colors.foreground
+        } else {
+            colors.muted_foreground
+        };
         match self.model_ready(cx)? {
             false => Some(
                 div()
@@ -1209,7 +1214,10 @@ impl ChatView {
                                 .text_sm()
                                 .line_height(px(20.))
                                 .text_color(colors.muted_foreground)
-                                .hover(|style| style.bg(colors.muted.opacity(0.55)))
+                                .hover(move |style| {
+                                    style.bg(colors.muted.opacity(0.55))
+                                        .text_color(hover_text)
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let refs = this.pending_refs(cx);
                                     this.submit(translated_prompt.to_owned(), refs, cx)
@@ -1236,18 +1244,19 @@ impl ChatView {
         }
     }
 
+    fn message_colors(&self, window: &Window) -> Theme {
+        let mut colors = theme(window);
+        if self.mode == ChatMode::FloatingOpen && is_dark(window) {
+            colors.primary = rgb(0xffdf90).into();
+        }
+        colors
+    }
+
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = theme(window);
+        let colors = self.message_colors(window);
         let right = self.mode == ChatMode::RightPanelOpen;
         let style = markdown::Style {
-            colors: if !right && is_dark(window) {
-                Theme {
-                    primary: rgb(0xffdf90).into(),
-                    ..colors
-                }
-            } else {
-                colors
-            },
+            colors,
             mono: monospace_font(cx),
             chat: cx.weak_entity(),
             menu: self.markdown.menu.clone(),
@@ -1876,7 +1885,7 @@ impl ChatView {
 
     fn fullscreen_table(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, header, rows) = self.markdown.fullscreen.as_ref()?;
-        let colors = theme(window);
+        let colors = self.message_colors(window);
         let style = markdown::Style {
             colors,
             mono: monospace_font(cx),
