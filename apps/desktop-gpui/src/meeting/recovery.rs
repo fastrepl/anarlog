@@ -173,6 +173,7 @@ struct ParsedMarker {
     /// The build whose recovery failed in a way trying again can't fix. That build leaves the
     /// recording as it is; another one may have fixed the failure.
     failed_build: Option<String>,
+    finished: bool,
     finished_offset: Option<u64>,
 }
 
@@ -316,14 +317,20 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         failed_build: marker["repairFailure"]["appVersion"]
             .as_str()
             .map(str::to_owned),
-        finished_offset: matches!(
+        finished: matches!(
             marker["summaryMode"].as_str(),
             Some("regenerate" | "if_empty" | "refresh")
-        )
-        .then(|| marker["audioOffsetMs"].as_f64())
-        .flatten()
-        .filter(|offset| offset.is_finite() && *offset >= 0.0)
-        .map(|offset| offset.ceil() as u64),
+        ),
+        finished_offset: marker["audioOffsetMs"]
+            .as_f64()
+            .filter(|_| marker["chunkedAudio"] == true && marker["phase"] == "finalizing")
+            .filter(|offset| {
+                *offset > 0.0
+                    || (*offset == 0.0
+                        && marker["preserveExistingAudio"] == false
+                        && marker["preserveExistingTranscript"] == false)
+            })
+            .map(|offset| offset.ceil() as u64),
     })
 }
 
@@ -769,6 +776,7 @@ async fn recover_marker_row(
         untranscribed,
         earliest,
         failed_build,
+        finished,
         finished_offset,
         ..
     } = parsed;
@@ -896,7 +904,7 @@ async fn recover_marker_row(
             }
         }
     }
-    if let Some(offset) = finished_offset.filter(|_| retained && inherited.is_empty()) {
+    if finished && retained && inherited.is_empty() {
         let settled = settle_finished(
             runtime,
             vault,
@@ -904,23 +912,17 @@ async fn recover_marker_row(
             &session,
             &primary,
             untranscribed,
-            offset,
+            finished_offset,
         )
         .await;
-        if !matches!(settled, Ok(None)) {
+        if !matches!(settled, Ok(false)) {
             return Ok(Some(InterruptedCapture {
                 session,
                 transcript,
                 title: string(&row, "title")?.to_owned().into(),
                 retained,
                 retries_next_launch: true,
-                result: match settled {
-                    Ok(Some(true)) => Ok(()),
-                    Ok(_) => Err(failure(
-                        "Audio from the interrupted recording is kept until it can be saved.",
-                    )),
-                    Err(error) => Err(error),
-                },
+                result: settled.map(|_| ()),
             }));
         }
     }
@@ -1279,17 +1281,14 @@ async fn settle_finished(
     session: &SessionId,
     primary: &CaptureTarget,
     untranscribed: bool,
-    offset: u64,
-) -> Result<Option<bool>> {
+    offset: Option<u64>,
+) -> Result<bool> {
     let directory = session_directory(vault, session)?;
     let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
     remove_derived_audio(&directory).await?;
+    let kept = || failure("Audio from the interrupted recording is kept until it can be saved.");
     if has_partial(&directory).await? {
-        tracing::info!(
-            session_id = %session.0,
-            "leaving a finished capture with unfinished audio"
-        );
-        return Ok(Some(false));
+        return Err(kept());
     }
     let mut chunks = Vec::new();
     let mut cursor = None;
@@ -1301,29 +1300,31 @@ async fn settle_finished(
         cursor = Some((last.capture_started_at, last.start_ms));
         chunks.extend(page);
     }
-    if chunks.is_empty() {
-        return Ok(None);
+    let Some(first) = chunks.first() else {
+        return Ok(false);
+    };
+    let offset = offset.ok_or_else(kept)?;
+    let stamp = i64::try_from(first.capture_started_at).map_err(|_| kept())?;
+    if resolve_chunk_target(first, primary, &[]).is_none()
+        || stamp > primary.started.saturating_add(60_000)
+        || chunks
+            .iter()
+            .any(|chunk| chunk.capture_started_at != first.capture_started_at)
+    {
+        return Err(kept());
     }
-    let archived = archived_ms(vault, session, &directory).await?;
-    let owned = chunks
+    let archive = directory.join("audio.mp3");
+    let archived = validated_archive_duration(vault, session, archive.clone())
+        .await?
+        .ok_or_else(kept)?;
+    if chunks
         .iter()
-        .all(|chunk| resolve_chunk_target(chunk, primary, &[]).is_some());
-    let one_attempt = chunks
-        .windows(2)
-        .all(|pair| pair[0].capture_started_at == pair[1].capture_started_at);
-    let covered = chunks.iter().all(|chunk| {
-        archived.is_some_and(|archived| offset.saturating_add(chunk.end_ms) <= archived)
-    });
-    if !owned || !one_attempt || !covered {
-        tracing::info!(
-            session_id = %session.0,
-            "leaving a finished capture whose archive doesn't hold all its chunks"
-        );
-        return Ok(Some(false));
+        .any(|chunk| offset.saturating_add(chunk.end_ms) > archived)
+    {
+        return Err(kept());
     }
-    if !catalog_retained_archive(runtime, vault, session, &directory, untranscribed).await? {
-        return Ok(Some(false));
-    }
+    super::upload::catalog_session_audio_file(runtime, archive, session.clone(), untranscribed)
+        .await?;
     for chunk in chunks {
         release(&directory, chunk.id).await?;
     }
@@ -1341,7 +1342,7 @@ async fn settle_finished(
         },
     )
     .await?;
-    Ok(Some(true))
+    Ok(true)
 }
 
 async fn has_partial(directory: &Path) -> Result<bool> {
@@ -1410,15 +1411,24 @@ async fn record_repair_failure(
     recorded.is_ok()
 }
 
-/// How much audio the session's archive holds, or None when it can't be read.
 async fn archived_ms(vault: &Path, session: &SessionId, directory: &Path) -> Result<Option<u64>> {
-    let (vault, session, directory) = (
-        vault.to_path_buf(),
-        session.clone(),
-        directory.to_path_buf(),
-    );
+    let directory = directory.to_path_buf();
+    let path = tokio::task::spawn_blocking(move || anlg_fs_sync_core::audio::path(&directory))
+        .await
+        .map_err(failure)?;
+    match path {
+        Some(path) => validated_archive_duration(vault, session, path).await,
+        None => Ok(None),
+    }
+}
+
+async fn validated_archive_duration(
+    vault: &Path,
+    session: &SessionId,
+    path: PathBuf,
+) -> Result<Option<u64>> {
+    let (vault, session) = (vault.to_path_buf(), session.clone());
     tokio::task::spawn_blocking(move || {
-        let path = anlg_fs_sync_core::audio::path(&directory)?;
         let path = super::retention::validate_session_audio_path(&vault, &session, &path).ok()?;
         super::playback::decode_waveform(&path)
             .ok()

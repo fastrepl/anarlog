@@ -4423,24 +4423,21 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         }
         writer.finalize().unwrap();
     };
-    for (case, chunk_name, offset, partial, settled) in [
-        ("covered", "1000-0-1000-0.mp3", 0, false, true),
-        ("past the archive", "1000-0-5000-0.mp3", 0, false, false),
+    for (case, chunk_name, offset, settled) in [
+        ("covered", "1000-0-1000-0.mp3", 0, true),
+        ("covered append", "1000-0-1000-0.mp3", 500, true),
+        ("past the archive", "1000-0-5000-0.mp3", 0, false),
         (
             "appended past the archive",
             "1000-0-1000-0.mp3",
             1500,
             false,
-            false,
         ),
-        ("unfinished part", "1000-0-1000-0.mp3", 0, true, false),
-        (
-            "missing its first chunk",
-            "1000-1500-2500-0.mp3",
-            0,
-            false,
-            false,
-        ),
+        ("unfinished part", "1000-0-1000-0.mp3", 0, false),
+        ("unrelated WAV", "1000-0-1000-0.mp3", 0, false),
+        ("unknown append offset", "1000-0-1000-0.mp3", 0, false),
+        ("later attempt", "70000-0-1000-0.mp3", 0, false),
+        ("missing its first chunk", "1000-1500-2500-0.mp3", 0, false),
     ] {
         let fixture = Fixture::new().await;
         let directory =
@@ -4449,10 +4446,16 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         std::fs::create_dir_all(&chunks).unwrap();
         let chunk = chunks.join(chunk_name);
         silent_chunk(&chunk);
-        if partial {
+        if case == "unfinished part" {
             std::fs::write(chunks.join("1000-1000-1000.part"), b"unreadable").unwrap();
         }
-        write_audio(&directory.join("audio.wav"), 2);
+        let archive = directory.join(if case == "unrelated WAV" {
+            "audio.wav"
+        } else {
+            "audio.mp3"
+        });
+        write_audio(&archive, 2);
+        let append = offset > 0 || case == "unknown append offset";
         let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
         fixture
             .setting(
@@ -4465,7 +4468,8 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
                     "startedAt": 1000,
                     "createdAt": "2026-12-01T00:00:00Z",
                     "audioOffsetMs": offset,
-                    "preserveExistingTranscript": false,
+                    "preserveExistingTranscript": append,
+                    "preserveExistingAudio": append,
                     "ownerUserId": "",
                     "memo": "",
                     "chunkedAudio": true,
@@ -4496,7 +4500,7 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         assert_eq!(reports.len(), 1, "{case}");
         assert_eq!(reports[0].result.is_ok(), settled, "{case}");
         assert_eq!(chunk.exists(), !settled, "{case}");
-        assert!(directory.join("audio.wav").exists(), "{case}");
+        assert!(archive.exists(), "{case}");
         assert_eq!(
             fixture
                 .sql(
