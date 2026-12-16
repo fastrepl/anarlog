@@ -25,6 +25,8 @@ Leave small fixes and invisible claims in text. Use straight ASCII quotes and ap
 
 Use static tiles for all PNGs, including social stills. In GIFs, keep the grid, its borders and card positions fixed. Stagger a few eased clockwise 90-degree tile turns at a time throughout the loop. Each moving tile completes four quarter turns and returns to its initial orientation. Do not pan, slide or rotate the card. Only captured UI states, the cursor and individual arcs change. Use a shared palette without dithering. Check the decoded first and last frames for a seamless join and inspect intermediate frames for movement and legibility. Target under 2 MB and reject GIFs at or above 4,000,000 bytes.
 
+Hide the cursor by default. Show it only at a real click target immediately before the captured result, then hide it. Check the release notes and the scene's input events first. No cursor on timer ticks, keyboard input, passive displays or staged state changes. Never drift between beats or move back to start the loop. Both endpoints must be cursor-free and pixel-identical.
+
 ## Changelog handoff
 
 Place each generated Markdown image between its section heading and the original bullets. Preserve frontmatter, credits, platform sections and claims. Run `node scripts/sync-desktop-changelogs.mjs` and `--check`, and commit both copies. Verify the tagged GPUI Markdown parser still presents the surrounding notes without raw URLs. Preview the actual desktop and mobile web layouts with the local heroes, and attach a screenshot to the PR. Review the social stills independently. Stage the assets for R2 as in the README. Do not merge a page with unavailable images or trigger a website deployment without authorization.

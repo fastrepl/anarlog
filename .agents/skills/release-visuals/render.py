@@ -64,25 +64,36 @@ def animate(path, grid, images, beats):
     palette = cover.quantize(231)
     accents = cover.quantize(24, method=Image.Quantize.MAXCOVERAGE)
     palette.putpalette(palette.getpalette() + accents.getpalette())
-    intervals = []
-    for index, (source, hold, x, y) in enumerate(beats):
-        _, _, nx, ny = beats[(index + 1) % len(beats)]
-        move = 360 if (x, y) != (nx, ny) else 0
-        intervals.append((source, hold, move, x, y, nx, ny))
-    total = sum(hold + move for _, hold, move, *_ in intervals)
+    total = sum(beat[1] for beat in beats)
     elapsed = 0
-    for source, hold, move, x, y, nx, ny in intervals:
-        duration = hold + move
+    for index, (source, duration, *actions) in enumerate(beats):
+        click = None
+        if actions:
+            if (
+                len(actions) != 1
+                or not isinstance(actions[0], dict)
+                or set(actions[0]) != {"click"}
+            ):
+                raise ValueError(
+                    f"{source}: only an explicit click target can show the cursor"
+                )
+            if (
+                duration < 300
+                or index == len(beats) - 1
+                or beats[index + 1][0] == source
+            ):
+                raise ValueError(
+                    f"{source}: a click needs a lead-in and a captured result"
+                )
+            click = tuple(actions[0]["click"])
         steps = max(1, round(duration / 50))
         for step in range(steps):
             start = 10 * round(step * duration / (10 * steps))
             end = 10 * round((step + 1) * duration / (10 * steps))
-            t = max(0, start - hold) / move if move else 0
-            t = t * t * (3 - 2 * t)
             phase = 1 if elapsed + end == total else (elapsed + start) / total
             frame = composite(grid, images[source], phase)
-            pos = (round(x + t * (nx - x)), round(y + t * (ny - y)))
-            frame.paste(cursor, pos, cursor)
+            if click and start >= duration - 200:
+                frame.paste(cursor, click, cursor)
             frames.append(frame.quantize(palette=palette, dither=Image.Dither.NONE))
             durations.append(end - start)
         elapsed += duration
@@ -121,8 +132,8 @@ def render(recipe, raw, out, changelog=None):
         beats = spec.get("beats", [])
         if beats and beats[0][0] != still:
             raise ValueError(f"{name}: start the GIF on the still")
-        if beats and (beats[-1][0] != still or beats[-1][2:] != beats[0][2:]):
-            raise ValueError(f"{name}: end on the first state and cursor position")
+        if beats and beats[-1][0] != still:
+            raise ValueError(f"{name}: end on the first state with the cursor hidden")
         images = {
             key: compose(grid, raw, spec, key)
             for key in dict.fromkeys([still] + [b[0] for b in beats])
