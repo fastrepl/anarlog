@@ -1578,8 +1578,7 @@ async fn refresh_stored_credential(
     let data = read_limited_bytes(response).await?;
     let body: Value = serde_json::from_slice(&data).unwrap_or(Value::Null);
     if !status.is_success() {
-        if is_reauth_error(provider, status, &headers, &body) {
-            let reason = oauth_error_detail(&body).unwrap_or_else(|| status.to_string());
+        if let Some(reason) = report_refresh_refusal(provider, status, &headers, &body) {
             let _mutation_lock = coord.mutation.lock().await;
             match verify_refresh_commit(
                 services,
@@ -1699,22 +1698,34 @@ fn is_rate_limited_response(
     message.contains("rate limit") || message.contains("abuse detection")
 }
 
-fn is_reauth_error(
+fn report_refresh_refusal(
     provider: &str,
     status: reqwest::StatusCode,
     headers: &reqwest::header::HeaderMap,
     body: &Value,
-) -> bool {
+) -> Option<String> {
     let code = status.as_u16();
     if status.is_server_error() || is_rate_limited_response(provider, status, headers, body) {
-        return false;
+        return None;
     }
     let error_code = string_field(body, "error");
-    matches!(code, 400 | 401 | 403)
-        || matches!(
+    if !matches!(code, 400 | 401 | 403)
+        && !matches!(
             error_code,
             Some("invalid_grant" | "invalid_token" | "unauthorized_client" | "access_denied")
         )
+    {
+        return None;
+    }
+    crate::telemetry::capture_operational_error_with_status_and_code(
+        "subscription_refresh",
+        Some("refresh"),
+        "Subscription refresh refused",
+        Some(provider),
+        Some(code),
+        Some(oauth_error_code(body)),
+    );
+    Some(oauth_error_detail(body).unwrap_or_else(|| status.to_string()))
 }
 
 pub fn reauth_error_message(provider: &str, detail: Option<&str>) -> String {
@@ -1828,6 +1839,37 @@ fn oauth_error_detail(body: &Value) -> Option<String> {
         .collect();
     let trimmed = cleaned.trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn oauth_error_code(body: &Value) -> &'static str {
+    const CODES: &[&str] = &[
+        "invalid_grant",
+        "invalid_request",
+        "invalid_client",
+        "invalid_scope",
+        "invalid_token",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        "access_denied",
+        "invalid_request_error",
+        "authentication_error",
+        "permission_error",
+        "not_found_error",
+        "refresh_token_expired",
+        "refresh_token_reused",
+        "refresh_token_invalidated",
+    ];
+    let error = &body["error"];
+    [
+        error.as_str(),
+        error["code"].as_str(),
+        body["code"].as_str(),
+        error["type"].as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .find_map(|code| CODES.iter().copied().find(|known| *known == code))
+    .unwrap_or("other")
 }
 
 fn oauth_error_message(body: &Value, fallback: &str) -> String {
@@ -4534,5 +4576,49 @@ mod tests {
         );
 
         runtime.shutdown().await.unwrap();
+    }
+
+    #[test]
+    fn refused_refresh_reports_only_its_oauth_code_and_status_to_sentry() {
+        use reqwest::StatusCode;
+
+        let _consent = crate::telemetry::consent_test_guard();
+        for (provider, status, body, expected) in [
+            (
+                "claude",
+                StatusCode::BAD_REQUEST,
+                json!({"error": "invalid_grant", "error_description": "Refresh token not found or invalid"}),
+                "invalid_grant",
+            ),
+            (
+                "claude",
+                StatusCode::BAD_REQUEST,
+                json!({"error": {"code": "private_code_123", "message": "private message"}}),
+                "other",
+            ),
+            (
+                "chatgpt",
+                StatusCode::UNAUTHORIZED,
+                json!({"code": "refresh_token_reused"}),
+                "refresh_token_reused",
+            ),
+        ] {
+            crate::telemetry::set_crash_reporting_enabled(true);
+            let reports = crate::telemetry::capture_sanitized(|| {
+                let reason = report_refresh_refusal(provider, status, &Default::default(), &body);
+                assert!(reason.is_some());
+            });
+            crate::telemetry::set_crash_reporting_enabled(false);
+
+            assert_eq!(reports.len(), 1);
+            let tag = |key: &str| reports[0].tags.get(key).map(String::as_str);
+            assert_eq!(tag("anarlog.operation"), Some("subscription_refresh"));
+            assert_eq!(tag("error.code"), Some(expected));
+            assert_eq!(tag("http.response.status_code"), Some(status.as_str()));
+            let sent = serde_json::to_string(&reports[0]).unwrap();
+            assert!(!sent.contains("Refresh token not found"), "{sent}");
+            assert!(!sent.contains("private_code_123"), "{sent}");
+            assert!(!sent.contains("private message"), "{sent}");
+        }
     }
 }
