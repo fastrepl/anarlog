@@ -134,7 +134,7 @@ Do not query `app.db` while the app is running. The packet and the [privacy docs
 
 ## How do you set up transcription that keeps audio on the laptop in Anarlog?
 
-**Local STT can keep the recording on the laptop. A fully local configuration is what keeps meeting content there too.** On-device speech-to-text is built in on Apple Silicon Macs. Windows, Linux, and Intel Macs do not have that built-in path. Pair local transcription with local intelligence, then turn off the hosted hops.
+**Local STT can keep the recording on the laptop. A fully local configuration is what keeps meeting content there too.** The built-in live on-device models (Soniqo, Apple Speech) need an Apple Silicon Mac. Pair local transcription with local intelligence, then turn off the hosted hops.
 
 ### Apple Silicon Mac
 
@@ -148,7 +148,7 @@ The current on-device table lives in [Models and providers](https://docs.anarlog
 
 ### Windows, Linux, and Intel Macs
 
-Built-in on-device transcription is not available. Options that still keep audio on your machine or your network:
+Soniqo and Apple Speech are Mac-only. On these systems, check what **Settings > Transcription** offers on your build and confirm in a test recording that no hosted provider is selected. The documented way to keep audio on your own machine or network is a Deepgram-compatible local server:
 
 - Point **Custom**, or Deepgram's **Advanced** base URL, at a Deepgram-compatible endpoint running on the same PC or on a private LAN. Audio stays on that machine or network. Anarlog accepts `http://` on loopback and private addresses for these servers.
 - Bring your own key to an EU speech provider. Audio then leaves the laptop to a provider you contract with. That is no longer "never leaves the laptop." It can still be an EEA processing path under your DPA with that provider. Say the difference out loud in the DPIA.
@@ -161,7 +161,7 @@ IT can drop `managed_settings.json` in the same directory as `app.db`. Every key
 
 The [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) includes a "fully local" recipe: Soniqo Parakeet Streaming, Ollama, `audio_retention` `none`, Cloud Sync off, telemetry off, crash reporting off. `none` still requires a live-streaming STT model, so that recipe uses Parakeet Streaming, not Batch and not On-device file.
 
-The laptop path is local SQLite, local models, locked outbound features, OS disk encryption, and your own notice and retention policy.
+The laptop path is local SQLite, local models, OS disk encryption, and your own notice and retention policy. [Data, privacy, and retention](https://docs.anarlog.so/data-and-privacy) and [Managed deployment](https://docs.anarlog.so/enterprise/managed-deployment) list what that file can lock: telemetry, crash reporting, Cloud Sync, Transcription and Intelligence providers and custom endpoints, `audio_retention`, and `save_recordings`. The [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) is explicit that note sharing and Cloud API & Connectors are outside managed policy and can create server-side copies while signed in. Avoid those two, or stay signed out.
 
 ## What should a DPO check before calling a path "laptop-only"?
 
@@ -169,7 +169,7 @@ Use this as a review list, not as a finding:
 
 1. **Controller.** Who decided that calls are transcribed, for what purpose, on which devices?
 2. **Lawful basis and notice.** Article 6 ground, Article 13 information, plus any national recording rule. Bot-free capture is not notice.
-3. **Audio path.** Which STT selection is locked? Apple Silicon on-device, local Deepgram-compatible server, or a provider endpoint? If a provider endpoint, audio leaves the laptop.
+3. **Audio path.** Which STT selection is locked? An on-device model, local Deepgram-compatible server, or a provider endpoint? If a provider endpoint, audio leaves the laptop.
 4. **Text path.** Which Intelligence selection is locked? A local STT model plus a hosted LLM is not local.
 5. **Hosted Anarlog hops.** Cloud Sync, share links, Cloud API & Connectors, Chat web search, telemetry, crash reports.
 6. **Transfers.** If meeting content never leaves the EEA workstation, Article 44 does not attach to that content. Account data and any BYOK endpoint still need their own map. Hosted Anarlog Cloud is US-hosted.
@@ -185,7 +185,7 @@ Use this as a review list, not as a finding:
 
 **If summaries run in the cloud, is the audio still "on the laptop"?** The audio can be, if STT is local. The transcript text is not. The hosted Intelligence endpoint is given that text so it can write the recap. Call that what it is.
 
-**Can a Windows or Linux fleet keep audio on the laptop with Anarlog's built-in models?** No. Built-in on-device STT is Apple Silicon only. Use a Deepgram-compatible local server if the audio must stay on your machines, or an EU provider under your key if the audio may leave the laptop.
+**Can a Windows or Linux fleet keep audio on the laptop with Anarlog's built-in models?** The live built-in models (Soniqo, Apple Speech) need an Apple Silicon Mac. For Windows and Linux fleets the documented local path is a Deepgram-compatible server on the machine or LAN. A BYOK EU provider means audio leaves the laptop.
 
 **Do transcripts disappear when audio retention hits Don't save?** No. The recording goes. The note and transcript stay until someone deletes them. Write transcript retention into policy.
 
@@ -196,6 +196,6 @@ A local model can take Fastrepl out of the audio path. It cannot take your organ
 <CtaCard
   href="/download/"
   title="Transcribe on the laptop, then decide what the statute still requires"
-  description="Anarlog is MIT-licensed. Canonical notes live in local SQLite. Built-in on-device STT exists only on Apple Silicon; Windows and Linux clients remain beta. Pair Soniqo or a local Deepgram-compatible endpoint with Ollama, LM Studio, or Unsloth, and keep Cloud Sync off."
+  description="Anarlog is MIT-licensed. Canonical notes live in local SQLite. Live on-device models run on Apple Silicon Macs; Windows and Linux clients remain beta. Pair Soniqo or a local Deepgram-compatible endpoint with Ollama, LM Studio, or Unsloth, and keep Cloud Sync off."
   cta="Download Anarlog"
 />
