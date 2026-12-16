@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   CONTROL_REF: d9196675d1977790c26590902d09f938cf4db0df
-  SQUIRCLE_REF: 701c4c15e86a17bbd9bfbed06c4d4df0b32e149e
+  SQUIRCLE_REF: 2daf3e448e2207ae92507cd54f0eb469a938325d
 jobs:
   shots:
     strategy:
