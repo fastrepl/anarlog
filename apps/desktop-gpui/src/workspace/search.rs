@@ -534,6 +534,7 @@ mod tests {
             ("account and billing", "profile"),
             ("account and billing", "plan"),
             ("permissions", "privacy"),
+            ("notes and sync", "sync"),
             ("developers", "developers"),
             ("transcription", "transcription"),
             ("voice", "transcription"),

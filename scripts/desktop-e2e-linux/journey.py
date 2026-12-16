@@ -162,13 +162,13 @@ class Journey:
         d.wait(f"heading[name='{page}']")
         d.press("button[name='Add model']")
         d.press("dialog[name='Add model'] button[name='Custom']")
-        d.type_into("text_field[placeholder='Base URL']", self.base_url)
+        d.type_into("text_field[name='Base URL']", self.base_url)
         d.wait_until(
             "the base URL to be saved",
             lambda: self.field_with_value(self.base_url),
         )
         d.choose("combo_box[name='Provider']", "list_item[name^='Custom']")
-        d.type_into("text_field[placeholder='Select a model']", MODEL)
+        d.type_into("text_field[name='Model']", MODEL)
         d.wait_until("the model to be saved", lambda: self.field_with_value(MODEL))
 
     def field_with_value(self, value):

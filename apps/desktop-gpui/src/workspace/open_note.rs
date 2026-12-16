@@ -73,6 +73,7 @@ use crate::{
         },
     },
     ui::{
+        components::floating,
         input::{InputEvent, TextInput},
         theme::{TITLE_SIZE, Theme, radius, theme},
     },
@@ -862,7 +863,8 @@ impl NoteView {
         if let Some(live) = LiveState::global(cx) {
             subscriptions.push(cx.observe(&live, |this, _, cx| this.live_changed(cx)));
         }
-        let folder_picker = cx.new(|cx| FolderPicker::new(runtime.clone(), cx));
+        let folder_picker =
+            cx.new(|cx| FolderPicker::new(runtime.clone(), floating::panel_radius(), cx));
         subscriptions.push(cx.subscribe_in(
             &folder_picker,
             window,
@@ -4039,7 +4041,7 @@ impl NoteView {
         let submenu = self.meeting_info.as_ref().map(|(info, _)| info.clone());
         let meeting_info_top = menu_row_top(&items, MenuAction::MeetingInfo);
         let move_to_top = menu_row_top(&items, MenuAction::MoveTo).filter(|_| self.folder_open);
-        div()
+        floating::ring(colors)
             .id("note-actions")
             .debug_selector(|| "note-actions".into())
             .a11y_group(gpui::Role::Menu, more.text)
@@ -4053,12 +4055,6 @@ impl NoteView {
             .right(px(8.))
             .w(px(NOTE_MENU_WIDTH))
             .occlude()
-            .p(px(2.))
-            .rounded(radius::XL)
-            .border_1()
-            .border_color(colors.app_floating_border)
-            .bg(colors.app_floating_chrome)
-            .shadow_lg()
             .track_focus(&self.menu_focus)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
@@ -4105,113 +4101,102 @@ impl NoteView {
                 cx.stop_propagation();
                 cx.notify();
             }))
-            .child(
-                div()
-                    .p(px(6.))
-                    .rounded(radius::LG)
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
-                    .text_color(colors.popover_foreground)
-                    .children(items.into_iter().enumerate().flat_map(|(index, item)| {
-                        let separator = item.separator_before.then(|| {
-                            div()
-                                .mx(px(-4.))
-                                .my_1()
-                                .h(px(1.))
-                                .bg(colors.muted)
-                                .into_any_element()
-                        });
-                        let destructive = item.action == MenuAction::Delete;
-                        let sub_open = self.submenu_open(item.action);
-                        let highlighted = self.menu_index == Some(index) || sub_open == Some(true);
-                        let action = item.action;
-                        let row = div()
-                            .id(("note-action", index))
-                            .map(|row| {
-                                if item.action == MenuAction::AlwaysOnTop {
-                                    row.a11y_menu_check(item.label, item.checked)
-                                } else {
-                                    row.a11y_menu_item(item.label)
-                                }
-                            })
-                            .a11y_disabled(item.disabled)
-                            .when_some(sub_open, |row, open| row.aria_expanded(open))
-                            .when(self.menu_index == Some(index), |row| {
-                                row.aria_active_descendant()
-                            })
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .px_3()
-                            .py(px(6.))
-                            .rounded(radius::FULL)
-                            .text_sm()
-                            .line_height(px(20.))
-                            .when(destructive, |view| view.text_color(red))
-                            // Radix opens a submenu on hover and closes it over any other row.
-                            .on_hover(cx.listener(move |this, hovering: &bool, window, cx| {
-                                if !*hovering {
-                                    return;
-                                }
-                                if this.submenu_open(action).is_some() {
-                                    this.open_submenu(action, window, cx);
-                                } else {
-                                    this.close_submenus(window, cx);
-                                }
-                            }))
-                            .when_else(
-                                item.disabled,
-                                |view| view.opacity(0.5),
-                                |view| {
-                                    view.cursor_pointer()
-                                        .when(highlighted, |view| {
-                                            view.bg(if destructive {
-                                                neutral(colors, 0xfef2f2, 0x450a0a)
-                                            } else {
-                                                colors.accent
-                                            })
+            .child(floating::panel(colors).p(floating::MENU_PADDING).children(
+                items.into_iter().enumerate().flat_map(|(index, item)| {
+                    let separator = item.separator_before.then(|| {
+                        div()
+                            .mx(px(-4.))
+                            .my_1()
+                            .h(px(1.))
+                            .bg(colors.muted)
+                            .into_any_element()
+                    });
+                    let destructive = item.action == MenuAction::Delete;
+                    let sub_open = self.submenu_open(item.action);
+                    let highlighted = self.menu_index == Some(index) || sub_open == Some(true);
+                    let action = item.action;
+                    let row = div()
+                        .id(("note-action", index))
+                        .map(|row| {
+                            if item.action == MenuAction::AlwaysOnTop {
+                                row.a11y_menu_check(item.label, item.checked)
+                            } else {
+                                row.a11y_menu_item(item.label)
+                            }
+                        })
+                        .a11y_disabled(item.disabled)
+                        .when_some(sub_open, |row, open| row.aria_expanded(open))
+                        .when(self.menu_index == Some(index), |row| {
+                            row.aria_active_descendant()
+                        })
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_3()
+                        .py(px(6.))
+                        .rounded(floating::inner_radius(floating::MENU_PADDING))
+                        .text_sm()
+                        .line_height(px(20.))
+                        .when(destructive, |view| view.text_color(red))
+                        // Radix opens a submenu on hover and closes it over any other row.
+                        .on_hover(cx.listener(move |this, hovering: &bool, window, cx| {
+                            if !*hovering {
+                                return;
+                            }
+                            if this.submenu_open(action).is_some() {
+                                this.open_submenu(action, window, cx);
+                            } else {
+                                this.close_submenus(window, cx);
+                            }
+                        }))
+                        .when_else(
+                            item.disabled,
+                            |view| view.opacity(0.5),
+                            |view| {
+                                view.cursor_pointer()
+                                    .when(highlighted, |view| {
+                                        view.bg(if destructive {
+                                            neutral(colors, 0xfef2f2, 0x450a0a)
+                                        } else {
+                                            colors.accent
                                         })
-                                        .hover(|view| {
-                                            view.bg(if destructive {
-                                                neutral(colors, 0xfef2f2, 0x450a0a)
-                                            } else {
-                                                colors.accent
-                                            })
+                                    })
+                                    .hover(|view| {
+                                        view.bg(if destructive {
+                                            neutral(colors, 0xfef2f2, 0x450a0a)
+                                        } else {
+                                            colors.accent
                                         })
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.choose_menu(action, window, cx)
-                                        }))
-                                },
-                            )
-                            .child(icon(
-                                item.icon,
+                                    })
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.choose_menu(action, window, cx)
+                                    }))
+                            },
+                        )
+                        .child(icon(
+                            item.icon,
+                            16.,
+                            if destructive {
+                                red
+                            } else {
+                                colors.popover_foreground
+                            },
+                        ))
+                        .child(div().flex_1().child(item.label))
+                        .when(sub_open.is_some(), |view| {
+                            view.child(icon(
+                                "editor/ArrowRight01Icon.svg",
                                 16.,
-                                if destructive {
-                                    red
-                                } else {
-                                    colors.popover_foreground
-                                },
+                                colors.popover_foreground,
                             ))
-                            .child(div().flex_1().child(item.label))
-                            .when(sub_open.is_some(), |view| {
-                                view.child(icon(
-                                    "editor/ArrowRight01Icon.svg",
-                                    16.,
-                                    colors.popover_foreground,
-                                ))
-                            })
-                            .when(item.checked, |view| {
-                                view.child(icon(
-                                    "editor/CheckIcon.svg",
-                                    16.,
-                                    colors.popover_foreground,
-                                ))
-                            })
-                            .into_any_element();
-                        separator.into_iter().chain([row])
-                    })),
-            )
+                        })
+                        .when(item.checked, |view| {
+                            view.child(icon("editor/CheckIcon.svg", 16., colors.popover_foreground))
+                        })
+                        .into_any_element();
+                    separator.into_iter().chain([row])
+                }),
+            ))
             // Shipping's `w-72` submenu.
             .when_some(submenu.zip(meeting_info_top), |view, (info, top)| {
                 let meeting_info = crate::i18n::t_resolved("Meeting info", cx);
@@ -4219,19 +4204,13 @@ impl NoteView {
                     top,
                     288.,
                     room,
-                    div()
+                    floating::ring(colors)
                         .id("meeting-info-submenu")
                         .debug_selector(|| "meeting-info-submenu".into())
                         .a11y_group(gpui::Role::Group, meeting_info.text)
                         .a11y_language(meeting_info.locale)
                         .w_full()
                         .occlude()
-                        .p(px(2.))
-                        .rounded(radius::XL)
-                        .border_1()
-                        .border_color(colors.app_floating_border)
-                        .bg(colors.app_floating_chrome)
-                        .shadow_lg()
                         .child(info),
                 ))
             })
@@ -4244,7 +4223,7 @@ impl NoteView {
                     crate::i18n::locale_scope(
                         "note-folder-picker-locale",
                         select_folder.locale,
-                        resource_list::floating_menu(224., colors)
+                        floating::ring(colors)
                             .w_full()
                             .id("note-folder-picker")
                             .debug_selector(|| "note-folder-picker".into())
