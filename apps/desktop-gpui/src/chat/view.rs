@@ -1244,8 +1244,7 @@ impl ChatView {
         }
     }
 
-    fn message_colors(&self, window: &Window) -> Theme {
-        let mut colors = theme(window);
+    fn markdown_colors(&self, mut colors: Theme, window: &Window) -> Theme {
         if self.mode == ChatMode::FloatingOpen && is_dark(window) {
             colors.primary = rgb(0xffdf90).into();
         }
@@ -1253,10 +1252,10 @@ impl ChatView {
     }
 
     fn body(&self, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = self.message_colors(window);
+        let colors = theme(window);
         let right = self.mode == ChatMode::RightPanelOpen;
         let style = markdown::Style {
-            colors,
+            colors: self.markdown_colors(colors, window),
             mono: monospace_font(cx),
             chat: cx.weak_entity(),
             menu: self.markdown.menu.clone(),
@@ -1885,9 +1884,9 @@ impl ChatView {
 
     fn fullscreen_table(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, header, rows) = self.markdown.fullscreen.as_ref()?;
-        let colors = self.message_colors(window);
+        let colors = theme(window);
         let style = markdown::Style {
-            colors,
+            colors: self.markdown_colors(colors, window),
             mono: monospace_font(cx),
             chat: cx.weak_entity(),
             menu: self.markdown.menu.clone(),
