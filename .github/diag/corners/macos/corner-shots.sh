@@ -386,6 +386,24 @@ if [[ -n "$settings" ]]; then
   check settings PASS "Cmd-, opened Settings"
   settings_shot() { shot "$1"; }
   themes settings settings_shot
+  ax_dump general full
+  note "AX press Meetings: $(ax_press Meetings)"
+  sleep 2
+  ax_dump meetings full
+  if ! grep -q 'Only me' "$out/ax-meetings.tsv"; then
+    read -r x y w h < <(awk -F '\t' '($4=="Meetings" || $5=="Meetings" || $6=="Meetings") && $9>0 {print $7,$8,$9,$10; exit}' "$out/ax-general.tsv")
+    if [[ -n "${x:-}" && -n "${y:-}" ]]; then
+      pointer click $((x+w/2)) $((y+h/2))
+      sleep 2
+      ax_dump meetings full
+    fi
+  fi
+  themes meetings settings_shot
+  if grep -Eq 'Only me|Who can open new meeting notes|Prepare a brief before meetings' "$out/ax-meetings.tsv"; then
+    check meetings PASS "Meetings opened"
+  else
+    check meetings FAIL "Meetings did not open"
+  fi
 else
   check settings FAIL "Cmd-, did not open Settings"
   shot settings-failed
