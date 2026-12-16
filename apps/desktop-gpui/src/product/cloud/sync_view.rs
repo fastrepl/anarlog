@@ -21,6 +21,7 @@ use crate::{
     i18n,
     product::controls,
     ui::{
+        components::{Button, ButtonVariant},
         input::{InputEvent, TextInput},
         theme::{MEDIUM, Theme, monospace_font, radius, theme},
     },
@@ -268,13 +269,11 @@ impl Devices {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum Pending {
     Toggle(bool),
     SyncNow,
     Repair,
-    Remove,
-    Rename,
+    Remove(Arc<str>),
     Approval,
 }
 
@@ -293,18 +292,11 @@ struct Setup {
     _subscription: Subscription,
 }
 
-struct Rename {
-    fingerprint: Arc<str>,
-    input: Entity<TextInput>,
-    error: Option<String>,
-    _subscription: Subscription,
-}
-
 pub struct SyncView {
     calls: Arc<dyn CloudCalls>,
     state: Load<SyncState>,
     devices: Load<Devices>,
-    pending: Option<(Pending, Option<Arc<str>>)>,
+    pending: Option<Pending>,
     error: Option<String>,
     keychain_error: bool,
     repair_error: Option<String>,
@@ -312,7 +304,6 @@ pub struct SyncView {
     log_open: bool,
     add_device: bool,
     setup: Option<Setup>,
-    rename: Option<Rename>,
     _poll: Task<()>,
 }
 
@@ -359,7 +350,6 @@ impl SyncView {
             log_open: false,
             add_device: false,
             setup: None,
-            rename: None,
             _poll: poll,
         };
         this.load_state(cx);
@@ -423,7 +413,6 @@ impl SyncView {
     fn run(
         &mut self,
         pending: Pending,
-        device: Option<Arc<str>>,
         command: SyncCommand,
         done: impl FnOnce(
             &mut Self,
@@ -435,7 +424,7 @@ impl SyncView {
         if self.pending.is_some() {
             return;
         }
-        self.pending = Some((pending, device));
+        self.pending = Some(pending);
         let work = self.calls.sync(command);
         cx.spawn(async move |this, cx| {
             let result = work.await.map_err(|error| error.to_string());
@@ -456,7 +445,6 @@ impl SyncView {
         self.keychain_error = false;
         self.run(
             Pending::Toggle(enabled),
-            None,
             SyncCommand::SetEnabled(enabled),
             move |this, result, cx| match result {
                 Ok(_) if enabled => {
@@ -630,7 +618,6 @@ impl SyncView {
         self.error = None;
         self.run(
             Pending::Approval,
-            None,
             command,
             |this, result, _| {
                 if let Err(error) = result {
@@ -645,7 +632,6 @@ impl SyncView {
         self.repair_error = None;
         self.run(
             Pending::Repair,
-            None,
             SyncCommand::RepairKeychain,
             |this, result, _| match result {
                 Ok(_) => {
@@ -658,80 +644,15 @@ impl SyncView {
         );
     }
 
-    fn device_command(
-        &mut self,
-        pending: Pending,
-        fingerprint: Arc<str>,
-        command: SyncCommand,
-        cx: &mut Context<Self>,
-    ) {
+    fn disconnect(&mut self, fingerprint: Arc<str>, cx: &mut Context<Self>) {
         self.device_error = None;
         self.run(
-            pending,
-            Some(fingerprint),
-            command,
-            |this, result, _| {
-                if let Err(error) = result {
-                    if this.rename.is_some() {
-                        if let Some(rename) = &mut this.rename {
-                            rename.error = Some(error);
-                        }
-                    } else {
-                        this.device_error = Some(error);
-                    }
-                } else {
-                    this.rename = None;
-                }
-            },
+            Pending::Remove(fingerprint.clone()),
+            SyncCommand::RemoveDevice(fingerprint.to_string()),
+            |this, result, _| this.device_error = result.err(),
             cx,
         );
     }
-
-    fn open_rename(&mut self, device: Arc<str>, name: Option<Arc<str>>, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new("", cx).inline();
-            input.set_text(name.as_deref().unwrap_or_default().to_owned(), cx);
-            input
-        });
-        let subscription = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Submitted) {
-                this.save_rename(cx);
-            }
-            cx.notify();
-        });
-        self.rename = Some(Rename {
-            fingerprint: device,
-            input,
-            error: None,
-            _subscription: subscription,
-        });
-        cx.notify();
-    }
-
-    fn save_rename(&mut self, cx: &mut Context<Self>) {
-        let Some(rename) = &self.rename else {
-            return;
-        };
-        let name = rename.input.read(cx).buffer.text.trim().to_owned();
-        if !valid_device_name(&name) {
-            return;
-        }
-        let fingerprint = rename.fingerprint.clone();
-        self.device_command(
-            Pending::Rename,
-            fingerprint.clone(),
-            SyncCommand::RenameDevice {
-                fingerprint: fingerprint.to_string(),
-                name,
-            },
-            cx,
-        );
-    }
-}
-
-fn valid_device_name(name: &str) -> bool {
-    let name = name.trim();
-    !name.is_empty() && name.len() <= 128
 }
 
 fn amber() -> gpui::Hsla {
@@ -758,12 +679,12 @@ impl SyncView {
     fn status_section(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let state = self.state();
         let preferred = match self.pending {
-            Some((Pending::Toggle(value), _)) => value,
+            Some(Pending::Toggle(value)) => value,
             _ => state.is_none_or(|state| state.enabled),
         };
         let block = state.and_then(|state| state.block.as_ref());
         let status = state.map(|state| &state.status);
-        let syncing_now = matches!(self.pending, Some((Pending::SyncNow, _)));
+        let syncing_now = matches!(self.pending, Some(Pending::SyncNow));
         let approval_code = state.and_then(|state| state.approval.as_ref());
         let view = status_view(
             preferred,
@@ -787,7 +708,7 @@ impl SyncView {
             }
         };
         let switch_checked = preferred && block != Some(&SyncBlock::SetupRequired);
-        let toggling = matches!(self.pending, Some((Pending::Toggle(_), _)));
+        let toggling = matches!(self.pending, Some(Pending::Toggle(_)));
         let managed = state.is_some_and(|state| state.managed);
         let switch_enabled = !toggling && state.is_some() && !managed;
         let keychain = block == Some(&SyncBlock::KeychainAccess) || self.keychain_error;
@@ -969,7 +890,7 @@ impl SyncView {
                     .map(|error| small_text(error.clone(), red())),
             )
             .when(keychain, |view| {
-                let pending = matches!(self.pending, Some((Pending::Repair, _)));
+                let pending = matches!(self.pending, Some(Pending::Repair));
                 view.child(
                     div()
                         .flex()
@@ -1022,7 +943,6 @@ impl SyncView {
                                 this.error = None;
                                 this.run(
                                     Pending::SyncNow,
-                                    None,
                                     SyncCommand::SyncNow,
                                     |this, result, _| match result {
                                         Ok(_) => {}
@@ -1162,9 +1082,6 @@ impl SyncView {
         let loaded = devices.and_then(|devices| devices.as_ref().ok());
         let fingerprint = self.state().map(|state| state.fingerprint.clone());
         let border = colors.border.opacity(0.6);
-        let pending_device = |kind: Pending, device: &Arc<str>| {
-            self.pending.as_ref() == Some(&(kind, Some(device.clone())))
-        };
         let any_pending = self.pending.is_some();
         let can_review = self
             .state()
@@ -1206,10 +1123,7 @@ impl SyncView {
                     })),
                 ),
             );
-        let title = |name: Option<Arc<str>>,
-                     current: bool,
-                     rename: Option<Arc<str>>,
-                     cx: &mut Context<Self>| {
+        let title = |name: Option<&str>, current: bool, cx: &Context<Self>| {
             div()
                 .min_w_0()
                 .flex()
@@ -1221,11 +1135,7 @@ impl SyncView {
                         .text_sm()
                         .line_height(px(20.))
                         .font_weight(MEDIUM)
-                        .child(
-                            name.as_deref()
-                                .unwrap_or(i18n::t("Unnamed device", cx))
-                                .to_owned(),
-                        ),
+                        .child(name.unwrap_or(i18n::t("Unnamed device", cx)).to_owned()),
                 )
                 .when(current, |view| {
                     view.child(
@@ -1242,56 +1152,21 @@ impl SyncView {
                             .child(i18n::t("This device", cx)),
                     )
                 })
-                .when_some(rename.filter(|_| current), |view, fingerprint| {
-                    let name = name.clone();
-                    view.child(
-                        div()
-                            .id("rename-device")
-                            .size(px(24.))
-                            .flex_shrink_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(radius::FULL)
-                            .cursor_pointer()
-                            .hover(|style| style.bg(colors.accent))
-                            .child(controls::icon(
-                                "product/PencilEdit01Icon.svg",
-                                14.,
-                                colors.muted_foreground,
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.open_rename(fingerprint.clone(), name.clone(), cx)
-                            })),
-                    )
-                })
         };
         let disconnect = |device: Arc<str>, cx: &mut Context<Self>| {
-            let spinning = pending_device(Pending::Remove, &device);
-            button(
-                SharedString::from(format!("disconnect-{device}")),
-                i18n::t("Disconnect", cx),
-                Variant::OutlineDestructive,
-                true,
-                Some(if spinning {
-                    "product/LoaderCircleIcon.svg"
-                } else {
-                    "product/Plug01Icon.svg"
-                }),
-                !any_pending,
-                colors,
-            )
-            .when(!any_pending, |view| {
-                view.on_click(cx.listener(move |this, _, _, cx| {
-                    let fingerprint = device.clone();
-                    this.device_command(
-                        Pending::Remove,
-                        fingerprint.clone(),
-                        SyncCommand::RemoveDevice(fingerprint.to_string()),
-                        cx,
+            let spinning = matches!(&self.pending, Some(Pending::Remove(fp)) if fp == &device);
+            Button::new(format!("disconnect-{device}"), ButtonVariant::Ghost, colors)
+                .text_color(colors.muted_foreground)
+                .when(spinning, |view| {
+                    view.child(spinner(14., colors.muted_foreground))
+                })
+                .label(i18n::t("Disconnect", cx))
+                .disabled(any_pending)
+                .when(!any_pending, |view| {
+                    view.on_click(
+                        cx.listener(move |this, _, _, cx| this.disconnect(device.clone(), cx)),
                     )
-                }))
-            })
+                })
         };
         let mut rows: Vec<AnyElement> = Vec::new();
         match devices {
@@ -1341,7 +1216,6 @@ impl SyncView {
                             cx,
                         )
                     });
-                    let fp = device.fingerprint.clone();
                     rows.push(
                         div()
                             .px_4()
@@ -1353,12 +1227,7 @@ impl SyncView {
                                 div()
                                     .min_w_0()
                                     .flex_1()
-                                    .child(title(
-                                        device.name.clone(),
-                                        current,
-                                        Some(fp.clone()),
-                                        cx,
-                                    ))
+                                    .child(title(device.name.as_deref(), current, cx))
                                     .child(
                                         div()
                                             .text_size(px(11.))
@@ -1367,13 +1236,15 @@ impl SyncView {
                                             .child(last_seen),
                                     ),
                             )
-                            .when(!current, |view| view.child(disconnect(fp.clone(), cx)))
+                            .when(!current, |view| {
+                                view.child(disconnect(device.fingerprint.clone(), cx))
+                            })
                             .into_any_element(),
                     );
                 }
                 for device in &list.pending {
                     let current = fingerprint.as_ref() == Some(&device.fingerprint);
-                    let fp = device.fingerprint.clone();
+                    let fp = &device.fingerprint;
                     let review = device
                         .request
                         .clone()
@@ -1389,12 +1260,7 @@ impl SyncView {
                                 div()
                                     .min_w_0()
                                     .flex_1()
-                                    .child(title(
-                                        device.name.clone(),
-                                        current,
-                                        Some(fp.clone()),
-                                        cx,
-                                    ))
+                                    .child(title(device.name.as_deref(), current, cx))
                                     .child(
                                         div()
                                             .text_size(px(11.))
@@ -1479,60 +1345,6 @@ impl SyncView {
         colors: &Theme,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if let Some(rename) = &self.rename {
-            let pending = matches!(self.pending, Some((Pending::Rename, _)));
-            let valid = valid_device_name(&rename.input.read(cx).buffer.text);
-            return Some(plain_dialog(
-                i18n::t("Rename this device", cx),
-                i18n::t(
-                    "This name is synced to your other devices signed in to this account.",
-                    cx,
-                ),
-                div()
-                    .mt_4()
-                    .child(field(&rename.input, colors).bg(colors.background))
-                    .children(
-                        rename
-                            .error
-                            .as_ref()
-                            .map(|error| small_text(error.clone(), red()).mt_2()),
-                    )
-                    .into_any_element(),
-                vec![
-                    button(
-                        "rename-cancel",
-                        i18n::t("Cancel", cx),
-                        Variant::Outline,
-                        false,
-                        None,
-                        !pending,
-                        colors,
-                    )
-                    .when(!pending, |view| {
-                        view.on_click(cx.listener(|this, _, _, cx| {
-                            this.rename = None;
-                            cx.notify();
-                        }))
-                    })
-                    .into_any_element(),
-                    button(
-                        "rename-save",
-                        i18n::t("Save", cx),
-                        Variant::Primary,
-                        false,
-                        pending.then_some("product/LoaderCircleIcon.svg"),
-                        !pending && valid,
-                        colors,
-                    )
-                    .when(!pending && valid, |view| {
-                        view.on_click(cx.listener(|this, _, _, cx| this.save_rename(cx)))
-                    })
-                    .into_any_element(),
-                ],
-                window,
-                colors,
-            ));
-        }
         if self.add_device {
             return Some(plain_dialog(
                 i18n::t("Add another device", cx),

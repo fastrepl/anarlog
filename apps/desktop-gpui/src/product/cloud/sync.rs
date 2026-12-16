@@ -1567,35 +1567,18 @@ impl Sync {
                 self.enroll(core, lease, mutation.operation.target_id.as_deref())
                     .await?
             }
-            Action::RenameDevice | Action::RemoveDevice => {
-                let fingerprint = target(mutation)?;
-                if !(8..=128).contains(&fingerprint.len())
-                    || !fingerprint
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-                {
-                    return Err(failure("Invalid device fingerprint"));
-                }
-                if mutation.operation.action == Action::RemoveDevice {
-                    core.api(
-                        lease,
-                        Method::DELETE,
-                        &format!("/sync/devices/{fingerprint}"),
-                        None,
-                    )
-                    .await?;
-                    if fingerprint == core.auth.transport.config.device_fingerprint {
-                        self.pause(owner).await;
-                        self.set_enabled(services, false).await?;
-                    }
-                } else {
-                    core.api(
-                        lease,
-                        Method::PATCH,
-                        &format!("/sync/devices/{fingerprint}"),
-                        Some(&json!({"deviceName": field(mutation, "device_name")?})),
-                    )
-                    .await?;
+            Action::RemoveDevice => {
+                let fingerprint = device(target(mutation)?)?;
+                core.api(
+                    lease,
+                    Method::DELETE,
+                    &format!("/sync/devices/{fingerprint}"),
+                    None,
+                )
+                .await?;
+                if fingerprint == core.auth.transport.config.device_fingerprint {
+                    self.pause(owner).await;
+                    self.set_enabled(services, false).await?;
                 }
             }
             _ => return Err(failure("Invalid sync action")),
@@ -2193,19 +2176,6 @@ impl Sync {
                 if self.enabled(services).await? {
                     self.start(core, services, lease).await?;
                 }
-            }
-            SyncCommand::RenameDevice { fingerprint, name } => {
-                let name = name.trim();
-                if name.is_empty() || name.len() > 128 {
-                    return Err(failure("Enter a device name up to 128 bytes"));
-                }
-                core.api(
-                    lease,
-                    Method::PATCH,
-                    &format!("/sync/devices/{}", device(&fingerprint)?),
-                    Some(&json!({"deviceName": name})),
-                )
-                .await?;
             }
             SyncCommand::RemoveDevice(fingerprint) => {
                 core.api(

@@ -4404,11 +4404,7 @@ const TEAMS_CONTOSO_TAB: Point = (435., 110.);
 const TEAMS_ADVANCED: Point = (275., 478.);
 const TEAMS_AUTO_JOIN_VERIFY: Point = (756., 408.);
 const TEAMS_DOMAIN: (f32, Point, Point) = (1013., (387., 165.), (281., 205.));
-const SYNC_CLICKS: [(&str, Point); 3] = [
-    ("log", (550., 227.)),
-    ("rename", (489., 358.)),
-    ("add-device", (833., 303.)),
-];
+const SYNC_CLICKS: [(&str, Point); 2] = [("log", (550., 227.)), ("add-device", (833., 303.))];
 const SYNC_SWITCH: Point = (864., 105.);
 const SYNC_SETUP_CREATE: Point = (455., 320.);
 

@@ -139,7 +139,6 @@ pub enum SyncCommand {
     UseRecoveryKey(Zeroizing<String>),
     DownloadRecoveryKey(Zeroizing<String>),
     RepairKeychain,
-    RenameDevice { fingerprint: String, name: String },
     RemoveDevice(String),
     RequestApproval,
     ConfirmCode(String),
