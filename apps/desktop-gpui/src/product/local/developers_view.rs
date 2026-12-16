@@ -1584,18 +1584,11 @@ impl Render for DevelopersView {
                 .child(self.webhooks_section(&colors, cx))
         });
         div()
-            .flex()
-            .flex_col()
-            .gap_8()
             .child(self.cloud_section(&colors, cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(self.advanced_toggle(&colors, cx))
-                    .children(advanced),
-            )
+            .child(controls::disclosure_section(
+                self.advanced_toggle(&colors, cx),
+                advanced,
+            ))
     }
 }
 

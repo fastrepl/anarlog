@@ -175,6 +175,19 @@ pub fn nested(colors: &Theme) -> Div {
         .gap_4()
 }
 
+const DISCLOSURE_ICON_SIZE: f32 = 14.;
+const DISCLOSURE_GAP: f32 = 6.;
+
+pub fn disclosure_section(toggle: AnyElement, content: Option<Div>) -> Div {
+    div()
+        .mt_2()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(toggle)
+        .children(content.map(|view| view.pl(px(DISCLOSURE_ICON_SIZE + DISCLOSURE_GAP))))
+}
+
 pub fn disclosure(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -189,7 +202,7 @@ pub fn disclosure(
         .aria_expanded(open)
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(DISCLOSURE_GAP))
         .py(px(6.))
         .cursor_pointer()
         .text_sm()
@@ -203,7 +216,7 @@ pub fn disclosure(
             } else {
                 "product/ArrowRight01Icon.svg"
             },
-            14.,
+            DISCLOSURE_ICON_SIZE,
             colors.muted_foreground,
         ))
         .child(label)
