@@ -66,7 +66,11 @@ def animate(path, images, beats):
         for step in range(steps):
             t = step / steps
             t = t * t * (3 - 2 * t)
-            frame = Image.blend(images[source], images[target], t) if fade else images[source].copy()
+            frame = (
+                Image.blend(images[source], images[target], t)
+                if fade
+                else images[source].copy()
+            )
             pos = (round(x + t * (nx - x)), round(y + t * (ny - y)))
             frame.paste(cursor, pos, cursor)
             frames.append(frame.quantize(palette=palette, dither=Image.Dither.NONE))
