@@ -3,7 +3,7 @@
 //! authenticates, and locks again whenever the main window is hidden. Locking the app also
 //! hides every note that was revealed.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 use desktop_runtime::{QueryWatch, Reply, RuntimeHandle, ServiceError, SessionId};
 use gpui::{
@@ -43,6 +43,7 @@ pub struct AppLock {
     /// Sessions whose deferred recovery (for example after Undo during startup) waits until
     /// meeting services install and the app/note lock state settles.
     pending_recoveries: HashSet<SessionId>,
+    recovery_queue: VecDeque<SessionId>,
     /// `None` until the first read.
     locked_notes: Option<HashSet<SessionId>>,
     /// The main window is hidden; the next prompt waits until it shows again.
@@ -624,36 +625,46 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
     let vault = services.vault.clone();
     let activities = services.capture.activities.clone();
     let resolver = providers.recovery_resolver();
+    let queue = &mut cx.default_global::<AppLock>().recovery_queue;
+    let running = !queue.is_empty();
+    for session in sessions {
+        if !queue.contains(&session) {
+            queue.push_back(session);
+        }
+    }
+    if running {
+        return;
+    }
     cx.spawn(async move |cx| {
-        for session in sessions {
+        while let Some(session) = cx.update(|cx| read(cx, |lock| lock.recovery_queue.front().cloned())) {
             let work = runtime.clone();
             let work_vault = vault.clone();
-            let work_activities = activities.clone();
-            let work_session = session.clone();
             let resolver = resolver.clone();
-            let reply = runtime.service(move |services| async move {
-                tokio::select! {
-                    _ = services.shutdown_requested.cancelled() => Err(ServiceError::Closed),
-                    capture = crate::meeting::recovery::recover_session(
-                        &work, work_vault, work_activities, resolver, work_session,
-                    ) => capture,
-                }
-            });
-            match async { reply?.receive().await }.await {
-                Ok(Some(capture)) if capture.result.is_err() => {
-                    if cx.update(|cx| defer_recovery(&session, cx)) {
-                        continue;
+            let result = async {
+                let activity = activities.acquire_for_recovery(&session).await?;
+                runtime.service(move |services| async move {
+                    tokio::select! {
+                        _ = services.shutdown_requested.cancelled() => Err(ServiceError::Closed),
+                        capture = crate::meeting::recovery::recover_session(
+                            &work, work_vault, activity, resolver,
+                        ) => capture,
                     }
-                    let notice = (!capture.retries_next_launch).then(|| capture.transcript.clone());
-                    cx.update(|cx| {
-                        super::offer_discard(runtime.clone(), vault.clone(), activities.clone(), capture, cx)
-                    });
-                    if let Some(transcript) = notice
-                        && let Err(error) = crate::meeting::recovery::acknowledge_notice(
-                            &runtime, &activities, session, transcript,
-                        ).await
-                    {
-                        tracing::warn!(%error, "could not acknowledge interrupted recording notice");
+                })?.receive().await
+            }.await;
+            match result {
+                Ok(Some(capture)) if capture.result.is_err() => {
+                    if !cx.update(|cx| defer_recovery(&session, cx)) {
+                        let notice = (!capture.retries_next_launch).then(|| capture.transcript.clone());
+                        cx.update(|cx| {
+                            super::offer_discard(runtime.clone(), vault.clone(), activities.clone(), capture, cx)
+                        });
+                        if let Some(transcript) = notice
+                            && let Err(error) = crate::meeting::recovery::acknowledge_notice(
+                                &runtime, &activities, session, transcript,
+                            ).await
+                        {
+                            tracing::warn!(%error, "could not acknowledge interrupted recording notice");
+                        }
                     }
                 }
                 Ok(Some(_)) => {
@@ -663,12 +674,18 @@ pub(super) fn recover_interrupted(runtime: RuntimeHandle, sessions: Vec<SessionI
                     });
                 }
                 Ok(None) => {}
-                Err(ServiceError::Closed) => break,
+                Err(ServiceError::Closed) => {
+                    cx.update(|cx| cx.global_mut::<AppLock>().recovery_queue.clear());
+                    break;
+                }
                 Err(error) => {
                     tracing::error!(session_id = %session.0, %error, "interrupted capture recovery failed");
                     cx.update(|cx| super::toasts::error(format!("Interrupted recording recovery failed: {error}"), cx));
                 }
             }
+            cx.update(|cx| {
+                cx.global_mut::<AppLock>().recovery_queue.pop_front();
+            });
         }
     })
     .detach();

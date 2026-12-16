@@ -19,7 +19,7 @@ use serde_json::json;
 use tokio::sync::Mutex;
 
 use super::model::{Interval, MAX_TEXT, MAX_WORDS, TranscriptionError, Word, failure};
-use super::retention::{Activities, session_directory};
+use super::retention::{Activities, Activity, session_directory};
 use super::store::TranscriptStore;
 use super::store::{statement, string};
 
@@ -689,9 +689,8 @@ pub async fn recover_startup(
         if let Some(report) = recover_session(
             runtime,
             vault.clone(),
-            activities.clone(),
+            activities.acquire_for_recovery(&session).await?,
             resolver.clone(),
-            session,
         )
         .await?
         {
@@ -704,12 +703,10 @@ pub async fn recover_startup(
 pub async fn recover_session(
     runtime: &RuntimeHandle,
     vault: PathBuf,
-    activities: Activities,
+    activity: Activity,
     resolver: RecoveryResolver,
-    session: SessionId,
 ) -> Result<Option<InterruptedCapture>> {
-    let _lease = activities.acquire_for_recovery(&session).await?;
-    let key = format!("capture_lifecycle_pending:{}", session.0);
+    let key = format!("capture_lifecycle_pending:{}", activity.session.0);
     let rows = runtime
         .submit(move |services| async move {
             services
@@ -731,7 +728,7 @@ pub async fn recover_session(
     let Some(row) = rows.into_iter().next() else {
         return Ok(None);
     };
-    recover_marker_row(runtime, &vault, &activities, &resolver, row).await
+    recover_marker_row(runtime, &vault, &activity.registry, &resolver, row).await
 }
 
 async fn recover_marker_row(

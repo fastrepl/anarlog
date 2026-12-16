@@ -3957,6 +3957,29 @@ mod tests {
             request
                 .recv_timeout(Duration::from_secs(30))
                 .expect("recovery sends the chunk to its provider");
+            wait_until(cx, |cx| cx.read(crate::application::lock::note_lock_known));
+            for _ in 0..5 {
+                cx.update(|cx| {
+                    crate::application::lock::resume_deferred_recovery(session.clone(), cx)
+                });
+                cx.run_until_parked();
+            }
+            use crate::product::services::{ProductServices, RequestGate, Surface};
+            let mut gate = RequestGate::default();
+            let mut panel = cx.read(|cx| {
+                app.read(cx)
+                    .native
+                    .as_ref()
+                    .unwrap()
+                    .local
+                    .load(Surface::Storage, gate.next(Default::default()))
+            });
+            wait_until(cx, |_| {
+                futures::FutureExt::now_or_never(panel.as_mut()).is_some_and(|panel| {
+                    panel.expect("Settings loads while the provider is held");
+                    true
+                })
+            });
             cx.update(|cx| {
                 app.update(cx, |app, cx| {
                     app.workspace.update(cx, |workspace, cx| {

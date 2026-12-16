@@ -44,8 +44,8 @@ struct ActivityState {
 pub struct Freeze(Activities);
 
 pub struct Activity {
-    registry: Activities,
-    session: SessionId,
+    pub(super) registry: Activities,
+    pub(super) session: SessionId,
 }
 
 impl Activities {
@@ -89,7 +89,7 @@ impl Activities {
         })
     }
 
-    pub(super) async fn acquire_for_recovery(&self, session: &SessionId) -> Result<Activity> {
+    pub(crate) async fn acquire_for_recovery(&self, session: &SessionId) -> Result<Activity> {
         loop {
             let released = self.released.notified();
             match self.acquire(session.clone()) {
