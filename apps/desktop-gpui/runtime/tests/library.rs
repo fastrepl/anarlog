@@ -118,8 +118,6 @@ async fn tags_refresh_cached_pages_and_watch_without_modifying_notes() {
     runtime.shutdown().await.unwrap();
 }
 
-// CloudSync only uploads rows of a keyed workspace, so a new note must join the bound library
-// like shipping's `insert_session`, memo included.
 #[tokio::test]
 async fn new_notes_join_the_synced_library() {
     let directory = tempfile::tempdir().unwrap();
@@ -973,16 +971,13 @@ async fn a_missing_memo_is_created_by_its_first_save_and_never_overwritten() {
     assert_eq!(created.id.0.as_ref(), "bare");
     assert!(!created.is_unsaved());
     assert_eq!(open("bare").await.unwrap().note.unwrap().body, created.body);
-    // A second "first save" (another window, a stale draft) cannot replace the memo.
     assert!(matches!(
         save(unsaved, "stale").await,
         Err(ServiceError::Conflict)
     ));
     assert_eq!(open("bare").await.unwrap().note.unwrap().body, created.body);
-    // Later saves CAS against the created document.
     let next = save(created, "second").await.unwrap();
     assert!(next.body.contains("second"));
-    // A deleted session gets no memo.
     execute(
         "UPDATE sessions SET deleted_at = '2026-01-01T00:00:00Z' WHERE id = 'gone'",
         vec![],

@@ -17,8 +17,6 @@ pub enum Status {
     NotRequired,
 }
 
-/// macOS can still prompt for a permission with this status; once denied, only System
-/// Settings can grant it.
 pub const NOT_REQUESTED: &str = "Not requested yet";
 
 #[cfg(not(target_os = "macos"))]
@@ -39,8 +37,6 @@ impl NativePermissions {
         Self { audio }
     }
 
-    /// Reads the current permission without prompting. On macOS this queries the
-    /// authorization status like shipping; opening a device here would trigger the OS prompt.
     pub fn check(&self, permission: Permission) -> Status {
         match permission {
             Permission::Microphone => self.microphone(),
@@ -89,8 +85,6 @@ impl NativePermissions {
         match permission {
             #[cfg(target_os = "macos")]
             Permission::Microphone => request_microphone(),
-            // Shipping's `request_system_audio`: opening the speaker tap while something plays
-            // is what shows the system audio prompt. The silence stops even if the probe fails.
             Permission::SystemAudio => {
                 let stop = self.audio.play_silence();
                 if let Err(error) = self.audio.probe_speaker() {
@@ -201,8 +195,6 @@ fn accessibility(request: bool) -> Status {
     }
 }
 
-/// The Privacy & Security list that lets Anarlog read and type into other apps. macOS 27 renamed
-/// Accessibility, and macOS 27.3 moves apps like Anarlog to a list of their own.
 pub fn accessibility_pane(os_version: &str) -> &'static str {
     let mut parts = os_version
         .split('.')

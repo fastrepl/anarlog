@@ -45,12 +45,6 @@ pub async fn load(runtime: &RuntimeHandle, session: SessionId) -> Result<AiConte
     .await
 }
 
-/// The summary document to write and its context. `target` regenerates that summary;
-/// `template` is an explicit choice (`Some(None)` is Auto), otherwise shipping's enhancer
-/// order applies: the summary's template, the memo's, the recurring series's, then the default
-/// template.
-/// When `if_empty` is set and a summary already has content, returns `Ok(None)` without
-/// mutating or creating summary metadata.
 pub async fn load_summary(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -71,10 +65,6 @@ pub async fn load_summary(
     .await
 }
 
-/// [`load_summary`] for Generate on a summary an earlier run left unwritten: unless `target`
-/// still holds the empty body a generation creates, returns `Ok(None)` without mutating it, so
-/// anything saved since, even a cleared summary, stands. The summary keeps its own template, so
-/// the checked revision is the generation base, with no metadata update or reread in between.
 pub async fn load_unwritten_summary(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -114,8 +104,6 @@ enum SummaryRequest {
     },
 }
 
-/// Deduplicated non-empty template candidates in shipping's enhancer order:
-/// the summary's, the memo's, the recurring series's, then the default template.
 fn template_candidates<'a>(
     summary: &'a str,
     memo: &'a str,
@@ -131,8 +119,6 @@ fn template_candidates<'a>(
     candidates
 }
 
-/// Shipping's `resolveTemplateId` for a summary: an explicit choice wins, then the first
-/// non-empty of the summary's, the memo's, the recurring series's, and the default template.
 #[cfg(test)]
 fn summary_template(
     explicit: Option<Option<String>>,
@@ -180,9 +166,6 @@ fn decode_enhance_template(row: &Value) -> Result<EnhanceTemplate> {
     })
 }
 
-/// Resolves the template ID and decoded template for a summary: an explicit choice wins; otherwise
-/// walks `[summary, memo, series, default]`, skipping deleted or unusable templates so stale rules
-/// fall back cleanly to the next valid template or Auto.
 async fn resolve_template(
     executor: &anlg_db_execute::DbExecutor,
     explicit: Option<Option<String>>,
@@ -270,7 +253,6 @@ async fn load_context_opt(
                 start_ms: Some(segment.start_ms),
             })
             .collect(),
-        // Shipping marks "now" only while the session is recording; this context has no capture state yet.
         now_ms: None,
     };
     let language = Some(settings.text("ai_language")).filter(|s| !s.is_empty());
@@ -472,8 +454,6 @@ async fn snapshot(
         }
         let summary = match (chosen, explicit.is_some()) {
             (Some(document), true) if document["template_id"] != json!(template_id) || document["kind"] != kind => {
-                // Shipping's `replaceSummaryDocumentTemplate`, keeping the body until the new
-                // summary replaces it.
                 let id = string(document, "id")?.to_owned();
                 services.executor.execute_transaction(vec![statement(
                     "UPDATE session_documents SET kind = ?, template_id = ?, title = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND session_id = ? AND kind IN ('summary', 'template_output') AND deleted_at IS NULL",
@@ -540,9 +520,6 @@ pub fn markdown(body: &str, format: &str) -> Result<String> {
     }
 }
 
-/// `transcripts.memo` has no format column. Capture now stores the note as
-/// Markdown, but transcripts recorded by earlier releases hold the editor's
-/// ProseMirror JSON, which would otherwise reach the model verbatim.
 fn transcript_memo(memo: &str) -> String {
     let trimmed = memo.trim_start();
     if trimmed.starts_with('{')
@@ -666,7 +643,6 @@ mod tests {
         )
         .await;
 
-        // Default resolution uses the recurring series's template over the global default.
         let (doc, ctx) = load_summary(&runtime, SessionId("s-1".into()), None, None, false)
             .await
             .unwrap()
@@ -687,7 +663,6 @@ mod tests {
         assert_eq!(row["template_id"], "tpl-series");
         assert_eq!(row["title"], "Weekly Standup");
 
-        // Sessions linked through `events.recurrence_series_id` also pick the series template.
         let (_, event_only_ctx) = load_summary(
             &runtime,
             SessionId("s-event-only".into()),
@@ -707,7 +682,6 @@ mod tests {
             Some("Weekly Standup")
         );
 
-        // Explicit one-off template selection overrides the series default for that run.
         let (doc, oneoff_ctx) = load_summary(
             &runtime,
             SessionId("s-1".into()),
@@ -727,7 +701,6 @@ mod tests {
             Some("One-Off")
         );
 
-        // Explicit Auto overrides the series default as well.
         let (_, auto_ctx) = load_summary(
             &runtime,
             SessionId("s-1".into()),
@@ -740,7 +713,6 @@ mod tests {
         .expect("explicit auto summary context");
         assert!(auto_ctx.user.template.is_none());
 
-        // Non-recurring sessions still use the global default template.
         let (_, plain_ctx) = load_summary(&runtime, SessionId("s-plain".into()), None, None, false)
             .await
             .unwrap()
@@ -754,8 +726,6 @@ mod tests {
             Some("Global")
         );
 
-        // Deleting the referenced series template directly falls back to the global default,
-        // and then to Auto when no global default exists, without erroring.
         sql("DELETE FROM templates WHERE id = 'tpl-series'", vec![]).await;
         sql(
             "INSERT INTO sessions (id,title,series_id,event_json) VALUES
@@ -816,8 +786,6 @@ mod tests {
         assert_eq!(auto_row["template_id"], "");
         assert_eq!(auto_row["title"], "Summary");
 
-        // Legacy JSON-string sections decode cleanly, and unusable implicit candidates fall
-        // through to the next valid template instead of failing generation.
         let legacy_sections =
             json!(json!([{"title": "Agenda", "description": "Topics"}]).to_string()).to_string();
         sql(
@@ -880,8 +848,6 @@ mod tests {
             Some("Global")
         );
 
-        // Shared templates with null section descriptions decode cleanly for both series defaults
-        // and explicit selection, while non-string non-null descriptions remain rejected.
         sql(
             "INSERT INTO templates (id,title,description,sections_json) VALUES
              ('tpl-null-desc','Shared Standup','',?),

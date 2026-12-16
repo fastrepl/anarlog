@@ -1,6 +1,3 @@
-//! Windows UI Automation target validation and Unicode input, matching shipping's dictation
-//! plugin (`plugins/dictation/src/insertion/windows.rs`).
-
 use std::time::{Duration, Instant};
 
 use desktop_runtime::{Result as ServiceResult, ServiceError};
@@ -11,7 +8,6 @@ use windows::Win32::{
 
 use super::{Insertion, NativeInsertion, validate};
 
-/// How long typing waits for the shortcut's modifier keys to be released.
 const KEYS_RELEASE_WAIT: Duration = Duration::from_secs(2);
 const FIELD_CHANGED: &str =
     "The focused text field changed. Copy your last dictation from Settings > Dictation.";
@@ -36,7 +32,6 @@ struct Com;
 
 impl Drop for Com {
     fn drop(&mut self) {
-        // SAFETY: this guard balances a successful CoInitializeEx on this thread.
         unsafe { CoUninitialize() };
     }
 }
@@ -44,8 +39,6 @@ impl Drop for Com {
 fn with_focused<T>(
     work: impl FnOnce(IUIAutomationElement) -> Result<T, String>,
 ) -> Result<T, String> {
-    // SAFETY: the dictation controller runs this on a blocking worker. All COM objects
-    // created here are released on this thread before the apartment guard.
     unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }.map_err(|e| e.to_string())?;
     let _com = Com;
     let automation: IUIAutomation =
@@ -88,7 +81,6 @@ fn with_focused<T>(
 }
 
 fn identity(element: &IUIAutomationElement) -> Result<String, String> {
-    // SAFETY: UI Automation returns an owned one-dimensional SAFEARRAY of i32 values.
     unsafe {
         let array = element.GetRuntimeId().map_err(|e| e.to_string())?;
         let result = (|| -> windows::core::Result<Vec<i32>> {
@@ -111,7 +103,6 @@ fn identity(element: &IUIAutomationElement) -> Result<String, String> {
     }
 }
 
-/// The captured field is still the focused, editable field.
 fn focused(target: &str) -> bool {
     with_focused(|element| identity(&element)).is_ok_and(|focused| focused == target)
 }
@@ -119,7 +110,6 @@ fn focused(target: &str) -> bool {
 fn modifiers_held() -> bool {
     [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN]
         .iter()
-        // SAFETY: GetAsyncKeyState only reads the global key state.
         .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
 }
 
@@ -149,16 +139,13 @@ fn insert(target: &str, text: &str) -> Result<(), String> {
             })
         })
         .collect();
-    // Typed keys would combine with a held modifier, and focus may have moved meanwhile.
     if modifiers_held() {
         return Err(KEYS_HELD.into());
     }
     if !focused(target) {
         return Err(FIELD_CHANGED.into());
     }
-    // SAFETY: the slice contains initialized keyboard inputs using the Win32 INPUT layout.
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) } as usize;
-    // Elevated apps may block synthesized input entirely; a partial send may have landed.
     match sent {
         0 => Err("Windows blocked the dictation. Elevated apps may block text insertion. Copy your last dictation from Settings > Dictation.".into()),
         sent if sent == inputs.len() => Ok(()),

@@ -1,7 +1,3 @@
-//! Shipping's memo extras below the editor (`note-input/meeting-screen-gallery.tsx` and
-//! `note-input/meeting-chat-highlights.tsx`): the shared screens and meeting chat captured
-//! while the meeting was recorded. Nothing renders until something was captured.
-
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -26,7 +22,6 @@ use crate::{
     ui::theme::{MEDIUM, Theme, radius, theme},
 };
 
-/// Both kinds in one watch: screens in capture order, then the latest chat.
 const QUERY: &str = "SELECT 'meeting_screen' AS kind, id, body, created_at FROM (
         SELECT id, body, created_at FROM session_documents
         WHERE session_id = ?1 AND kind = 'meeting_screen' AND deleted_at IS NULL
@@ -139,7 +134,6 @@ impl MeetingRecords {
     }
 }
 
-/// Shipping's section: `mx-auto mt-4 mb-6 w-full max-w-3xl rounded-xl border px-3 py-2.5`.
 fn section(colors: Theme, title: &'static str) -> gpui::Div {
     div()
         .mx_auto()
@@ -170,7 +164,6 @@ fn local_time(captured_at: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Shipping's `splitMeetingChatText`: the record's http(s) links found in the text.
 fn link_ranges(text: &str, links: &[String]) -> Vec<(Range<usize>, String)> {
     let mut unique: Vec<&String> = Vec::new();
     for link in links {
@@ -317,7 +310,6 @@ impl Render for MeetingRecords {
             )
         });
         let empty = gallery.is_none() && chat.is_none();
-        // The memo editor's 24px bottom padding comes before shipping's sections.
         div()
             .w_full()
             .px_3()

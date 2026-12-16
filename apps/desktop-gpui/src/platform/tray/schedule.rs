@@ -1,5 +1,3 @@
-//! Shipping's tray agenda and menu-bar title (`plugins/tray/src/schedule.rs`).
-
 use std::sync::Arc;
 
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
@@ -8,7 +6,6 @@ const DISPLAY_HORIZON_MS: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 const MAX_AGENDA_LABEL_WIDTH: usize = 24;
 const MAX_MENU_BAR_LABEL_WIDTH: usize = 30;
 
-/// One timed calendar event published to the tray (`TrayScheduleEvent`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScheduleEvent {
     pub id: Arc<str>,
@@ -16,7 +13,6 @@ pub struct ScheduleEvent {
     pub meeting_link: Option<Arc<str>>,
     pub starts_at_ms: f64,
     pub ends_at_ms: Option<f64>,
-    /// Local midnight of the event's day, and of the day before it.
     pub day_start_ms: f64,
     pub previous_day_start_ms: f64,
     pub time_label: Arc<str>,
@@ -34,7 +30,6 @@ pub struct AgendaSection {
     pub events: Vec<AgendaEvent>,
 }
 
-/// At most three remaining events, grouped under "Today" and "Tomorrow".
 pub fn agenda_sections(
     events: &[ScheduleEvent],
     now_ms: f64,
@@ -83,7 +78,6 @@ fn day_label(event: &ScheduleEvent, now_ms: f64) -> Option<&'static str> {
     }
 }
 
-/// The text beside the tray icon: the recording's title, else the active or next event.
 pub fn menu_bar_title(
     events: &[ScheduleEvent],
     now_ms: f64,

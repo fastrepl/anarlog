@@ -1,6 +1,3 @@
-//! Device characteristics added to every analytics event. Each is a coarse, enumerated value:
-//! never a raw CPU brand, exact memory size or full locale string.
-
 use std::sync::LazyLock;
 
 use serde_json::Value;
@@ -20,13 +17,10 @@ static PROPERTIES: LazyLock<[(&str, Value); 4]> = LazyLock::new(|| {
     ]
 });
 
-/// Read once per launch.
 pub(super) fn properties() -> &'static [(&'static str, Value)] {
     PROPERTIES.as_slice()
 }
 
-/// `apple_m1`, `apple_m2`, ... by Apple silicon generation (Pro, Max and Ultra count as their
-/// generation), `apple_other`, `intel`, `amd`, `arm_other` or `other`.
 fn cpu_class(brand: &str, arch: &str) -> String {
     if let Some(rest) = brand.strip_prefix("Apple M") {
         let generation = rest
@@ -52,9 +46,6 @@ fn cpu_class(brand: &str, arch: &str) -> String {
     class.into()
 }
 
-/// Installed memory rounded to the nearest common size: `8_or_less`, `16` (16 and 18 GB), `24`,
-/// `32` (32 and 36 GB), `48_64`, `96_plus`, or `unknown`. The cut-offs sit between sizes
-/// because the OS reports a little less than is installed.
 fn ram_gb_bucket(bytes: u64) -> &'static str {
     if bytes == 0 {
         return "unknown";
@@ -69,8 +60,6 @@ fn ram_gb_bucket(bytes: u64) -> &'static str {
     }
 }
 
-/// The system locale as language and region (`en-US`, `ko-KR`, or `pt` without a region),
-/// dropping script, encoding and variants; `unknown` for `C`/`POSIX` or nothing.
 fn locale(raw: Option<&str>) -> String {
     let raw = raw.unwrap_or_default();
     let language = raw.split(['-', '_', '.', '@']).next().unwrap_or_default();

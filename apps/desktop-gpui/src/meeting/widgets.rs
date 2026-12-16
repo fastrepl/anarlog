@@ -1,6 +1,3 @@
-//! Shipping's live-capture indicators: `DancingSticks` and `Spinner` from `@anlg/ui`, and the
-//! macOS floating bar's SwiftUI `DancingBars`.
-
 use std::f32::consts::TAU;
 use std::time::Duration;
 
@@ -11,7 +8,6 @@ use gpui::{
 
 use crate::ui::theme::radius;
 
-/// One clock for every indicator; a long synced period keeps phases continuous.
 fn clock(
     id: impl Into<ElementId>,
     element: gpui::Div,
@@ -24,7 +20,6 @@ fn clock(
     )
 }
 
-/// JavaScript's `mulberry32`, so every stick keeps shipping's speed and phase.
 fn mulberry32(seed: u32) -> impl FnMut() -> f32 {
     let mut value = seed;
     move || {
@@ -36,7 +31,6 @@ fn mulberry32(seed: u32) -> impl FnMut() -> f32 {
     }
 }
 
-/// CSS `ease-in-out`: cubic-bezier(0.42, 0, 0.58, 1).
 fn ease_in_out(progress: f32) -> f32 {
     let curve = |t: f32, a: f32, b: f32| {
         3. * a * t * (1. - t).powi(2) + 3. * b * t.powi(2) * (1. - t) + t.powi(3)
@@ -53,7 +47,6 @@ fn ease_in_out(progress: f32) -> f32 {
     curve((low + high) / 2., 0., 1.)
 }
 
-/// `anarlog-dancing-stick`: scaleY 0.2 → 1 → 0.2, eased within each half.
 fn stick_scale(phase: f32) -> f32 {
     let (from, to, progress) = if phase < 0.5 {
         (0.2, 1., phase * 2.)
@@ -91,8 +84,6 @@ fn sticks(count: usize) -> Vec<Stick> {
         .collect()
 }
 
-/// Shipping's `DancingSticks`: a flat line while silent, otherwise sticks dancing at a height
-/// scaled by the amplitude.
 pub fn dancing_sticks(
     id: impl Into<ElementId>,
     amplitude: f32,
@@ -141,7 +132,6 @@ pub fn dancing_sticks(
     .into_any_element()
 }
 
-/// Opacity keyframes of `ios-opacity-spin`.
 const SPIN: [(f32, f32); 13] = [
     (0., 1.),
     (1. / 12., 0.9),
@@ -168,7 +158,6 @@ fn spin_opacity(phase: f32) -> f32 {
         .unwrap_or(1.)
 }
 
-/// Shipping's iOS-style `Spinner`: twelve segments fading in turn once a second.
 pub fn spinner(id: impl Into<ElementId>, diameter: f32, color: Hsla) -> impl IntoElement {
     clock(
         id,
@@ -208,7 +197,6 @@ pub fn spinner(id: impl Into<ElementId>, diameter: f32, color: Hsla) -> impl Int
     )
 }
 
-/// The macOS floating bar's `DancingBars`: five capsules on a sine wave driven by amplitude.
 pub fn dancing_bars(id: impl Into<ElementId>, amplitude: f32, color: Hsla) -> impl IntoElement {
     const COUNT: usize = 5;
     clock(

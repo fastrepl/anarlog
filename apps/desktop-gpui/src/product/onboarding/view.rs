@@ -1,6 +1,3 @@
-//! `OnboardingScreenContent` (`onboarding/index.tsx`): the step flow and what each step does.
-//! `sections` renders the screen.
-
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle, ServiceError};
@@ -28,8 +25,6 @@ mod sections;
 const SCROLL_DELAY: Duration = Duration::from_millis(70);
 const SPEECH_POLL: Duration = Duration::from_secs(1);
 
-/// Everything the sections render. Live onboarding fills it from the product services; a
-/// [`OnboardingPreview`] supplies it directly.
 #[derive(Clone, Debug, Default)]
 pub struct State {
     pub microphone: Access,
@@ -43,10 +38,8 @@ pub struct State {
     pub switching_account: bool,
     pub switch_failed: bool,
     pub trial: Option<TrialPhase>,
-    /// `None` where Apple Speech or Apple Intelligence can't run, or managed settings choose.
     pub on_device: Option<OnDevice>,
     pub enabled_calendars: usize,
-    /// The calendars connected accounts discovered, which start out disabled.
     pub calendars: Vec<CalendarRow>,
     pub google_connected: bool,
     pub outlook_connected: bool,
@@ -59,8 +52,6 @@ pub struct State {
     pub muted: bool,
 }
 
-/// Seeded onboarding for headless captures and tests. While this global is set, onboarding
-/// renders it and never touches permissions, accounts, storage or audio.
 #[derive(Clone, Default)]
 pub struct OnboardingPreview {
     pub step: Option<Step>,
@@ -83,8 +74,6 @@ pub struct OnboardingView {
     kept_personal: bool,
     trial_generation: u64,
     trial_hold: Option<AutoTrialHold>,
-    /// Grants asked for this session. The native check cannot tell "never asked" from
-    /// "denied", so a refused request is what marks a grant denied.
     requested: HashSet<Permission>,
     imports_open: bool,
     import_menu: bool,
@@ -133,9 +122,6 @@ impl OnboardingView {
             this.bgm = Some(Bgm::play());
             this._subscriptions
                 .push(cx.observe_window_activation(window, |this, window, cx| {
-                    // Grants are made in System Settings while the app is in the background.
-                    // The native check opens capture devices, so only the steps showing grants
-                    // re-check instead of polling like shipping.
                     if window.is_window_active()
                         && matches!(this.current, Step::Permissions | Step::Calendar)
                     {
@@ -260,7 +246,6 @@ impl OnboardingView {
             Self::track_step_event("onboarding_step_viewed", step);
         }
         self.after_change(cx);
-        // Bring the new section to the top once its content has laid out.
         let index = self
             .steps
             .iter()
@@ -278,7 +263,6 @@ impl OnboardingView {
         cx.notify();
     }
 
-    /// Steps that move on by themselves: granted permissions and a signed-in account.
     fn after_change(&mut self, cx: &mut Context<Self>) {
         if !self.live {
             return;
@@ -330,9 +314,6 @@ impl OnboardingView {
         .detach();
     }
 
-    /// Waits for Apple Speech's language model, then saves the on-device choice and moves on
-    /// like Skip, since no account is involved. Signing in meanwhile cancels it, so the
-    /// account's hosted models aren't overwritten.
     pub(super) fn use_on_device(&mut self, cx: &mut Context<Self>) {
         if !self.live
             || !matches!(
@@ -345,7 +326,6 @@ impl OnboardingView {
         self.state.on_device = Some(OnDevice::Preparing(None));
         let runtime = self.runtime.clone();
         cx.spawn(async move |this, cx| {
-            // Auth publishes a sign-in before the view's identity watcher catches up.
             let signed_in = |this: &gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
                 let signed_in = this.update(cx, |this, cx| {
                     let signed_in = this.state.signed_in || this.account().is_some();
@@ -374,7 +354,6 @@ impl OnboardingView {
                         };
                         match super::use_on_device(&runtime, account).await {
                             Ok(true) => break Ok(()),
-                            // Signing in while this waited wins: the account's models apply.
                             Ok(false) => {
                                 signed_in(&this, cx);
                                 return;
@@ -523,8 +502,6 @@ impl OnboardingView {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.state.pending = None;
-                // A refused request is reported as an error; only a failure to open
-                // System Settings is unexpected.
                 if let Err(error) = result
                     && action == Action::OpenPermissionSettings
                 {
@@ -611,8 +588,6 @@ impl OnboardingView {
         cx.notify();
     }
 
-    /// `useTrialFlow`: report the account's plan, offer work-email switching for new
-    /// personal-email accounts, or start its trial, then continue.
     fn start_trial(&mut self, cx: &mut Context<Self>) {
         let Some(cloud) = self.cloud.clone() else {
             return;
@@ -849,7 +824,6 @@ impl OnboardingView {
         .detach();
     }
 
-    /// `CalendarSelection`'s toggle, as in the calendar sidebar.
     pub(super) fn toggle_calendar(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         if !self.live {
             return;
@@ -1026,7 +1000,6 @@ impl OnboardingView {
         cx.notify();
     }
 
-    /// `finishOnboarding`: stop the music, mark onboarding done with the welcome note, open it.
     fn finish(&mut self, cx: &mut Context<Self>) {
         if !self.live || self.state.finishing {
             return;

@@ -1,6 +1,3 @@
-//! Native spellchecking across macOS (`NSSpellChecker`), Windows (`ISpellCheckerFactory` COM),
-//! and Linux (`libenchant-2` loaded dynamically via `libloading`).
-
 use std::{
     collections::HashSet,
     ops::Range,
@@ -9,30 +6,21 @@ use std::{
 
 use unicode_segmentation::UnicodeSegmentation;
 
-/// A misspelled word inside checked text, represented by its UTF-8 byte range.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Misspelling {
     pub range: Range<usize>,
 }
 
-/// Platform-backed spellchecker interface.
 pub trait SpellChecker: Send + Sync {
-    /// Returns UTF-8 byte ranges of misspelled words in `text`.
     fn check(&self, text: &str) -> Vec<Misspelling>;
-    /// Returns candidate replacement spellings for `word`.
     fn suggestions(&self, word: &str) -> Vec<String>;
-    /// Ignores `word` for the remainder of the session.
     fn ignore(&self, word: &str);
-    /// Adds `word` to the user's persistent personal dictionary.
     fn learn(&self, word: &str);
-    /// Returns true when the backend is a no-op stub (headless/test/unavailable dictionary).
     fn is_noop(&self) -> bool {
         false
     }
 }
 
-/// Returns the process-wide native spellchecker (or a no-op fallback in test/headless mode
-/// or when no OS dictionary backend is available).
 pub fn shared() -> Arc<dyn SpellChecker> {
     if cfg!(test) || super::os::headless() {
         return Arc::new(NoopSpellChecker);
@@ -43,8 +31,6 @@ pub fn shared() -> Arc<dyn SpellChecker> {
         .clone()
 }
 
-/// Wraps a backend with an immediate in-memory ignored/learned word set so ignoring or
-/// learning a word takes effect instantaneously across all platforms.
 pub struct SessionSpellChecker {
     inner: Arc<dyn SpellChecker>,
     ignored: RwLock<HashSet<String>>,
@@ -148,8 +134,6 @@ impl SpellChecker for NoopSpellChecker {
     }
 }
 
-/// Returns byte ranges of candidate words to spellcheck, excluding URLs, email addresses,
-/// numbers/alphanumeric codes, single-character tokens, and short ALL-CAPS acronyms.
 pub fn tokenize_words(text: &str) -> Vec<Range<usize>> {
     let skipped = skipped_spans(text);
     text.unicode_word_indices()
@@ -191,7 +175,6 @@ fn should_check_word(word: &str) -> bool {
     true
 }
 
-/// Byte ranges of URLs and email addresses that spellchecking should skip.
 fn skipped_spans(text: &str) -> Vec<Range<usize>> {
     let mut spans = Vec::new();
     let mut start = 0usize;
@@ -262,8 +245,6 @@ fn skipped_spans(text: &str) -> Vec<Range<usize>> {
     spans
 }
 
-/// Converts a UTF-16 code-unit `(start, len)` span into a UTF-8 byte range in `text`.
-/// Returns `None` if empty, out of bounds, or splitting a UTF-16 surrogate pair.
 pub fn utf16_range_to_utf8(
     text: &str,
     start_utf16: usize,
@@ -341,7 +322,6 @@ mod macos {
 
     use super::{Misspelling, SpellChecker, utf16_range_to_utf8};
 
-    // Foundation's `NSNotFound` is `NSIntegerMax` on 64-bit macOS.
     const NS_NOT_FOUND: usize = isize::MAX as usize;
     const NS_UTF8_STRING_ENCODING: usize = 4;
 
@@ -395,8 +375,6 @@ mod macos {
             })
         }
 
-        /// Creates an autoreleased `NSString` from a UTF-8 Rust slice.
-        /// Caller must be inside an `autoreleasepool`.
         unsafe fn ns_string(text: &str) -> *mut AnyObject {
             unsafe {
                 let alloc: *mut AnyObject = msg_send![class!(NSString), alloc];
@@ -410,10 +388,6 @@ mod macos {
                 ns
             }
         }
-        /// Returns the active `NSSpellChecker` language (`NSString*`). Passing `nil` when
-        /// `automaticallyIdentifiesLanguages` is enabled makes `checkSpellingOfString:` return
-        /// `NSNotFound` on short phrases without an orthography pass; passing the checker's
-        /// configured language ensures reliable detection.
         unsafe fn active_language(checker: *mut AnyObject) -> *mut AnyObject {
             unsafe {
                 let lang: *mut AnyObject = msg_send![checker, language];
@@ -818,7 +792,6 @@ mod windows_backend {
                                 };
                                 let mut action = 0i32;
                                 let _ = (error.vtbl().corrective_action)(error.raw, &mut action);
-                                // CORRECTIVE_ACTION_NONE = 0
                                 if action == 0 {
                                     continue;
                                 }
@@ -942,11 +915,9 @@ mod linux {
         broker: *mut c_void,
         dict: *mut c_void,
         api: EnchantApi,
-        // Keep the loaded library alive until after broker/dict are freed in `Drop`.
         _library: Library,
     }
 
-    // SAFETY: Enchant broker/dict handles are exclusively accessed under `Mutex<Inner>`.
     unsafe impl Send for Inner {}
 
     impl Drop for Inner {
@@ -1185,7 +1156,6 @@ mod tests {
             .collect();
         assert_eq!(words, ["Check", "and", "for", "wrng", "don't"]);
 
-        // Email skip-span ends at the address boundary so adjacent prose is still spellchecked.
         let adjacent = "team@example.com,wrng,";
         let adjacent_words: Vec<&str> = tokenize_words(adjacent)
             .into_iter()
@@ -1197,7 +1167,6 @@ mod tests {
     #[test]
     fn utf16_range_conversion_handles_surrogate_pairs_and_rejects_splits() {
         let text = "a😀teh漢";
-        // 'a' (1), '😀' (2 UTF-16 units, 4 UTF-8 bytes), "teh" (3), '漢' (1)
         assert_eq!(utf16_range_to_utf8(text, 3, 3), Some(5..8));
         assert_eq!(&text[5..8], "teh");
         assert_eq!(utf16_range_to_utf8(text, 2, 1), None);
@@ -1238,8 +1207,6 @@ mod tests {
             return;
         };
         let session = SessionSpellChecker::new(Arc::new(checker));
-        // On a busy runner the spell service can time out while it starts ("NSSpellServer
-        // findMisspelledWordInString timed out") and answer nothing, so ask until it answers.
         fn answered<T>(ask: impl Fn() -> T, done: impl Fn(&T) -> bool) -> T {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             loop {

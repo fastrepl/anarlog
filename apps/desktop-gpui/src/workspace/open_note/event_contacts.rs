@@ -1,7 +1,3 @@
-//! Shipping's participant "Enhance contact" (`metadata/participants/event-contact-extraction.ts`
-//! and `useEventContactEnhancement`): names and emails from the calendar event's title,
-//! description and attendees complete the clicked participant's contact.
-
 use std::sync::LazyLock;
 
 use desktop_runtime::{Result, RuntimeHandle, ServiceError, SessionId};
@@ -43,7 +39,6 @@ struct Changes {
     company: Option<String>,
 }
 
-/// The toast shipping shows for an enhancement.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Outcome {
     Created,
@@ -74,7 +69,6 @@ fn normalize_email(value: &str) -> Option<String> {
     EMAIL.is_match(&email).then_some(email)
 }
 
-/// Shipping's `cleanNameHint`.
 fn clean_name_hint(value: &str) -> String {
     static LEADING: LazyLock<Regex> = LazyLock::new(|| regex(r"^[#>*\-\s]+"));
     static ROLE: LazyLock<Regex> =
@@ -103,7 +97,6 @@ fn email_local(email: &str) -> String {
         .into_owned()
 }
 
-/// Shipping's `getStrongCandidateAliases`: the full name and the email's local part.
 fn strong_aliases(name: &str, email: &str) -> Vec<String> {
     let mut aliases = Vec::new();
     let name = normalize_name(name);
@@ -117,7 +110,6 @@ fn strong_aliases(name: &str, email: &str) -> Vec<String> {
     aliases
 }
 
-/// Shipping's `getCandidateAliases`: the strong aliases plus first names.
 fn aliases(name: &str, email: &str) -> Vec<String> {
     let mut aliases = strong_aliases(name, email);
     aliases.extend(tokens(name).into_iter().next());
@@ -148,7 +140,6 @@ fn is_self_contact(contact: &Contact, candidates: &[Candidate]) -> bool {
     })
 }
 
-/// Shipping's `matchCandidateEmail`: an attendee email whose name or address matches.
 fn match_candidate_email(name: &str, candidates: &[Candidate]) -> Option<String> {
     let name_tokens = tokens(name);
     let first = name_tokens.first()?;
@@ -186,10 +177,7 @@ fn match_candidate_email(name: &str, candidates: &[Candidate]) -> Option<String>
         .or_else(|| (first_name_matches.len() == 1).then(|| first_name_matches.remove(0)))
 }
 
-/// Shipping's `normalizeExtractedContacts`: person-like names, matched attendee emails and
-/// companies, deduplicated by email then name, without the current user.
 fn normalize_contacts(contacts: Vec<Contact>, candidates: &[Candidate]) -> Vec<Contact> {
-    // Insertion-ordered like the JavaScript `Map`s shipping uses.
     let mut deduped: Vec<(String, Contact)> = Vec::new();
     let mut keys_by_name: Vec<(String, String)> = Vec::new();
     let set = |deduped: &mut Vec<(String, Contact)>, key: String, contact: Contact| match deduped
@@ -311,7 +299,6 @@ fn strip_html(value: &str) -> String {
     value.replace('\u{a0}', " ")
 }
 
-/// Shipping's `inferContactsFromEventText`: names in "between A and B" and "A <> B" lines.
 fn infer_from_text(title: &str, description: &str, candidates: &[Candidate]) -> Vec<Contact> {
     static LABEL: LazyLock<Regex> = LazyLock::new(|| regex(r"^[A-Za-z0-9_\s]+:\s*"));
     static ADDRESS: LazyLock<Regex> = LazyLock::new(|| regex(r"<[^>]*@[^>]*>"));
@@ -369,7 +356,6 @@ fn infer_from_text(title: &str, description: &str, candidates: &[Candidate]) -> 
     contacts.into_iter().map(|(_, contact)| contact).collect()
 }
 
-/// Shipping's `contactFromIdentity`.
 fn contact_from_identity(name: &str, email: &str) -> Option<Contact> {
     let raw = clean_name_hint(name);
     let email = normalize_email(email).or_else(|| normalize_email(&raw));
@@ -392,7 +378,6 @@ fn contact_from_identity(name: &str, email: &str) -> Option<Contact> {
     })
 }
 
-/// Shipping's `findContactForHuman`.
 fn contact_for<'a>(name: &str, email: &str, contacts: &'a [Contact]) -> Option<&'a Contact> {
     let human_aliases = strong_aliases(name.trim(), email.trim());
     let email = normalize_email(email);
@@ -410,7 +395,6 @@ fn contact_for<'a>(name: &str, email: &str, contacts: &'a [Contact]) -> Option<&
     })
 }
 
-/// Shipping's `isCurrentUserContact`.
 fn is_current_user(contact: &Contact, user: Option<&Person>) -> bool {
     let Some(user) = user else {
         return false;
@@ -429,8 +413,6 @@ struct Person {
     organization: String,
 }
 
-/// Shipping's `planExtractedContactToHuman`: the changes for the clicked participant and the
-/// toast they lead to.
 fn plan(
     human_id: &str,
     user_id: &str,
@@ -511,7 +493,6 @@ fn person(row: Option<&Value>) -> Option<Person> {
     })
 }
 
-/// Shipping's `useEventContactEnhancement` mutation for one participant's contact.
 pub(super) async fn enhance(
     runtime: &RuntimeHandle,
     session: SessionId,
@@ -722,7 +703,6 @@ mod tests {
             sql("INSERT INTO humans(id,owner_user_id,name) VALUES ('ana','me','')").await;
             sql("INSERT INTO session_participants(id,session_id,human_id,owner_user_id,display_name,source) VALUES ('p','s','ana','me','Ana Lima','auto')").await;
             let session = SessionId("s".into());
-            // The title names Ana; the attendee list has her work email, which names Initech.
             assert_eq!(
                 enhance(&runtime, session.clone(), "ana".into())
                     .await

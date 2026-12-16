@@ -3,9 +3,6 @@ import CoreImage
 import Darwin
 import WatermarkKit
 
-/// `render --camera`: the real camera through the live path's compositor, timed. Each frame is
-/// composed on the capture queue as `CameraFeed` does, and the time and the process's CPU over
-/// the run are reported on stderr.
 enum CameraBench {
   static func run(
     _ compositor: Compositor, frames count: Int, overlay: WatermarkStyle?,
@@ -45,7 +42,6 @@ enum CameraBench {
     private let count: Int
     private let overlay: WatermarkStyle?
     private let background: WatermarkBackground
-    /// The camera's first frames adjust exposure; they're composed but not counted.
     private let warmUp = 30
     private var seen = 0
     private var times: [Double] = []
@@ -106,7 +102,6 @@ enum CameraBench {
 
     private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) / 1e9 }
 
-    /// User and system CPU time of this process so far, in seconds.
     private static func cpuSeconds() -> Double {
       var usage = rusage()
       getrusage(RUSAGE_SELF, &usage)

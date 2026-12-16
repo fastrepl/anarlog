@@ -37,8 +37,6 @@ impl ChatMode {
         self != Self::FloatingClosed
     }
 
-    /// Leaving the current note or opening settings/shared notes closes chat, as in the
-    /// shipping tab store.
     pub fn after_navigation(self, from: &Route, to: &Route) -> Self {
         if self == Self::FloatingClosed {
             return self;
@@ -53,13 +51,10 @@ impl ChatMode {
     }
 }
 
-/// Routes whose main surface carries the floating "Ask anything" button.
 pub fn shows_cta(route: &Route) -> bool {
     matches!(route, Route::Home | Route::Session(_) | Route::Task(_))
 }
 
-/// The session used as chat context: kept while visiting other routes, cleared on the
-/// empty tab, like shipping's sticky session tab.
 pub fn context_session(previous: Option<SessionId>, route: &Route) -> Option<SessionId> {
     match route {
         Route::Session(id) => Some(id.clone()),
@@ -70,8 +65,6 @@ pub fn context_session(previous: Option<SessionId>, route: &Route) -> Option<Ses
 
 const MAX_SENT: usize = 50;
 
-/// Sent drafts recalled with up/down in the composer, newest first and shared across chats,
-/// like shipping's `history.ts`. Entries are the composer's document, mentions included.
 #[derive(Default)]
 pub struct SentHistory {
     entries: VecDeque<Value>,
@@ -90,7 +83,6 @@ impl SentHistory {
         self.entries.truncate(MAX_SENT);
     }
 
-    /// Returns the draft to show, or `None` when the key is not consumed.
     pub fn navigate(&mut self, previous: bool, current: &Value) -> Option<Value> {
         if previous {
             let next = self.index.map_or(0, |index| index + 1);
@@ -118,7 +110,6 @@ impl SentHistory {
         }
     }
 
-    /// A manual edit leaves history browsing.
     pub fn edited(&mut self) {
         self.index = None;
     }
@@ -150,7 +141,6 @@ pub fn fallback_title_for_locale(request: &str, locale: &str) -> String {
     format!("{prefix}...")
 }
 
-/// `6:33 PM`, or with the day: `Today 6:33 PM`, `Mar 4 6:33 PM`, `Mar 4, 2025 6:33 PM`.
 pub fn timestamp_label<Tz: TimeZone>(at: DateTime<Utc>, now: DateTime<Tz>, with_day: bool) -> String
 where
     Tz::Offset: std::fmt::Display,
@@ -192,7 +182,6 @@ pub fn local_timestamp_for_locale(at: DateTime<Utc>, with_day: bool, locale: &st
     timestamp_label_for_locale(at, Local::now(), with_day, locale)
 }
 
-/// date-fns `formatDistanceToNow(date, { addSuffix: true })`, used by the history menu.
 pub fn distance_to_now(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     let seconds = (now - at).num_seconds();
     let (past, seconds) = (seconds >= 0, seconds.unsigned_abs());

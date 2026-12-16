@@ -1,6 +1,3 @@
-//! Icon table for `icons/catalog`, whose SVGs `export-catalog-icons.mjs` exports.
-
-/// Stored template/folder icon keys and their glyphs, in shipping's picker order.
 pub const TEMPLATE_ICONS: &[(&str, &str)] = &[
     ("activity", "Pulse01Icon"),
     ("bar-chart", "ChartBarBigIcon"),
@@ -141,7 +138,6 @@ const ICONS: &[(&str, &[u8])] = &[
         include_bytes!("icons/catalog/ChartLineData01Icon.svg"),
     ),
     ("CheckIcon", include_bytes!("icons/catalog/CheckIcon.svg")),
-    // Hand-drawn: shipping's conic-gradient custom color swatch.
     ("ColorWheel", include_bytes!("icons/catalog/ColorWheel.svg")),
     (
         "CheckIconBold",
@@ -357,7 +353,6 @@ const ICONS: &[(&str, &[u8])] = &[
     ("ZapIcon", include_bytes!("icons/catalog/ZapIcon.svg")),
 ];
 
-/// Asset path of an icon, e.g. `catalog/PlusIcon.svg`.
 pub fn path(name: &str) -> gpui::SharedString {
     format!("catalog/{name}.svg").into()
 }
@@ -374,5 +369,4 @@ pub fn paths() -> impl Iterator<Item = String> {
     ICONS.iter().map(|(name, _)| format!("catalog/{name}.svg"))
 }
 
-/// The emoji picker's table: `category\tid\tnative\tname\tsearch` per line.
 pub const EMOJI: &str = include_str!("icons/catalog/emoji.tsv");

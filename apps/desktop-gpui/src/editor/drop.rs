@@ -1,7 +1,3 @@
-//! Drag and drop between the timeline, notes and chat: shipping's session drag
-//! (`chat/context/session-drag.ts`) and its file drops (`packages/editor/src/plugins/
-//! file-handler.ts`, `session/components/note-input/file-handler.ts`).
-
 use std::path::{Path, PathBuf};
 
 use desktop_runtime::SessionId;
@@ -9,7 +5,6 @@ use gpui::{Context, SharedString, Window, div, prelude::*, px};
 
 use crate::ui::theme::{radius, theme};
 
-/// A timeline note being dragged: chat adds it as context, the editor mentions it.
 #[derive(Clone, Debug)]
 pub struct SessionDrag {
     pub id: SessionId,
@@ -17,7 +12,6 @@ pub struct SessionDrag {
 }
 
 impl SessionDrag {
-    /// Shipping's `writeSessionContextDragData` labels an untitled note "Untitled".
     pub fn new(id: SessionId, title: &str) -> Self {
         let title = title.trim();
         Self {
@@ -41,7 +35,6 @@ impl SessionDrag {
     }
 }
 
-/// The ghost under the pointer, like the browser's drag image of the timeline item.
 impl Render for SessionDrag {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let colors = theme(window);
@@ -59,7 +52,6 @@ impl Render for SessionDrag {
     }
 }
 
-/// An editor block (image or file attachment) being dragged to reorder inside the note.
 #[derive(Clone, Debug)]
 pub struct BlockDrag {
     pub start: usize,
@@ -87,7 +79,6 @@ impl Render for BlockDrag {
     }
 }
 
-/// Shipping's `AUDIO_EXTENSIONS` plus `qta`, the types a note accepts as its recording.
 const AUDIO: [&str; 10] = [
     "wav", "mp3", "ogg", "opus", "mp4", "m4a", "flac", "webm", "aac", "qta",
 ];
@@ -98,14 +89,10 @@ pub fn is_audio(path: &Path) -> bool {
         .is_some_and(|extension| AUDIO.contains(&extension.to_ascii_lowercase().as_str()))
 }
 
-/// The note itself takes a single dropped audio file as its recording, so the editor and
-/// the chat composer leave such a drop alone.
 pub fn note_audio_drop(paths: &[PathBuf]) -> bool {
     matches!(paths, [path] if !path.is_dir() && is_audio(path))
 }
 
-/// Filters directories once and routes the first remaining audio file to recording import
-/// and every other file to attachments.
 pub fn split_dropped_files(paths: &[PathBuf]) -> (Option<PathBuf>, Vec<PathBuf>) {
     let mut audio = None;
     let mut files = Vec::new();
@@ -122,8 +109,6 @@ pub fn split_dropped_files(paths: &[PathBuf]) -> (Option<PathBuf>, Vec<PathBuf>)
     (audio, files)
 }
 
-/// Shipping's `getAudioDrop`: the first audio file belongs to the note's recording; every
-/// other file is attached where it was dropped.
 pub fn attachable(paths: &[PathBuf]) -> Vec<PathBuf> {
     split_dropped_files(paths).1
 }

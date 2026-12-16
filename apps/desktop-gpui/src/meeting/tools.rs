@@ -1,6 +1,3 @@
-//! Executors for shipping's chat tools (`apps/desktop/src/chat/tools`). Results keep shipping's
-//! JSON shapes, since the model and the tool cards both read them.
-
 use std::sync::{Arc, Mutex};
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle, ServiceError};
@@ -19,11 +16,9 @@ use crate::workspace::proposals::{self, NewProposal};
 pub enum EditTarget {
     Memo,
     Summary(Arc<str>),
-    /// A correction or move the tool writes itself once approved; nothing is stored for later.
     Changes,
 }
 
-/// A chat edit waiting for review, like an entry of shipping's `usePendingEditStore`.
 #[derive(Clone, Debug)]
 pub struct PendingEdit {
     pub id: Arc<str>,
@@ -34,7 +29,6 @@ pub struct PendingEdit {
     pub source: Arc<str>,
 }
 
-/// The first waiting edit, as the meeting pane's legacy AI panel shows it.
 #[derive(Clone)]
 pub struct Proposal {
     pub id: Arc<str>,
@@ -47,7 +41,6 @@ struct Waiting {
     reply: oneshot::Sender<bool>,
 }
 
-/// Chat edits waiting for the user's decision, keyed by tool call.
 #[derive(Clone, Default)]
 pub struct Approvals(Arc<Mutex<Vec<Waiting>>>);
 
@@ -67,7 +60,6 @@ impl Approvals {
         self.get(id).is_some()
     }
 
-    /// Shipping's `resolveEdit`: answers the waiting tool and forgets the edit.
     pub fn resolve(&self, id: &str, approved: bool) -> bool {
         let mut waiting = self.waiting();
         let Some(index) = waiting
@@ -92,9 +84,6 @@ impl Approvals {
         self.resolve(id, approved);
     }
 
-    /// Registers the edit, opens its review and waits. A stopped chat forgets the edit; its
-    /// proposal stays pending for the note's banner. A change with no stored proposal is
-    /// declined at once when its review can't open, since nothing else could answer it.
     async fn wait(
         &self,
         edit: PendingEdit,
@@ -146,7 +135,6 @@ struct Services<'a> {
     web: Option<&'a WebAccess>,
 }
 
-/// Shipping's `withProAccess` message for the model.
 pub(crate) const PRO_REQUIRED: &str = "This requires Anarlog Pro. Explain that an upgrade is required; do not claim the action succeeded.";
 
 async fn execute(
@@ -246,7 +234,6 @@ async fn execute(
                     json!({"status": "error", "message": "That summary does not belong to the target session.", "candidates": candidates}),
                 );
             }
-            // Shipping's `resolveActiveEnhancedNoteId`: the summary shown for this note.
             let active = context
                 .summary
                 .clone()
@@ -505,8 +492,6 @@ async fn execute(
     }
 }
 
-/// Asks the user to approve a chat change that the tool then writes itself, through the same
-/// review as memo and summary edits.
 pub struct Review<'a> {
     approvals: &'a Approvals,
     context: &'a ToolContext,
@@ -540,7 +525,6 @@ fn proposal_id(context: &ToolContext) -> Arc<str> {
     }
 }
 
-/// Runs an `agent-access` query on the runtime's pool and returns its JSON.
 async fn pooled<T, F, Fut>(
     runtime: &RuntimeHandle,
     cancellation: CancellationToken,
@@ -583,7 +567,6 @@ pub(super) async fn load_meeting(
         .await
 }
 
-/// Shipping's edit tools: store the proposal, open its review, then apply or decline it.
 async fn review(
     runtime: &RuntimeHandle,
     approvals: &Approvals,

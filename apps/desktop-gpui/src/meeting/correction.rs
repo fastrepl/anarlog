@@ -1,6 +1,3 @@
-//! Shipping's `apply_session_correction` (`chat/tools/session-correction.ts`) and
-//! `move_meeting_contents` (`session/move-contents.ts`) tools.
-
 use std::collections::HashSet;
 
 use desktop_runtime::{CancellationToken, Result, RuntimeHandle};
@@ -34,7 +31,6 @@ fn same_ignoring_case(a: char, b: char) -> bool {
     a == b || a.to_lowercase().eq(b.to_lowercase())
 }
 
-/// `replaceBoundedExact`: case-insensitive whole-word replacement.
 fn replace_bounded(value: &str, old: &str, new: &str) -> (String, usize) {
     let chars = value.chars().collect::<Vec<_>>();
     let needle = old.chars().collect::<Vec<_>>();
@@ -95,7 +91,6 @@ fn comparable_tokens(value: &str) -> Vec<String> {
         .collect()
 }
 
-/// `buildReplacementWords`: the new tokens share the replaced words' time span.
 fn replacement_words(original: &[Value], new: &str) -> Vec<Value> {
     let tokens = replacement_tokens(new);
     let first = original.first().cloned().unwrap_or_else(|| json!({}));
@@ -173,7 +168,6 @@ fn replace_words(words: &[Value], old: &str, new: &str) -> (Vec<Value>, usize) {
     }
 }
 
-/// Shipping's `TEXT_TOKEN_PATTERN`: letters and digits, joined by `'`, `’`, `_` or `-`.
 fn text_tokens(value: &str) -> Vec<(String, usize, usize)> {
     let chars = value.char_indices().collect::<Vec<_>>();
     let mut tokens = Vec::new();
@@ -208,7 +202,6 @@ fn text_tokens(value: &str) -> Vec<(String, usize, usize)> {
     tokens
 }
 
-/// `replaceLoosePhrase`: matches word tokens regardless of case and punctuation.
 fn replace_loose(value: &str, old: &str, new: &str) -> (String, usize) {
     let target = comparable_tokens(old);
     let tokens = text_tokens(value);
@@ -255,7 +248,6 @@ fn replace_text(value: &str, old: &str, new: &str) -> (String, usize) {
     }
 }
 
-/// `normalizeKeywordList`.
 fn keywords(terms: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen = HashSet::new();
     terms
@@ -288,7 +280,6 @@ fn text(row: &Value, key: &str) -> String {
 
 pub const SHARED_NOTE: &str = "That note is shared, so it can't be changed from another note's chat. Ask the user to open that note and make the change there.";
 
-/// Whether the note is shared: through a link, with people, or in a team workspace.
 pub async fn shared(runtime: &RuntimeHandle, note: &str) -> Result<bool> {
     let shared = rows(
         runtime,
@@ -302,8 +293,6 @@ pub async fn shared(runtime: &RuntimeHandle, note: &str) -> Result<bool> {
     Ok(shared.first().and_then(|row| row["shared"].as_i64()) == Some(1))
 }
 
-/// The first of `notes` that isn't the open note and is shared. Chat changes such a note only
-/// while it's the open note.
 pub async fn shared_elsewhere(
     runtime: &RuntimeHandle,
     current: Option<&str>,
@@ -317,7 +306,6 @@ pub async fn shared_elsewhere(
     Ok(None)
 }
 
-/// Adds new dictionary terms to the synced preference, returning the ones added.
 async fn save_terms(runtime: &RuntimeHandle, terms: Vec<String>) -> Result<Vec<String>> {
     const KEY: &str = "personalization_dictionary_terms";
     if terms.is_empty() {
@@ -355,8 +343,6 @@ async fn save_terms(runtime: &RuntimeHandle, terms: Vec<String>) -> Result<Vec<S
     Ok(added)
 }
 
-/// Applies the correction. With `review`, the user first approves a before and after view of
-/// every change.
 pub async fn apply(
     runtime: &RuntimeHandle,
     request: Request,
@@ -663,8 +649,6 @@ fn note_has_content(markdown: &str) -> bool {
     !trimmed.is_empty() && trimmed != "&nbsp;"
 }
 
-/// What a move does, read from both meetings: the target note before and after, as the review
-/// shows it, and what the move transaction writes.
 struct MovePlan {
     current: String,
     proposed: String,
@@ -676,8 +660,6 @@ struct MovePlan {
     target_note_id: Option<String>,
 }
 
-/// Reads both meetings and checks that the move can run, or returns the tool's result saying
-/// why not.
 async fn plan_move(
     runtime: &RuntimeHandle,
     source: &str,
@@ -786,9 +768,6 @@ async fn plan_move(
     }))
 }
 
-/// Shipping's `moveSessionContents`, for meetings without a recording file: transcripts,
-/// summaries, notes and action items move onto an empty target meeting once the user approves
-/// the target's before and after view, and only if both meetings still match that view.
 pub async fn move_contents(
     runtime: &RuntimeHandle,
     source: String,
@@ -1207,7 +1186,6 @@ mod tests {
         assert_eq!(next[0]["text"], "OpenAI");
         assert_eq!(next[0]["end_ms"], 200);
         assert_eq!(next[1]["text"], "rocks");
-        // A hyphenated name is one token, as in shipping's pattern.
         assert_eq!(replace_loose("Jon-Snow", "jon snow", "x").1, 0);
         assert_eq!(
             keywords(["  Anarlog ".into(), "anarlog".into(), "x".into()]),

@@ -106,8 +106,6 @@ impl ImportGate {
     }
 }
 
-/// An import waiting for a service slot. It counts as active only once it starts, so a pause never
-/// waits on queued imports, and one queued before a pause never starts, even after a resume.
 struct ImportReservation {
     gate: Arc<ImportGate>,
     cancel: CancellationToken,
@@ -539,9 +537,6 @@ impl AttachmentService {
         }
     }
 
-    /// Blocks new attachment imports for `vault`, cancels already-admitted imports, and returns a
-    /// barrier that resolves only after every in-flight import worker and its DB write/cleanup
-    /// have completely drained.
     pub fn pause_imports(vault: &Path) -> impl Future<Output = ()> + Send + 'static {
         let key = normalize_vault_key(vault);
         let gate = {
@@ -564,7 +559,6 @@ impl AttachmentService {
         }
     }
 
-    /// Re-enables attachment imports for `vault` after `pause_imports`.
     pub fn resume_imports(vault: &Path) {
         let key = normalize_vault_key(vault);
         let mut map = import_gates()
@@ -626,14 +620,10 @@ impl AttachmentService {
         .await
     }
 
-    /// Advances the process-wide hydration generation so every live `AttachmentService` instance
-    /// bypasses stale entries after `AttachmentsSynced` bumps.
     pub fn notify_synced(generation: u64) {
         GLOBAL_SYNC_GENERATION.fetch_max(generation, Ordering::AcqRel);
     }
 
-    /// Atomically advances the process-wide sync generation strictly past both the current global
-    /// generation and `min_prev` so `AttachmentsSynced` bumps always invalidate cached previews.
     pub fn bump_sync_generation(min_prev: u64) -> u64 {
         let mut current = GLOBAL_SYNC_GENERATION.load(Ordering::Acquire);
         loop {
@@ -704,8 +694,6 @@ impl AttachmentService {
         Ok(updated)
     }
 
-    /// Starts the backup of an attachment just added to the note when it qualifies for
-    /// automatic backup; returns whether one was queued.
     pub async fn back_up_new_attachment(
         &self,
         session: SessionId,
@@ -762,8 +750,6 @@ impl AttachmentService {
             return Err(ServiceError::Busy.to_string());
         };
         let vault = self.vault.clone();
-        // Run file I/O, SHA-256 hashing, and fsync on a service worker outside the sequential
-        // database queue so large imports never stall unrelated note reads or saves.
         self.runtime
             .service(move |services| async move {
                 let Some((_import_guard, pause_cancel)) = reservation.start() else {
@@ -850,9 +836,6 @@ impl AttachmentService {
                                 params,
                                 expected_rows_affected,
                             };
-                        // Matches shipping Tauri (`plugins/session/src/attachments.rs`): desktop note
-                        // uploads default `cloud_sync_enabled` to 0 so per-file backup consent stays
-                        // separate from the device-wide sync setting.
                         services
                             .executor
                             .execute_transaction(vec![
@@ -929,8 +912,6 @@ impl AttachmentService {
             .map_err(|error| error.to_string())
     }
 
-    /// Resolves a catalogued attachment together with its cloud hydration state, enqueueing
-    /// background hydration when the attachment exists in the cloud but is absent locally.
     pub async fn resolve_state(
         &self,
         session: SessionId,
@@ -980,8 +961,6 @@ impl AttachmentService {
             }
         };
         let vault = self.vault.clone();
-        // Run filesystem lookups and SHA-256 verification on a service worker outside the
-        // sequential database queue, using only short DB reads before and after verification.
         self.runtime
             .service(move |services| async move {
                 let cancel = CombinedCancel {
@@ -1123,9 +1102,6 @@ impl AttachmentService {
             .map_err(|error| error.to_string())
     }
 
-    /// Resolves a local file preview for an attachment while preserving catalogued cloud backup
-    /// state on pathless results so the editor can keep backup status and removal-retry controls
-    /// visible when a local file is missing. Only `Ready` results are cached.
     pub async fn resolve_preview(
         &self,
         session: SessionId,
@@ -1188,8 +1164,6 @@ impl AttachmentService {
         }
     }
 
-    /// Resolves a local file preview for an attachment. Only `Ready` results are cached; cloud
-    /// hydration states remain uncached so re-resolution succeeds once `AttachmentsSynced` bumps.
     pub async fn resolve(
         &self,
         session: SessionId,
@@ -1409,8 +1383,6 @@ async fn resolve_missing_local_attachment(
         _ if record.local_availability == "present" && !record.other_live_present => {
             AttachmentHydrationState::Missing
         }
-        // Keep terminally failed opt-out preservation downloads or deletes in `failed` instead of
-        // silently re-queueing hydration during editor reads; the owner retries explicitly.
         _ if !record.cloud_sync_enabled && record.failed_removal => {
             AttachmentHydrationState::Missing
         }
@@ -1462,7 +1434,6 @@ mod tests {
         let vault = dir.path().join("vault");
         let service = AttachmentService::new(runtime.clone(), vault.clone());
 
-        // Multi-chunk (> 64 KiB) streaming import computes exact size and SHA-256.
         let payload = vec![0x5a_u8; 150_000];
         let source = dir.path().join("large-chunk.bin");
         std::fs::write(&source, &payload).unwrap();
@@ -1470,7 +1441,6 @@ mod tests {
         assert_eq!(imported.size, 150_000);
         assert_eq!(std::fs::read(imported.path.as_ref()).unwrap(), payload);
 
-        // Insert a cloud-only attachment without a local file and verify hydration states.
         let cloud_id = uuid::Uuid::new_v4().to_string();
         let remote_bytes = vec![1_u8; 128];
         let sha: String = Sha256::digest(&remote_bytes)
@@ -1515,7 +1485,6 @@ mod tests {
         assert_eq!(state.state, AttachmentHydrationState::CloudOnly);
         assert!(state.path.is_none());
 
-        // `resolve` fails while cloud-only without permanently caching the error.
         assert!(
             service
                 .resolve(session.clone(), cloud_id.clone(), CancellationToken::new())
@@ -1523,7 +1492,6 @@ mod tests {
                 .is_err()
         );
 
-        // Transition download job to `transferring` -> state becomes `Downloading`.
         let c_id = cloud_id.clone();
         runtime
             .submit(move |services| async move {
@@ -1547,7 +1515,6 @@ mod tests {
             .unwrap();
         assert_eq!(state.state, AttachmentHydrationState::Downloading);
 
-        // Once hydrated to disk, the same service (and bumped generation) resolves Ready!
         let restored_path = FsSyncCore::new(vault.clone())
             .resolve_session_dir(session.0.as_ref())
             .unwrap()
@@ -1564,7 +1531,6 @@ mod tests {
         assert_eq!(ready_preview.name, "remote.pdf");
         assert!(ready_preview.path.is_file());
 
-        // `set_cloud_sync_enabled` updates the DB flag via `anlg_db_app::attachment_ops`.
         assert!(
             bumped
                 .set_cloud_sync_enabled(session.clone(), cloud_id.clone(), false)
@@ -1609,7 +1575,6 @@ mod tests {
         let vault = dir.path().join("vault");
         let service = AttachmentService::new(runtime.clone(), vault.clone());
 
-        // Sparse file exceeding the real 512 MiB limit is rejected without touching vault or DB.
         let sparse_path = dir.path().join("over-512mib.bin");
         let sparse = std::fs::File::create(&sparse_path).unwrap();
         sparse.set_len(MAX_BYTES + 1).unwrap();
@@ -1621,8 +1586,6 @@ mod tests {
             .expect("file > 512 MiB must be rejected");
         assert!(err.contains("512 MB"), "unexpected error: {err}");
 
-        // Parameterized limit exercises mid-stream chunk-reading enforcement (no pre-known file
-        // metadata length) as well as bytes size enforcement.
         struct CountingReader {
             remaining: usize,
             reads: Arc<std::sync::atomic::AtomicUsize>,
@@ -1693,7 +1656,6 @@ mod tests {
             "rejected imports must leave no files in vault"
         );
 
-        // Failed DB metadata transaction (missing session) cleans up the copied file on disk.
         let missing_session = SessionId(uuid::Uuid::new_v4().to_string().into());
         let valid_file = dir.path().join("orphan.txt");
         std::fs::write(&valid_file, b"should be cleaned up").unwrap();
@@ -1750,8 +1712,6 @@ mod tests {
         let vault = dir.path().join("vault");
         let service = AttachmentService::new(runtime.clone(), vault.clone());
 
-        // 1. Externally editing a locally `present` cloud-backed attachment in place must remain
-        // `Ready` instead of trapping the file in `CloudOnly`.
         let imported = service
             .import_bytes(session.clone(), "budget.csv".into(), b"v1,100\n".to_vec())
             .await
@@ -1810,8 +1770,6 @@ mod tests {
             b"v2,250,edited-in-external-app\n"
         );
 
-        // 2. Unrecorded cloud-backed copy runs verification outside the sequential DB queue and
-        // rechecks catalog state before returning `Ready`.
         let unrecorded_id = uuid::Uuid::new_v4().to_string();
         let remote_bytes = b"verified-remote-payload".to_vec();
         let remote_sha: String = Sha256::digest(&remote_bytes)
@@ -1890,8 +1848,6 @@ mod tests {
 
         entered_rx.await.unwrap();
 
-        // Unrelated database reads and catalog updates must NOT block behind off-queue file
-        // verification; flipping the row to `absent` mid-check is caught by the post-check re-read.
         let note_count: i64 = tokio::time::timeout(
             std::time::Duration::from_secs(5),
             runtime
@@ -1984,8 +1940,6 @@ mod tests {
             ids.push(imported.id);
         }
 
-        // Fresh service has an empty ready cache, mirroring opening a completed meeting gallery
-        // with more captures than `RuntimeHandle::service`'s 16-slot queue + 4 workers.
         let gallery_service = AttachmentService::new(runtime.clone(), vault);
         let results = futures::future::join_all(ids.iter().map(|id| {
             gallery_service.resolve(session.clone(), id.clone(), CancellationToken::new())
@@ -2040,7 +1994,6 @@ mod tests {
                 .unwrap()
         );
 
-        // Retrying upload job still reports `Syncing`.
         let job_att = catalog_id.clone();
         runtime
             .submit(move |services| async move {
@@ -2072,7 +2025,6 @@ mod tests {
             AttachmentBackupStatus::Syncing
         );
 
-        // Terminal failed upload job (e.g. HTTP 507) reports `Failed`.
         let job_att = catalog_id.clone();
         runtime
             .submit(move |services| async move {
@@ -2104,10 +2056,6 @@ mod tests {
             AttachmentBackupStatus::Failed
         );
 
-        // Simulate a backed-up attachment opted out (`enabled = false`, `backed_up = true`):
-        // retrying delete stays `Removing`, terminal failed delete surfaces `Failed`
-        // (`removal_failed() == true`), and retrying via `set_cloud_sync_enabled(..., false)`
-        // replaces the failed job without re-enabling backup.
         let obj_key = format!("ws/{}.anb1", uuid::Uuid::new_v4());
         let att_for_backup = catalog_id.clone();
         let key_for_backup = obj_key.clone();
@@ -2198,7 +2146,6 @@ mod tests {
         assert!(!failed_backup.enabled);
         assert!(failed_backup.backed_up);
 
-        // Retrying removal without re-enabling completes the failed delete job and queues a new one.
         assert!(
             service
                 .set_cloud_sync_enabled(session.clone(), catalog_id.clone(), false)

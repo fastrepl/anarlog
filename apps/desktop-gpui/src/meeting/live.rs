@@ -1,6 +1,3 @@
-//! The live meeting as the note, its transcript and the floating bar see it: shipping's
-//! listener store (`store/zustand/listener/general-shared.ts`) reduced to what they render.
-
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use std::{cell::RefCell, rc::Rc};
@@ -15,9 +12,6 @@ use super::MeetingServices;
 use super::capture::{CaptureEvent, CaptureUpdate, Health, Phase, Transcription};
 use super::store::{SessionTranscript, TranscriptStore};
 
-/// What the recording note's speaker names depend on: participants, the transcripts' words and
-/// speaker assignments (each change bumps `content_revision` or `updated_at`, while live words
-/// stay in the journal), microphone identities, contact names and the "This is me" contact.
 const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
     (SELECT json_group_array(json_array(p.human_id, p.display_name, p.source, h.name))
        FROM session_participants p LEFT JOIN humans h ON h.id = p.human_id AND h.deleted_at IS NULL
@@ -28,28 +22,17 @@ const NOTE_SPEAKER_INPUTS_SQL: &str = "SELECT
     (SELECT max(updated_at) FROM humans) AS contacts,
     (SELECT json_array(owner_user_id, metadata_json) FROM sessions WHERE id = ?1) AS session";
 
-/// How the recording note names the voices live captions show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NoteSpeakers {
-    /// The note's only other participant, whom unassigned remote voices show as.
     pub remote: Option<SharedString>,
-    /// Hand-assigned words and the speaker the note shows for them, by word id, with whether
-    /// that speaker is the user.
     pub assigned: HashMap<String, (SharedString, bool)>,
-    /// Stored unassigned microphone words, by word id, with whether the note took the user to
-    /// speak them.
     pub microphone_owner: HashMap<String, bool>,
-    /// The "This is me" contact's name.
     pub self_name: Option<SharedString>,
-    /// The captures' microphone evidence, deciding whether microphone voices are the user's.
     pub speaker_intervals: Vec<anlg_transcript::SpeakerContextInterval>,
-    /// When the newest transcript, the one live words belong to, started (epoch ms).
     pub live_started_at: i64,
 }
 
 impl NoteSpeakers {
-    /// `folded` is the transcript without live words still in the journal, when it has any: the
-    /// note infers the microphone's owner from folded words alone.
     fn from_transcript(transcript: SessionTranscript, folded: Option<SessionTranscript>) -> Self {
         let mut assigned = HashMap::new();
         for segment in &transcript.segments {
@@ -92,8 +75,6 @@ impl NoteSpeakers {
     }
 }
 
-/// Shipping's `SessionMode` for one session. Starting a capture stays `Inactive` until the
-/// recorder reports it active, like shipping's `loading` flag.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SessionMode {
     #[default]
@@ -102,16 +83,12 @@ pub enum SessionMode {
     Finalizing,
 }
 
-/// Shipping's `LiveCaptureUiMode`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CaptureMode {
     #[default]
     Live,
-    /// Batch transcription by choice: audio is recorded and transcribed after stopping.
     RecordOnly,
-    /// Live transcription was requested but fell back to recording only.
     FallbackRecordOnly,
-    /// Transcription needs setup, so the audio is recorded to transcribe later.
     SetupRequired(super::config::Setup),
 }
 
@@ -119,14 +96,10 @@ pub enum CaptureMode {
 pub struct LiveMeeting {
     pub session: SessionId,
     pub mode: SessionMode,
-    /// `hypot(mic, speaker)` of the 0–1 channel levels, capped at 1.
     pub amplitude: f32,
     pub capture: CaptureMode,
-    /// A capture-health warning such as "Microphone unavailable".
     pub warning: Option<SharedString>,
-    /// Why the live transcript is paused, while audio keeps being saved.
     pub paused: Option<SharedString>,
-    /// Live segments in time order, partial words included.
     pub segments: Arc<[Arc<LiveTranscriptSegment>]>,
     pub substituted: Option<super::config::Setup>,
 }
@@ -150,19 +123,14 @@ impl LiveMeeting {
     }
 }
 
-/// The app's mirror of the capture, applying its reports in order for every surface.
 #[derive(Default)]
 pub struct LiveState {
     current: Option<LiveMeeting>,
-    /// Earlier recordings still saving after a newer one started.
     saving: Vec<SessionId>,
-    /// The live segments of the recording in front, whatever its phase.
     segments: BTreeMap<String, Arc<LiveTranscriptSegment>>,
     substituted: Option<super::config::Setup>,
-    /// How the recording note names its voices, for live captions.
     note_speakers: Option<(SessionId, Arc<NoteSpeakers>)>,
     note_speakers_watch: Option<(SessionId, CancellationToken, Task<()>)>,
-    /// The reports of the capture the meeting services hold, and the task applying them.
     capture: Option<(Reports, Task<()>)>,
 }
 
@@ -185,7 +153,6 @@ impl LiveState {
         state
     }
 
-    /// Follows a capture the meeting services newly hold, once the last one's reports so far apply.
     fn follow(&mut self, cx: &mut Context<Self>) {
         let services = cx.try_global::<MeetingServices>();
         let Some(events) = services.and_then(|services| services.capture.events()) else {
@@ -203,7 +170,6 @@ impl LiveState {
         self.capture = Some((events, task));
     }
 
-    /// Applies what the capture reported so far, ahead of the task that applies it as it comes.
     pub fn catch_up(&mut self, cx: &mut Context<Self>) {
         let events = self.capture.as_ref().map(|(events, _)| events.clone());
         while let Some(Ok(event)) = events.as_ref().map(|events| events.borrow_mut().try_recv()) {
@@ -218,7 +184,6 @@ impl LiveState {
         cx.emit(event);
     }
 
-    /// Folds one capture report in; whether the live meeting changed.
     fn record(&mut self, event: &CaptureEvent) -> bool {
         match event {
             CaptureEvent::Changed(update, saving) => self.fold(update.clone(), saving.clone()),
@@ -245,7 +210,6 @@ impl LiveState {
             .filter(|live| &live.session == session)
     }
 
-    /// How `session`'s note names its voices, while it records.
     pub fn note_speakers(&self, session: &SessionId) -> Option<&Arc<NoteSpeakers>> {
         self.note_speakers
             .as_ref()
@@ -253,8 +217,6 @@ impl LiveState {
             .map(|(_, speakers)| speakers)
     }
 
-    /// Keeps [`Self::note_speakers`] current for the recording `session`, re-deriving them with
-    /// the note's renderer whenever their inputs change; `None` stops following.
     pub fn follow_note_speakers(
         &mut self,
         runtime: &RuntimeHandle,
@@ -332,8 +294,6 @@ impl LiveState {
         self.note_speakers_watch = Some((session, cancel, task));
     }
 
-    /// Forgets a failed watch and its names, so captions number voices again and the next
-    /// recording change follows `session` afresh.
     fn stop_following(&mut self, session: &SessionId, cx: &mut Context<Self>) {
         if self.note_speakers_watch.as_ref().map(|(id, ..)| id) == Some(session) {
             self.note_speakers_watch = None;
@@ -344,8 +304,6 @@ impl LiveState {
         }
     }
 
-    /// The session's mode: `Finalizing` while it still saves after a newer recording started,
-    /// `Inactive` when nothing is live for it or the state is not installed.
     pub fn mode(cx: &App, session: &SessionId) -> SessionMode {
         Self::global(cx)
             .map(|state| state.read(cx).session_mode(session))
@@ -360,14 +318,12 @@ impl LiveState {
         }
     }
 
-    /// Replaces the live meeting outright; the capture's reports use `record` instead.
     pub fn set(&mut self, live: Option<LiveMeeting>, cx: &mut Context<Self>) {
         self.segments.clear();
         self.current = live;
         cx.notify();
     }
 
-    /// Folds the capture's status in as it is now, as its reports would.
     #[cfg(test)]
     pub(super) fn refresh(&mut self, capture: &super::capture::CaptureService) -> bool {
         self.fold(capture.take_update(0), capture.saving_in_background())
@@ -383,7 +339,6 @@ impl LiveState {
         true
     }
 
-    /// Keeps segment changes in any phase, so words heard while a capture starts show once it listens.
     fn apply(&mut self, update: CaptureUpdate) -> Option<LiveMeeting> {
         let changed = !update.changes.is_empty();
         for (id, segment) in update.changes {
@@ -438,7 +393,6 @@ impl LiveState {
     }
 }
 
-/// Shipping's `getCaptureWarning`.
 pub fn capture_warning(health: &Health, interrupted: bool) -> Option<&'static str> {
     let warning =
         if health.unavailable || (health.mic == Some(false) && health.speaker == Some(false)) {
@@ -463,7 +417,6 @@ pub fn capture_warning(health: &Health, interrupted: bool) -> Option<&'static st
     Some(warning)
 }
 
-/// Why a recording started on this device: the setup its chosen provider still needed.
 pub fn on_device_notice(setup: super::config::Setup, cx: &App) -> String {
     let device = crate::i18n::t("This recording started with on-device transcription.", cx);
     format!("{} {device}", crate::i18n::t(setup.message(), cx))
@@ -471,15 +424,12 @@ pub fn on_device_notice(setup: super::config::Setup, cx: &App) -> String {
 
 const LOCAL_PROVIDERS: [&str; 3] = ["soniqo", "apple_speech", "local_file"];
 
-/// Whether the system has a network route, like the webview's `navigator.onLine`. A UDP
-/// `connect` only consults the routing table; nothing is sent.
 pub fn online() -> bool {
     std::net::UdpSocket::bind("0.0.0.0:0")
         .and_then(|socket| socket.connect("1.1.1.1:53"))
         .is_ok()
 }
 
-/// Shipping's `getLiveTranscriptPausedMessage`.
 pub fn paused_message(degraded: Option<&DegradedError>, provider: &str, online: bool) -> String {
     let cloud = provider == "anarlog";
     let local = LOCAL_PROVIDERS.contains(&provider);
@@ -628,7 +578,6 @@ mod tests {
         assert!(state.segments.is_empty());
     }
 
-    /// Capture's side of the reports: a start, and each word heard, in order. `None` is a start.
     #[derive(Default)]
     struct Capture(Vec<Option<String>>);
 
@@ -641,8 +590,6 @@ mod tests {
             self.0.push(Some(id.into()));
         }
 
-        /// What `session`'s live transcript shows once the reports up to the capture's status in
-        /// `phase` land.
         fn poll(&mut self, state: &mut LiveState, session: &str, phase: Phase) -> Vec<String> {
             let session = SessionId(session.into());
             let status = CaptureUpdate {
@@ -681,8 +628,6 @@ mod tests {
         assert!(capture.poll(&mut state, "s", Phase::Loading).is_empty());
         assert_eq!(capture.poll(&mut state, "s", Phase::Listening), ["a"]);
 
-        // The note's last words land after the last poll, and the next note's capture prepares,
-        // then starts without them.
         assert_eq!(capture.poll(&mut state, "s", Phase::Finalizing), ["a"]);
         capture.hear("a-late");
         assert!(capture.poll(&mut state, "t", Phase::Loading).is_empty());
@@ -691,7 +636,6 @@ mod tests {
         assert!(capture.poll(&mut state, "t", Phase::Loading).is_empty());
         assert_eq!(capture.poll(&mut state, "t", Phase::Listening), ["b"]);
 
-        // The same note records again before a poll sees its last capture end.
         assert_eq!(capture.poll(&mut state, "t", Phase::Finalizing), ["b"]);
         capture.start();
         capture.hear("c");
@@ -699,8 +643,6 @@ mod tests {
         assert_eq!(capture.poll(&mut state, "t", Phase::Listening), ["c"]);
     }
 
-    /// A recording transcribed on this device instead of as chosen shows why for as long as it
-    /// is in front, and the next recording, transcribed as chosen, doesn't inherit it.
     #[test]
     fn the_mirror_says_why_a_recording_is_transcribed_on_this_device() {
         let setup = super::super::config::Setup::ApiKey;
@@ -742,9 +684,6 @@ mod tests {
         assert_eq!(shown(&state), Some(("s".into(), None)));
     }
 
-    /// The app's capture replaced while the mirror still shows the last one's recording: the
-    /// mirror follows the new capture from its own status, while a nudge of the same services
-    /// keeps what it shows.
     #[gpui::test]
     fn a_replaced_capture_clears_the_last_ones_recording_from_the_mirror(
         cx: &mut gpui::TestAppContext,
@@ -839,7 +778,6 @@ mod tests {
             paused_message(Some(&DegradedError::ConnectionTimeout), "soniqo", true)
                 .contains("the local transcription model stopped responding")
         );
-        // Offline names the cause for cloud providers; a local model needs no network.
         assert!(
             paused_message(Some(&outage), "deepgram", false)
                 .starts_with("Live transcript paused because you're offline.")

@@ -1,7 +1,3 @@
-//! The completion sounds shipping plays with `cuelume` (`shared/completion-sound.ts`).
-//! cuelume synthesizes each recipe with Web Audio; this renders the same layers, envelopes,
-//! shimmer echo and output limiter offline, then plays the buffer on the default output.
-
 use std::f32::consts::TAU;
 
 pub const COMPLETION_SOUNDS: [&str; 5] = ["ready", "success", "chime", "sparkle", "bloom"];
@@ -83,7 +79,6 @@ fn shimmer(delay: f32, feedback: f32, wet: f32, lowpass: f32) -> Option<Shimmer>
     })
 }
 
-/// cuelume 0.2.2 `RECIPES`, for the five completion sounds.
 fn recipe(name: &str) -> Option<Recipe> {
     Some(match name {
         "chime" => Recipe {
@@ -158,7 +153,6 @@ fn recipe(name: &str) -> Option<Recipe> {
     })
 }
 
-/// Web Audio's `exponentialRampToValueAtTime` from `from` to `to` over `duration`.
 fn ramp(from: f32, to: f32, elapsed: f32, duration: f32) -> f32 {
     from * (to / from).powf((elapsed / duration).clamp(0., 1.))
 }
@@ -171,7 +165,6 @@ fn envelope(layer: &Layer, t: f32) -> f32 {
     }
 }
 
-/// A Web Audio `BiquadFilterNode` (Audio EQ Cookbook; lowpass Q is in decibels).
 struct Biquad {
     b: [f32; 3],
     a: [f32; 2],
@@ -224,7 +217,6 @@ fn duration(recipe: &Recipe) -> f32 {
     sources + tail + STOP_PADDING
 }
 
-/// Renders `name` as mono samples at 48 kHz, or `None` for an unknown sound.
 pub fn render(name: &str, volume: f32) -> Option<Vec<f32>> {
     let recipe = recipe(name)?;
     let length = (duration(&recipe) * RATE as f32).ceil() as usize;
@@ -295,7 +287,6 @@ pub fn render(name: &str, volume: f32) -> Option<Vec<f32>> {
     Some(limit(mixed))
 }
 
-/// cuelume's shared output: gain 4 into a compressor (threshold -8 dB, ratio 12).
 fn limit(samples: Vec<f32>) -> Vec<f32> {
     let threshold = 10f32.powf(-8. / 20.);
     let attack = (-1. / (0.002 * RATE as f32)).exp();
@@ -318,7 +309,6 @@ fn limit(samples: Vec<f32>) -> Vec<f32> {
         .collect()
 }
 
-/// Plays a completion sound at shipping's preview volume, off the UI thread.
 pub fn play_completion(name: &'static str) {
     if super::os::headless() {
         return;

@@ -56,7 +56,6 @@ impl Route {
             || self == other
     }
 
-    /// Shipping shows people and organizations inside its single contacts tab.
     pub fn contacts(&self) -> bool {
         matches!(
             self,
@@ -64,7 +63,6 @@ impl Route {
         )
     }
 
-    /// A folder's page keeps the navigation, which lists it; the Folders page has its own.
     pub fn custom_sidebar(&self) -> bool {
         matches!(
             self,
@@ -79,7 +77,6 @@ impl Route {
         )
     }
 
-    /// Note pages hide the sidebar, as the note takes the window.
     pub fn note(&self) -> bool {
         matches!(
             self,
@@ -431,11 +428,8 @@ pub struct SidebarState {
     container_width: f32,
     proportion: Option<f32>,
     pub expanded: bool,
-    /// The navigation sidebar's expansion while a custom sidebar or a note page overrides it.
     saved_expanded: Option<bool>,
-    /// A custom sidebar is open: always expanded, at the default width.
     custom: bool,
-    /// The route last applied, so a resync of the same route keeps a sidebar shown by hand.
     route: Option<Route>,
     note_body_width: Option<f32>,
 }
@@ -522,7 +516,6 @@ impl SidebarState {
         }
     }
 
-    /// A note page's sidebar can still be shown for the visit; leaving restores the saved state.
     pub fn toggle(&mut self) {
         if !self.custom {
             self.expanded = !self.expanded;

@@ -1,7 +1,3 @@
-//! Outbound meeting webhooks, ported from shipping's `plugins/local-api` (`commands.rs` and
-//! `dispatch.rs`): endpoints live in the library's `webhook_endpoints` table and each delivery
-//! carries an HMAC-SHA256 signature of its body.
-
 use std::{sync::Arc, time::Duration};
 
 use anlg_http::ANARLOG_USER_AGENT;
@@ -44,7 +40,6 @@ impl From<anlg_db_app::WebhookEndpointRow> for WebhookInfo {
     }
 }
 
-/// A new endpoint with its signing secret, which is only shown once.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CreatedWebhook {
     pub info: WebhookInfo,
@@ -138,8 +133,6 @@ pub async fn test(pool: &SqlitePool, id: &str) -> Result<WebhookDelivery> {
     Ok(delivery)
 }
 
-/// Fans the trigger's event out to every active subscribed endpoint in the background,
-/// retrying failures after 5 and 30 seconds like shipping's dispatcher.
 pub fn dispatch(runtime: &RuntimeHandle, trigger: Trigger, session: SessionId) {
     let event = match trigger {
         Trigger::BeforeMeeting => return,
@@ -239,7 +232,6 @@ async fn deliver(
         .timeout(Duration::from_secs(10));
     let loopback = |url: &reqwest::Url| url.host_str().is_some_and(anlg_http::is_loopback_host);
     if reqwest::Url::parse(&endpoint.url).is_ok_and(|url| loopback(&url)) {
-        // A local endpoint's redirect elsewhere stops rather than going around the proxy.
         client = client
             .no_proxy()
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
@@ -294,7 +286,6 @@ async fn record(pool: &SqlitePool, id: &str, status: &str) {
     }
 }
 
-/// HMAC-SHA256 (RFC 2104) as lowercase hex.
 fn signature(secret: &str, body: &[u8]) -> String {
     const BLOCK: usize = 64;
     let mut key = [0u8; BLOCK];
@@ -327,7 +318,6 @@ mod tests {
 
     #[test]
     fn signatures_match_shipping_receivers() {
-        // Shipping's reference vector, precomputed with Python's hmac module.
         assert_eq!(
             signature("whsec_test", b"{\"a\":1}"),
             "51426af50a41dd7ff2cd3f116594734766d4018d15d6fb07169aee5d2959adf5"

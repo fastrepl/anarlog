@@ -43,14 +43,10 @@ pub enum WorkspaceAction {
     NewNoteWindow,
     OpenNoteWindow(SessionId),
     PinnedChanged(Arc<[Route]>),
-    /// The note menu's "Open floating panel".
     OpenFloatingPanel,
-    /// Settings' "Retry" after native services failed to start.
     RetryStartup,
 }
 
-/// Shortcut bindings match only inside this context, which the workspace sets while it takes the
-/// keyboard. macOS menus show an action's binding for this context.
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
 
 gpui::actions!(
@@ -96,21 +92,15 @@ pub struct WorkspaceView {
     watch_cancel: CancellationToken,
     events_cancel: CancellationToken,
     events_loaded: Option<std::time::Instant>,
-    /// The events watch's cancel token and the local date its query reads.
     events_watch: Option<(CancellationToken, chrono::NaiveDate)>,
     creating: bool,
     ready: bool,
     pub(super) picker_open: bool,
-    /// Folders whose subfolders the navigation sidebar hides.
     pub(super) collapsed_folders: std::collections::HashSet<Arc<str>>,
     pub(super) return_focus: Option<FocusHandle>,
     pub(super) resizing: bool,
     pending: Option<Navigate>,
-    /// A New note waiting for the open note's title to save, with whether it records and who
-    /// waits for it; newer navigation replaces it.
     pending_create: Option<(bool, Option<oneshot::Sender<SessionId>>)>,
-    /// New's microphone read before it makes the note: a newer note drops it, and it makes none
-    /// once the page has changed.
     dock_create: Option<Task<()>>,
     pub(super) titles: HashMap<SessionId, Arc<str>>,
     pub(super) title_order: VecDeque<SessionId>,
@@ -119,14 +109,11 @@ pub struct WorkspaceView {
     viewer: Option<Arc<str>>,
     auto_start: Option<SessionId>,
     pub(super) route_content: Option<(Route, AnyView)>,
-    /// On macOS, the `TitleBarLeading` that headers drawn as the title bar start with.
     pub(super) title_bar: Option<AnyView>,
-    /// Native services' startup: `None` while starting, then its outcome.
     pub(super) native_startup: Option<Result<(), SharedString>>,
     pub(crate) startup_retry: FocusHandle,
     pub(super) pin_persistence: bool,
     pub(super) deletions: Vec<super::undo_delete::Pending>,
-    /// Shipping asks before deleting a multi-selection.
     pub(super) confirm_delete: Option<Arc<[SessionId]>>,
     automation_client: Option<super::automation_runner::AutomationClient>,
     pub(super) edit_review: Option<Entity<super::edit_review::EditReview>>,
@@ -143,13 +130,9 @@ impl Focusable for WorkspaceView {
     }
 }
 
-/// The note list, read as soon as the library opens. `main` starts the read before GPUI so it
-/// overlaps app and window startup instead of following them; the main window's workspace takes
-/// it, and reads the list again itself if this read failed.
 pub struct StartupNoteList(
     pub(super) futures::channel::oneshot::Receiver<desktop_runtime::Result<LibraryPage>>,
     pub(super) CancellationToken,
-    /// How the rows are drawn, read just before the list so a first-frame list already has it.
     pub(super) futures::channel::oneshot::Receiver<settings::Timeline>,
 );
 
@@ -162,7 +145,6 @@ impl StartupNoteList {
         let read = cancel.clone();
         let (sender, receiver) = futures::channel::oneshot::channel();
         let (timeline_sender, timeline) = futures::channel::oneshot::channel();
-        // The runtime refuses reads until the library opens, so the wait runs off the main thread.
         let _ = std::thread::Builder::new()
             .name("startup-note-list".into())
             .spawn(move || {
@@ -175,7 +157,6 @@ impl StartupNoteList {
         Self(receiver, cancel, timeline)
     }
 
-    /// A read that finished before the main window opened.
     #[cfg(debug_assertions)]
     pub fn finished(result: desktop_runtime::Result<LibraryPage>) -> Self {
         let (sender, receiver) = futures::channel::oneshot::channel();
@@ -194,7 +175,6 @@ async fn read_when_open(
     while matches!(*state.borrow_and_update(), RuntimeState::Starting) {
         state.changed().await.map_err(|_| ServiceError::Closed)?;
     }
-    // A cancelled list needs no settings, and its replacement reload shouldn't wait on them.
     if !cancel.is_cancelled()
         && let Ok(reply) = settings::read(runtime)
         && let Ok(rows) = reply.receive().await
@@ -205,7 +185,6 @@ async fn read_when_open(
     runtime.library(startup_query(), cancel)?.receive().await
 }
 
-/// Shipping's timeline lists the whole library; the runtime orders it.
 fn startup_query() -> LibraryQuery {
     LibraryQuery {
         limit: u32::MAX,
@@ -288,7 +267,6 @@ impl WorkspaceView {
             super::automation_runner::matching_workflows(&runtime, trigger, session.clone());
         cx.spawn(async move |this, cx| {
             let result = async {
-                // Like shipping, a failing starter does not stop the workflows.
                 let mut messages = match starters {
                     Ok(reply) => reply
                         .receive()
@@ -322,7 +300,6 @@ impl WorkspaceView {
         })
         .detach();
     }
-    /// Settings waits on native services; a failed start shows its error there instead.
     pub fn set_native_startup(
         &mut self,
         outcome: Result<(), SharedString>,
@@ -332,7 +309,6 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// The host's calendar account services, once native services are ready.
     pub fn set_calendar_accounts(
         &mut self,
         accounts: Option<Arc<dyn super::calendar_accounts::CalendarAccounts>>,
@@ -342,7 +318,6 @@ impl WorkspaceView {
             .update(cx, |sync, cx| sync.set_services(accounts, cx));
     }
 
-    /// Refreshes connected calendars unless a refresh is already running.
     pub fn sync_calendars(&mut self, cx: &mut Context<Self>) {
         self.calendar_sync.update(cx, |sync, cx| sync.schedule(cx));
     }
@@ -363,7 +338,6 @@ impl WorkspaceView {
             .update(cx, |automations, cx| automations.set_client(client, cx));
     }
 
-    /// An integration callback arrived; connected accounts may have changed.
     pub fn integrations_changed(&mut self, cx: &mut Context<Self>) {
         self.automations
             .update(cx, |automations, cx| automations.refresh_connections(cx));
@@ -430,7 +404,6 @@ impl WorkspaceView {
         let forward_subscription = cx.subscribe(&note, |_, _, event: &WorkspaceEvent, cx| {
             cx.emit(event.clone())
         });
-        // A summary editor's links, mentions and chips, as the main window routes the memo's.
         let summary_links = cx.subscribe(&note, |this, _, event: &EditorEvent, cx| match event {
             EditorEvent::OpenLink(url)
                 if url.starts_with("https://")
@@ -545,8 +518,6 @@ impl WorkspaceView {
         let mut startup_list = cx
             .has_global::<StartupNoteList>()
             .then(|| cx.remove_global::<StartupNoteList>());
-        // Usually read before the window opens, so the first frame already lists the notes. The
-        // library watch reads the list again once it starts, as after a startup read below.
         let first_page = match startup_list.as_mut().map(|list| list.0.try_recv()) {
             None | Some(Ok(None)) => None,
             Some(Ok(Some(Ok(page)))) => {
@@ -564,7 +535,6 @@ impl WorkspaceView {
                 });
                 Some(page)
             }
-            // The read failed, so the ready handler reads the list itself.
             Some(_) => {
                 startup_list = None;
                 None
@@ -577,7 +547,6 @@ impl WorkspaceView {
                 Ok(()) => {
                     crate::startup_timing::mark("runtime_ready");
                     this.ready = true;
-                    // The runtime reads one query at a time: the visible note list goes first.
                     match startup_list {
                         Some(list) => this.show_startup_list(list, cx),
                         None if first_frame => {}
@@ -667,7 +636,6 @@ impl WorkspaceView {
         }
     }
 
-    /// Workspace errors appear as shipping's error toasts.
     pub fn set_status(&mut self, message: String, cx: &mut Context<Self>) {
         crate::application::toasts::error(message, cx);
     }
@@ -699,7 +667,6 @@ impl WorkspaceView {
                 }
                 let reply =
                     super::calendar::open_event(&self.runtime, event.clone(), self.viewer.clone());
-                // Like shipping, the event shows a spinner until its note opens.
                 self.library.update(cx, |library, cx| {
                     library.set_opening(Some(event.clone()), cx)
                 });
@@ -780,7 +747,6 @@ impl WorkspaceView {
         }
     }
 
-    /// The folder picker's choice: files the notes at once, like shipping's `updateSession`.
     fn move_notes(
         &mut self,
         ids: Arc<[SessionId]>,
@@ -788,8 +754,6 @@ impl WorkspaceView {
         create: bool,
         cx: &mut Context<Self>,
     ) {
-        // Filing moves the note's folder on disk, which a live recording is writing into, as is
-        // a recording still saving after a newer one started and left `recording`.
         if !self.can_navigate(cx) {
             return;
         }
@@ -829,12 +793,10 @@ impl WorkspaceView {
         &self.note
     }
 
-    /// Whether the open note shows a summary with content, for chat's rewrite suggestions.
     pub fn editable_summary_shown(&self, cx: &gpui::App) -> bool {
         self.note.read(cx).editable_summary_shown()
     }
 
-    /// Closes every tab showing `route`, like shipping's `closeProposalReviewTab`.
     pub fn close_route(&mut self, route: &Route, cx: &mut Context<Self>) {
         let slots = self
             .navigation
@@ -852,7 +814,6 @@ impl WorkspaceView {
         if self.navigation.tabs.is_empty() {
             self.navigation.open(Route::Home, true, false);
         }
-        // The tab now shown may be another note than the one last opened.
         if let Some(Route::Session(id)) = self.navigation.current().map(|tab| tab.route.clone())
             && self.note.read(cx).session_id() != Some(&id)
         {
@@ -887,7 +848,6 @@ impl WorkspaceView {
             .update(cx, |note, cx| note.set_content(session_id, content, cx));
     }
 
-    /// What route content's header starts with where it is the macOS title bar.
     pub(crate) fn title_bar(&self) -> Option<AnyView> {
         self.title_bar.clone()
     }
@@ -1038,7 +998,6 @@ impl WorkspaceView {
         })
     }
 
-    /// Saves edits that wait on a debounce (the open template), for the quit flush.
     pub fn save_pending(&mut self, cx: &mut Context<Self>) -> Task<desktop_runtime::Result<()>> {
         self.templates
             .update(cx, |templates, cx| templates.flush(cx))
@@ -1055,9 +1014,6 @@ impl WorkspaceView {
         self.can_navigate(cx)
     }
 
-    /// Whether the workspace can flush and close once the caller flushes `mounted_editor` and
-    /// open summary editors. Recording, note creation, unsaved titles, in-flight version
-    /// operations, and dirty memos outside `mounted_editor` still block.
     pub fn can_flush_to_close(
         &mut self,
         mounted_editor: Option<&SessionId>,
@@ -1073,8 +1029,6 @@ impl WorkspaceView {
         self.can_flush_drafts_to_close(mounted_editor, cx)
     }
 
-    /// `can_flush_to_close` without its recording check, for a quit that leaves a recording
-    /// still finalizing to the next launch's recovery.
     pub fn can_flush_drafts_to_close(
         &mut self,
         mounted_editor: Option<&SessionId>,
@@ -1127,8 +1081,6 @@ impl WorkspaceView {
         }
     }
 
-    /// Shipping's `close(tab)`: removes the current tab and shows its neighbour, reopening a
-    /// note tab through the note view like any tab switch.
     pub(super) fn close_current(&mut self, cx: &mut Context<Self>) {
         let Some(slot) = self.navigation.active else {
             return;
@@ -1233,7 +1185,6 @@ impl WorkspaceView {
             )
         });
         self.route_content = None;
-        // Leaving an edit review unmounts it, as in shipping.
         if !matches!(&route, Route::Edit(id) if self.edit_review.as_ref().is_some_and(|review| review.read(cx).id == *id))
         {
             self.edit_review = None;
@@ -1304,7 +1255,6 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Contacts, people and organizations share shipping's contacts tab.
     fn sync_contacts(&mut self, route: &Route, cx: &mut Context<Self>) {
         let selection = match route {
             Route::Contacts => None,
@@ -1356,8 +1306,6 @@ impl WorkspaceView {
             };
             let mut watch = match watch {
                 Ok(watch) => watch,
-                // The startup read stood in for the first reload; without the watch's own first
-                // reload, read the current list once.
                 Err(error) => {
                     let _ = this.update(cx, |this, cx| {
                         this.set_status(error.to_string(), cx);
@@ -1426,8 +1374,6 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Reloads timeline events whenever events, their notes or ignored events change. The query
-    /// reads the local date, so a new date restarts the watch.
     fn watch_events(&mut self, cx: &mut Context<Self>) {
         let today = self.library.read(cx).today();
         if let Some((previous, _)) = self.events_watch.take() {
@@ -1473,7 +1419,6 @@ impl WorkspaceView {
         .detach();
     }
 
-    /// Restarts the events watch once the local date its query reads has changed.
     fn follow_events_date(&mut self, cx: &mut Context<Self>) {
         let today = self.library.read(cx).today();
         if self
@@ -1485,8 +1430,6 @@ impl WorkspaceView {
         }
     }
 
-    /// Keeps Home's Upcoming and Past notes and the upcoming-meeting dot current as meetings
-    /// start and end. The event window is re-read periodically because it is relative to now.
     fn tick(&mut self, cx: &mut Context<Self>) {
         let cancel = self.watch_cancel.clone();
         cx.spawn(async move |this, cx| {
@@ -1551,7 +1494,6 @@ impl WorkspaceView {
     }
 
     fn show_startup_list(&mut self, list: StartupNoteList, cx: &mut Context<Self>) {
-        // The startup read stands in for a reload, so the next reload cancels it the same way.
         self.cancellation.cancel();
         self.cancellation = list.1;
         let generation = self.generation.advance();
@@ -1590,8 +1532,6 @@ impl WorkspaceView {
         self.create_note(listen, None, cx);
     }
 
-    /// The dock's New: records when meeting detection sees another app on the microphone as it
-    /// is clicked, as in a call, and otherwise only makes the note.
     pub fn create_from_dock(&mut self, cx: &mut Context<Self>) {
         let policy = crate::meeting::automation::MeetingAutomation::global(cx)
             .map(|automation| automation.read(cx).prefs().detection())
@@ -1618,7 +1558,6 @@ impl WorkspaceView {
         }));
     }
 
-    /// Makes a note that records, answering with it once it is created and asked to record.
     pub fn create_meeting(&mut self, cx: &mut Context<Self>) -> oneshot::Receiver<SessionId> {
         let (created, answer) = oneshot::channel();
         self.create_note(true, Some(created), cx);
@@ -1635,7 +1574,6 @@ impl WorkspaceView {
             return;
         }
         self.dock_create = None;
-        // A title not yet committed is saved first, as leaving the note does.
         if !self.creating
             && let Some(saved) = self.note.update(cx, |note, cx| note.save_title(cx))
         {
@@ -1704,8 +1642,6 @@ impl WorkspaceView {
         }
         self.return_focus = window.focused(cx);
         self.picker_open = true;
-        // Shipping centers it on the app shell's first panel, which starts after the 4px left
-        // padding the shell has while the sidebar is open.
         let offset = gpui::px(if self.sidebar.expanded { 2. } else { 0. });
         let active = match self.current_route() {
             Route::Session(id) => Some(id),
@@ -1730,8 +1666,6 @@ impl WorkspaceView {
             cx.stop_propagation();
             return;
         }
-        // Shipping's ⌘⌥←/→ switch the open note's views, even from its editors; plain ⌥←/→
-        // stay with text editing.
         if modifiers.alt
             && modifiers.secondary(cx)
             && matches!(event.keystroke.key.as_str(), "left" | "right")
@@ -1743,8 +1677,6 @@ impl WorkspaceView {
             }
             return;
         }
-        // Shipping listens for the note's ⌘F/⌘H on the whole window, so they work from the
-        // sidebar and chat too.
         if matches!(self.current_route(), Route::Session(_))
             && self
                 .note
@@ -1822,7 +1754,6 @@ impl Drop for WorkspaceView {
     }
 }
 
-/// Whether a reloaded library page shows what Home already has.
 fn same_page(previous: &LibraryPage, page: &LibraryPage) -> bool {
     previous.offset == page.offset
         && previous.has_more == page.has_more
@@ -1847,8 +1778,6 @@ mod tests {
 
     use super::*;
 
-    /// Page equality skipped the all-day flag, so an event switching between timed and all-day
-    /// over the same midnight bounds left Home showing it the old way.
     #[test]
     fn a_note_whose_event_turns_all_day_is_a_changed_page() {
         let page = |event_all_day| LibraryPage {
@@ -1886,8 +1815,6 @@ mod tests {
         panic!("timed out");
     }
 
-    /// Upcoming's event watch kept the local date it started on. Once a timezone change moved
-    /// that date back, deleting the new day's all-day event left it on Home.
     #[gpui::test]
     fn home_drops_an_event_deleted_after_the_timezone_moved_the_date_back(
         cx: &mut gpui::TestAppContext,
@@ -1930,12 +1857,10 @@ mod tests {
             .unwrap()
         };
 
-        // UTC+14 and UTC-11 are always on different dates.
         set_timezone(chrono_tz::Pacific::Kiritimati, cx);
         settle(cx, |cx| {
             workspace.read_with(cx, |workspace, _| workspace.events_loaded.is_some())
         });
-        // Written before the switch, so the restarted watch's first snapshot already has it.
         let today = chrono::Utc::now()
             .with_timezone(&chrono_tz::Pacific::Pago_Pago)
             .date_naive();
@@ -1950,8 +1875,6 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    /// A ready workspace window with the app's shortcut table bound and the keyboard focus, and
-    /// a flag set once it asks to start a meeting.
     fn shortcut_workspace<'a>(
         cx: &'a mut gpui::TestAppContext,
         directory: &std::path::Path,
@@ -1993,8 +1916,6 @@ mod tests {
         (runtime, workspace, started, cx)
     }
 
-    /// The shortcuts moved from a key match in `shortcuts` to bound actions; each still runs from
-    /// the keyboard.
     #[gpui::test]
     fn each_workspace_shortcut_runs_its_action(cx: &mut gpui::TestAppContext) {
         type Ran = fn(&WorkspaceView, bool, &App) -> bool;
@@ -2013,7 +1934,6 @@ mod tests {
             ("secondary-\\", |workspace, _, _| {
                 !workspace.sidebar_expanded()
             }),
-            // Home keeps no history, so these start from Settings and then Templates.
             ("secondary-[", |workspace, _, _| {
                 workspace.current_route() == Route::settings("app")
             }),
@@ -2047,8 +1967,6 @@ mod tests {
         }
     }
 
-    /// A New meeting's apps are bound to the note it records, so the workspace answers with the
-    /// note it asks to start, also when it first saves the open note's title.
     #[gpui::test]
     fn a_new_meeting_answers_with_the_note_it_starts(cx: &mut gpui::TestAppContext) {
         let directory = tempfile::tempdir().unwrap();
@@ -2087,8 +2005,6 @@ mod tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    /// Bound actions run before any key listener. Without turning the shortcuts off, ⌘K would open
-    /// the picker behind the delete confirmation or during a quit drain.
     #[gpui::test]
     fn shortcuts_stay_off_under_the_delete_confirmation_and_an_input_block(
         cx: &mut gpui::TestAppContext,

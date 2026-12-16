@@ -1,9 +1,3 @@
-//! What reaches past GPUI to the OS: system file dialogs and alerts, files, folders and links
-//! opened in other apps, permission prompts and completion sounds. The screens harness renders
-//! without a window and calls [`go_headless`] first, so no capture can show a system dialog,
-//! launch an app or play a sound, whatever it clicks. GPUI's own calls (`open_url`,
-//! `prompt_for_paths`, `reveal_path`, ...) already go to its test platform there.
-
 use std::{
     ffi::OsStr,
     future::Future,
@@ -13,7 +7,6 @@ use std::{
 
 static HEADLESS: AtomicBool = AtomicBool::new(false);
 
-/// Turns every dialog, launch, prompt and sound above into a no-op for the rest of the process.
 pub fn go_headless() {
     HEADLESS.store(true, Ordering::Relaxed);
 }
@@ -22,7 +15,6 @@ pub fn headless() -> bool {
     HEADLESS.load(Ordering::Relaxed)
 }
 
-/// Opens a file, folder or URL in its default app.
 pub fn open(target: impl AsRef<OsStr>) -> std::io::Result<()> {
     if headless() {
         return Ok(());
@@ -30,7 +22,6 @@ pub fn open(target: impl AsRef<OsStr>) -> std::io::Result<()> {
     open::that(target)
 }
 
-/// Shows an `rfd` dialog; headless, it answers as if cancelled without showing anything.
 pub fn dialog<T, F: Future<Output = Option<T>>>(
     show: impl FnOnce() -> F,
 ) -> impl Future<Output = Option<T>> {
@@ -43,9 +34,6 @@ pub fn dialog<T, F: Future<Output = Option<T>>>(
     }
 }
 
-/// Resolves a starting folder for save/open dialogs, falling back to Downloads or the user's
-/// home directory when the caller passed an empty or non-existent path (for example when `HOME`
-/// is unset on Windows).
 pub fn resolve_dialog_directory(directory: &Path) -> Option<PathBuf> {
     if !directory.as_os_str().is_empty() {
         if directory.is_dir() {
@@ -60,7 +48,6 @@ pub fn resolve_dialog_directory(directory: &Path) -> Option<PathBuf> {
         .or_else(|| dirs::home_dir().filter(|path| path.is_dir()))
 }
 
-/// Keeps a live native window registered as a parent for modal OS dialogs until dropped.
 pub struct DialogParentGuard(
     #[cfg_attr(not(any(target_os = "windows", target_os = "linux")), allow(dead_code))] Option<u64>,
 );
@@ -83,9 +70,6 @@ impl Drop for DialogParentGuard {
     }
 }
 
-/// Registers an open GPUI window so `file_dialog` and `message_dialog` attach to it on Windows
-/// and Linux X11. Wayland `wl_surface` handles are skipped because `ashpd` exports them using a
-/// raw `wl_display` pointer that is unsafe to touch from background dialog threads.
 pub fn register_dialog_parent(
     handle: Option<raw_window_handle::RawWindowHandle>,
 ) -> DialogParentGuard {
@@ -100,7 +84,6 @@ pub fn register_dialog_parent(
     }
 }
 
-/// An `rfd::AsyncFileDialog` parented to the active native window on Windows and Linux X11.
 pub fn file_dialog() -> rfd::AsyncFileDialog {
     let dialog = rfd::AsyncFileDialog::new();
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -111,7 +94,6 @@ pub fn file_dialog() -> rfd::AsyncFileDialog {
     dialog
 }
 
-/// An `rfd::AsyncMessageDialog` parented to the active native window on Windows and Linux X11.
 pub fn message_dialog() -> rfd::AsyncMessageDialog {
     let dialog = rfd::AsyncMessageDialog::new();
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -122,8 +104,6 @@ pub fn message_dialog() -> rfd::AsyncMessageDialog {
     dialog
 }
 
-/// Whether a `message_dialog` can be seen: on Linux rfd shows it with zenity and, without
-/// zenity, answers it as cancelled. Headless, dialogs answer without showing.
 pub fn message_dialogs_available() -> bool {
     #[cfg(target_os = "linux")]
     if !headless() {
@@ -240,15 +220,12 @@ mod dialog_parents {
     #[cfg(target_os = "windows")]
     fn is_live(token: Token) -> bool {
         match token {
-            Token::Win32(hwnd) => {
-                // SAFETY: IsWindow only checks whether the HWND still refers to a live window.
-                unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(
-                        windows::Win32::Foundation::HWND(hwnd.get() as *mut _),
-                    ))
-                }
-                .as_bool()
+            Token::Win32(hwnd) => unsafe {
+                windows::Win32::UI::WindowsAndMessaging::IsWindow(Some(
+                    windows::Win32::Foundation::HWND(hwnd.get() as *mut _),
+                ))
             }
+            .as_bool(),
             #[cfg(test)]
             Token::X11(_) => false,
         }
@@ -284,7 +261,6 @@ mod dialog_parents {
                 #[cfg(all(test, not(target_os = "linux")))]
                 Token::X11(_) => return Err(HandleError::Unavailable),
             };
-            // SAFETY: On Windows we verified `IsWindow` above; on X11 the XID is a value handle.
             Ok(unsafe { WindowHandle::borrow_raw(raw) })
         }
     }
@@ -299,8 +275,6 @@ mod dialog_parents {
             #[cfg(target_os = "linux")]
             {
                 let raw = RawDisplayHandle::Xcb(raw_window_handle::XcbDisplayHandle::new(None, 0));
-                // SAFETY: X11 portal WindowIdentifier only formats the XID and does not dereference
-                // a null XCB connection pointer.
                 Ok(unsafe { DisplayHandle::borrow_raw(raw) })
             }
         }
@@ -319,16 +293,13 @@ mod dialog_parents {
             let auxiliary = Token::X11(NonZeroU32::new(202).unwrap());
             let note = Token::Win32(NonZeroIsize::new(303).unwrap());
 
-            // Fallback works before any activation event arrives.
             registry.push(1, main);
             assert_eq!(registry.active_token(), Some(main));
 
-            // Registering an unfocused auxiliary window must not replace the active parent.
             registry.focus(1);
             registry.push(2, auxiliary);
             assert_eq!(registry.active_token(), Some(main));
 
-            // Focusing another window switches the parent, and closing it falls back.
             registry.push(3, note);
             assert_eq!(registry.active_token(), Some(main));
             registry.focus(3);
@@ -345,7 +316,6 @@ mod dialog_parents {
     }
 }
 
-/// Like the shipping app, selects the file in the file manager, else opens its folder.
 #[cfg(target_os = "linux")]
 pub fn reveal_path(path: &std::path::Path) {
     if headless() {
@@ -423,7 +393,6 @@ mod tests {
         const RESULT: &str = "ANLG_REVEAL_TEST_RESULT";
         const EXPECTED: &str = "ANLG_REVEAL_TEST_EXPECTED";
         const FILE_MANAGER: &str = "ANLG_REVEAL_TEST_FILE_MANAGER";
-        // Isolate D-Bus and opener environment from parallel tests and the user's desktop.
         if let Some(file) = std::env::var_os(FILE) {
             let result = PathBuf::from(std::env::var_os(RESULT).unwrap());
             let expected = std::env::var(EXPECTED).unwrap();
@@ -486,7 +455,6 @@ mod tests {
         );
         succeeded(reveal(&absent, directory.path().to_str().unwrap(), false));
 
-        // A private bus without service activation, so only the fake file manager answers.
         let config = directory.path().join("bus.conf");
         std::fs::write(
             &config,
@@ -515,7 +483,6 @@ mod tests {
         succeeded(selected);
     }
 
-    /// Answers `ShowItems` on the session bus by writing the URIs it was asked to select.
     fn serve_file_manager(result: std::path::PathBuf) {
         use ashpd::zbus::{Connection, MessageStream, message::Type};
         use futures::StreamExt;

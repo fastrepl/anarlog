@@ -1,18 +1,12 @@
-//! Inserting the transcript into the field that was focused when dictation started. On macOS
-//! this is shipping's own Swift path (`crates/dictation-ui-macos`): the Accessibility selected
-//! text, falling back to a clipboard-preserving Command-V.
-
 use desktop_runtime::{Result, ServiceError};
 
 const MAX_TEXT_BYTES: usize = 100_000;
 
 pub trait Insertion: Send + Sync {
-    /// Remembers the focused editable field and returns a token for it.
     fn capture(&self) -> Result<String>;
     fn insert(&self, target: &str, text: &str) -> Result<()>;
 }
 
-/// Shipping's `insert_text` command checks.
 pub fn validate(text: &str) -> Result<()> {
     if text.contains('\0') {
         return Err(ServiceError::Failed(
@@ -35,13 +29,11 @@ mod linux;
 #[cfg(target_os = "windows")]
 mod windows;
 
-/// What to tell the person when the macOS capture, which names its reason, finds no field.
 #[cfg(any(target_os = "macos", test))]
 fn capture_failure(reason: &str, os_version: &str) -> String {
     match reason {
         "access" => {
             let pane = crate::platform::permissions::accessibility_pane(os_version);
-            // From macOS 27.3 the grant can be limited to apps the person chooses.
             let scope = if pane == "System & App Protection Override" {
                 ", including the app you're dictating into"
             } else {

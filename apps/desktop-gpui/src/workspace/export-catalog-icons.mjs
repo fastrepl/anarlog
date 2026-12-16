@@ -1,5 +1,3 @@
-// Exports the Hugeicons used by the templates and folders routes into icons/catalog/.
-// Template icon keys mirror apps/desktop/src/templates/template-icon.tsx.
 import * as hugeicons from "@hugeicons/core-free-icons";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -85,8 +83,6 @@ export const TEMPLATE_ICONS = {
   zap: "ZapIcon",
 };
 
-// Interface glyphs: ArrowsDownUp, BookOpenText, DotsSixVertical, X, File, MagicWand, Plus,
-// DotsThree, Check, ArrowLeft, ShareNetwork. `weight="bold"` variants stroke at 2.
 const INTERFACE = [
   "ArrowUpDownIcon",
   "BookOpenTextIcon",
@@ -140,8 +136,6 @@ for (const name of BOLD) {
   writeFileSync(new URL(`${name}Bold.svg`, out), svg(hugeicons[name], "2"));
 }
 
-// The emoji picker's table: category, id, native glyph and search text per line, in
-// emoji-mart order (`template-icon-picker.tsx`).
 const emoji = JSON.parse(
   readFileSync(
     new URL(import.meta.resolve("@emoji-mart/data/sets/15/native.json")),

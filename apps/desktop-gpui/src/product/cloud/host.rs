@@ -14,13 +14,10 @@ use zeroize::Zeroizing;
 use super::{CloudHost, transport::failure};
 use crate::editor::holds::EditorRevisions;
 
-/// The card the main window shows while a page continues in the browser (shipping's
-/// `InstructionType`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Handoff {
     SignIn,
     Billing,
-    /// The integration's id, such as `google-calendar` or `slack`.
     Integration(String),
 }
 
@@ -31,7 +28,6 @@ pub enum HostCommand {
     Flush(SessionId, oneshot::Sender<Result<()>>),
 }
 
-/// Keep the receiver in the application, not in a transient settings pane.
 pub struct NativeHost {
     sender: mpsc::Sender<HostCommand>,
     editor_revisions: EditorRevisions,

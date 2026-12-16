@@ -72,15 +72,10 @@ impl anlg_storage::StorageRuntime for ProfileStorage {
     }
 }
 
-/// How long native services may take after the runtime is ready before startup counts as failed.
-/// A start that finishes later still installs.
 const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Every native-startup failure toast shares this id, so a late success can clear it.
 const STARTUP_FAILED_TOAST: &str = "native-startup-failed";
 
-/// Tests and the screens harness hold native startup here, after the runtime is ready, and
-/// release it with a result.
 #[cfg(any(test, debug_assertions))]
 pub struct HeldStartup(
     pub std::sync::Mutex<Option<futures::channel::oneshot::Receiver<Result<(), ServiceError>>>>,
@@ -89,8 +84,6 @@ pub struct HeldStartup(
 #[cfg(any(test, debug_assertions))]
 impl gpui::Global for HeldStartup {}
 
-/// The screens harness draws the title row as a Linux desktop with these decorations and button
-/// layout would; GPUI's headless platform reports neither.
 #[cfg(debug_assertions)]
 pub struct DesktopDecorations(pub gpui::Decorations, pub gpui::WindowButtonLayout);
 
@@ -120,8 +113,6 @@ pub struct ApplicationView {
     editor: Option<Entity<EditorPane>>,
     meeting: Option<Entity<MeetingPane>>,
     meeting_host: MeetingHost,
-    /// The welcome note recording whose demo page may still stop it, and the token that closes
-    /// the page's completion address when that recording ends.
     welcome_demo: Option<(SessionId, desktop_runtime::CancellationToken)>,
     main_window_active: bool,
     pending_floating_bar: Option<gpui::Task<()>>,
@@ -148,7 +139,6 @@ pub struct ApplicationView {
     lifecycle: lifecycle::Lifecycle,
     toasts: Entity<toasts::Toasts>,
     meeting_open: bool,
-    /// The recording whose no-transcript notice is showing; recordings share that notice.
     capture_notice: Option<SessionId>,
     closing: bool,
     drain_timed_out: bool,
@@ -196,7 +186,6 @@ impl ApplicationView {
         let shipping_webview = storage.shipping_webview();
         let trial_mirror = storage.shipping_webview();
         cx.set_global(crate::shipping_store::ShippingStore(shipping_store.clone()));
-        // Installed first: the note and transcript views read the live meeting from it.
         let meeting_host = MeetingHost::install(cx);
         let toasts = toasts::install(cx);
         let device_approval = crate::product::cloud::device_approval_view::install(cx);
@@ -303,12 +292,10 @@ impl ApplicationView {
                     this.meeting_host.show_floating(cx);
                 }
             }),
-            // Plan-gated surfaces read the account while rendering.
             cx.observe_global::<crate::product::account::Account>(|this, cx| {
                 this.refresh_brief_after_account_or_client(false, cx);
                 cx.notify();
             }),
-            // Re-resolve open editor attachments and audio playback when cloud hydration downloads finish.
             cx.observe_global::<crate::product::cloud::attachments::AttachmentsSynced>(
                 |this, cx| {
                     let generation = cx
@@ -325,12 +312,10 @@ impl ApplicationView {
                         editor.update(cx, |editor, cx| {
                             editor.set_attachment_service(service.clone(), cx)
                         });
-                        // Propagates the bumped AttachmentService to all summary editors in NoteView.
                         this.workspace.update(cx, |workspace, cx| {
                             workspace.set_editor_content(&session_id, editor.clone().into(), cx)
                         });
                     }
-                    // Refresh NoteView audio playback state across main and detached note windows.
                     if cx.has_global::<MeetingServices>() {
                         cx.update_global::<MeetingServices, _>(|_, _| {});
                     }
@@ -358,10 +343,6 @@ impl ApplicationView {
         startup::install(&runtime, cx);
         subscriptions.push(cx.observe_global::<startup::StartupGate>(|_, cx| cx.notify()));
         subscriptions.push(cx.observe_self(|this, cx| this.publish_ready_update(cx)));
-        // GPUI records a light/dark switch without redrawing, and views take their colors from
-        // the window's appearance while rendering. On Linux a change between client and server
-        // decorations also arrives as an appearance change, and the title row follows it and the
-        // desktop's button layout.
         subscriptions.push(cx.observe_window_appearance(window, |_, _, cx| cx.notify()));
         #[cfg(target_os = "linux")]
         subscriptions.push(cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()));
@@ -457,7 +438,6 @@ impl ApplicationView {
                             Ok(flush) => flush.await,
                             Err(_) => Err(ServiceError::Closed),
                         };
-                        // A pause that could not drain must not leave the app read-only.
                         if result.is_err() {
                             let _ = this.update(cx, |this, cx| {
                                 if this.writers_paused {
@@ -538,7 +518,6 @@ impl ApplicationView {
             if let Some(mirror) = shipping_webview {
                 crate::shipping_webview::import(&mirror, &profile);
             }
-            // Startup events and settings wait for native services to restore the saved sign-in.
             let native =
                 NativeServices::new(startup_runtime.clone(), storage, effects.clone(), host).await;
             crate::telemetry::restore_identity_finished();
@@ -571,8 +550,6 @@ impl ApplicationView {
                     (Vec::new(), Some(error))
                 }
             };
-            // Spawn CaptureService after startup recovery inspects SQLite retention markers so
-            // RootActor's startup janitor cannot race ahead of recovery.
             let (audio, resolver): (Arc<dyn anlg_audio::AudioProvider>, _) = (
                 Arc::new(anlg_audio_actual::ActualAudio),
                 native.providers.start_resolver(),
@@ -722,10 +699,6 @@ impl ApplicationView {
                 if !(this.closing || this.writers_paused) {
                     return;
                 }
-                // Let quit shortcuts pass through to raw `KeyDownEvent` handlers so held
-                // auto-repeat events (`event.is_held`) cannot trigger force-quit. Once the drain
-                // deadline has passed, bypass keybindings (which don't carry `is_held`) so raw
-                // `KeyDownEvent` handlers enforce the repeat guard before force-quitting.
                 if is_quit_shortcut(&event.keystroke) {
                     if this.drain_timed_out && crate::ui::a11y::is_window_input_blocked(window, cx)
                     {
@@ -950,8 +923,6 @@ impl ApplicationView {
         }
     }
 
-    /// `share/open` links: an account link refreshes the cached copy, then opens the shared
-    /// note; a handoff link opens a view-only preview.
     fn open_shared(&mut self, id: String, handoff: bool, cx: &mut Context<Self>) {
         if !self
             .workspace
@@ -991,7 +962,6 @@ impl ApplicationView {
         .detach();
     }
 
-    /// Shows a shared note or preview once its route is current.
     fn mount_shared(&mut self, id: String, preview: bool, cx: &mut Context<Self>) {
         let route = if preview {
             Route::SharedPreview(id.clone().into())
@@ -1037,7 +1007,6 @@ impl ApplicationView {
         self.schedule_capture_phase(cx);
     }
 
-    /// What a recording's start and end mean for the app, in the order the capture reports them.
     fn capture_event(&mut self, event: &CaptureEvent, cx: &mut Context<Self>) {
         let (session, setup, background, outcome) = match event {
             CaptureEvent::Changed(..) => return,
@@ -1066,7 +1035,6 @@ impl ApplicationView {
             } => (session.clone(), setup, background, outcome),
         };
         lock::capture_ended(&session, cx);
-        // A newer recording's no-transcript notice stays.
         let setup = setup.filter(|_| self.capture_notice.as_ref() == Some(&session));
         let audio_stopped_at_ms = match outcome {
             Ok(audio_stopped_at_ms) => *audio_stopped_at_ms,
@@ -1612,7 +1580,6 @@ impl ApplicationView {
         .detach();
     }
 
-    /// Shipping's audio retention sweep: once after startup recovery, then every minute.
     fn start_retention(
         &self,
         vault: PathBuf,
@@ -1651,7 +1618,6 @@ impl ApplicationView {
         .detach();
     }
 
-    /// App errors appear as shipping's error toasts.
     fn status(&mut self, message: &str, cx: &mut Context<Self>) {
         toasts::error(message.to_owned(), cx);
     }
@@ -1662,13 +1628,10 @@ impl ApplicationView {
         });
         self.startup_failed_toast(format!("Meeting startup failed: {error}"), cx);
         self.startup_error = Some(error);
-        // The update feed and "Automatically install updates" don't need native services, so a
-        // build that can't start them can still update to one that can.
         self.watch_preferences(cx);
         self.watch_updates(cx);
     }
 
-    /// Native services start once per launch, so retrying relaunches the app.
     fn startup_failed_toast(&mut self, message: String, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
         let retry = crate::i18n::t_resolved("Retry", cx);
@@ -1899,9 +1862,6 @@ impl ApplicationView {
         }
     }
 
-    /// Shipping's welcome note "Join & record": once its recording starts, the prerecorded demo
-    /// meeting opens and its end stops the recording, so the note goes on to its summary. The
-    /// page's completion address lives only as long as this recording.
     fn join_welcome_demo(&mut self, session: SessionId, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let stop = desktop_runtime::CancellationToken::new();
@@ -1949,7 +1909,6 @@ impl ApplicationView {
         .detach();
     }
 
-    /// The demo video ended: stop listening if the welcome note is still the one recording.
     fn stop_welcome_demo(&mut self, session: SessionId, cx: &mut Context<Self>) {
         let Some(services) = self.services.clone() else {
             return;
@@ -1979,7 +1938,6 @@ impl ApplicationView {
         .detach();
     }
 
-    /// Live recording markers and the floating bar follow the live meeting.
     fn live_changed(&mut self, cx: &mut Context<Self>) {
         let changes = self.meeting_host.recording_changes(cx);
         if !changes.is_empty() {
@@ -2024,7 +1982,6 @@ impl ApplicationView {
             return;
         };
         self.pending_product = None;
-        // Shipping records inside the note itself; only an explicit open shows the meeting pane.
         let reply = match &intent {
             MeetingIntent::Start { session_id } => Some(host::start(&services, session_id.clone())),
             MeetingIntent::Stop { sessions } => {
@@ -2098,7 +2055,6 @@ impl ApplicationView {
             if let Some(error) = &self.startup_error {
                 self.startup_failed_toast(format!("Native services failed to start: {error}"), cx);
             }
-            // A start that timed out can still finish and open the queued page.
             let workspace_route = self.workspace.read(cx).current_route();
             let settings_section = section.or_else(|| match (&route, &workspace_route) {
                 (ProductRoute::Settings, Route::Settings(section)) => Some(section.to_string()),
@@ -2175,7 +2131,6 @@ impl ApplicationView {
                     "templates" => Route::Templates,
                     "automations" => Route::Automations,
                     "calendar" => Route::Calendar,
-                    // Shipping opens release notes in a new tab beside Settings.
                     "changelog" => return this.leave_product_to(Route::Changelog, true, cx),
                     _ => Route::settings(event.0),
                 };
@@ -2187,14 +2142,12 @@ impl ApplicationView {
         cx.notify();
     }
 
-    /// Like shipping's `/app` route guard: a profile that has not finished onboarding opens it.
     fn open_onboarding_if_needed(&mut self, cx: &mut Context<Self>) {
         let runtime = self.runtime.clone();
         let window = self.window;
         cx.spawn(async move |this, cx| {
             let key = crate::product::onboarding::NEEDED_KEY.into();
             let stored = crate::product::local::data::setting_value(&runtime, key).await;
-            // An unreadable flag skips onboarding, as shipping's `getOnboardingNeeded` does.
             if stored.is_ok_and(|value| crate::product::onboarding::needed(value.as_ref())) {
                 let _ = cx.update_window(window, |_, window, cx| {
                     this.update(cx, |this, cx| {
@@ -2238,7 +2191,6 @@ impl ApplicationView {
         cx.notify();
     }
 
-    /// A downloaded update is never installed here: the next launch installs it (`install_pending`).
     pub fn request_quit(&mut self, cx: &mut Context<Self>) {
         if !self.closing && !self.drained && self.recording_in_progress() {
             self.confirm_quit_while_recording(cx);
@@ -2258,7 +2210,6 @@ impl ApplicationView {
             }
             return;
         }
-        // A runtime that closed (or never started) has nothing left to drain.
         if self.drained
             || matches!(
                 *self.runtime.state().borrow(),
@@ -2321,12 +2272,10 @@ impl ApplicationView {
         let drain_chat = cx
             .try_global::<crate::meeting::ai_view::AiViewServices>()
             .map(|ai| ai.ai.pause_chat());
-        // An import writes its file in place, so it stops and cleans up before the process exits.
         let drain_imports = crate::editor::AttachmentService::pause_imports(&self.editor_vault);
         let settle_update = self.settle_pending_update(cx);
         cx.notify();
         crate::telemetry::track("app_exit_requested", &[]);
-        // Undo windows end at quit so deleted notes do not keep their folders.
         self.workspace
             .update(cx, |workspace, cx| workspace.confirm_pending_deletions(cx));
         if let Some(editor) = &self.editor {
@@ -2340,15 +2289,10 @@ impl ApplicationView {
         }
         let services = self.services.clone();
         cx.spawn(async move |this, cx| {
-            // A recording still finalizing at the cap is left to the next launch's recovery.
             let mut finalized = true;
             let mut draining = false;
             let result: desktop_runtime::Result<()> = async {
-                // Every started save finishes before any error (including a summary/chat drain
-                // timeout) stops the quit: dropping the template save would cancel it, and its
-                // failed edits restore only from it.
                 let mut saved = Vec::new();
-                // A summary saves only once it is complete, so one still generating is abandoned.
                 let summary_cap = cx.background_executor().timer(Duration::from_millis(500));
                 let drain = futures::future::join4(
                     drain_imports,
@@ -2411,13 +2355,11 @@ impl ApplicationView {
                         }
                     }
                 }
-                // The workspace marks a stopped recording once the live state applies its reports.
                 this.update(cx, |this, cx| {
                     this.meeting_host.live().update(cx, |live, cx| live.catch_up(cx))
                 })
                 .map_err(|_| ServiceError::Closed)?;
                 let runtime = this.update(cx, |this, cx| {
-                    // The mounted editor's flush finished above; its dirty flag can lag that save.
                     let mounted = this.editor.as_ref().map(|editor| editor.read(cx).init.session_id.clone());
                     let can_close = this.workspace.update(cx, |workspace, cx| {
                         if finalized {
@@ -2468,11 +2410,8 @@ impl ApplicationView {
                     this.show_windows_after_quit_stopped(cx);
                     this.closing = false;
                     this.drain_timed_out = false;
-                    // A download that finished while quit ran wasn't kept for the next launch.
                     this.save_pending_update(cx);
                     this.sync_input_blocked(cx);
-                    // An update-triggered quit owns the pause taken by `install_update`; a storage
-                    // move or still-running install keeps its pause until relaunch or abort.
                     if release_writer_pause_on_abort && this.writers_paused {
                         this.resume_writers(cx);
                     } else if !this.writers_paused {
@@ -2518,7 +2457,6 @@ impl ApplicationView {
         }).detach();
     }
 
-    /// The runtime stopped admitting work, so nothing can save again in this process.
     pub(super) fn shutdown_begun(&self) -> bool {
         !matches!(
             *self.runtime.state().borrow(),
@@ -2526,7 +2464,6 @@ impl ApplicationView {
         )
     }
 
-    /// Sticky: quitting already stopped the app's work, and only this toast offers Quit Anyway.
     fn show_quit_paused_toast(&self, error: &ServiceError, cx: &mut Context<Self>) {
         let app = cx.entity().downgrade();
         toasts::show(
@@ -2556,9 +2493,6 @@ impl ApplicationView {
         quit_drained(cx);
     }
 
-    /// Handles a raw quit-shortcut `KeyDownEvent` while input is blocked. Returns `true` when
-    /// the drain deadline has already passed (force-quitting on a fresh press and swallowing
-    /// held repeats so auto-repeat cannot bypass the drain).
     pub(crate) fn handle_quit_shortcut_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
@@ -2573,9 +2507,6 @@ impl ApplicationView {
         true
     }
 
-    /// Notes stay read-only once the runtime began shutting down. The drain keeps running and
-    /// the app quits when it finishes; once the drain deadline is exceeded, "Quit Anyway" or a
-    /// second explicit quit exits immediately without waiting further.
     fn finish_drain(&mut self, error: ServiceError, cx: &mut Context<Self>) {
         self.drain_timed_out = true;
         cx.notify();
@@ -2759,7 +2690,6 @@ impl Render for ApplicationView {
         } else if let Some(gate) = lock_gate {
             gate.into_any_element()
         } else if instruction_active {
-            // Shipping's `/app/instruction` route replaces the app while the browser hand-off runs.
             self.instruction_root(cx).into_any_element()
         } else {
             div()
@@ -2887,8 +2817,6 @@ impl Render for ApplicationView {
             }))
             .child(body)
             .children(crate::platform::windows::window_controls_area(cx));
-        // Untranslated workspace subtrees stay tagged as English; localized views wrap themselves
-        // in `LocalizedRoot` / resolved-language scopes.
         crate::i18n::locale_scope("app-locale-root", crate::i18n::SOURCE_LOCALE, root)
     }
 }
@@ -2981,8 +2909,6 @@ fn interrupted_recovery_toast(
     .localized_action(discard_label, on_discard)
 }
 
-/// Quits after the drain, starting a requested restart first on macOS, where quitting ends
-/// the process before `main` regains control.
 fn quit_drained(cx: &mut gpui::App) {
     #[cfg(target_os = "macos")]
     if let Err(error) = crate::platform::windows::run_requested_restart() {
@@ -2995,7 +2921,6 @@ fn quit_drained(cx: &mut gpui::App) {
         );
         tracing::error!(%error, "the app could not relaunch");
     }
-    // Telemetry never holds quit: this send only lands if it finishes before the process exits.
     std::thread::spawn(|| crate::telemetry::close_sentry(Duration::from_secs(2)));
     crate::native_events::answer_quit_events(true);
     cx.quit();
@@ -3130,7 +3055,6 @@ mod attachment_pause_tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("import worker should start before first vault write");
 
-        // File copying runs outside the sequential DB queue, so unrelated reads still proceed.
         let count: i64 = futures::executor::block_on(
             runtime
                 .read(CancellationToken::new(), |services| async move {
@@ -3153,7 +3077,6 @@ mod attachment_pause_tests {
         .detach();
         cx.run_until_parked();
 
-        // New imports are immediately refused while writers are paused.
         assert!(
             futures::executor::block_on(service.import_bytes(
                 session_id.clone(),
@@ -3163,7 +3086,6 @@ mod attachment_pause_tests {
             .is_err()
         );
 
-        // `pause_writers` must remain blocked while the admitted import worker is still held.
         for _ in 0..10 {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.run_until_parked();
@@ -3174,7 +3096,6 @@ mod attachment_pause_tests {
             "pause_writers must not finish while an admitted import worker is still active"
         );
 
-        // Releasing the worker lets it observe pause cancellation and drain cleanly.
         release_tx.send(()).unwrap();
         let drain_deadline = std::time::Instant::now() + Duration::from_secs(5);
         let pause_result = loop {
@@ -3227,7 +3148,6 @@ mod attachment_pause_tests {
         .unwrap();
         assert_eq!(row_count, 0);
 
-        // Resuming writers re-enables attachment imports.
         cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
         let imported = futures::executor::block_on(service.import_bytes(
             session_id,
@@ -3289,7 +3209,6 @@ mod attachment_pause_tests {
         .detach();
         cx.run_until_parked();
 
-        // `pause_writers` must wait until the staged import cancels and removes its staged file.
         for _ in 0..10 {
             cx.executor().advance_clock(Duration::from_millis(5));
             cx.run_until_parked();
@@ -3388,7 +3307,6 @@ mod attachment_pause_tests {
         cx.run_until_parked();
         let staged_path = staged_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        // Held past the runtime's 4 s + 1 s service grace, which would abort the import mid-file.
         cx.update(|cx| app_entity.update(cx, |app, cx| app.request_quit(cx)));
         let held = std::time::Instant::now() + Duration::from_millis(5_500);
         while std::time::Instant::now() < held {
@@ -3579,7 +3497,6 @@ mod attachment_pause_tests {
         );
         assert!(pause_result.is_err());
 
-        // HostCommand::Pause automatically resumes writers on drain timeout without manual recovery.
         assert!(
             !cx.read(|cx| app_entity.read(cx).writers_paused),
             "HostCommand::Pause must automatically clear writers_paused when drain fails"
@@ -3787,7 +3704,6 @@ mod attachment_pause_tests {
         );
         assert_eq!(rows[0]["body"].as_str(), Some(empty_body.as_str()));
 
-        // Resuming writers unpauses SummaryJobs so future summary runs can start again.
         cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
         cx.read(|cx| {
             let jobs = crate::workspace::SummaryJobs::try_global(cx).unwrap();
@@ -3911,7 +3827,6 @@ mod attachment_pause_tests {
             assert!(note.read(cx).brief_available_for_test(cx));
         });
 
-        // Retrying after resume completes the brief and persists it to SQLite.
         cx.update(|cx| note.update(cx, |note, cx| note.create_brief_for_test(cx)));
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         loop {
@@ -4089,7 +4004,6 @@ mod attachment_pause_tests {
             .recv_timeout(Duration::from_secs(5))
             .expect("chat provider should start streaming");
 
-        // Queue a summary behind the active chat turn on the shared serial AI worker.
         cx.update(|cx| {
             cx.set_global(crate::meeting::ai_view::AiViewServices {
                 ai: ai.clone(),
@@ -4107,8 +4021,6 @@ mod attachment_pause_tests {
             });
         });
 
-        // `pause_writers` cancels the streaming chat, drains promptly without waiting for the
-        // queued summary, and prevents any late assistant reply from saving to SQLite.
         let pause = cx.update(|cx| app_entity.update(cx, |app, cx| app.pause_writers(cx)));
         let (pause_done_tx, mut pause_done_rx) = oneshot::channel();
         cx.spawn(async move |_| {
@@ -4131,7 +4043,6 @@ mod attachment_pause_tests {
         pause_result.unwrap();
         assert!(chat_cancel.is_cancelled());
 
-        // New chat sends are rejected while paused, and releasing the stale stream never writes.
         assert!(matches!(
             chat.queue_send(
                 crate::meeting::ai::Message {
@@ -4159,7 +4070,6 @@ mod attachment_pause_tests {
             "paused chat stream must never persist an assistant message after pause_writers"
         );
 
-        // Resuming writers re-enables chat persistence.
         cx.update(|cx| app_entity.update(cx, |app, cx| app.resume_writers(cx)));
         let resumed_reply = chat
             .queue_send(
@@ -4180,8 +4090,6 @@ mod attachment_pause_tests {
         let _ = futures::executor::block_on(runtime.shutdown());
     }
 
-    /// Swaps in a capture on mock audio; a note's start waits for `gate` when one is given, and
-    /// fails if the gate is dropped.
     fn install_capture(
         app: &PauseTestApp,
         gate: Option<oneshot::Receiver<()>>,
@@ -4241,7 +4149,6 @@ mod attachment_pause_tests {
         capture
     }
 
-    /// The capture's phase and note once it is no longer starting.
     fn settled(capture: &CaptureService) -> (Phase, Option<SessionId>) {
         let deadline = std::time::Instant::now() + Duration::from_secs(20);
         loop {
@@ -4275,8 +4182,6 @@ mod attachment_pause_tests {
             .unwrap();
         assert_eq!(settled(&capture), (Phase::Listening, Some(earlier.clone())));
 
-        // The recording moves to the next note and the app polls it, while the earlier note's
-        // live row, painted before that, still offers Stop; that Stop lands now.
         futures::executor::block_on(capture.stop().unwrap())
             .unwrap()
             .unwrap();
@@ -4304,8 +4209,6 @@ mod attachment_pause_tests {
             .unwrap();
         assert_eq!(settled(&capture), (Phase::Listening, Some(later.clone())));
 
-        // Deleting both notes while the workspace still marks the earlier one as recording
-        // stops the later note's recording.
         cx.update(|cx| {
             app.app_entity.update(cx, |app, cx| {
                 app.workspace().update(cx, |workspace, cx| {
@@ -4350,7 +4253,6 @@ mod attachment_pause_tests {
         assert_eq!(capture.take_update(u64::MAX).phase, Phase::Loading);
         assert!(capture.active_capture().is_none());
 
-        // The Mac sleeps while the note's capture is still being prepared.
         let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
         cx.update(|cx| {
             let window = cx
@@ -4405,7 +4307,6 @@ mod attachment_pause_tests {
         }
         let next = capture.start(later.clone()).unwrap();
 
-        // The Mac sleeps while the first note is still being prepared, and its start then fails.
         let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
         cx.update(|cx| {
             let window = cx
@@ -4474,8 +4375,6 @@ mod attachment_pause_tests {
         }
         let next = capture.start(later.clone()).unwrap();
 
-        // The Mac sleeps while the first note's capture starts, so that is the recording the sleep
-        // request saw. Its start fails, and the next note's start runs before the app handles it.
         let slept = crate::meeting::automation::Request::Stop(app.session_id.clone());
         drop(release);
         assert!(futures::executor::block_on(starting).unwrap().is_err());
@@ -4545,7 +4444,6 @@ mod attachment_pause_tests {
         }
         let next = capture.start(queued.clone()).unwrap();
 
-        // Deleting both notes while the queued note's start still waits behind the first one.
         let stopped = capture
             .stop_sessions(vec![app.session_id.clone(), queued.clone()])
             .unwrap();
@@ -4559,8 +4457,6 @@ mod attachment_pause_tests {
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 
-    /// A note locked while it records stays open to meeting work until the app hears its
-    /// capture end, and a note's auto-summary waits for that end too.
     fn locked_while_recording(app: &PauseTestApp, cx: &mut gpui::TestAppContext) {
         cx.update(|cx| {
             lock::install_for_test(app.runtime.clone(), [app.session_id.clone()].into(), cx)
@@ -4587,8 +4483,6 @@ mod attachment_pause_tests {
         .id
     }
 
-    /// Swaps in a capture on mock audio whose recordings save: a short recording has nothing
-    /// to repair.
     fn install_saving_capture(app: &PauseTestApp, cx: &mut gpui::TestAppContext) -> CaptureService {
         let resolver: crate::meeting::capture::StartResolver = Arc::new(|session| {
             Box::pin(async move {
@@ -4657,9 +4551,6 @@ mod attachment_pause_tests {
         }
     }
 
-    /// The app learned a recording ended only when a tick saw the capture idle, so one that
-    /// saved and was followed by the next start before the tick never completed: its locked
-    /// note stayed open and its auto-summary never ran.
     #[gpui::test]
     fn a_recording_that_saves_right_before_the_next_start_still_completes(
         cx: &mut gpui::TestAppContext,
@@ -4710,8 +4601,6 @@ mod attachment_pause_tests {
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 
-    /// A start that failed before a tick saw it, with the next start queued behind it, was
-    /// never reported, so its locked note stayed open to meeting work.
     #[gpui::test]
     fn a_failed_start_followed_by_a_start_in_the_same_tick_reports_the_failure(
         cx: &mut gpui::TestAppContext,
@@ -4749,8 +4638,6 @@ mod attachment_pause_tests {
         let _ = futures::executor::block_on(app.runtime.shutdown());
     }
 
-    /// A Record whose chosen transcription needs setup, moved to an on-device engine, says why
-    /// once as it starts, and the mirror keeps why for the note's transcript.
     #[gpui::test]
     fn a_recording_moved_to_on_device_transcription_says_why_once(cx: &mut gpui::TestAppContext) {
         use crate::meeting::config::{OnDeviceStatus, ProviderServices, Setup};
@@ -4825,7 +4712,6 @@ mod attachment_pause_tests {
             .unwrap();
         wait(cx, &|cx| shown(cx) == (true, Some(Setup::Provider)));
 
-        // Later reports of the same recording never show it again.
         cx.update(|cx| toasts::dismiss(&notice, cx));
         let seen = reports.load(std::sync::atomic::Ordering::SeqCst);
         wait(cx, &|_| {

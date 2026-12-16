@@ -11,7 +11,6 @@ pub struct CopyPayload {
     pub metadata: String,
 }
 
-/// `source` is the copied document's id, which a paste compares with its own.
 pub fn copy(document: &Document, selection: Selection, source: &str) -> EditResult<CopyPayload> {
     let mut range = selection.range();
     if range.start == 0 && range.end == document.units() {
@@ -64,8 +63,6 @@ fn payload(blocks: Vec<NodeRef>, open: u8, source: &str) -> EditResult<CopyPaylo
     Ok(CopyPayload { text, metadata })
 }
 
-/// A paste into `destination`: tasks copied from another document get identities of their
-/// own, so one task never belongs to two notes (pasted HTML tasks are always new).
 pub fn parse_slice(metadata: &str, destination: &str) -> EditResult<(Document, bool)> {
     if metadata.trim_start().starts_with('<') {
         return super::html::parse(metadata);

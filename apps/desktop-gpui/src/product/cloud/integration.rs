@@ -16,10 +16,7 @@ use crate::{
     workspace::automation_runner::AutomationClient,
 };
 
-/// Integration pages this app opened in the browser, by the `state` each page returns on its
-/// callback. Kept in memory only: a callback after a restart is not honoured.
 static PENDING_FLOWS: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
-/// Long enough to sign in on the web and finish the provider's consent.
 const FLOW_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
 fn pending_flows() -> MutexGuard<'static, Vec<(String, Instant)>> {
@@ -34,8 +31,6 @@ pub(crate) fn begin_integration_flow() -> String {
     state
 }
 
-/// Whether `callback` answers an integration page this app opened. Each state is honoured once;
-/// a callback without one, or with an unknown or expired one, is not.
 pub fn accept_integration_callback(callback: &IntegrationCallback) -> bool {
     let Some(state) = callback.state.as_deref() else {
         return false;
@@ -48,7 +43,6 @@ pub fn accept_integration_callback(callback: &IntegrationCallback) -> bool {
     true
 }
 
-/// Names the desktop account the page must be signed in to and the state its callback returns.
 fn bind_integration_page(url: &mut Url, account: &str) {
     url.query_pairs_mut()
         .append_pair("account_id", account)
@@ -79,9 +73,6 @@ impl CloudServices {
         })
     }
 
-    /// Constructs an account-bound `AutomationClient` without performing an eager token refresh,
-    /// so offline launches with an expired stored token still install the client and lease fresh
-    /// credentials on demand once connectivity recovers.
     pub fn automation_client_for_identity(
         &self,
         identity: &super::auth::Identity,
@@ -117,7 +108,6 @@ impl CloudServices {
         Box::pin(async move { result })
     }
 
-    /// The account's integration connections with their status (shipping `useConnections`).
     pub fn integration_connections(&self) -> BoxFuture<'static, Result<Vec<serde_json::Value>>> {
         let connections = self.integration_connections_with_account();
         Box::pin(async move { Ok(connections.await?.1) })
@@ -153,8 +143,6 @@ impl CloudServices {
         })
     }
 
-    /// Checks the account may connect `integration` and resolves whether a reconnect falls back
-    /// to a fresh connect. The web page mints its own session for the account signed in there.
     async fn create_integration_session(
         &self,
         account: &str,
@@ -194,9 +182,6 @@ impl CloudServices {
         }
     }
 
-    /// Opens the web integration page like shipping's `openIntegrationUrl`. The page works for
-    /// the account signed in on the web, which must be this app's account, and returns `state`
-    /// on its callback.
     pub fn open_integration(
         &self,
         integration: String,

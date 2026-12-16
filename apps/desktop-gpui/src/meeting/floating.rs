@@ -1,7 +1,3 @@
-//! The floating meeting bar: shipping's macOS panel (`plugins/windows/swift-lib`
-//! `FloatingBarView.swift`) with the live transcript bubbles from `meeting-float/route-state.ts`.
-//! It renders inside its own transparent window sized by [`container_size`].
-
 use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use anlg_listener_core::LiveTranscriptSegment;
@@ -33,16 +29,11 @@ pub(crate) const EXPANDED_PADDING: f32 = 12.;
 const HANDLE_TOP_PADDING: f32 = 7.;
 const HANDLE_HEIGHT: f32 = 12.;
 pub const HANDLE_RESERVED: f32 = HANDLE_TOP_PADDING + HANDLE_HEIGHT + 2.;
-/// Shipping's `LIVE_TRANSCRIPT_PREVIEW_SEGMENT_LIMIT`.
 const BUBBLE_LIMIT: usize = 200;
 const OVERLAP_MS: i64 = 300;
-/// The macOS bar's default `floating_bar_opacity`.
 const OPACITY: f32 = 0.78;
-/// Shipping's `FloatingBarLayout.dragClickThreshold`: movements past 4px drag the panel and
-/// suppress the release click on buttons underneath.
 const DRAG_CLICK_THRESHOLD: f32 = 4.;
 
-/// Tracks whole-bar dragging across buttons and content areas (shipping's `dragClickSuppressor`).
 #[derive(Default)]
 pub(crate) struct FloatingDrag {
     press: Option<DragPress>,
@@ -201,10 +192,6 @@ impl FloatingDrag {
     }
 }
 
-/// Registers window-wide capture/bubble mouse listeners so dragging anywhere on a floating bar
-/// (including over buttons and the expanded transcript) moves the panel without triggering clicks.
-/// Must be mounted as the first child of the bar's root so its `Bubble` mouse-up runs after child
-/// `on_click` handlers and clears click suppression cleanly.
 pub(crate) fn floating_drag_canvas(drag: Rc<RefCell<FloatingDrag>>) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -249,7 +236,6 @@ pub(crate) fn controls_width(shows_expand: bool) -> f32 {
     }
 }
 
-/// The panel's window size, the bar plus its inset and hover-handle reserve.
 pub fn container_size(expanded: bool, shows_expand: bool) -> Size<gpui::Pixels> {
     let (width, height) = if expanded {
         (EXPANDED_WIDTH, EXPANDED_HEIGHT)
@@ -265,13 +251,10 @@ pub fn container_size(expanded: bool, shows_expand: bool) -> Size<gpui::Pixels> 
     )
 }
 
-/// Shipping's `getFloatingLiveCaptionToggleVisible`: captions exist only for live transcription.
 pub fn shows_expand(live: &LiveMeeting) -> bool {
     live.capture == CaptureMode::Live || live.paused.is_some()
 }
 
-/// Whether the transcript drawer can show now. A locked app keeps the bar's controls but not the
-/// transcript, and unlocking restores the drawer as it was.
 pub fn transcript_allowed(live: &LiveMeeting, cx: &gpui::App) -> bool {
     shows_expand(live) && !crate::application::lock::is_gated(cx)
 }
@@ -288,7 +271,6 @@ pub struct Bubble {
     pub overlaps_next: bool,
 }
 
-/// Shipping's `getFloatingSegmentText`.
 fn segment_text(segment: &LiveTranscriptSegment) -> String {
     let words: Vec<&str> = segment
         .words
@@ -312,8 +294,6 @@ fn segment_text(segment: &LiveTranscriptSegment) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Shipping's `getFloatingTranscriptBubbles`: the newest segments as chat bubbles, the
-/// microphone as "You" and other voices numbered in the order they were first heard.
 pub fn bubbles(
     segments: &[Arc<LiveTranscriptSegment>],
     labeler: &mut SpeakerLabeler,
@@ -321,7 +301,6 @@ pub fn bubbles(
     bubbles_for_locale(segments, labeler, crate::i18n::SOURCE_LOCALE, None)
 }
 
-/// [`bubbles`] in `locale`, naming voices as the recording note does when `speakers` is known.
 pub fn bubbles_for_locale(
     segments: &[Arc<LiveTranscriptSegment>],
     labeler: &mut SpeakerLabeler,
@@ -345,11 +324,7 @@ pub fn bubbles_for_locale(
             if text.is_empty() {
                 return None;
             }
-            // Every voice takes a number in first-heard order, the microphone included, so
-            // remote voices keep the transcript tab's numbers.
             let number = labeler.unknown_speaker_number(&anonymous(&segment.key));
-            // The note's own verdict on a stored word wins; only words it has not stored yet fall
-            // back to the microphone evidence of their moment.
             let owner_at = |start_ms: i64, end_ms: i64| {
                 speaker_context.as_ref().is_none_or(|context| {
                     context.owner_microphone_at(
@@ -369,9 +344,6 @@ pub fn bubbles_for_locale(
                             .unwrap_or_else(|| owner_at(word.start_ms, word.end_ms))
                     })
                 };
-            // A bubble takes a hand-assigned name only when the note gives it to all of its
-            // words, a partial word following the word before it; a bubble the note splits
-            // between speakers names no one.
             let assigned: Vec<Option<&(SharedString, bool)>> = speakers
                 .map(|speakers| {
                     let mut previous = None;
@@ -436,7 +408,6 @@ fn anonymous(key: &SegmentKey) -> SegmentKey {
     }
 }
 
-/// Shipping's `markFloatingTranscriptOverlaps`: speech that runs 300ms into another speaker's.
 fn mark_overlaps(bubbles: &mut [Bubble]) {
     fn other(boundaries: &[(bool, SharedString, i64)], bubble: &Bubble) -> Option<i64> {
         boundaries
@@ -529,12 +500,10 @@ impl FloatingBar {
         bar
     }
 
-    /// Whether the live transcript drawer is currently expanded.
     pub fn expanded(&self) -> bool {
         self.expanded
     }
 
-    /// Opens or collapses the live transcript, as the expand control does.
     pub fn set_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
         let shows_expand = self.live.read(cx).current().is_some_and(shows_expand);
         let expanded = expanded && shows_expand;
@@ -550,7 +519,6 @@ impl FloatingBar {
             return;
         };
         if self.session.as_ref() != Some(&live.session) {
-            // Each meeting starts with captions minimized (`LiveCaptionDefaultVisibilitySync`).
             self.session = Some(live.session.clone());
             self.labeler = SpeakerLabeler::new();
             self.expanded = false;
@@ -711,7 +679,6 @@ fn palette(dark: bool) -> Palette {
     palette_with(dark, OPACITY)
 }
 
-/// The bar's colors at a `floating_bar_opacity`; dictation draws at its 0.95 maximum.
 pub(crate) fn palette_with(dark: bool, opacity: f32) -> Palette {
     let content: Hsla = if dark { rgb(0xffffff) } else { rgb(0x1f1c1a) }.into();
     let surface: Hsla = if dark { rgb(0x6e7066) } else { rgb(0xdbd9d1) }.into();
@@ -876,7 +843,6 @@ impl Render for FloatingBar {
         let shows_expand = transcript_allowed(&live, cx);
         let expanded = self.expanded && shows_expand;
         let container = container_size(expanded, shows_expand);
-        // The bar owns its window's size: compact, or tall enough for the live transcript.
         if window.viewport_size() != container {
             window.defer(cx, move |window, _| window.resize(container));
         }
@@ -884,7 +850,6 @@ impl Render for FloatingBar {
         let body = container.height - px(INSET * 2. + HANDLE_RESERVED);
         let handle = self.hovered && !expanded;
         let error = live.warning.is_some();
-        // A recording without transcription keeps the alert mark until it stops.
         let setup_required = matches!(live.capture, CaptureMode::SetupRequired(_));
         let alert = error || setup_required;
         let accent: Hsla = rgb(if error { ERROR_ACCENT } else { ACCENT }).into();
@@ -1177,7 +1142,6 @@ mod tests {
         );
         assert!(bubbles[0].overlaps_next && bubbles[1].overlaps_previous);
         assert!(!bubbles[2].overlaps_previous && !bubbles[2].overlaps_next);
-        // Numbering is first-heard for the meeting, so later windows keep each voice's number.
         let later = super::bubbles(&segments[2..3], &mut labeler);
         assert_eq!(later[0].speaker.as_ref(), "Speaker 3");
     }
@@ -1323,7 +1287,6 @@ mod tests {
             ],
         );
 
-        // Marked "This is me", the microphone and the bubble assigned to them read as the user.
         sql(r#"INSERT INTO app_settings (id, value_json) VALUES ('self_human_id', '"h-ben"')"#);
         settle(
             cx,
@@ -1346,8 +1309,6 @@ mod tests {
         };
         assert_eq!(selves(cx), [true, true, false, false, false, false]);
 
-        // The microphone is the user's only while the recording's own interval says so: a room
-        // microphone shared with others is not, whichever comes first.
         sql(
             r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":1000,"active_call":false,"calendar_call":false,"mic_isolated":false,"shared_microphone":true,"title":"","self_names":[],"participants":[]},{"start_ms":1000,"end_ms":7000,"active_call":false,"calendar_call":false,"mic_isolated":true,"shared_microphone":false,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
         );
@@ -1396,8 +1357,6 @@ mod tests {
             ],
         );
 
-        // On a call the note names only the microphone's dominant voice; a guest the saved
-        // transcript leaves anonymous is not the user while it is captioned either.
         sql(
             r#"UPDATE sessions SET metadata_json = '{"speaker_context":{"intervals":[{"start_ms":0,"end_ms":10000,"active_call":true,"calendar_call":false,"mic_isolated":false,"shared_microphone":false,"title":"","self_names":[],"participants":[]}]}}' WHERE id = 's'"#,
         );
@@ -1428,8 +1387,6 @@ mod tests {
         );
         assert_eq!(selves(cx), [false; 6]);
 
-        // Words still in the journal stay out of the note's labels until they are folded, so a
-        // reload for another reason must not let them make the guest the dominant voice.
         let guest_words = (0..36)
             .map(|index| anlg_transcript::FinalizedWord {
                 id: format!("wg{index}"),
@@ -1470,7 +1427,6 @@ mod tests {
         );
         assert_eq!(selves(cx), [false; 6]);
 
-        // A voice assigned by hand keeps its name for live words the journal has not folded yet.
         cx.update(|_, cx| {
             let live = LiveState::global(cx).unwrap();
             live.update(cx, |state, cx| {
@@ -1690,7 +1646,6 @@ mod tests {
             bar.read_with(cx, |bar, _| bar.drag.borrow().moved_origins.clone())
         };
 
-        // Dragging from the Stop button moves the panel to the expected origins and suppresses Stop.
         let start = stop_bounds.center();
         let dragged = point(start.x + px(20.), start.y + px(10.));
         cx.simulate_mouse_down(start, MouseButton::Left, gpui::Modifiers::none());
@@ -1701,12 +1656,10 @@ mod tests {
         assert_eq!(moved_origins(cx), vec![(470., 290.), (450., 280.)]);
         assert_eq!(stops.load(std::sync::atomic::Ordering::SeqCst), 0);
 
-        // A normal click on Stop (< 4px movement) still stops listening.
         cx.simulate_click(start, gpui::Modifiers::none());
         cx.run_until_parked();
         assert_eq!(stops.load(std::sync::atomic::Ordering::SeqCst), 1);
 
-        // Dragging from Expand moves the panel without expanding; clicking Expand expands.
         let expand_start = expand_bounds.center();
         cx.simulate_mouse_down(expand_start, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_move(
@@ -1726,7 +1679,6 @@ mod tests {
         cx.run_until_parked();
         assert!(bar.read_with(cx, |bar, _| bar.expanded()));
 
-        // Expanded transcript body is also draggable across the whole panel.
         cx.simulate_resize(container_size(true, true));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         cx.run_until_parked();
@@ -1766,28 +1718,24 @@ mod tests {
             moved_origins: Vec::new(),
         };
 
-        // Small jitter below threshold keeps waiting and does not suppress clicks.
         assert_eq!(
             drag.poll_pointer(7, Some((502., 301.)), 4.0),
             FloatingDragPoll::Wait
         );
         assert!(!drag.suppressing_click());
 
-        // Stale poll IDs from an earlier press stop without disturbing the active press.
         assert_eq!(
             drag.poll_pointer(6, Some((560., 320.)), 4.0),
             FloatingDragPoll::Stop
         );
         assert!(!drag.suppressing_click());
 
-        // Moving past the threshold outside the panel drives native repositioning.
         assert_eq!(
             drag.poll_pointer(7, Some((560., 255.)), 4.0),
             FloatingDragPoll::Move(510, 235)
         );
         assert!(drag.suppressing_click());
 
-        // Releasing the button finishes the press while keeping click suppression for mouse-up.
         assert_eq!(drag.poll_pointer(7, None, 4.0), FloatingDragPoll::Stop);
         assert!(drag.suppressing_click());
         drag.clear_suppressed_click();

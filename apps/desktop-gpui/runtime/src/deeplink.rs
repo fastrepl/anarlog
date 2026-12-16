@@ -26,8 +26,6 @@ pub struct AuthCallback {
     pub refresh_token: String,
     pub code: Option<String>,
     pub state: Option<String>,
-    /// First-touch labels of the website download that led to this sign-in, sent once on
-    /// `user_signed_in` and never stored. A label outside its expected shape is dropped.
     #[serde(default, deserialize_with = "campaign_label")]
     pub utm_source: Option<String>,
     #[serde(default, deserialize_with = "campaign_label")]
@@ -41,7 +39,6 @@ pub struct AuthCallback {
 }
 
 impl AuthCallback {
-    /// The download labels as `user_signed_in` properties.
     pub fn download_labels(&self) -> Vec<(&'static str, String)> {
         [
             ("download_utm_source", &self.utm_source),
@@ -64,8 +61,6 @@ fn shaped<'de, D: serde::Deserializer<'de>>(
         .filter(|value| valid(value) && !hides_identifier(value)))
 }
 
-/// Matches the website: a UUID or a long hex id, even split by separators, could single
-/// out a visitor.
 fn hides_identifier(value: &str) -> bool {
     let mut run = 0;
     value
@@ -120,7 +115,6 @@ pub struct IntegrationCallback {
     pub status: String,
     pub disconnected_connection_id: Option<String>,
     pub return_to: Option<String>,
-    /// The value the app sent when it opened the integration page.
     pub state: Option<String>,
 }
 
@@ -241,7 +235,6 @@ impl DeepLink {
     }
 }
 
-/// Callbacks stay queued until the domain handler acknowledges them.
 #[derive(Default)]
 pub struct DeepLinkInbox {
     pending: VecDeque<(u64, Arc<DeepLink>)>,

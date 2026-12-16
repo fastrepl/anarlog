@@ -39,12 +39,10 @@ impl Tree {
         }
     }
 
-    /// Every node in reading (tree) order.
     pub fn all(&self) -> Vec<Node<'_>> {
         self.root().descendants()
     }
 
-    /// The first node with this role whose name is exactly `label`.
     pub fn find(&self, role: Role, label: &str) -> Node<'_> {
         self.root().find(role, label)
     }
@@ -60,7 +58,6 @@ impl Tree {
         }
     }
 
-    /// An indented outline, one node per line, for failure messages and snapshots.
     pub fn outline(&self) -> String {
         self.root().outline()
     }
@@ -115,7 +112,6 @@ impl<'a> Node<'a> {
             })
     }
 
-    /// Effective BCP 47 language for this node, walking ancestor containers as AccessKit clients do.
     pub fn effective_language(&self) -> Option<&'a str> {
         let mut current = Some(*self);
         while let Some(node) = current {
@@ -127,7 +123,6 @@ impl<'a> Node<'a> {
         None
     }
 
-    /// Effective text direction for this node, walking ancestor containers as AccessKit clients do.
     pub fn effective_text_direction(&self) -> Option<TextDirection> {
         let mut current = Some(*self);
         while let Some(node) = current {
@@ -181,7 +176,6 @@ impl<'a> Node<'a> {
         })
     }
 
-    /// Children with this role, as a screen reader counts a list's items.
     pub fn items(&self, role: Role) -> Vec<Node<'a>> {
         self.descendants()
             .into_iter()

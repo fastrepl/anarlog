@@ -25,7 +25,6 @@ fn inserts_into_the_focused_field_and_replaces_its_selection() {
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let target = drive(&runtime, || {
-        // AT-SPI reports focus asynchronously and offers no event to wait on.
         for _ in 0..50 {
             if let Ok(target) = NativeInsertion.capture() {
                 return target;
@@ -82,9 +81,7 @@ fn drive<T: Send + 'static>(
     runtime: &tokio::runtime::Runtime,
     operation: impl FnOnce() -> T + Send + 'static,
 ) -> T {
-    // GTK must serve accessibility requests while the dictation worker waits for D-Bus.
     let task = runtime.spawn_blocking(operation);
-    // GTK must be pumped on this thread while the insertion runs, so poll the task.
     while !task.is_finished() {
         while gtk::events_pending() {
             gtk::main_iteration_do(false);

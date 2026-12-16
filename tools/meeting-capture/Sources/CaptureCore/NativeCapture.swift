@@ -11,8 +11,6 @@ public func captureMicrophones() -> [AVCaptureDevice] {
   ).devices
 }
 
-/// The Mac's default input when `requested` names it (by UID or name), or no request was made.
-/// The helper never changes the default input, so any other selection is refused.
 public func defaultMicrophone(matching requested: String?) throws -> AVCaptureDevice {
   guard let device = AVCaptureDevice.default(for: .audio), device.isConnected else {
     throw CaptureError.refused(
@@ -26,7 +24,6 @@ public func defaultMicrophone(matching requested: String?) throws -> AVCaptureDe
   return device
 }
 
-/// Forwards each run a track writes to Anarlog. Writer-queue owned.
 private final class LivePCM {
   let live: LiveOutput?
   private(set) var overrun = false
@@ -46,10 +43,7 @@ private final class LivePCM {
   func refuse() { overrun = true }
 }
 
-// Track state belongs to writer; error access is protected by errorLock.
 public final class AudioOutput: @unchecked Sendable {
-  /// How far behind the host clock the live watermark runs. Device callbacks and the converter
-  /// deliver within it; anything later still reaches the CAF track but not the live stream.
   public static let liveLatency = 0.5
   private let writer = DispatchQueue(label: "so.anarlog.meeting-capture.writer")
   private let slots = DispatchSemaphore(value: 32)
@@ -107,7 +101,6 @@ public final class AudioOutput: @unchecked Sendable {
         .with("scope", processID == 0 ? "system" : "application"))
   }
 
-  /// Journaled, synced, and sent to Anarlog. Writer-queue (or init) only.
   private func log(_ line: EventLine) throws {
     var data = Data(line.text.utf8)
     data.append(10)
@@ -141,7 +134,6 @@ public final class AudioOutput: @unchecked Sendable {
     Int64(((time - origin) * AudioTrack.sampleRate).rounded())
   }
 
-  /// The capture is running. Starts the live watermark, which advances through pauses and gaps.
   public func started(_ line: EventLine) throws {
     try writer.sync {
       try log(line.with("atMs", elapsed()))
@@ -229,7 +221,6 @@ public final class AudioOutput: @unchecked Sendable {
     note(EventLine("call-audio-unavailable").with("message", error.localizedDescription))
   }
 
-  /// A device-change note. It never reopens a finished journal.
   private func note(_ line: EventLine) {
     writer.sync {
       guard !closed else { return }
@@ -259,8 +250,6 @@ public final class AudioOutput: @unchecked Sendable {
     }
   }
 
-  /// Store only projected meeting metadata. Missing UI is unknown, not a meeting-ended signal.
-  /// The observation is stamped with the time its read began.
   public func observeMeeting(
     _ meeting: MeetingObservation?, unknownReason: String?, startedAt: Double
   ) {
@@ -274,7 +263,6 @@ public final class AudioOutput: @unchecked Sendable {
         if meeting != lastMeeting || unknownReason != lastUnknownReason {
           try log(line)
         } else {
-          // A stable roster still refreshes the speaker-evidence lease on every successful read.
           sendLive(line)
         }
       } catch { fail(error) }
@@ -285,7 +273,6 @@ public final class AudioOutput: @unchecked Sendable {
 
   private func elapsed() -> Double { (captureHostTime() - origin) * 1000 }
 
-  /// Stop admitting samples at the command's timestamp, before the devices are torn down.
   public func end() throws {
     let time = captureHostTime()
     try writer.sync {
@@ -308,7 +295,6 @@ public final class AudioOutput: @unchecked Sendable {
       }
       try microphone.flush()
       try remote.flush()
-      // Preserve trailing pauses and silence through the Stop boundary on both tracks.
       let stoppedFrames = Int64(((timeline.stoppedAt ?? origin) - origin) * AudioTrack.sampleRate)
       let length = max(stoppedFrames, microphone.writtenFrames, remote.writtenFrames)
       try microphone.pad(to: length)
@@ -334,7 +320,6 @@ public final class AudioOutput: @unchecked Sendable {
     errorLock.unlock()
   }
 
-  /// The engine reuses its tap buffers. Copy before dispatching to the serial writer.
   func appendMicrophone(_ buffer: AVAudioPCMBuffer, hostTime: Double) {
     guard buffer.frameLength > 0 else { return }
     do {
@@ -344,7 +329,6 @@ public final class AudioOutput: @unchecked Sendable {
     } catch { fail(error) }
   }
 
-  /// `buffer` is the caller's own copy of the call tap's samples.
   func appendRemote(_ buffer: AVAudioPCMBuffer, hostTime: Double) {
     guard buffer.frameLength > 0 else { return }
     append(buffer, hostTime: hostTime, remote: true)
@@ -369,11 +353,8 @@ public final class AudioOutput: @unchecked Sendable {
         if isRemote { droppingRemote = false } else { droppingMicrophone = false }
         reportOverrun()
       } catch let error as AudioWriteError {
-        // The disk, not the device: every later buffer would be lost too.
         fail(error)
       } catch {
-        // A buffer from a device mid-change can be unusable. Its time stays silence on the
-        // track; the recording goes on. Note only the first of a run.
         track.reset()
         if !(isRemote ? droppingRemote : droppingMicrophone) {
           try? log(
@@ -387,8 +368,6 @@ public final class AudioOutput: @unchecked Sendable {
 }
 
 extension EventLine {
-  /// A roster read as Anarlog's adapter reads it. Participants keep their order; `local` is
-  /// `unknown` when the UI does not say.
   public static func meetingObservation(_ meeting: MeetingObservation) -> EventLine {
     var line = EventLine("meeting-observation").with("platform", meeting.platform)
       .with("scopeId", meeting.scopeID).with("rosterVisible", meeting.rosterVisible)
@@ -427,14 +406,11 @@ public final class NativeCapture {
     self.microphone = microphone
   }
 
-  /// Whether the microphone runs through voice processing now, or would on the current route
-  /// while it is still settling.
   public var microphoneVoiceProcessing: Bool {
     voiceMicrophone.usesVoiceProcessing
       ?? microphoneUsesVoiceProcessing(on: OutputRoute.current(), processing: processing)
   }
 
-  /// `directory` is Anarlog's: it must exist, be private, and be empty.
   public static func checkDirectory(_ directory: URL) throws {
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
@@ -462,13 +438,11 @@ public final class NativeCapture {
     microphoneProcessing: MicrophoneProcessing = .automatic, live: LiveOutput? = nil
   ) async throws -> NativeCapture {
     try checkDirectory(directory)
-    // The helper never prompts: Anarlog asks for microphone access in its own permission flow.
     guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
       throw CaptureError.refused(
         code: "microphone_permission", message: "Microphone permission is required")
     }
     let microphone = try defaultMicrophone(matching: microphoneID)
-    // Never broaden scope if the requested app is absent.
     if case .application(let pid, _) = scope {
       guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else {
         throw CaptureError.refused(
@@ -488,7 +462,6 @@ public final class NativeCapture {
     let callAudio = CallAudio(scope: scope, output: output)
     do {
       try await voiceMicrophone.start(deviceUID: microphone.uniqueID, output: output)
-      // The first tap asks macOS for System Audio Recording, never Screen Recording.
       callAudio.start()
       return NativeCapture(
         callAudio: callAudio, output: output, voiceMicrophone: voiceMicrophone,
@@ -502,7 +475,6 @@ public final class NativeCapture {
     }
   }
 
-  /// Tearing down a tap or the microphone never fails the stop, so both tracks always finish.
   public func stop(reason: String) async throws -> EventLine {
     guard !stopped else { throw CaptureError.invalid("Capture already stopped") }
     stopped = true

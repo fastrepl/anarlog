@@ -1,20 +1,3 @@
-// Qualification packaging for the native meeting helpers (macOS direct distribution only).
-//
-//   DESKTOP_CONF_PATH=packaging/config/desktop.conf.stable.json node apps/desktop-gpui/packaging/prepare-meeting-helpers.mjs
-//   python3 apps/desktop-gpui/packaging/bundle.py bundle ... --meeting-helpers target/meeting-helpers
-//
-// The App Store build never uses this and bundles none of these helpers.
-// Tracked channel config files are never mutated; prepared outputs are written cleanly to
-// `target/meeting-helpers/` (or `MEETING_HELPERS_OUT`).
-//
-// Channel selection: DESKTOP_CONF_PATH (relative to apps/desktop-gpui or repo root) or
-//   ANARLOG_CHANNEL / CHANNEL (`stable`, `nightly`, `staging`, `dev`).
-// Optional: TARGET_TRIPLE / TAURI_ENV_TARGET_TRIPLE (defaults to host arch).
-// Extension: ANARLOG_BROWSER_MEETING_EXTENSION_KEY, the channel's public key (base64 DER
-//   SubjectPublicKeyInfo, Chrome's manifest `key`), pins the extension id. When
-//   ANARLOG_BROWSER_MEETING_EXTENSION_ID is also set, the key must produce that id.
-// Camera (all or none): APPLE_TEAM_ID, DEVELOPER_ID_APPLICATION, ANARLOG_CAMERA_APP_PROFILE,
-//   ANARLOG_CAMERA_EXTENSION_PROFILE, ANARLOG_CAMERA_VERSION ("<short>/<build>").
 import { execFileSync } from "node:child_process";
 import { createHash, createPublicKey } from "node:crypto";
 import {
@@ -36,7 +19,6 @@ const configDir = path.join(packagingDir, "config");
 
 export const HELPER_BIN = "anarlog-meeting-capture";
 export const APP_STORE_IDENTIFIER = "com.hyprnote.desktop";
-// Must match `host_name` in crates/transcription-core/src/browser_meeting/host.rs.
 const CHANNELS = {
   "com.hyprnote.stable": { host: "so.anarlog.browser_meeting", icon: "stable" },
   "com.hyprnote.nightly": {
@@ -92,11 +74,6 @@ export function resolveChannelConfigPath(env) {
   throw new Error("DESKTOP_CONF_PATH or ANARLOG_CHANNEL is required");
 }
 
-/**
- * Chrome's id for an extension whose manifest `key` is `key`: the first 128 bits of the SHA-256 of
- * the DER public key, one letter a-p per hex digit. Only a base64 RSA SubjectPublicKeyInfo is
- * accepted, so a private key can never end up in the bundled manifest.
- */
 export function extensionIdFromKey(key) {
   const der = Buffer.from(key.trim(), "base64");
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(key.trim()) || der.length === 0) {
@@ -115,7 +92,6 @@ export function extensionIdFromKey(key) {
   if (publicKey.asymmetricKeyType !== "rsa") {
     throw new Error("ANARLOG_BROWSER_MEETING_EXTENSION_KEY must be an RSA key");
   }
-  // OpenSSL accepts trailing bytes after a valid key. Never copy those bytes into the manifest.
   if (!publicKey.export({ format: "der", type: "spki" }).equals(der)) {
     throw new Error(
       "ANARLOG_BROWSER_MEETING_EXTENSION_KEY must contain only the DER public key",
@@ -126,7 +102,6 @@ export function extensionIdFromKey(key) {
     .join("");
 }
 
-/** The extension key and id, checked against each other; null when no key is given. */
 export function pinnedExtension(env) {
   const key = env.ANARLOG_BROWSER_MEETING_EXTENSION_KEY;
   const expected = env.ANARLOG_BROWSER_MEETING_EXTENSION_ID;
@@ -159,7 +134,6 @@ export function writeNativeHostConfig(extensionDir, channel, extension) {
   );
 }
 
-/** The camera's signing inputs, checked before anything builds; missing names when incomplete. */
 export function cameraSigning(env) {
   const missing = CAMERA_INPUTS.filter((name) => !env[name]);
   if (missing.length > 0) {
@@ -193,7 +167,6 @@ export function cameraSigning(env) {
       );
     }
   }
-  // sysextd replaces an installed extension only when this changes, so a fallback is never used.
   if (!/^\d+\.\d+\.\d+\/\d+(\.\d+){0,2}$/.test(env.ANARLOG_CAMERA_VERSION)) {
     throw new Error(
       'ANARLOG_CAMERA_VERSION must be "<major.minor.patch>/<numeric build>"',
@@ -245,7 +218,6 @@ function main(env) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
 
-  // 1. Meeting capture helper staged cleanly into `out/anarlog-meeting-capture`.
   const capture = path.join(root, "tools", "meeting-capture");
   const swiftBuild = [
     "build",
@@ -264,7 +236,6 @@ function main(env) {
     .trim();
   cpSync(path.join(built, HELPER_BIN), path.join(out, HELPER_BIN));
 
-  // 2. Meet extension with this channel's native host name and, when given, its pinned key.
   const extensionDir = path.join(out, "browser-meeting-extension");
   cpSync(
     path.join(root, "browser-meeting-extension", "extension"),
@@ -285,7 +256,6 @@ function main(env) {
   }
   writeNativeHostConfig(extensionDir, channel, extension);
 
-  // 3. Anarlog Camera, nested in Contents/Helpers with its own signature and profiles.
   if (camera.missing.length === 0) {
     const icon = path.join(packagingDir, "icons", channel.icon, "icon.icns");
     execFileSync(
@@ -310,7 +280,6 @@ function main(env) {
     console.warn(`[meeting-helpers] missing ${input}`);
   }
   if (camera.missing.length > 0) {
-    // An unsigned camera cannot activate; report it rather than bundling one that looks ready.
     console.error(
       `[meeting-helpers] camera not bundled, missing: ${camera.missing.join(", ")}`,
     );

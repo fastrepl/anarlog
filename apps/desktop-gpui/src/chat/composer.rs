@@ -1,7 +1,3 @@
-//! The chat composer: shipping's `ChatEditor` (`packages/editor/src/chat`) on the native
-//! editor model. Paragraphs hold text and inline `@` mention chips; Enter sends, Shift+Enter
-//! starts a new paragraph, and the arrow keys at the draft's edges recall sent prompts.
-
 use std::{ops::Range, sync::Arc};
 
 use desktop_runtime::{CancellationToken, RuntimeHandle};
@@ -30,14 +26,11 @@ use crate::{
 };
 
 pub enum ComposerEvent {
-    /// The draft changed through typing; history recalls and resets do not emit it.
     Changed,
     Submit,
-    /// Up at the start (`true`) or down at the end of the draft asks for a sent prompt.
     Recall(bool),
 }
 
-/// A reference the next message carries, from an `@` mention in the draft.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ContextRef {
     pub kind: MentionKind,
@@ -45,7 +38,6 @@ pub struct ContextRef {
 }
 
 impl ContextRef {
-    /// Shipping's `ContextRef` with `source: "manual"`.
     pub fn to_json(&self) -> Value {
         let field = match self.kind {
             MentionKind::Session => "sessionId",
@@ -84,13 +76,9 @@ pub struct Composer {
     generation: u64,
     search: CancellationToken,
     dragging: bool,
-    /// Bumped when the draft is replaced, so files still being read land only in their draft.
     draft: u64,
-    /// The draft's image thumbnails, by attachment id.
     thumbnails: std::collections::HashMap<String, Arc<gpui::Image>>,
-    /// Room kept clear for the send controls drawn over the draft's right edge.
     pub padding_right: f32,
-    /// Paragraph bottom margin: 4px in the right panel; the floating composer removes it.
     pub paragraph_gap: f32,
     pub max_height: f32,
     pub placeholder: SharedString,
@@ -162,7 +150,6 @@ impl Composer {
         self.model.document.root.value()
     }
 
-    /// Replaces the draft, placing the caret at its start or end, like `replaceContent`.
     pub fn set_doc(&mut self, doc: &Value, at_start: bool, cx: &mut Context<Self>) {
         self.draft += 1;
         self.model = model(doc);
@@ -174,7 +161,6 @@ impl Composer {
         self.set_doc(&empty_doc(), true, cx);
     }
 
-    /// The draft as sent: text with mentions as `@label`, one line per paragraph.
     pub fn text(&self) -> String {
         doc_text(&self.doc())
     }
@@ -183,7 +169,6 @@ impl Composer {
         !self.text().trim().is_empty()
     }
 
-    /// Shipping's `hasDraftContent`: text, mentions or an attachment.
     pub fn has_content(&self) -> bool {
         self.has_text() || self.attachments().next().is_some()
     }
@@ -196,7 +181,6 @@ impl Composer {
             .filter(|node| node.kind() == "attachment")
     }
 
-    /// Keeps thumbnails only for the draft's own images, decoding a restored draft's again.
     fn sync_thumbnails(&mut self) {
         let mut kept = std::collections::HashMap::new();
         for node in self.attachments() {
@@ -226,7 +210,6 @@ impl Composer {
         context_refs(&self.doc())
     }
 
-    /// Dictation's `insertText`: spaced from its neighbours, replacing the selection.
     pub fn insert_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let value = text.trim();
         if value.is_empty() {
@@ -293,8 +276,6 @@ impl Composer {
         }
     }
 
-    /// Shipping's `findMention`: the last "@" before the caret that starts the paragraph or
-    /// follows whitespace, with no whitespace after it.
     fn find_mention(&self) -> Option<(usize, String)> {
         let selection = self.model.selection;
         if !selection.is_empty() || self.model.composing() {
@@ -375,7 +356,6 @@ impl Composer {
                 if let Some(mention) = &mut this.mention
                     && mention.generation == generation
                 {
-                    // A failed search shows no suggestions, like shipping's catch.
                     mention.items = items.unwrap_or_default();
                     mention.selected = 0;
                     cx.notify();
@@ -466,7 +446,6 @@ impl Composer {
             && self.model.selection.head == self.model.document.edge_caret(true)
     }
 
-    /// Moves to the row above or below by pixel position; `None` when there is none.
     fn vertical(&self, down: bool) -> Option<usize> {
         let caret = self.caret_bounds(self.model.selection.head)?;
         let target = point(
@@ -588,7 +567,6 @@ impl Composer {
                 true
             }
             "enter" => {
-                // An open "@" query swallows Enter, like shipping's submit command.
                 if self.find_mention().is_none() {
                     cx.emit(ComposerEvent::Submit);
                 }
@@ -687,7 +665,6 @@ impl Composer {
                 self.apply(EditorModel::redo, cx);
                 true
             }
-            // With nothing selected here, the chat copies its message selection instead.
             "c" | "x" if secondary && !self.model.selection.is_empty() => {
                 cx.write_to_clipboard(ClipboardItem::new_string(self.selected_text()));
                 if key == "x" {
@@ -708,8 +685,6 @@ impl Composer {
         }
     }
 
-    /// Shipping's chat `fileHandlerPlugin` drop: each file becomes an attachment chip at the
-    /// caret, images (8 MB at most) carrying their data URL.
     fn drop_files(
         &mut self,
         paths: Vec<std::path::PathBuf>,
@@ -801,8 +776,6 @@ impl Composer {
         );
     }
 
-    /// Shipping's `AttachmentChipView`: a file icon or image thumbnail, the name, and a remove
-    /// button.
     fn attachment_chip(
         &self,
         node: &NodeRef,
@@ -954,7 +927,6 @@ impl Composer {
                     if span.node.kind() == "mention-@" {
                         run.font.weight = crate::ui::theme::MEDIUM;
                     }
-                    // The chip is drawn over its reserved text.
                     if span.node.kind() == "attachment" {
                         run.color = gpui::transparent_black();
                     }
@@ -1146,7 +1118,6 @@ fn shadow(y: f32, blur: f32, spread: f32) -> gpui::BoxShadow {
     }
 }
 
-/// Shipping's `FACEHASH_BG_CLASSES`, picked by facehash's `stringHash`.
 const FACEHASH_BACKGROUNDS: [u32; 10] = [
     0xfffbeb, 0xfff1f2, 0xf5f3ff, 0xeff6ff, 0xf0fdfa, 0xf0fdf4, 0xecfeff, 0xfdf4ff, 0xeef2ff,
     0xfefce8,
@@ -1161,7 +1132,6 @@ fn string_hash(value: &str) -> u32 {
     hash.unsigned_abs()
 }
 
-/// The chip's 1em avatar: a facehash tile for people, the type icon otherwise.
 fn mention_avatar(node: &NodeRef, colors: &crate::ui::theme::Theme) -> AnyElement {
     let attr = |key| node.attr(key).and_then(Value::as_str).unwrap_or_default();
     let tile = div()
@@ -1180,7 +1150,6 @@ fn mention_avatar(node: &NodeRef, colors: &crate::ui::theme::Theme) -> AnyElemen
             let name = if name.is_empty() { "?" } else { name };
             let background =
                 FACEHASH_BACKGROUNDS[string_hash(name) as usize % FACEHASH_BACKGROUNDS.len()];
-            // Facehash's face at chip size: two eyes over a small initial.
             let ink = gpui::Hsla::from(rgb(0x0c0a09));
             let eye = |left: f32| {
                 div()
@@ -1275,8 +1244,6 @@ fn paint_selection(
     }
 }
 
-/// The draft's paragraphs as rows; mention chips read as a 1em avatar gap and their label,
-/// cut at 20 characters like shipping's `MentionNodeView`.
 fn project(model: &EditorModel) -> Vec<Arc<Row>> {
     let root = &model.document.root;
     (0..root.children.len())
@@ -1292,7 +1259,6 @@ fn project(model: &EditorModel) -> Vec<Arc<Row>> {
                 } else if child.kind() == "hardBreak" {
                     text.push('\n');
                 } else if child.kind() == "attachment" {
-                    // Room for the chip drawn over it: icon, name and remove button.
                     text.push_str("\u{2003}\u{2003}");
                     text.push_str(&attachment_label(
                         child
@@ -1341,10 +1307,8 @@ fn project(model: &EditorModel) -> Vec<Arc<Row>> {
         .collect()
 }
 
-/// Shipping's chat images may be 8 MB at most.
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 
-/// `AttachmentChipView`'s name: cut at 24 characters, "file" when unnamed.
 fn attachment_label(name: &str) -> String {
     if name.is_empty() {
         "file".into()
@@ -1363,7 +1327,6 @@ pub fn chip_label(label: &str) -> String {
     }
 }
 
-/// Plain text between two document positions, rows joined by newlines.
 fn text_between(rows: &[Arc<Row>], range: Range<usize>) -> String {
     rows.iter()
         .filter_map(|row| {
@@ -1379,7 +1342,6 @@ fn text_between(rows: &[Arc<Row>], range: Range<usize>) -> String {
         .join("\n")
 }
 
-/// Shipping's `proseMirrorJsonToText`, keeping a line break between paragraphs.
 pub fn doc_text(doc: &Value) -> String {
     fn inline(node: &Value) -> String {
         match node["type"].as_str() {
@@ -1404,7 +1366,6 @@ pub fn doc_text(doc: &Value) -> String {
         .unwrap_or_default()
 }
 
-/// Shipping's `extractContextRefsFromTiptapJson`: each distinct mention, in order.
 pub fn context_refs(doc: &Value) -> Vec<ContextRef> {
     fn visit(node: &Value, refs: &mut Vec<ContextRef>) {
         if node["type"]
@@ -1538,7 +1499,6 @@ impl Render for Composer {
 }
 
 impl Composer {
-    /// Keeps the caret inside the scrolled draft after an edit.
     fn reveal_caret(&mut self, window: &mut Window) {
         if !std::mem::take(&mut self.reveal) {
             return;
@@ -1655,7 +1615,6 @@ impl EntityInputHandler for Composer {
     }
 }
 
-/// A `StyledText` with elements drawn at glyph positions, for the chips' avatars.
 struct InlineAtoms {
     text: StyledText,
     atoms: Vec<(usize, AnyElement)>,
@@ -1775,7 +1734,6 @@ mod tests {
 
     #[test]
     fn facehash_backgrounds_follow_its_string_hash() {
-        // Values from facehash's `stringHash` in Node.
         assert_eq!(string_hash("Maya Chen"), 1_658_687_022);
         assert_eq!(string_hash("Ana"), 65_972);
         assert_eq!(string_hash(""), 0);
@@ -1832,8 +1790,6 @@ mod tests {
             composer.insert_text("Summarize these", cx);
             assert_eq!(composer.text().trim(), "Summarize these");
         });
-        // Files still being read when the draft is replaced, as by a chat switch, stay out of
-        // the next draft.
         composer.update_in(cx, |composer, window, cx| {
             composer.drop_files(vec![notes], window, cx);
             composer.clear(cx);

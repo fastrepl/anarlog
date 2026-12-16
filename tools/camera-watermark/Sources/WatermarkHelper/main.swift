@@ -3,22 +3,6 @@ import CoreImage
 import Foundation
 import WatermarkKit
 
-// anarlog-camera: Anarlog Camera.app's executable.
-//   anarlog-camera agent   Anarlog Camera's login agent (launchd): while the camera is on in
-//                          Anarlog, shows the person's real camera whenever an app uses Anarlog
-//                          Camera, with the background behind them and the badge while Anarlog
-//                          records. Reads and writes `AgentFiles`.
-//   anarlog-camera serve   (default) JSON lines on stdin/stdout with Anarlog: the extension and the
-//                          agent's registration. Never opens the camera.
-//   anarlog-camera render --output out.png [--input photo.jpg | --camera [--frames 300]]
-//                      [--preset badge|glow|mark|banner] [--style '{"layout":"badge",...}']
-//                      [--background '{"kind":"blur"}'] [--segmentation fast|balanced|accurate]
-//                      [--segmentation-every N] [--tile 640x360] [--time 1.2] [--idle] [--no-badge]
-//                       writes one Anarlog Camera frame (at --time seconds into its motion) over
-//                       --input, or over a plain grey frame, without the extension. --camera reads
-//                       the real camera instead, runs --frames frames through the live path,
-//                       writes the last, and reports time and CPU per frame on stderr.
-
 let arguments = Array(CommandLine.arguments.dropFirst())
 switch arguments.first {
 case "render":
@@ -33,8 +17,6 @@ default:
   exit(64)
 }
 
-/// Anarlog's side: the Camera Extension and the agent's registration. It never opens the camera;
-/// only the agent does.
 final class Serve {
   static let shared = Serve()
 
@@ -48,7 +30,6 @@ final class Serve {
         }
         DispatchQueue.main.async { self.handle(command) }
       }
-      // Anarlog went away. The agent keeps the camera going on its own.
       exit(0)
     }
     RunLoop.main.run()
@@ -68,7 +49,6 @@ final class Serve {
     case .disableAgent:
       reportAgent(AgentService.disable())
     case .check:
-      // Whether macOS publishes the camera: the extension is in, whatever this session asked.
       emit("camera", ["installed": SinkClient().refreshDevice()])
     }
   }
@@ -91,11 +71,6 @@ final class Serve {
   }
 }
 
-/// Anarlog Camera's login agent. Twice a second it reads what Anarlog asks (`state.json`) and who
-/// uses Anarlog Camera. While an app does and the camera is on in Anarlog, it opens the real
-/// camera and feeds the extension; when the last one leaves, it lets the camera go, so the camera
-/// light is off otherwise. It writes what it sees to `status.json` when that changes, and at least
-/// every few seconds so Anarlog can tell it's alive.
 final class Agent {
   static let shared = Agent()
 
@@ -103,8 +78,6 @@ final class Agent {
   private lazy var feed = CameraFeed(sink: sink) { [weak self] in
     self?.look ?? FrameLook()
   }
-  /// The background, and the style while the badge shows. Read on the capture queue for every
-  /// frame.
   private var look: FrameLook {
     get { lookLock.withLock { _look } }
     set { lookLock.withLock { _look = newValue } }
@@ -122,7 +95,6 @@ final class Agent {
   private var lastStatusWrite = Date.distantPast
   private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
-  /// How often the agent looks, and how often it rewrites an unchanged status as a heartbeat.
   static let tick: TimeInterval = 0.5
   static let heartbeat: TimeInterval = 2
 
@@ -166,8 +138,6 @@ final class Agent {
     state = AgentState.decode(try? Data(contentsOf: AgentFiles.state))
   }
 
-  /// The agent reads the camera under its own permission: macOS asks the person once, when an
-  /// app first shows Anarlog Camera or when Anarlog's "Allow camera" asks.
   private func askForCameraIfNeeded() {
     guard state.enabled, AVCaptureDevice.authorizationStatus(for: .video) == .notDetermined else {
       return
@@ -188,9 +158,6 @@ final class Agent {
       "recording": feedState.recording,
       "badge": feedState.showsBadge,
       "camera_permission": Self.permission(),
-      // What each new frame puts behind the person; `step` set `look` before this. Frames
-      // already queued may still show the last one: only `protected_background_id` says the
-      // room is hidden in what meeting apps get.
       "background": look.background.kind,
       "version": version,
     ]
@@ -218,7 +185,6 @@ final class Agent {
   }
 }
 
-/// The harness: one frame through the same compositor the live camera uses.
 enum Render {
   static func run(_ args: [String]) -> Int32 {
     func value(_ flag: String) -> String? {
@@ -306,7 +272,6 @@ enum Render {
     return 0
   }
 
-  /// `640x360` as a size.
   private static func size(_ text: String) -> CGSize? {
     let parts = text.split(separator: "x").compactMap { Double($0) }
     guard parts.count == 2, parts[0] > 0, parts[1] > 0 else { return nil }

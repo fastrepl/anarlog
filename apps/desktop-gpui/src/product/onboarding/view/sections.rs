@@ -1,6 +1,3 @@
-//! The onboarding chrome and each step's section, from `onboarding/index.tsx`, `shared.tsx`
-//! and the step components.
-
 use std::time::Duration;
 
 use gpui::{
@@ -37,9 +34,7 @@ const AMBER_900: u32 = 0x7b3306;
 const RED_400: u32 = 0xff6467;
 const RED_500: u32 = 0xfb2c36;
 const RED_600: u32 = 0xe7000b;
-/// Shipping's warm shadow tint, `rgba(87,83,78,…)`.
 const SHADOW: u32 = 0x57534e;
-/// `onboarding-video.mp4`'s frame size.
 const FRAME: (f32, f32) = (832., 464.);
 
 fn shadow(color: u32, alpha: f32, y: f32, blur: f32, spread: f32) -> BoxShadow {
@@ -64,7 +59,6 @@ fn spinner(id: impl Into<ElementId>, size: f32, color: Hsla) -> impl IntoElement
     )
 }
 
-/// `OnboardingButton` (`shared.tsx`) before its variant.
 fn button(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
@@ -122,7 +116,6 @@ fn secondary_button(id: impl Into<ElementId>, colors: &Theme) -> Stateful<Div> {
         .hover(move |style| style.bg(card.opacity(0.75)).text_color(foreground))
 }
 
-/// `StepRow`.
 fn step_row(
     id: &'static str,
     status: StepStatus,
@@ -163,7 +156,6 @@ enum StepStatus {
     Failed,
 }
 
-/// `TrialOfferCard` (`account/offer-card.tsx`).
 fn offer_card(
     days: u32,
     icon_path: Option<&'static str>,
@@ -184,8 +176,6 @@ fn offer_card(
         .rounded(radius::XL)
         .border_1()
         .border_color(Hsla::from(rgb(AMBER_900)).opacity(0.1))
-        // `bg-white/75` over the page, made opaque: GPUI paints box shadows under translucent
-        // fills, where CSS clips them to the outside of the box.
         .bg(colors.background.blend(gpui::white().opacity(0.75)))
         .shadow(vec![
             BoxShadow {
@@ -218,7 +208,6 @@ fn offer_card(
                                 .child(days.to_string()),
                         ),
                 )
-                // `tracking-[0.22em]` with `pl-[0.22em]`: GPUI has no letter spacing.
                 .child(
                     text(10., 15.)
                         .mt_1()
@@ -269,7 +258,6 @@ fn offer_card(
         )
 }
 
-/// `OnboardingSection`'s heading props.
 struct Heading {
     title: &'static str,
     completed: &'static str,
@@ -779,7 +767,6 @@ impl OnboardingView {
                     connect_label.text
                 })
             } else {
-                // Signed out, hovering swaps the provider for "Sign in to connect".
                 let group = SharedString::from(format!("calendar-{id}"));
                 button(SharedString::from(format!("onboarding-calendar-{id}")))
                     .group(group.clone())
@@ -914,7 +901,6 @@ impl OnboardingView {
                 column.child(self.calendar_selection(colors, cx))
             })
             .when(self.state.enabled_calendars > 0, |column| {
-                // `w-fit`: the button keeps its own width in the column.
                 column.child(
                     div().flex().child(
                         primary_button("onboarding-calendar-continue", colors)
@@ -931,8 +917,6 @@ impl OnboardingView {
             .into_any_element()
     }
 
-    /// Shipping's `CalendarSelection` under the providers: discovered calendars start disabled,
-    /// so each account's calendars are listed to turn on.
     fn calendar_selection(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let untitled = i18n::t_resolved("Untitled", cx);
         let mut list = div()
@@ -1011,7 +995,6 @@ impl OnboardingView {
         list
     }
 
-    /// `TroubleShootingLink`; the native permission service has no reset.
     fn troubleshooting(&self, colors: &Theme, cx: &mut Context<Self>) -> Div {
         let foreground = colors.foreground;
         let link = |id: &'static str, label: &'static str, cx: &App| {
@@ -1064,8 +1047,6 @@ impl OnboardingView {
             )
     }
 
-    /// The compact `MeetingImportScreen`. Without installed-app detection only the
-    /// always-available Google Meet import is listed, as shipping does when nothing is found.
     fn imports(&self, colors: &Theme, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let signed_in = self.state.signed_in;
         let muted = colors.muted_foreground;
@@ -1426,8 +1407,6 @@ impl OnboardingView {
             .into_any_element()
     }
 
-    /// The video layer and its fades. The frame covers the window from the bottom like
-    /// `object-cover object-bottom`; its blur is baked into the image.
     fn backdrop(&self, window: &Window, colors: &Theme) -> Div {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));

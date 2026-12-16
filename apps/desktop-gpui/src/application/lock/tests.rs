@@ -8,7 +8,6 @@ use gpui::TestAppContext;
 
 use super::*;
 
-/// Device authentication whose prompts the test answers one by one.
 #[derive(Clone, Default)]
 struct FakeAuth(Arc<Mutex<VecDeque<oneshot::Sender<bool>>>>);
 
@@ -65,7 +64,6 @@ fn install_fake(enabled: bool, locked_notes: &[&str], cx: &mut TestAppContext) -
 fn hiding_the_main_window_relocks_and_a_stale_prompt_cannot_unlock(cx: &mut TestAppContext) {
     let auth = install_fake(true, &["s-locked"], cx);
     let note = SessionId("s-locked".into());
-    // The launch prompt opens by itself.
     assert_eq!(auth.prompts(), 1);
     auth.answer(true, cx);
     cx.update(|cx| {
@@ -75,7 +73,6 @@ fn hiding_the_main_window_relocks_and_a_stale_prompt_cannot_unlock(cx: &mut Test
     auth.answer(true, cx);
     cx.read(|cx| assert_eq!(note_access(&note, cx), NoteAccess::Open));
 
-    // Hiding locks without prompting and hides revealed notes again.
     cx.update(main_hidden);
     cx.read(|cx| {
         assert!(app_locked(cx));
@@ -83,8 +80,6 @@ fn hiding_the_main_window_relocks_and_a_stale_prompt_cannot_unlock(cx: &mut Test
     });
     assert_eq!(auth.prompts(), 0);
 
-    // Showing prompts; hiding before it is answered makes that answer worthless, and the
-    // next show prompts again once it settles.
     cx.update(main_shown);
     assert_eq!(auth.prompts(), 1);
     cx.update(main_hidden);
@@ -100,7 +95,6 @@ fn hiding_the_main_window_relocks_and_a_stale_prompt_cannot_unlock(cx: &mut Test
 fn locked_notes_stay_hidden_until_the_owner_authenticates(cx: &mut TestAppContext) {
     let auth = install_fake(false, &["s-locked"], cx);
     let note = SessionId("s-locked".into());
-    // Without the app lock nothing prompts at launch, but the locked note is still gated.
     assert_eq!(auth.prompts(), 0);
     cx.read(|cx| {
         assert!(!app_locked(cx));
@@ -149,7 +143,6 @@ fn the_lock_setting_loads_when_the_library_opens_after_the_window(cx: &mut TestA
     .unwrap();
     block_on(runtime.shutdown()).unwrap();
 
-    // The main window installs the lock while the runtime is still opening the library.
     let (runtime, _ready) = RuntimeHandle::start(profile).unwrap();
     let auth = FakeAuth::default();
     cx.update(|cx| {
@@ -182,8 +175,6 @@ fn the_lock_setting_loads_when_the_library_opens_after_the_window(cx: &mut TestA
     block_on(runtime.shutdown()).unwrap();
 }
 
-/// A watch whose first read failed reported the error and then applied the empty rows as a
-/// read, so `locked_notes` became empty and every locked note opened without authentication.
 #[gpui::test]
 fn a_failed_locked_notes_read_is_never_applied_as_rows(cx: &mut TestAppContext) {
     use std::{cell::RefCell, rc::Rc};
@@ -198,7 +189,6 @@ fn a_failed_locked_notes_read_is_never_applied_as_rows(cx: &mut TestAppContext) 
     })
     .unwrap();
     block_on(ready.receive()).unwrap();
-    // The subscription succeeds; its first read fails.
     let results = Rc::new(RefCell::new(Vec::new()));
     cx.update(|cx| {
         let results = results.clone();
@@ -360,7 +350,6 @@ fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut Test
     let main_window = fixture.main_window;
     let app_entity = fixture.app_entity.clone();
 
-    // Open and reveal the locked note, then focus its summary editor.
     cx.update(|cx| {
         app_entity.update(cx, |app, cx| {
             app.workspace().update(cx, |workspace, cx| {
@@ -441,8 +430,6 @@ fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut Test
     };
     let sidebar_before = sidebar_expanded(cx);
 
-    // Hiding the main window locks the app and revokes the note reveal. While the lock screen is
-    // visible, the hidden workspace must not take focus or handle shortcuts.
     cx.update(main_hidden);
     cx.read(|cx| {
         assert!(app_locked(cx));
@@ -472,8 +459,6 @@ fn workspace_shortcuts_work_after_unlocking_app_over_a_locked_note(cx: &mut Test
         "workspace shortcuts must not act while app lock screen is visible"
     );
 
-    // Reopening and authenticating for the app only leaves the note behind its note lock screen.
-    // Workspace shortcuts must work immediately without requiring a manual click to refocus.
     cx.update(main_shown);
     fixture.auth.answer(true, cx);
     cx.read(|cx| {
@@ -545,7 +530,6 @@ fn settings_search_regains_focus_after_unlocking_app(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(main_window, "a u d");
     cx.read(|cx| assert_eq!(search.read(cx).buffer.text, "aud"));
 
-    // Locking hides Settings and blurs focus so typing cannot reach the hidden search input.
     cx.update(main_hidden);
     cx.read(|cx| assert!(app_locked(cx)));
     cx.update(|cx| {
@@ -565,7 +549,6 @@ fn settings_search_regains_focus_after_unlocking_app(cx: &mut TestAppContext) {
     cx.simulate_keystrokes(main_window, "x");
     cx.read(|cx| assert_eq!(search.read(cx).buffer.text, "aud"));
 
-    // Unlocking restores Settings search focus so typing extends the query without refocusing.
     cx.update(main_shown);
     fixture.auth.answer(true, cx);
     cx.read(|cx| assert!(!app_locked(cx)));
@@ -654,7 +637,6 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
 
     let _capture_lock = block_on(CAPTURE_TEST_LOCK.lock());
 
-    // Minimal local HTTP batch STT server for deferred recovery.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let server_address = listener.local_addr().unwrap();
     let server_url = format!("http://{server_address}");
@@ -884,7 +866,6 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     )
     .unwrap();
 
-    // Startup recovery defers both locked notes without emitting errors.
     let startup_reports = block_on(
         runtime
             .service({
@@ -961,8 +942,6 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         .is_empty()
     };
 
-    // Recovery and Discard delete the marker before they drop the note's activity lease, which
-    // Record needs.
     let settled = |session: &SessionId| {
         !has_marker(session) && capture.activities.acquire(session.clone()).is_ok()
     };
@@ -977,7 +956,6 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         });
     };
 
-    // 1. Revealing a recoverable locked note resumes recovery, clears the marker, and unblocks Record.
     let reveal_ok = window.app.update(|cx| reveal_note(ok_session.clone(), cx));
     answer_auth(true);
     assert!(block_on(reveal_ok));
@@ -1002,8 +980,6 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
         .expect("recording must succeed after deferred locked-note recovery completes");
     stop_capture();
 
-    // 2. Revealing an unrecoverable locked note offers a non-dismissible Discard toast; discarding
-    // clears the marker and unblocks recording.
     let reveal_fail = window
         .app
         .update(|cx| reveal_note(fail_session.clone(), cx));
@@ -1040,7 +1016,6 @@ fn revealing_locked_note_resumes_deferred_recovery_and_unblocks_recording() {
     block_on(runtime.shutdown()).unwrap();
     access::close(&ok_session.0);
     access::close(&fail_session.0);
-    // The accept blocks until a connection arrives, so connect once to let it see the stop.
     server_stop.store(true, Ordering::SeqCst);
     std::net::TcpStream::connect(server_address).expect("wake the recovery fixture listener");
     let _ = server_thread.join();
@@ -1293,7 +1268,6 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
         .is_empty()
     };
 
-    // Permanently unlock the first note and temporarily reveal the second note.
     sql(
         "UPDATE sessions SET locked = 0 WHERE id = ?",
         vec![json!(permanent_session)],
@@ -1316,8 +1290,6 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
     assert!(block_on(reveal));
     wait_until(&|| status_count() == 2);
 
-    // Relocking and reopening the app dismisses only the temporarily revealed locked note's
-    // Discard toast, keeping the permanently unlocked note's Discard action available.
     window.app.update(lock_app);
     let unlock = window.app.update(unlock_app);
     answer_auth(true);
@@ -1326,7 +1298,6 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
         assert_eq!(note_access(&permanent_session, cx), NoteAccess::Open);
         assert_eq!(note_access(&revealed_session, cx), NoteAccess::Locked);
     });
-    // Toasts time their exit with the wall clock, so let it pass before the exit timer fires.
     std::thread::sleep(Duration::from_millis(100));
     window
         .platform
@@ -1340,8 +1311,6 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
                 .is_some()
     });
 
-    // Clicking the surviving Discard button clears the permanently unlocked note's marker so
-    // transcript clearing succeeds, while leaving the relocked note's marker intact.
     let discard_id = window.draw_tree().find(Role::Button, "Discard").id;
     window.press(discard_id);
     wait_until(&|| !has_marker(&permanent_session));
@@ -1362,8 +1331,6 @@ fn permanent_unlock_keeps_discard_toast_across_app_relock() {
     access::close(&revealed_session.0);
 }
 
-/// A stored `lock_app` this build cannot read, such as one a newer version wrote, decoded as
-/// the default and turned the lock off.
 #[test]
 fn an_unreadable_lock_value_keeps_the_app_locked() {
     let row = |id: &str, value: &str| serde_json::json!({ "id": id, "value_json": value, "oversized": 0, "source_rank": 0 });
@@ -1386,8 +1353,6 @@ fn an_unreadable_lock_value_keeps_the_app_locked() {
     ]));
 }
 
-/// An unread setting opened the gate when device auth was unavailable, and a library that
-/// closed before the lock read it counted the setting as off, though notes may have been read.
 #[gpui::test]
 fn a_library_closed_before_the_lock_reads_it_keeps_the_gate_closed(cx: &mut TestAppContext) {
     use futures::executor::block_on;
@@ -1404,14 +1369,10 @@ fn a_library_closed_before_the_lock_reads_it_keeps_the_gate_closed(cx: &mut Test
         cx.set_global(AppLock::default());
         watch(&runtime, cx);
     });
-    // The runtime is already closed, so the watch reports `Closed` on its first poll.
     cx.run_until_parked();
     assert!(cx.read(is_gated));
 }
 
-/// Turning the lock on waited for the settings watch to read the write back, so a failed read
-/// left the app open, and a read from before the write could turn it off again. A failed turn-on
-/// restores the setting as last read, and a later turn-off lets the next read apply.
 #[gpui::test]
 fn turning_the_lock_on_holds_until_the_setting_is_read_back(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -1452,9 +1413,6 @@ fn turning_the_lock_on_holds_until_the_setting_is_read_back(cx: &mut TestAppCont
     });
 }
 
-/// Turning the lock off while its turn-on was still saving queued the turn-off behind that write.
-/// When the turn-on then failed, both were dropped and the setting stayed off, but the app
-/// stayed locked until some other setting changed.
 #[gpui::test]
 fn a_failed_turn_on_cancelled_while_saving_restores_the_stored_setting(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -1478,8 +1436,6 @@ fn a_failed_turn_on_cancelled_while_saving_restores_the_stored_setting(cx: &mut 
     });
 }
 
-/// An unreadable setting acts as on: locked where device auth can unlock it, and as open as a
-/// stored on where it cannot.
 #[gpui::test]
 fn an_unreadable_lock_value_acts_as_on_with_and_without_device_auth(cx: &mut TestAppContext) {
     let row = |value: &str| serde_json::json!({ "id": "lock_app", "value_json": value, "oversized": 0, "source_rank": 0 });
@@ -1500,9 +1456,6 @@ fn an_unreadable_lock_value_acts_as_on_with_and_without_device_auth(cx: &mut Tes
     });
 }
 
-/// A note kept open because it was still recording when the app locked closed only when the app
-/// saw that capture end. When a newer recording started before the app saw the end, the locked
-/// note stayed open to meeting writes.
 #[gpui::test]
 fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut TestAppContext) {
     use std::path::PathBuf;
@@ -1622,7 +1575,6 @@ fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut Tes
         "a recording note keeps writing after the app locks"
     );
 
-    // The earlier capture ends and a newer one starts before the app sees the end.
     stops();
     records(&newer);
     stops();
@@ -1633,7 +1585,6 @@ fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut Tes
         "a locked note whose capture ended must close to meeting writes"
     );
 
-    // The capture worker must stop before the next capture test takes the lock.
     drop(cx.update(|cx| cx.remove_global::<MeetingServices>()));
     drop(capture);
     block_on(runtime.shutdown()).unwrap();
@@ -1641,10 +1592,6 @@ fn a_note_relocks_once_its_capture_ends_even_if_a_newer_one_started(cx: &mut Tes
     access::close(&newer.0);
 }
 
-/// Every transition of the gate, the open prompt and a turn-on: a hide locks only while the
-/// lock applies, a prompt answered after the app locked again opens nothing, a second prompt is
-/// refused while one is open, and a turn-on holds against reads of off until it is read back
-/// or released.
 #[test]
 fn lock_transition_table() {
     use Event::{Answered, CancelTurnOn, Hidden, Lock, Read, SaveFailed, Shown};
@@ -1869,8 +1816,6 @@ fn lock_transition_table() {
     );
 }
 
-/// A reveal still waiting for its answer when the main window hid must not open the note: the
-/// relock makes that answer worthless, and unlocking the app afterwards leaves the note locked.
 #[gpui::test]
 fn a_reveal_answered_after_the_app_relocked_leaves_the_note_locked(cx: &mut TestAppContext) {
     let auth = install_fake(true, &["s-locked"], cx);
@@ -1889,7 +1834,6 @@ fn a_reveal_answered_after_the_app_relocked_leaves_the_note_locked(cx: &mut Test
         assert_eq!(note_access(&note, cx), NoteAccess::Locked);
     });
 
-    // The app's own prompt opens once the stale one settles.
     assert_eq!(auth.prompts(), 1);
     auth.answer(true, cx);
     cx.read(|cx| {

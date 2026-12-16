@@ -2,23 +2,11 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// What Anarlog Camera draws while Anarlog records: one plain JSON value in the agent's
-/// `state.json`. Every field is optional on the wire and clamped here, so a bad value draws the
-/// layout's default instead of failing. Anarlog writes no style today, which draws `badge`.
-///
-/// ```json
-/// {"layout":"badge","position":"bottom_left","text":"is taking notes","color":"#F04545",
-///  "opacity":1,"image":null}
-/// ```
 public struct WatermarkStyle: Equatable, Sendable {
   public enum Layout: String, CaseIterable, Sendable {
-    /// The logo and the text on a dark pill in a corner.
     case badge
-    /// A soft glow around the frame's edge, with a tag in a corner.
     case glow
-    /// The logo alone in a corner, faint.
     case mark
-    /// A band across the bottom or top edge with the logo and the text.
     case banner
   }
 
@@ -35,17 +23,14 @@ public struct WatermarkStyle: Equatable, Sendable {
   public static let defaultText = "is taking notes"
   public static let maxTextLength = 32
   public static let minOpacity: CGFloat = 0.3
-  /// The person's image arrives as a PNG data URL; longer ones are dropped.
   public static let maxImageDataURLLength = 400_000
   public static let maxImagePixels = 1024
 
   public var layout: Layout
   public var position: Position
   public var text: String
-  /// `#RRGGBB`: the badge and banner dot, the glow, the mark's ink.
   public var color: String
   public var opacity: CGFloat
-  /// The person's own logo, drawn where Anarlog's wordmark would be.
   public var image: CGImage?
 
   public init(
@@ -64,8 +49,6 @@ public struct WatermarkStyle: Equatable, Sendable {
     a.layout == b.layout && a.position == b.position && a.text == b.text && a.color == b.color
       && a.opacity == b.opacity && a.image === b.image
   }
-
-  // MARK: Presets
 
   public static let badge = WatermarkStyle(layout: .badge, color: "#F04545")
   public static let glow = WatermarkStyle(layout: .glow, position: .bottomRight, color: "#5B8DEF")
@@ -91,9 +74,6 @@ public struct WatermarkStyle: Equatable, Sendable {
     }
   }
 
-  // MARK: Wire
-
-  /// Reads the JSON object; unknown or bad fields fall back. Nil only when it isn't an object.
   public static func decode(_ value: Any?) -> WatermarkStyle? {
     guard let object = value as? [String: Any] else { return nil }
     let layout = (object["layout"] as? String).flatMap(Layout.init(rawValue:)) ?? .badge
@@ -105,7 +85,6 @@ public struct WatermarkStyle: Equatable, Sendable {
       image: (object["image"] as? String).flatMap(decodeImage))
   }
 
-  /// Collapses whitespace and cuts to `maxTextLength`; blank is the default copy.
   static func clampText(_ raw: String) -> String {
     let words = raw.split(whereSeparator: { $0.isWhitespace || $0.isNewline })
     let text = String(words.joined(separator: " ").prefix(maxTextLength))
@@ -126,7 +105,6 @@ public struct WatermarkStyle: Equatable, Sendable {
     return (min(1, max(minOpacity, raw)) * 100).rounded() / 100
   }
 
-  /// A `data:image/png;base64,` URL, decoded; nil for anything else or too large.
   static func decodeImage(_ dataURL: String) -> CGImage? {
     let prefix = "data:image/png;base64,"
     guard dataURL.hasPrefix(prefix), dataURL.count <= maxImageDataURLLength,
@@ -145,7 +123,6 @@ public struct WatermarkStyle: Equatable, Sendable {
       blue: CGFloat(value & 0xFF) / 255, alpha: 1)
   }
 
-  /// Relative luminance of `color`, to pick dark or light ink on top of it.
   var colorIsLight: Bool {
     let value = UInt32(color.dropFirst(), radix: 16) ?? 0xFFFFFF
     let r = Double((value >> 16) & 0xFF) / 255

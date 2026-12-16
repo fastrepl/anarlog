@@ -8,7 +8,6 @@ pub struct Asset {
     pub url: &'static str,
     pub sha256: &'static str,
     pub bytes: u64,
-    /// What the archive holds once extracted, for the free-space note in Settings.
     pub unpacked_bytes: u64,
     pub executable: &'static str,
     pub harness: &'static str,
@@ -81,7 +80,6 @@ const WINDOWS_ARM64: Asset = Asset {
     args: &[],
 };
 
-/// The build for this computer, if Google publishes one.
 pub fn current() -> Option<&'static Asset> {
     asset(std::env::consts::OS, std::env::consts::ARCH)
 }

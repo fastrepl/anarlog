@@ -1,8 +1,3 @@
-//! A windowless GPUI platform whose windows switch AccessKit on as if a screen reader had
-//! connected, and keep the tree updates GPUI sends to the OS adapter. GPUI's own test
-//! platform drops the accessibility callbacks, so the tree can't be built there. Nothing here
-//! reaches the OS: no window, dialog, URL, clipboard, keychain or notification.
-
 use std::{
     cell::{Cell, RefCell},
     path::{Path, PathBuf},
@@ -26,19 +21,14 @@ use gpui::{
 
 #[derive(Default)]
 pub struct WindowState {
-    /// Double-clicks the app passed on to the macOS title bar's action.
     #[cfg(target_os = "macos")]
     pub title_bar_double_clicks: usize,
     pub tree: Option<accesskit::TreeUpdate>,
     pub callbacks: Option<A11yCallbacks>,
-    /// What the desktop decorates the window with and which controls it supports.
     pub decorations: Decorations,
     pub controls: WindowControls,
-    /// Moves the app handed to the desktop, and where it asked for the window menu.
     pub moves: usize,
     pub window_menu: Option<Point<Pixels>>,
-    /// The app's handler for a light/dark switch, and how often the window asked the desktop
-    /// for a new frame.
     pub appearance_changed: Option<Box<dyn FnMut()>>,
     pub frame_wakes: Rc<Cell<usize>>,
 }
@@ -51,9 +41,7 @@ pub struct A11yPlatform {
     pub windows: RefCell<Vec<(AnyWindowHandle, Rc<RefCell<WindowState>>)>>,
     clipboard: RefCell<Option<ClipboardItem>>,
     pub opened_urls: RefCell<Vec<String>>,
-    /// The app asked to quit.
     pub quit: std::cell::Cell<bool>,
-    /// The desktop's window button layout; None as on platforms without one.
     pub button_layout: Cell<Option<WindowButtonLayout>>,
     appearance: Rc<Cell<WindowAppearance>>,
     scale_factor: f32,
@@ -91,7 +79,6 @@ impl A11yPlatform {
             .expect("window opened on this platform")
     }
 
-    /// Switches the desktop between light and dark, as the system setting does for every window.
     pub fn set_appearance(&self, appearance: WindowAppearance) {
         self.appearance.set(appearance);
         let windows = self.windows.borrow().clone();
@@ -546,7 +533,6 @@ impl PlatformWindow for Window {
         self.state.borrow_mut().window_menu = Some(position);
     }
 
-    /// Connects a screen reader at once: GPUI builds the tree from the next frame on.
     fn a11y_init(&self, callbacks: A11yCallbacks) {
         (callbacks.activation)();
         self.state.borrow_mut().callbacks = Some(callbacks);

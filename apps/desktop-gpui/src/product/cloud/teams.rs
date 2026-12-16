@@ -228,9 +228,6 @@ fn policy_bool(mutation: &Mutation, field: &str, current: &Value) -> Result<Valu
     }
 }
 
-/// Shipping's `settings/team/client.ts`, over `CloudCalls`. Responses are validated like the
-/// TypeScript client; server messages are surfaced because they explain seat or permission
-/// failures.
 pub mod client {
     use std::sync::Arc;
 
@@ -364,7 +361,6 @@ pub mod client {
         pub verified: bool,
     }
 
-    /// A claimed email domain and the DNS TXT record that proves it.
     #[derive(Clone, Debug, PartialEq)]
     pub struct DomainClaim {
         pub domain: Arc<str>,
@@ -652,7 +648,6 @@ pub mod client {
         }
     }
 
-    /// Accepting returns the workspace joined.
     pub async fn accept_invitation(calls: &dyn CloudCalls, invitation: &str) -> Result<Arc<str>> {
         let value = calls
             .rpc(
@@ -670,7 +665,6 @@ pub mod client {
         id(first(&value)?, "workspace_id")
     }
 
-    /// Claims the domain and has the API look for the claim's DNS TXT record.
     pub async fn verify_domain(
         calls: &dyn CloudCalls,
         workspace: &str,
@@ -692,7 +686,6 @@ pub mod client {
         })
     }
 
-    /// Calls a workspace RPC whose result the page ignores.
     pub async fn call(calls: &dyn CloudCalls, rpc: &'static str, body: Value) -> Result<()> {
         calls.rpc(rpc, body).await.map(|_| ())
     }
@@ -704,8 +697,6 @@ pub mod client {
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
     }
 
-    /// `deliverWorkspaceInvitation`: create (or re-issue) the invitation, email it, and fall
-    /// back to copying the link. If both fail the invitation is revoked.
     pub async fn deliver_invitation(
         calls: &dyn CloudCalls,
         workspace: &str,

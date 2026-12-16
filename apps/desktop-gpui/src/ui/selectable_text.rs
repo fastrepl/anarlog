@@ -1,6 +1,3 @@
-//! Cross-element drag selection, copy, and inline-code pill rendering for read-only text views
-//! (changelog, chat markdown, and transcript).
-
 use std::{
     cell::{Cell, RefCell},
     ops::Range,
@@ -17,16 +14,11 @@ use unicode_segmentation::UnicodeSegmentation;
 
 use crate::ui::theme::{Theme, radius};
 
-/// Squared pixel movement threshold before a pointer jitter inside one byte counts as a drag.
 const DRAG_THRESHOLD_SQ: f32 = 16.0;
 
-/// Default fallback double-click interval when the platform reports zero or an invalid value,
-/// and the deterministic interval used by unit tests.
 #[cfg(any(test, not(target_os = "linux")))]
 const DEFAULT_DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(500);
 
-/// Matches `gpui_linux::linux::platform::DOUBLE_CLICK_INTERVAL` used by GPUI's X11 and Wayland
-/// click classifiers.
 #[cfg(all(not(test), target_os = "linux"))]
 const LINUX_DOUBLE_CLICK_INTERVAL: Duration = Duration::from_millis(400);
 
@@ -51,7 +43,6 @@ fn double_click_interval_from_ms(ms: u32) -> Duration {
 fn macos_double_click_interval() -> Duration {
     use objc2::{class, msg_send};
 
-    // Matches AppKit's `NSEvent.clickCount` classifier forwarded by `gpui_macos`.
     let secs: f64 = unsafe { msg_send![class!(NSEvent), doubleClickInterval] };
     double_click_interval_from_secs(secs)
 }
@@ -60,13 +51,9 @@ fn macos_double_click_interval() -> Duration {
 fn windows_double_click_interval() -> Duration {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 
-    // Matches `gpui_windows`'s `ClickState` classifier.
     double_click_interval_from_ms(unsafe { GetDoubleClickTime() })
 }
 
-/// Returns the double-click interval used by GPUI's click classifier on the current platform so
-/// single-click activations (links, transcript word-seek) wait long enough for a second press
-/// (`click_count == 2`) to cancel activation and select the word instead.
 pub fn platform_double_click_interval() -> Duration {
     #[cfg(test)]
     {
@@ -93,14 +80,12 @@ pub fn platform_double_click_interval() -> Duration {
     }
 }
 
-/// A point in rendered selectable text: an element key and a UTF-8 byte offset in its text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Caret {
     pub key: SharedString,
     pub byte: usize,
 }
 
-/// Explicit selection state machine for drag-selectable read-only views.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub enum SelectionState {
     #[default]
@@ -139,19 +124,15 @@ impl SelectionState {
     }
 }
 
-/// A selectable text element as last painted, in document order.
 #[derive(Clone)]
 pub struct Painted {
     pub key: SharedString,
     pub text: SharedString,
     pub layout: TextLayout,
-    /// Effective visible clip bounds (`layout.bounds().intersect(&content_mask.bounds)`).
     pub visible_bounds: Bounds<Pixels>,
-    /// GPUI hitbox for occlusion- and clip-aware direct pointer hit tests.
     pub hitbox: Option<Hitbox>,
     pub links: Vec<(Range<usize>, SharedString)>,
     pub code_ranges: Vec<Range<usize>>,
-    /// Sorted byte ranges of synthetic padding omitted when copying text.
     pub pad_ranges: Vec<Range<usize>>,
 }
 
@@ -166,28 +147,24 @@ impl Painted {
     }
 }
 
-/// Per-frame render snapshot passed into selectable text elements.
 #[derive(Clone)]
 pub struct SelectionRender {
     pub state: SelectionState,
     pub texts: Rc<RefCell<Vec<Painted>>>,
 }
 
-/// Visual style for inline code pills painted behind text runs.
 #[derive(Clone, Copy, Debug)]
 pub struct CodePillStyle {
     pub background: Hsla,
     pub border: Hsla,
 }
 
-/// Inline code span metadata for pill painting and synthetic pad stripping.
 pub struct CodeSpans {
     pub ranges: Vec<Range<usize>>,
     pub pad_ranges: Vec<Range<usize>>,
     pub pill: CodePillStyle,
 }
 
-/// Subtle muted pill styling with crisp contrast in both light and dark themes.
 pub fn code_pill_style(colors: &Theme, dark: bool) -> CodePillStyle {
     CodePillStyle {
         background: if dark { colors.muted } else { colors.accent },
@@ -195,7 +172,6 @@ pub fn code_pill_style(colors: &Theme, dark: bool) -> CodePillStyle {
     }
 }
 
-/// Selection highlight color with legible contrast in both light and dark themes.
 pub fn selection_color(dark: bool) -> Hsla {
     if dark {
         rgb(0x264f78).into()
@@ -217,14 +193,10 @@ enum DragGranularity {
     },
 }
 
-/// Owns cross-element text selection state and painted text layouts for a view.
 pub struct TextSelection {
     state: SelectionState,
-    /// Last completed paint frame's elements, preserved as fallback between `render` and `paint`.
     painted: Rc<RefCell<Vec<Painted>>>,
-    /// Target buffer that the current frame's paint pass appends into.
     painting: Rc<RefCell<Vec<Painted>>>,
-    /// Marks the current frame's paint pass complete so empty frames supersede prior layouts.
     painting_completed: Rc<Cell<bool>>,
     granularity: DragGranularity,
     press_origin: Option<Point<Pixels>>,
@@ -258,7 +230,6 @@ impl TextSelection {
         }
     }
 
-    /// Sets the separator inserted between distinct painted elements when copying.
     pub fn with_separator(mut self, separator: &'static str) -> Self {
         self.separator = separator;
         self
@@ -272,10 +243,6 @@ impl TextSelection {
         self.state.has_selection() && self.selection_is_valid()
     }
 
-    /// Advances the double-buffered painted-element list before rendering a new frame.
-    /// Keeps the previous frame's painted list available until the new frame finishes painting
-    /// so back-to-back pointer events between `render` and `paint` never lose hit-testing, while
-    /// completed frames with zero selectable elements cleanly supersede earlier layouts.
     pub fn prepare_render(&mut self) {
         if self.painting_completed.get() || !self.painting.borrow().is_empty() {
             self.painted = std::mem::take(&mut self.painting);
@@ -287,7 +254,6 @@ impl TextSelection {
         }
     }
 
-    /// Returns the render snapshot to pass to selectable text elements in the current frame.
     pub fn render(&self) -> SelectionRender {
         SelectionRender {
             state: self.state.clone(),
@@ -295,8 +261,6 @@ impl TextSelection {
         }
     }
 
-    /// Invisible trailing element that marks the current frame's paint pass complete so empty
-    /// frames (zero selectable elements) supersede any previously painted layouts.
     #[must_use]
     pub fn paint_boundary(&self) -> AnyElement {
         let completed = self.painting_completed.clone();
@@ -311,7 +275,6 @@ impl TextSelection {
         .into_any_element()
     }
 
-    /// Returns the most recently painted elements in document order.
     pub fn current_painted(&self) -> Rc<RefCell<Vec<Painted>>> {
         if self.painting_completed.get() || !self.painting.borrow().is_empty() {
             self.painting.clone()
@@ -320,8 +283,6 @@ impl TextSelection {
         }
     }
 
-    /// Clears the selection state and cancels any pending single-click activation.
-    /// Returns `true` if a valid selection, drag, or pending activation was active.
     pub fn clear(&mut self) -> bool {
         let had = self.selection_is_valid() || self.pending_activation_active.get();
         self.state = SelectionState::Idle;
@@ -332,8 +293,6 @@ impl TextSelection {
         had
     }
 
-    /// Clears selection state, pending activations, and cached painted layouts (e.g. when a view
-    /// switches conversations or stops displaying selectable text).
     pub fn reset(&mut self) {
         self.clear();
         self.painted = Rc::default();
@@ -353,9 +312,6 @@ impl TextSelection {
         self.pending_activation = None;
     }
 
-    /// Defers a single-click activation (such as opening a link or seeking audio) across
-    /// [`platform_double_click_interval`] so a native double-click cancels it before selecting the
-    /// word.
     pub fn schedule_activation<V: 'static>(
         &mut self,
         cx: &mut Context<V>,
@@ -381,8 +337,6 @@ impl TextSelection {
         }));
     }
 
-    /// Starts a selection on mouse down. Returns `true` when the pointer hit visible selectable
-    /// text.
     pub fn press(
         &mut self,
         position: Point<Pixels>,
@@ -471,7 +425,6 @@ impl TextSelection {
         true
     }
 
-    /// Updates an active drag selection. Returns `true` when the selection visually changed.
     pub fn drag(&mut self, position: Point<Pixels>, window: &Window) -> bool {
         if !self.state.is_dragging() {
             return false;
@@ -588,8 +541,6 @@ impl TextSelection {
         }
     }
 
-    /// Finishes an active drag. Returns `true` when the gesture actually dragged or multi-clicked
-    /// a selection (so click handlers on the same mouse-up should ignore the release).
     pub fn finish_drag(&mut self) -> bool {
         self.press_origin = None;
         self.granularity = DragGranularity::Char;
@@ -616,7 +567,6 @@ impl TextSelection {
         }
     }
 
-    /// Selects all painted text in document order. Returns `true` when non-empty text exists.
     pub fn select_all(&mut self) -> bool {
         let texts_ref = self.current_painted();
         let texts = texts_ref.borrow();
@@ -642,8 +592,6 @@ impl TextSelection {
         true
     }
 
-    /// Returns the currently selected text joined in document order, omitting synthetic pad ranges
-    /// while preserving literal characters.
     pub fn selected_text(&self) -> Option<String> {
         let (anchor, head) = self.state.endpoints()?;
         let texts_ref = self.current_painted();
@@ -680,8 +628,6 @@ impl TextSelection {
         (!joined.is_empty()).then_some(joined)
     }
 
-    /// Returns the painted element key and exact glyph byte under `position`, if directly over
-    /// visible, unoccluded text.
     pub fn glyph_at(
         &self,
         position: Point<Pixels>,
@@ -699,8 +645,6 @@ impl TextSelection {
         None
     }
 
-    /// Consumes the pending single-click target and returns a link URL if both mouse-down and
-    /// mouse-up landed inside the same visible link range.
     pub fn take_clicked_link(
         &mut self,
         position: Point<Pixels>,
@@ -752,7 +696,6 @@ impl TextSelection {
     }
 }
 
-/// Extracts `text[slice_range]` omitting any bytes covered by `excluded` ranges (assumed sorted).
 pub fn strip_byte_ranges(
     text: &str,
     slice_range: Range<usize>,
@@ -785,9 +728,6 @@ pub fn strip_byte_ranges(
     out
 }
 
-/// Wraps a `StyledText` so inline code pills and selection highlights paint behind the glyphs,
-/// the element registers its `TextLayout` for cross-element selection, and pointer hover shows
-/// an I-beam cursor over text (or pointing hand over clickable link ranges).
 pub fn element(
     key: SharedString,
     text: SharedString,
@@ -807,7 +747,6 @@ pub fn element(
     div()
         .relative()
         .min_w_0()
-        // Painted before `StyledText` so code pills and selection highlights sit behind glyphs.
         .child(
             canvas(
                 move |bounds, window, _| {
@@ -888,7 +827,6 @@ pub fn element(
         .into_any_element()
 }
 
-/// Paints subtly rounded inline code pills behind each byte range in `code_ranges`.
 pub fn paint_code_pills(
     layout: &TextLayout,
     code_ranges: &[Range<usize>],
@@ -951,7 +889,6 @@ fn code_pill_rects(layout: &TextLayout, code_ranges: &[Range<usize>]) -> Vec<Bou
     rects
 }
 
-/// Paints this element's share of the selection; elements painted earlier come first.
 pub fn paint_selection(
     earlier: &[Painted],
     key: &SharedString,
@@ -987,7 +924,6 @@ pub fn paint_selection(
     }
 }
 
-/// Computes visual line rects for a UTF-8 byte range in a laid-out `TextLayout`.
 pub fn layout_byte_rects(
     layout: &TextLayout,
     range: Range<usize>,
@@ -1027,8 +963,6 @@ pub fn layout_byte_rects(
     rects
 }
 
-/// Hit-tests `position` against glyphs in `layout`, returning the UTF-8 byte index of the glyph
-/// directly under the pointer or `None` when outside any glyph.
 pub fn glyph_byte_at(layout: &TextLayout, position: Point<Pixels>) -> Option<usize> {
     let lines = layout.line_layouts();
     if lines.is_empty() {
@@ -1056,7 +990,6 @@ pub fn glyph_byte_at(layout: &TextLayout, position: Point<Pixels>) -> Option<usi
     None
 }
 
-/// Hit-tests `position` to the closest character boundary in `layout`.
 pub fn closest_byte_at(layout: &TextLayout, position: Point<Pixels>, text_len: usize) -> usize {
     let lines = layout.line_layouts();
     if lines.is_empty() || text_len == 0 {
@@ -1307,7 +1240,6 @@ mod tests {
                 .center()
         });
 
-        // Transition to an empty frame without calling `reset()`.
         view.update(cx, |view, cx| {
             view.lines.clear();
             cx.notify();
@@ -1395,8 +1327,6 @@ mod tests {
             .center()
         });
 
-        // A second press near the end of the platform interval (e.g. 460 ms into a 500 ms window)
-        // must still cancel activation and select the word instead of activating prematurely.
         let interval = platform_double_click_interval();
         cx.simulate_event(gpui::MouseDownEvent {
             position: word_pt,
@@ -1437,7 +1367,6 @@ mod tests {
             assert_eq!(view.selection.selected_text().as_deref(), Some("release"));
         });
 
-        // An isolated single click still activates once the platform interval elapses.
         cx.simulate_mouse_down(word_pt, MouseButton::Left, gpui::Modifiers::none());
         cx.simulate_mouse_up(word_pt, MouseButton::Left, gpui::Modifiers::none());
         cx.executor()

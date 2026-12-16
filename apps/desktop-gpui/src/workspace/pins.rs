@@ -14,8 +14,6 @@ const MAX_BYTES: usize = 64 * 1024;
 #[derive(Clone)]
 pub struct Revision(Option<String>);
 
-/// A channel run keeps pins where the shipping app does, in `store.json`; a sandbox in its
-/// own settings row. Both hold shipping's `PinnedTab` JSON.
 pub fn load(
     runtime: &RuntimeHandle,
     shipping: Option<Arc<StoreJson>>,

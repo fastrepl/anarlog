@@ -1,7 +1,3 @@
-//! Shipping's sync conflict banner and version history dialog
-//! (`session/components/{note-conflict-banner,version-history-dialog}.tsx`, with the data
-//! from `session/queries/conflicts.ts`).
-
 use std::sync::Arc;
 
 use desktop_runtime::{
@@ -83,19 +79,26 @@ struct Entry {
     body_format: Arc<str>,
 }
 
-/// Explicit lifecycle for an active sync-conflict or version-history mutation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) enum VersionOperation {
     #[default]
     Idle,
-    /// Dismissing all unresolved sync conflicts ("Keep this version").
-    ResolvingConflicts { generation: u64, session: SessionId },
-    /// Replacing the title with the conflicting value and dismissing that conflict.
-    RestoringTitleConflict { generation: u64, session: SessionId },
-    /// Replacing the memo body with a conflicting value and dismissing that conflict.
-    RestoringBodyConflict { generation: u64, session: SessionId },
-    /// Restoring a version from the Version History dialog.
-    RestoringHistory { generation: u64, session: SessionId },
+    ResolvingConflicts {
+        generation: u64,
+        session: SessionId,
+    },
+    RestoringTitleConflict {
+        generation: u64,
+        session: SessionId,
+    },
+    RestoringBodyConflict {
+        generation: u64,
+        session: SessionId,
+    },
+    RestoringHistory {
+        generation: u64,
+        session: SessionId,
+    },
 }
 
 impl VersionOperation {
@@ -126,15 +129,12 @@ impl VersionOperation {
     }
 }
 
-/// The open note's unresolved sync conflicts and its version history dialog.
 #[derive(Default)]
 pub(super) struct Versions {
     conflicts: Vec<Conflict>,
     current: Value,
     viewing: Option<Viewing>,
     cancel: CancellationToken,
-    /// The memo's save conflict, mirrored so the banner re-renders only when it changes (summary
-    /// editors mirror theirs in `SummaryEditor`).
     memo_conflict: bool,
     memo_observer: Option<Subscription>,
     operation: VersionOperation,
@@ -247,7 +247,6 @@ impl Drop for Versions {
 }
 
 impl NoteView {
-    /// Follows the shown note's unresolved conflicts, replacing any earlier note's.
     pub(super) fn watch_conflicts(&mut self, id: SessionId, cx: &mut Context<Self>) {
         self.versions.reset();
         let cancel = self.versions.cancel.clone();
@@ -284,7 +283,6 @@ impl NoteView {
         );
     }
 
-    /// The memo editor's save conflicts show in the same banner.
     pub(super) fn observe_memo(&mut self, content: &AnyView, cx: &mut Context<Self>) {
         let Ok(editor) = content.clone().downcast::<EditorPane>() else {
             return;
@@ -303,7 +301,6 @@ impl NoteView {
         self.content.clone()?.downcast::<EditorPane>().ok()
     }
 
-    /// The note's editors whose save lost to another revision: the memo, then its summaries.
     pub(super) fn conflicted_editors(&self, cx: &gpui::App) -> Vec<Entity<EditorPane>> {
         self.memo()
             .into_iter()
@@ -362,7 +359,6 @@ impl NoteView {
         cx.notify();
     }
 
-    /// Rebuilds the dialog's entries when versions or conflicts change.
     fn refresh_history(&mut self, cx: &mut Context<Self>) {
         let open = &self.versions.conflicts;
         if let Some(history) = &mut self.versions.history {
@@ -402,7 +398,6 @@ impl NoteView {
         self.keep_this_version(cx);
     }
 
-    /// "Keep this version": the shown note stays; its open conflicts are dismissed.
     pub(super) fn keep_this_version(&mut self, cx: &mut Context<Self>) {
         if self.versions.is_busy() || self.is_writers_paused_or_closing() {
             return;
@@ -434,7 +429,6 @@ impl NoteView {
         );
     }
 
-    /// "Use the other version": the newest conflicting value replaces the shown one.
     fn use_other_version(&mut self, cx: &mut Context<Self>) {
         if self.versions.is_busy() || self.is_writers_paused_or_closing() {
             return;
@@ -577,14 +571,12 @@ impl NoteView {
                     Err(_) => Ok(()),
                 };
                 let _ = this.update(cx, |this, cx| {
-                    // Another note may be shown by now; its header and conflicts are its own.
                     if this.session_id() != Some(&shown)
                         || !this.versions.finish(generation, &shown)
                     {
                         return;
                     }
                     this.hold_title(cx);
-                    // A saved title is shown even if dismissing the conflict failed.
                     let error = match renamed {
                         Ok(session) => {
                             let session = Arc::new(session);
@@ -710,7 +702,6 @@ impl NoteView {
         cx.notify();
     }
 
-    /// Shipping's `NoteConflictBanner`, above the note's content.
     pub(super) fn conflict_banner(
         &self,
         colors: Theme,
@@ -729,8 +720,6 @@ impl NoteView {
         let dark = is_dark(colors);
         let amber: Hsla = rgb(0xf59e0b).into();
         let busy = self.versions.is_busy();
-        // A memo save that lost to another revision has no shipping counterpart; nothing was
-        // kept yet, so it says so.
         let text = "This note was changed somewhere else while you were editing. Your edits are not saved yet.";
         let keep_label = crate::i18n::t("Keep this version", cx);
         let use_other_label = crate::i18n::t("Use the other version", cx);
@@ -1092,7 +1081,6 @@ impl NoteView {
         )
     }
 
-    /// Shipping's `VersionHistoryDialog`, over the whole window.
     pub(super) fn history_dialog(
         &self,
         colors: Theme,
@@ -1246,7 +1234,6 @@ impl NoteView {
                         .gap(px(6.))
                         .text_center()
                         .child(
-                            // `text-base` overrides the title's `leading-none` in shipping's merge.
                             div()
                                 .text_base()
                                 .line_height(px(24.))
@@ -1316,7 +1303,6 @@ impl NoteView {
     }
 }
 
-/// Shipping's small `outline` and `ghost` buttons.
 fn button(
     id: impl Into<gpui::ElementId>,
     label: &'static str,
@@ -1415,7 +1401,6 @@ fn already_in_note(version: &str, current: &str, title: bool, body_format: &str)
         .all(|block| current.any(|candidate| candidate == block))
 }
 
-/// The dialog lists the other devices' body versions with the stored ones, newest first.
 fn entries(conflicts: &[Conflict], versions: &[Value]) -> Vec<Entry> {
     let text = |row: &Value, key: &str| Arc::<str>::from(row[key].as_str().unwrap_or_default());
     let mut entries: Vec<Entry> = conflicts
@@ -1452,7 +1437,6 @@ fn timestamp(value: &str) -> i64 {
     chrono::DateTime::parse_from_rfc3339(value).map_or(0, |at| at.timestamp_millis())
 }
 
-/// Shipping's `previewFromBody`: the text, whitespace collapsed, cut at 160 characters.
 fn preview(body: &str, format: &str) -> String {
     fn visit(node: &Value, parts: &mut String) {
         if let Some(text) = node["text"].as_str() {
@@ -1510,7 +1494,6 @@ fn failure(error: sqlx::Error) -> ServiceError {
     ServiceError::Failed(error.to_string().into())
 }
 
-/// Follows a parameterized live query until `cancel`, handing each snapshot to `apply`.
 fn watch_rows(
     runtime: &RuntimeHandle,
     sql: &'static str,
@@ -1898,8 +1881,6 @@ mod tests {
         });
     }
 
-    /// A late title-conflict resolution for one note once renamed the note shown after it,
-    /// making the earlier note current again under the other note's header.
     #[gpui::test]
     fn a_late_title_resolution_leaves_the_next_note_alone(cx: &mut gpui::TestAppContext) {
         cx.executor().allow_parking();
@@ -1996,7 +1977,6 @@ mod tests {
             note.read_with(cx, |note, _| note.versions.conflicts.len() == 1)
         });
 
-        // Hold the runtime DB queue so the version conflict resolution stays in flight.
         let (gate_tx, gate_rx) = futures::channel::oneshot::channel::<()>();
         let gate = runtime
             .submit(move |_| async move {
@@ -2012,7 +1992,6 @@ mod tests {
             assert!(!note.can_close(cx));
         });
 
-        // Navigation (`open`) and deletion (`flush_drafts`) are blocked while Versions is busy.
         note.update(cx, |note, cx| {
             note.open(second.summary.id.clone(), cx);
             assert!(
@@ -2027,7 +2006,6 @@ mod tests {
             ));
         });
 
-        // Release the gate; once the version operation finishes, guards clear cleanly.
         gate_tx.send(()).unwrap();
         block_on(gate.receive()).unwrap();
         wait_until(cx.executor(), "the version operation finish", || {

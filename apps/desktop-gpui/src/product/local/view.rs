@@ -21,12 +21,8 @@ enum LoadState {
     Background,
 }
 
-/// A successful Models operation, which may have changed the saved transcription or language
-/// model.
 pub struct ModelsChanged;
 
-/// On Voice and Intelligence the Models surface lists that page's on-device models: those on
-/// disk, running or downloading, and the one picked in Add model.
 struct ModelTab {
     language: bool,
     draft: Option<Arc<str>>,
@@ -39,8 +35,6 @@ impl ModelTab {
     }
 }
 
-/// Whether the model has Delete, Stop or Cancel download, so it is on disk, running or
-/// downloading.
 fn on_disk_or_downloading(panel: &Panel, id: &str) -> bool {
     panel.operations.iter().any(|operation| {
         operation.target_id.as_deref() == Some(id)
@@ -141,8 +135,6 @@ impl LocalSettingsView {
         self.load(LoadState::Foreground, cx);
     }
 
-    /// Lists only one AI page's on-device models, Intelligence's when `language`. Changing pages
-    /// drops a model picked in Add model and a confirmation for a model no longer listed.
     pub fn show_models(&mut self, language: bool, cx: &mut Context<Self>) {
         if self
             .model_tab
@@ -159,7 +151,6 @@ impl LocalSettingsView {
         cx.notify();
     }
 
-    /// The page's models Add model offers: those that can download and aren't listed.
     pub fn addable_models(&self) -> Vec<Row> {
         let (Some(tab), Some(panel)) = (&self.model_tab, &self.panel) else {
             return Vec::new();
@@ -180,7 +171,6 @@ impl LocalSettingsView {
             .collect()
     }
 
-    /// Whether the AI page has no on-device model, error or confirmation to show.
     pub fn shows_nothing(&self) -> bool {
         self.error.is_empty()
             && self.confirmation.is_none()
@@ -191,7 +181,6 @@ impl LocalSettingsView {
                 .is_some_and(|(panel, tab)| panel.rows.iter().any(|row| tab.lists(panel, &row.id)))
     }
 
-    /// Lists `id` with its Download until it downloads or the draft is dropped.
     pub fn add_model(&mut self, id: Arc<str>, cx: &mut Context<Self>) {
         if let Some(tab) = &mut self.model_tab {
             tab.draft = Some(id);
@@ -362,8 +351,6 @@ impl LocalSettingsView {
     }
 }
 
-/// Shipping's `handleButtonClick`: request a permission macOS can still prompt for; otherwise
-/// open System Settings, where accessibility and denied grants are made.
 fn permission_action(id: &str, detail: &str, granted: bool) -> &'static str {
     let denied = cfg!(target_os = "macos") && detail != crate::platform::permissions::NOT_REQUESTED;
     if granted || denied || id == "accessibility" {
@@ -384,8 +371,6 @@ fn permission_status_label(detail: &str) -> &'static str {
 }
 
 impl LocalSettingsView {
-    /// `settings/general/permissions.tsx`: grouped rows whose title turns red with a warning
-    /// until granted; the button requests access, or opens System Settings once granted.
     fn permissions(&self, panel: &Panel, colors: &Theme, cx: &mut Context<Self>) -> gpui::Div {
         let busy = self.gate.busy();
         let row = |id: &'static str, cx: &mut Context<Self>| {
@@ -972,8 +957,6 @@ mod tests {
         assert!(initial_tree.try_find(Role::Status, "Loading…").is_none());
         notifications.store(0, Ordering::SeqCst);
 
-        // An in-flight background poll neither shows the loading indicator nor triggers redraws
-        // while pending or after completing with an unchanged panel.
         let release_poll = services.block_next_load();
         window
             .platform
@@ -987,7 +970,6 @@ mod tests {
         window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
 
-        // A second unchanged poll also triggers zero redraws.
         window
             .platform
             .dispatcher
@@ -995,7 +977,6 @@ mod tests {
         window.platform.dispatcher.run_until_parked();
         assert_eq!(notifications.load(Ordering::SeqCst), 0);
 
-        // When the panel changes on a later poll, the view updates and notifies once.
         services.set_panel(sample_panel("Downloading 42%"));
         window
             .platform
@@ -1007,8 +988,6 @@ mod tests {
         assert!(tree_has_text(&updated_tree, "Downloading 42%"));
         assert!(updated_tree.try_find(Role::Status, "Loading…").is_none());
 
-        // A manual foreground refresh shows the loading indicator immediately and notifies again
-        // on completion to clear it even when the returned panel is identical.
         notifications.store(0, Ordering::SeqCst);
         let release_refresh = services.block_next_load();
         window.press(updated_tree.find(Role::Button, "Refresh").id);

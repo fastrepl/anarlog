@@ -57,10 +57,6 @@ pub const SCHEMES: &[&str] = &[
     "char",
 ];
 
-/// Shipping's start-up `register_all` on Linux (tauri-plugin-deep-link): a hidden
-/// `<executable>-handler.desktop` entry for the channel's schemes, made their default handler.
-/// It names the AppImage when the app runs from one, so links follow a moved AppImage. macOS
-/// (Info.plist) and Windows (the NSIS installer) register the same schemes at install.
 pub fn register_handler(channel: Channel) {
     #[cfg(target_os = "linux")]
     std::thread::spawn(move || {
@@ -94,8 +90,6 @@ fn register_linux_handler(channel: Channel) -> Result<()> {
     if std::fs::read_to_string(&path).ok().as_deref() != Some(entry.as_str()) {
         anlg_storage::fs::atomic_write(&path, &entry).map_err(failure)?;
     }
-    // Only refreshes the MIME cache, so a system without it, such as NixOS, still gets the
-    // defaults below. Shipping's plugin stops here instead and never sets them.
     if let Err(error) = command("update-desktop-database").arg(&directory).status() {
         tracing::debug!(%error, "update-desktop-database is unavailable");
     }
@@ -113,7 +107,6 @@ fn register_linux_handler(channel: Channel) -> Result<()> {
     Ok(())
 }
 
-/// The handler entry's file name and contents.
 pub fn handler_entry(
     channel: Channel,
     executable: &Path,

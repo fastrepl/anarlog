@@ -28,7 +28,6 @@ final class ProviderSource: NSObject, CMIOExtensionProviderSource {
 
   func connect(to client: CMIOExtensionClient) throws {}
   func disconnect(from client: CMIOExtensionClient) {
-    // A writer that crashed never stops its stream; free the sink for the next helper.
     device.clientDisconnected(client.clientID)
   }
 
@@ -47,9 +46,6 @@ final class ProviderSource: NSObject, CMIOExtensionProviderSource {
   func setProviderProperties(_ providerProperties: CMIOExtensionProviderProperties) throws {}
 }
 
-/// One camera, "Anarlog Camera", with a source stream meeting apps read and a sink stream the
-/// helper writes. The helper's frames go out the moment they arrive; a 30 fps timer sends the
-/// idle frame while none has arrived for `liveFrameMaxAge`.
 final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
   private(set) var device: CMIOExtensionDevice!
   private var source: StreamSource!
@@ -59,11 +55,8 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
   private var timer: DispatchSourceTimer?
   private let format: CMFormatDescription
   private let idleFrame: CVPixelBuffer
-  /// When the helper's last frame arrived; on `queue`. The idle frame shows once it is stale.
   private var lastLiveFrameAt: TimeInterval?
-  /// Guarded by `lock`: CMIO reads it from its own queue, sometimes inside our notification.
   private var consumers: [UUID: String] = [:]
-  /// Who may write to the sink: the helper signed by this extension's own team. Guarded by `lock`.
   private var gate = SinkGate(teamID: SignedClient.teamID(pid: getpid()))
   private let lock = NSLock()
 
@@ -125,10 +118,6 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
 
   func setDeviceProperties(_ deviceProperties: CMIOExtensionDeviceProperties) throws {}
 
-  // MARK: Source: meeting apps
-
-  /// Records each app as it is allowed to stream, not only the one that started the stream, so
-  /// a second app (Zoom after Settings' preview) shows too; `clientDisconnected` drops it.
   func sourceAuthorized(_ client: CMIOExtensionClient) {
     let id = Self.identity(of: client)
     let changed = lock.withLock { consumers.updateValue(id, forKey: client.clientID) != id }
@@ -139,8 +128,6 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
     queue.async { self.startTimerIfNeeded() }
   }
 
-  /// The client's signing identifier as the kernel recorded it; CMIO's own `signingID` reads
-  /// "unknown" for Developer ID apps.
   private static func identity(of client: CMIOExtensionClient) -> String {
     if let id = SignedClient.signingID(pid: client.pid) { return id }
     if let id = client.signingID, id != "unknown" { return id }
@@ -148,7 +135,6 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
   }
 
   func sourceStopped() {
-    // `stopStream` doesn't say who stopped; the source stream runs while anyone streams.
     lock.withLock { consumers.removeAll() }
     publishConsumers()
     queue.async {
@@ -184,8 +170,6 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
     send(idleFrame)
   }
 
-  /// One frame out to every meeting app, stamped with the time it leaves; that time, or nil when
-  /// it couldn't go.
   @discardableResult
   private func send(_ buffer: CVPixelBuffer) -> UInt64? {
     let hostTime = DispatchTime.now().uptimeNanoseconds
@@ -206,10 +190,6 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
     return hostTime
   }
 
-  // MARK: Sink: the helper
-
-  /// Only Anarlog Camera.app, signed by this extension's team, writes frames, one process at a
-  /// time.
   func admitWriter(_ client: CMIOExtensionClient) -> Bool {
     let signingID = SignedClient.signingID(pid: client.pid)
     let decision = lock.withLock {
@@ -237,14 +217,10 @@ final class DeviceSource: NSObject, CMIOExtensionDeviceSource {
     if removed { publishConsumers() }
   }
 
-  /// A frame from the helper. `sent` gets the time it went out to the meeting apps, and only
-  /// then: never for a frame nobody streams or one that couldn't be sent, so the helper's receipt
-  /// (`ProtectedOutput`) means the frame left, not that it arrived.
   func received(_ sample: CMSampleBuffer, sent: @escaping (UInt64) -> Void) {
     guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
     queue.async {
       self.lastLiveFrameAt = ProcessInfo.processInfo.systemUptime
-      // Straight out: holding it for the next timer tick would add up to a frame (33 ms).
       guard self.timer != nil, let hostTime = self.send(buffer) else { return }
       sent(hostTime)
     }
@@ -365,7 +341,6 @@ final class StreamSink: NSObject, CMIOExtensionStreamSource {
     stream.consumeSampleBuffer(from: client) { [weak self] sample, sequence, _, _, error in
       guard let self else { return }
       if let sample {
-        // The helper's own number, which it matches to the request the frame was drawn for.
         let number = Self.sequenceNumber(of: sample) ?? sequence
         self.device.received(sample) { [weak self] hostTime in
           self?.stream.notifyScheduledOutputChanged(
@@ -374,7 +349,6 @@ final class StreamSink: NSObject, CMIOExtensionStreamSource {
       } else if let error {
         log.debug("sink consume: \(error.localizedDescription, privacy: .public)")
       }
-      // Ask for the next frame; a short wait keeps an empty queue from spinning.
       DispatchQueue.global().asyncAfter(deadline: .now() + (sample == nil ? 0.01 : 0)) {
         self.consume()
       }

@@ -52,8 +52,6 @@ gpui::actions!(
     ]
 );
 
-/// Key equivalents shown in the menu bar. No view uses this context, so GPUI never matches
-/// them: the focused view handles the keys itself and the menu only acts on unhandled ones.
 const MENU_ONLY: &str = "AnarlogAppMenu";
 const FEEDBACK_URL: &str = "https://anarlog.so/discord";
 
@@ -61,23 +59,17 @@ pub enum NativeEvent {
     Action(TrayAction),
     NewNote,
     About,
-    /// Quits through the drain and exits.
     Quit,
-    DeepLink {
-        id: u64,
-        raw: String,
-    },
+    DeepLink { id: u64, raw: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MenuState {
-    /// The update item's label and whether it is enabled; download progress never rebuilds menus.
     pub update: (SharedString, bool),
     pub fullscreen: bool,
     pub locale: &'static str,
 }
 
-/// Shipping's macOS app menu (`plugins/tray/src/ext.rs` `build_app_menu`).
 pub fn app_menus(state: &MenuState) -> Vec<Menu> {
     let tr = |msgid: &'static str| crate::i18n::t_for_shared(state.locale, msgid);
     let menu = |name: SharedString, items: Vec<MenuItem>| Menu {
@@ -139,7 +131,6 @@ pub fn app_menus(state: &MenuState) -> Vec<Menu> {
             ],
         ),
         menu(
-            // GPUI's macOS backend calls `NSApp.setWindowsMenu:` only when the title is literally "Window".
             if cfg!(target_os = "macos") {
                 "Window".into()
             } else {
@@ -180,8 +171,6 @@ fn menu_bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// The workspace's shortcuts, with ⌘ on macOS and Control elsewhere. The macOS menu shows ⌘N and
-/// ⌘, from here, and runs New Note and Settings when no workspace takes the key.
 pub fn workspace_bindings(cx: &App) -> Vec<KeyBinding> {
     use crate::workspace::{
         GoBack, GoForward, KEY_CONTEXT, OpenPicker, StartMeeting, ToggleChat, ToggleSidebar,
@@ -208,15 +197,11 @@ pub fn workspace_bindings(cx: &App) -> Vec<KeyBinding> {
         .collect()
 }
 
-/// Quits from any window on the first press on non-macOS; macOS filters ⌘Q / ⌘⇧Q through
-/// `quit_monitor` so held key repeats never reach the app menu or bypass a timed-out drain.
 #[cfg(not(target_os = "macos"))]
 fn quit_bindings() -> Vec<KeyBinding> {
     vec![KeyBinding::new("ctrl-q", Quit, None)]
 }
 
-/// Shipping's zoom keys work in every window and also take Control. Unlike the menu-only keys,
-/// GPUI matches these itself; the menu shows the first binding of each action.
 fn zoom_bindings() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("cmd-+", ZoomIn, None),
@@ -232,7 +217,6 @@ fn zoom_bindings() -> Vec<KeyBinding> {
     ]
 }
 
-/// Runs a window command on the key window once the current dispatch has released it.
 fn on_active_window(cx: &mut App, command: impl FnOnce(&mut gpui::Window, &mut App) + 'static) {
     cx.defer(move |cx| {
         if let Some(window) = cx.active_window() {
@@ -241,7 +225,6 @@ fn on_active_window(cx: &mut App, command: impl FnOnce(&mut gpui::Window, &mut A
     });
 }
 
-/// The text views own their edit keys; menu clicks replay the shortcut into the focused view.
 fn replay(cx: &mut App, keystroke: &'static str) {
     on_active_window(cx, move |window, cx| {
         if let Ok(keystroke) = Keystroke::parse(keystroke) {
@@ -276,8 +259,6 @@ impl NativeHandles {
 }
 
 impl NativeEvent {
-    /// Quitting, closing, reopening and About never need the native services, which may
-    /// start late or not at all.
     fn without_services(&self) -> bool {
         matches!(
             self,
@@ -288,14 +269,12 @@ impl NativeEvent {
     }
 }
 
-/// Events that need the native services wait here, in order, until they are ready.
 #[derive(Default)]
 struct Waiting(VecDeque<NativeEvent>);
 
 impl Waiting {
     const LIMIT: usize = 64;
 
-    /// The events to handle now; a full queue hands back the event it refused.
     fn take(
         &mut self,
         incoming: impl IntoIterator<Item = NativeEvent>,
@@ -337,8 +316,6 @@ impl Default for NativeEvents {
 }
 
 impl NativeEvents {
-    /// Queues deep links, from the OS or from launch arguments on Windows and Linux, and says
-    /// whether it took them all.
     pub fn open_urls(&self, urls: Vec<String>) -> bool {
         if urls.len() > QUEUE {
             tracing::warn!(count = urls.len(), "Too many deep links at once");
@@ -367,8 +344,6 @@ impl NativeEvents {
         taken
     }
 
-    /// A later launch of this app: like shipping's single-instance callback, it shows the main
-    /// window, and its links open here.
     pub fn relaunched(&self, urls: Vec<String>) -> bool {
         let shown = self
             .sender
@@ -377,7 +352,6 @@ impl NativeEvents {
         if !shown {
             tracing::warn!("Native event queue is full");
         }
-        // A plain relaunch only shows the window, so it fails when that can't be queued.
         if urls.is_empty() {
             shown
         } else {
@@ -385,8 +359,6 @@ impl NativeEvents {
         }
     }
 
-    /// A deep link is waiting to open: from the launch arguments or, on macOS, from the OS as
-    /// the app starts.
     pub fn has_links(&self) -> bool {
         [false, true].into_iter().any(|shares| {
             self.links
@@ -414,12 +386,10 @@ impl NativeEvents {
         }
     }
 
-    /// Every quit entry point lands here; unlike the polled queue, it never drops a request.
     fn quit(&self) {
         let _ = self.quits.unbounded_send(());
     }
 
-    /// The tray menu's Quit click joins every other quit as it arrives.
     fn route_tray_quits(&self) {
         let quits = self.quits.clone();
         crate::platform::tray::on_quit(move || {
@@ -436,7 +406,6 @@ impl NativeEvents {
         std::iter::from_fn(|| requests.try_recv().ok()).count()
     }
 
-    /// Runs `quit` on the main thread as soon as a quit arrives, not on the next native tick.
     pub fn route_quits(&self, cx: &mut App, mut quit: impl FnMut(&mut App) + 'static) {
         let Some(mut requests) = self.quit_requests.lock().ok().and_then(|mut r| r.take()) else {
             return;
@@ -472,8 +441,6 @@ impl NativeEvents {
             cancel_active.clone(),
         );
         let record_route_gate = record_gate.clone();
-        // Global shortcuts are registered reactively once stored preferences load so a disabled
-        // or rebound recording shortcut never grabs OS keys at startup.
         let shortcuts: Result<NativeShortcuts> = NativeShortcuts::new(move |id, pressed| {
             if dictation_route(&id, pressed) {
                 return;
@@ -624,14 +591,11 @@ impl NativeEvents {
         cx.bind_keys(zoom_bindings());
     }
 
-    /// macOS ⌘Q / ⌘⇧Q monitor: quits immediately on a fresh press and swallows held repeats so
-    /// holding ⌘Q / ⌘⇧Q across a drain deadline cannot bypass the drain.
     #[cfg(target_os = "macos")]
     fn install_quit_keys(&self) {
         quit_monitor::install(self.clone());
     }
 
-    /// Re-applies the app menu when its update item, full-screen title, or locale changes.
     pub fn sync_menus(&self, handles: &mut NativeHandles, state: MenuState, cx: &mut App) {
         let mut current = handles.menus.borrow_mut();
         if current.as_ref() != Some(&state) {
@@ -687,7 +651,6 @@ impl NativeEvents {
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use quit_monitor::tests as quit_event_tests;
 
-/// Answers the quit Apple Events waiting on this quit's outcome; only macOS has them.
 pub fn answer_quit_events(quitting: bool) {
     #[cfg(target_os = "macos")]
     quit_monitor::answer_quit_events(quitting);
@@ -695,9 +658,6 @@ pub fn answer_quit_events(quitting: bool) {
     let _ = quitting;
 }
 
-/// An AppKit local event monitor: it sees ⌘Q and ⌘⇧Q in every window before the menu's key
-/// equivalent, swallowing held key repeats so holding ⌘Q / ⌘⇧Q across a drain deadline cannot
-/// bypass the drain.
 #[cfg(target_os = "macos")]
 mod quit_monitor {
     use std::ffi::CStr;
@@ -720,11 +680,6 @@ mod quit_monitor {
     const COMMAND: usize = 1 << 20;
     const DEVICE_INDEPENDENT: usize = 0xffff_0000;
 
-    /// Matches Command-modified characters (not `charactersIgnoringModifiers`) so layouts like
-    /// Dvorak–QWERTY ⌘—which switch to QWERTY while Command is held—treat ⌘X as Cut rather than
-    /// Dvorak's un-modified `'q'`. Control and Option are excluded before calling this.
-    ///
-    /// SAFETY: `event` is a live NSEvent of a key type.
     unsafe fn is_q(event: *mut AnyObject) -> bool {
         unsafe {
             let characters: *mut AnyObject = msg_send![event, characters];
@@ -736,7 +691,6 @@ mod quit_monitor {
         }
     }
 
-    /// SAFETY: `event` is either null or a live `NSEvent`.
     pub(super) unsafe fn handle_event(
         event: *mut AnyObject,
         events: &NativeEvents,
@@ -773,25 +727,20 @@ mod quit_monitor {
     static QUITS: std::sync::Mutex<Option<futures::channel::mpsc::UnboundedSender<()>>> =
         std::sync::Mutex::new(None);
     thread_local! {
-        /// Quit Apple Events still waiting for their quit's outcome. AppKit hands them over and
-        /// quit answers them on the main thread.
         static SUSPENDED: std::cell::RefCell<Vec<Suspension>> =
             const { std::cell::RefCell::new(Vec::new()) };
     }
 
-    /// An `NSAppleEventManagerSuspensionID`.
     #[repr(transparent)]
     #[derive(Clone, Copy)]
     struct Suspension(*const std::ffi::c_void);
 
-    // SAFETY: matches `NSAppleEventManagerSuspensionID`, a pointer to an opaque struct.
     unsafe impl Encode for Suspension {
         const ENCODING: Encoding =
             Encoding::Pointer(&Encoding::Struct("__NSAppleEventManagerSuspension", &[]));
     }
 
     fn event_manager() -> *mut AnyObject {
-        // SAFETY: the shared manager lives for the process.
         unsafe { msg_send![class!(NSAppleEventManager), sharedAppleEventManager] }
     }
 
@@ -801,7 +750,6 @@ mod quit_monitor {
         _: *mut AnyObject,
         _: *mut AnyObject,
     ) {
-        // SAFETY: AppKit calls this on the main thread while it dispatches the quit event.
         let suspension: Suspension =
             unsafe { msg_send![event_manager(), suspendCurrentAppleEvent] };
         if !suspension.0.is_null() {
@@ -812,14 +760,10 @@ mod quit_monitor {
         }
     }
 
-    /// Answers every quit Apple Event still waiting: success as the app quits, "User canceled"
-    /// when the quit stopped, so a logout or shutdown is cancelled instead of timing out.
     pub fn answer_quit_events(quitting: bool) {
         let suspended = SUSPENDED.take();
         let manager = event_manager();
         for suspension in suspended {
-            // SAFETY: each id came from `suspendCurrentAppleEvent` and is resumed only once, on
-            // the main thread that quit runs on.
             unsafe {
                 if !quitting {
                     let reply: *mut AnyObject =
@@ -836,15 +780,11 @@ mod quit_monitor {
         }
     }
 
-    /// The Dock's Quit, `NSRunningApplication.terminate` and logout or shutdown send the quit
-    /// Apple Event, which AppKit's own handler answers by terminating at once, skipping the drain.
-    /// The event waits for the quit's outcome (`answer_quit_events`) while the drain runs.
     pub(super) fn install_quit_event(events: &NativeEvents) -> *mut AnyObject {
         *QUITS.lock().unwrap_or_else(|e| e.into_inner()) = Some(events.quits.clone());
         let class = AnyClass::get(c"AnarlogQuitEvents").unwrap_or_else(|| {
             let mut decl = ClassBuilder::new(c"AnarlogQuitEvents", class!(NSObject))
                 .expect("AnarlogQuitEvents is registered once");
-            // SAFETY: the signature matches `handleQuitEvent:withReplyEvent:`.
             unsafe {
                 decl.add_method(
                     sel!(handleQuitEvent:withReplyEvent:),
@@ -854,7 +794,6 @@ mod quit_monitor {
             }
             decl.register()
         });
-        // SAFETY: the Apple Event manager keeps an unretained handler, so it is never released.
         unsafe {
             let handler: *mut AnyObject = msg_send![class, new];
             let manager = event_manager();
@@ -872,11 +811,9 @@ mod quit_monitor {
     pub fn install(events: NativeEvents) {
         install_quit_event(&events);
         let handler = block2::RcBlock::new(move |event: *mut AnyObject| -> *mut AnyObject {
-            // SAFETY: AppKit passes a live NSEvent matching the monitor's mask.
             unsafe { handle_event(event, &events) }
         });
         let mask: u64 = 1 << KEY_DOWN;
-        // SAFETY: AppKit copies the block and keeps the monitor for the process lifetime.
         let monitor: *mut AnyObject = unsafe {
             msg_send![class!(NSEvent), addLocalMonitorForEventsMatchingMask: mask, handler: &*handler]
         };
@@ -899,7 +836,6 @@ mod quit_monitor {
 
         use super::*;
 
-        /// The quit Apple Event handler is process-wide, so one test installs it at a time.
         pub(crate) static QUIT_EVENT_HANDLER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
         const ANSWER: u32 = u32::from_be_bytes(*b"ansr");
@@ -910,7 +846,6 @@ mod quit_monitor {
             data: *mut std::ffi::c_void,
         }
 
-        // SAFETY: matches the Apple Event Manager's `AEDesc`.
         unsafe impl RefEncode for AeDesc {
             const ENCODING_REF: Encoding = Encoding::Pointer(&Encoding::Struct(
                 "AEDesc",
@@ -928,9 +863,7 @@ mod quit_monitor {
             install_quit_event(events);
         }
 
-        /// Hands the handler a quit Apple Event as AppKit does; returns the reply it answers.
         pub(crate) fn dispatch_quit() -> Retained<AnyObject> {
-            // SAFETY: plain Foundation calls; both events outlive the dispatch.
             unsafe {
                 let target: *mut AnyObject = msg_send![
                     class!(NSAppleEventDescriptor),
@@ -962,7 +895,6 @@ mod quit_monitor {
         }
 
         pub(crate) fn error_number(reply: &AnyObject) -> Option<i32> {
-            // SAFETY: `reply` is a live Apple Event descriptor.
             unsafe {
                 let code: *mut AnyObject =
                     msg_send![reply, paramDescriptorForKeyword: ERROR_NUMBER];
@@ -977,7 +909,6 @@ mod quit_monitor {
             y: f64,
         }
 
-        // SAFETY: matches AppKit's 64-bit `NSPoint` / `CGPoint` ABI layout and encoding.
         unsafe impl Encode for NSPoint {
             const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
         }
@@ -1016,7 +947,6 @@ mod quit_monitor {
             autoreleasepool(|_| {
                 let events = NativeEvents::default();
 
-                // Dvorak–QWERTY ⌘X produces QWERTY 'x' with Command held and Dvorak 'q' without it.
                 let cmd_x = unsafe { key_down_event(COMMAND, c"x", c"q", false) };
                 assert_eq!(
                     unsafe { handle_event(cmd_x, &events) },
@@ -1025,7 +955,6 @@ mod quit_monitor {
                 );
                 assert_eq!(events.take_quits(), 0);
 
-                // Dvorak–QWERTY ⌘Q produces QWERTY 'q' with Command held and Dvorak '\'' without it.
                 let cmd_q = unsafe { key_down_event(COMMAND, c"q", c"'", false) };
                 assert!(
                     unsafe { handle_event(cmd_q, &events) }.is_null(),
@@ -1033,12 +962,10 @@ mod quit_monitor {
                 );
                 assert_eq!(events.take_quits(), 1);
 
-                // Shifted ⌘⇧Q produces uppercase 'Q' and quits on a fresh press.
                 let cmd_shift_q = unsafe { key_down_event(COMMAND | SHIFT, c"Q", c"\"", false) };
                 assert!(unsafe { handle_event(cmd_shift_q, &events) }.is_null());
                 assert_eq!(events.take_quits(), 1);
 
-                // Held repeats of ⌘Q and ⌘⇧Q are swallowed without emitting Quit.
                 for (flags, chars, unmodified) in
                     [(COMMAND, c"q", c"'"), (COMMAND | SHIFT, c"Q", c"\"")]
                 {
@@ -1050,7 +977,6 @@ mod quit_monitor {
                     assert_eq!(events.take_quits(), 0);
                 }
 
-                // Control and Option modifiers exclude the shortcut from quit_monitor.
                 for flags in [COMMAND | OPTION, COMMAND | CONTROL] {
                     let event = unsafe { key_down_event(flags, c"q", c"q", false) };
                     assert_eq!(unsafe { handle_event(event, &events) }, event);
@@ -1186,7 +1112,6 @@ mod tests {
             assert_eq!(quits.get(), expected, "{name} must reach the quit path");
         };
 
-        // The app menu's Quit, and ctrl-q on Windows and Linux.
         cx.update(|cx| cx.dispatch_action(&Quit));
         reaches("the Quit action", cx);
 
@@ -1201,7 +1126,6 @@ mod tests {
             use objc2::{msg_send, rc::autoreleasepool, runtime::AnyObject};
 
             autoreleasepool(|_| {
-                // SAFETY: a live key-down NSEvent, as AppKit hands the monitor.
                 let cmd_q =
                     unsafe { quit_monitor::tests::key_down_event(1 << 20, c"q", c"q", false) };
                 assert!(unsafe { quit_monitor::handle_event(cmd_q, &events) }.is_null());
@@ -1212,7 +1136,6 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let handler = quit_monitor::install_quit_event(&events);
-            // SAFETY: the handler registered for the quit Apple Event, called as AppKit calls it.
             let _: () = unsafe {
                 msg_send![
                     handler,
@@ -1228,7 +1151,6 @@ mod tests {
         );
     }
 
-    /// A launch link holds back a pending update's install, so the link isn't lost to the relaunch.
     #[test]
     fn a_launch_link_is_reported_until_it_opens() {
         let events = NativeEvents::default();
@@ -1243,7 +1165,6 @@ mod tests {
         assert!(!events.has_links());
     }
 
-    /// A launch the running app can't take fails, so it isn't reported as opened.
     #[test]
     fn a_relaunch_fails_when_the_running_app_cant_take_it() {
         let events = NativeEvents::default();

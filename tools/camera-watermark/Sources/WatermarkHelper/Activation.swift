@@ -2,15 +2,9 @@ import Foundation
 import SystemExtensions
 import WatermarkKit
 
-/// Submits the Camera Extension inside this app to macOS, or removes it. On activation macOS asks
-/// the person to allow it in System Settings → General → Login Items & Extensions → Camera
-/// Extensions and reports `needs_approval` until they do. Needs this app under /Applications
-/// (inside Anarlog.app there) and the `system-extension.install` entitlement, which only a
-/// provisioning profile grants.
 final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
   private let removing: Bool
   private let report: (ExtensionState, String?) -> Void
-  /// Requests in flight; the manager holds its delegate weakly.
   private static var inFlight: [ExtensionRequest] = []
 
   static func submit(removing: Bool, report: @escaping (ExtensionState, String?) -> Void) {
@@ -45,7 +39,6 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
   }
 
   func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
-    // The request stays open: it finishes once the person allows the extension.
     report(.needsApproval, nil)
   }
 

@@ -1,7 +1,3 @@
-//! `settings/sync/{index,health,log}.tsx` and `settings/general/e2ee-setup.tsx` for a Pro
-//! account: the sync switch and status, Sync now, health counters, the sync log, devices and
-//! their slots, and the recovery-key setup dialog.
-
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
@@ -54,8 +50,6 @@ pub struct StatusView {
     pub detail: Option<String>,
 }
 
-/// `statusView` from `settings/sync/index.tsx`, in its order of precedence. `approval` is the
-/// verification code this device shows while another device approves it.
 pub fn status_view(
     preferred: bool,
     block: Option<&SyncBlock>,
@@ -196,7 +190,6 @@ pub fn status_view(
     }
 }
 
-/// "042917" as "042 917".
 pub(super) fn grouped(code: &str) -> String {
     match (code.get(..3), code.get(3..)) {
         (Some(head), Some(tail)) => format!("{head} {tail}"),
@@ -265,7 +258,6 @@ impl Devices {
         })
     }
 
-    /// Devices and pending enrollments both keep a fingerprint entry.
     fn used(&self) -> usize {
         self.devices
             .iter()
@@ -313,7 +305,6 @@ pub struct SyncView {
     state: Load<SyncState>,
     devices: Load<Devices>,
     pending: Option<(Pending, Option<Arc<str>>)>,
-    /// The last switch or Sync now failure (`mutationError`).
     error: Option<String>,
     keychain_error: bool,
     repair_error: Option<String>,
@@ -333,8 +324,6 @@ impl SyncView {
                 cx.background_executor().timer(DEVICE_POLL).await;
                 ticks += 1;
                 let alive = this.update(cx, |this, cx| {
-                    // Status refreshes every 10 s, or every 5 s while this device waits for
-                    // approval; devices every 5 s while one is pending.
                     let approval = this
                         .state()
                         .and_then(|state| state.block.as_ref())
@@ -431,7 +420,6 @@ impl SyncView {
         self.state.as_ref().and_then(|state| state.as_ref().ok())
     }
 
-    /// Runs a sync command, then refreshes the status and devices.
     fn run(
         &mut self,
         pending: Pending,
@@ -471,7 +459,6 @@ impl SyncView {
             None,
             SyncCommand::SetEnabled(enabled),
             move |this, result, cx| match result {
-                // Enabling without a recovery key opens the setup dialog.
                 Ok(_) if enabled => {
                     this.open_setup_when_required(cx);
                 }
@@ -512,7 +499,6 @@ impl SyncView {
         );
     }
 
-    /// Opens the setup dialog once the refreshed state reports a missing recovery key.
     fn open_setup_when_required(&mut self, cx: &mut Context<Self>) {
         let state = self.calls.sync_state();
         cx.spawn(async move |this, cx| {
@@ -588,11 +574,9 @@ impl SyncView {
                 match result {
                     Ok(Some(key)) => setup.key = Some(key),
                     Ok(None) if ready => {
-                        // `onReady`: close, then turn sync on.
                         this.setup = None;
                         this.set_enabled(true, cx);
                     }
-                    // The Sync page shows the code; sync turns on once the approval completes.
                     Ok(None) if approval => {
                         this.setup = None;
                         this.load_state(cx);
@@ -622,7 +606,6 @@ impl SyncView {
         self.setup_command(SyncCommand::UseRecoveryKey(key), cx);
     }
 
-    /// Copies the key and clears the clipboard after 60 s if it still holds it.
     fn copy_key(&mut self, cx: &mut Context<Self>) {
         let Some(key) = self.setup.as_ref().and_then(|setup| setup.key.clone()) else {
             return;
@@ -643,7 +626,6 @@ impl SyncView {
         .detach();
     }
 
-    /// Confirms or cancels this device's approval, or asks for a new one.
     fn approval(&mut self, command: SyncCommand, cx: &mut Context<Self>) {
         self.error = None;
         self.run(
@@ -752,7 +734,6 @@ fn valid_device_name(name: &str) -> bool {
     !name.is_empty() && name.len() <= 128
 }
 
-/// `amber-500`; the design tokens have no amber.
 fn amber() -> gpui::Hsla {
     rgb(0xf59e0b).into()
 }
@@ -1185,7 +1166,6 @@ impl SyncView {
             self.pending.as_ref() == Some(&(kind, Some(device.clone())))
         };
         let any_pending = self.pending.is_some();
-        // Only a device that syncs with the recovery key can approve another one.
         let can_review = self
             .state()
             .is_some_and(|state| state.block.is_none() && state.status.running);
@@ -1577,7 +1557,6 @@ impl SyncView {
         Some(self.setup_dialog(setup, window, colors, cx))
     }
 
-    /// `E2eeSetupDialog`.
     fn setup_dialog(
         &self,
         setup: &Setup,
@@ -1630,7 +1609,6 @@ impl SyncView {
                         .when(!pending, |view| {
                             view.on_click(cx.listener(|this, _, _, cx| {
                                 if let Some(key) = this.setup.as_ref().and_then(|setup| setup.key.clone()) {
-                                    // Downloading must not turn into "I saved it"; keep the key shown.
                                     let work = this.calls.sync(SyncCommand::DownloadRecoveryKey(key));
                                     cx.spawn(async move |this, cx| {
                                         let result = work.await;
@@ -1864,7 +1842,6 @@ impl SyncView {
     }
 }
 
-/// `SyncHealthSection`: shown only when something needs attention.
 fn health(state: &SyncState, locale: &'static str, colors: &Theme) -> Option<Div> {
     let health = &state.health;
     if health.pending_update == 0 && health.too_large == 0 {
@@ -1942,7 +1919,6 @@ fn health(state: &SyncState, locale: &'static str, colors: &Theme) -> Option<Div
     )
 }
 
-/// `Dialog` with `DialogContent className="max-w-sm"`: title, description, body and footer.
 fn plain_dialog(
     title: &'static str,
     description: &'static str,
@@ -2042,7 +2018,6 @@ mod tests {
         let label = |preferred, block: Option<SyncBlock>, status: Option<&SyncStatus>, syncing| {
             status_view(preferred, block.as_ref(), None, status, syncing, now, "en").label
         };
-        // A paused switch wins over any block; a block wins over the engine's status.
         assert_eq!(
             label(false, Some(SyncBlock::DeviceLimit), Some(&running), false),
             "Sync paused"

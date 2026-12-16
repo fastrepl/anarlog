@@ -5,22 +5,14 @@ use gpui::{
 
 include!(concat!(env!("OUT_DIR"), "/tokens.rs"));
 
-/// Semantic corner radii calibrated for native desktop chrome (aligned with `--radius: 0.5rem`).
 pub mod radius {
     use gpui::{Background, Bounds, Corners, PaintQuad, Pixels, Size, fill, px};
 
-    /// Tiny accents such as micro-indicators and compact stop glyphs.
     pub const XS: Pixels = px(2.);
-    /// Keycap hints, checkboxes, inline code/tags, small thumbnails and square avatars.
     pub const SM: Pixels = px(4.);
-    /// Multiline textareas, multi-line list rows, compact cards and inner frames.
     pub const MD: Pixels = px(6.);
-    /// Cards, popovers/menus, callouts/banners, code blocks and tables.
     pub const LG: Pixels = px(8.);
-    /// Toast notification cards, modals/dialogs/overlays, major floating panels.
     pub const XL: Pixels = px(12.);
-    /// Single-line interactive controls (buttons, icon buttons, inputs/search, selects, segmented
-    /// controls, chips/badges), single-line nav/menu rows, pills, indicators and circular avatars.
     pub const FULL: Pixels = px(9999.);
     pub const FLOATING: Pixels = px(20.);
 
@@ -28,14 +20,11 @@ pub mod radius {
         (outer - inset).max(SM)
     }
 
-    /// Clamps a uniform radius to half the quad's shorter side for raw `Window::paint_quad`
-    /// calls, which do not clamp `corner_radii` automatically.
     pub fn clamped_quad_radii(radius: Pixels, size: Size<Pixels>) -> Corners<Pixels> {
         let bounded = gpui::size(size.width.max(px(0.)), size.height.max(px(0.)));
         Corners::from(radius.max(px(0.))).clamp_radii_for_quad_size(bounded)
     }
 
-    /// Builds a filled pill or circular quad with corner radii clamped to its bounds.
     pub fn pill_fill(bounds: Bounds<Pixels>, background: impl Into<Background>) -> PaintQuad {
         PaintQuad {
             corner_radii: clamped_quad_radii(FULL, bounds.size),
@@ -50,8 +39,6 @@ pub mod inset {
     pub const MENU: Pixels = px(4.);
 }
 
-/// Tailwind's `font-medium`. font-kit reads San Francisco's Medium face as weight 530, so a
-/// 500 request would fall back to Regular there.
 pub const MEDIUM: FontWeight = FontWeight(if cfg!(target_os = "macos") {
     530.
 } else {
@@ -69,8 +56,6 @@ impl Global for UiFonts {}
 
 impl UiFonts {
     pub fn init(cx: &mut App) {
-        // Shipping's `system-ui` and `ui-monospace` are San Francisco and SF Mono. Core Text
-        // resolves these private names, but they are absent from the listed families.
         let fonts = if cfg!(target_os = "macos") {
             Self {
                 sans: ".SystemUIFont".into(),
