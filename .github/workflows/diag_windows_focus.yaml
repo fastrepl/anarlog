@@ -15,6 +15,8 @@ jobs:
         include:
           - side: baseline
             commit: f0b80f1177f4ec9e3293d766126b0d1812601989
+          - side: fixed
+            commit: 2a0956ff2682523b3011da00d925d4a821bcbb9d
     env:
       TARGET: x86_64-pc-windows-msvc
       ANARLOG_CHANNEL: staging
@@ -56,9 +58,15 @@ jobs:
           sparse-checkout: .github/diag/focus
       - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a
       - shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $editbin = Get-ChildItem "$vs\VC\Tools\MSVC\*\bin\Hostx64\x64\editbin.exe" | Select-Object -Last 1
+          "EDITBIN=$($editbin.FullName)" >> $env:GITHUB_ENV
+      - shell: pwsh
         timeout-minutes: 7
         run: |
           $exe = (Resolve-Path "apps/desktop-gpui/target/$env:TARGET/release/desktop-gpui.exe").Path
+          & $env:EDITBIN /STACK:33554432 $exe
           New-NetFirewallRule -DisplayName 'Offline app' -Program $exe -Direction Outbound -Action Block | Out-Null
           & .diag/.github/diag/focus/run.ps1 -Exe $exe -Out "$env:RUNNER_TEMP/out"
       - if: ${{ !cancelled() }}
@@ -99,6 +107,7 @@ jobs:
         timeout-minutes: 7
         run: |
           $exe = (Resolve-Path "apps/desktop-gpui/target/$env:TARGET/release/renderer.exe").Path
+          & $env:EDITBIN /STACK:33554432 $exe
           New-NetFirewallRule -DisplayName 'Offline screenshot app' -Program $exe -Direction Outbound -Action Block | Out-Null
           $profileDir = Join-Path $env:APPDATA 'com.hyprnote.staging'
           if (Test-Path $profileDir) { Rename-Item $profileDir 'stock-profile' }

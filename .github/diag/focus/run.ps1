@@ -51,6 +51,11 @@ function Press($name) {
     }
 }
 function Capture($name) {
+    if ($proc.HasExited) {
+        Note "App exited during $name with code $($proc.ExitCode)"
+        Get-Content "$env:RUNNER_TEMP/desktop.err" | Select-String -Pattern 'panicked at|stack overflow|overflowed its stack|fatal runtime error' | Select-Object -Last 6 | ForEach-Object { Note $_.Line }
+        return
+    }
     $bmp = [System.Drawing.Bitmap]::new($screen.Width,$screen.Height)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.CopyFromScreen($screen.Location, [System.Drawing.Point]::Empty, $screen.Size)
@@ -117,6 +122,7 @@ try {
     $env:HTTPS_PROXY = 'http://127.0.0.1:1'
     $env:HTTP_PROXY = $env:HTTPS_PROXY
     $env:ALL_PROXY = $env:HTTPS_PROXY
+    $env:RUST_MIN_STACK = '33554432'
     $proc = StartDesktop
     $first = WindowHandle $proc
     $until = (Get-Date).AddSeconds(45)
@@ -136,7 +142,7 @@ try {
     Press 'New'
     if (!(FindControl $main 'Record' 25)) { throw 'No record control' }
     Activate $main
-    Observe '01-before' 1000
+    Observe '01-before' 6000
     if ([Probe]::GetForegroundWindow() -ne $main) { throw 'Main window not focused before record' }
     [Probe]::Phase = 'start'
     Press 'Record'
