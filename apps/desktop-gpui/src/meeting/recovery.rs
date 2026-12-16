@@ -1313,16 +1313,19 @@ async fn settle_finished(
     {
         return Err(kept());
     }
-    let archive = directory.join("audio.mp3");
-    let archived = validated_archive_duration(vault, session, archive.clone())
-        .await?
-        .ok_or_else(kept)?;
-    if chunks
-        .iter()
-        .any(|chunk| offset.saturating_add(chunk.end_ms) > archived)
-    {
-        return Err(kept());
-    }
+    let (root, id, archive) = (
+        vault.to_path_buf(),
+        session.clone(),
+        directory.join("audio.mp3"),
+    );
+    let (archive, chunks) = tokio::task::spawn_blocking(move || {
+        let archive = super::retention::validate_session_audio_path(&root, &id, &archive).ok()?;
+        archive_matches_chunks(&archive, offset, &chunks)?;
+        Some((archive, chunks))
+    })
+    .await
+    .map_err(failure)?
+    .ok_or_else(kept)?;
     super::upload::catalog_session_audio_file(runtime, archive, session.clone(), untranscribed)
         .await?;
     for chunk in chunks {
@@ -1343,6 +1346,42 @@ async fn settle_finished(
     )
     .await?;
     Ok(true)
+}
+
+fn archive_matches_chunks(path: &Path, offset: u64, chunks: &[RecoveryAudioChunk]) -> Option<()> {
+    use anlg_audio_utils::{Source, source_from_path};
+
+    let mut archive = source_from_path(path).ok()?;
+    let rate = u32::from(archive.sample_rate());
+    let channels = u16::from(archive.channels());
+    let samples = |ms: u64| {
+        usize::try_from(u128::from(ms) * u128::from(rate) / 1000 * u128::from(channels)).ok()
+    };
+    let mut cursor = 0;
+    for chunk in chunks {
+        if !std::fs::symlink_metadata(&chunk.path).ok()?.is_file() {
+            return None;
+        }
+        let audio = source_from_path(&chunk.path).ok()?;
+        if audio.sample_rate() != archive.sample_rate() || audio.channels() != archive.channels() {
+            return None;
+        }
+        let start = samples(offset.checked_add(chunk.start_ms)?)?;
+        let end = samples(offset.checked_add(chunk.end_ms)?)?;
+        let gap = start.checked_sub(cursor)?;
+        let overlap = samples(chunk.start_ms.checked_sub(chunk.audio_start_ms)?)?;
+        if end <= start || archive.by_ref().take(gap).count() != gap {
+            return None;
+        }
+        let mut audio = audio.skip(overlap);
+        for _ in start..end {
+            if archive.next()? != audio.next()? {
+                return None;
+            }
+        }
+        cursor = end;
+    }
+    Some(())
 }
 
 async fn has_partial(directory: &Path) -> Result<bool> {
@@ -1412,23 +1451,13 @@ async fn record_repair_failure(
 }
 
 async fn archived_ms(vault: &Path, session: &SessionId, directory: &Path) -> Result<Option<u64>> {
-    let directory = directory.to_path_buf();
-    let path = tokio::task::spawn_blocking(move || anlg_fs_sync_core::audio::path(&directory))
-        .await
-        .map_err(failure)?;
-    match path {
-        Some(path) => validated_archive_duration(vault, session, path).await,
-        None => Ok(None),
-    }
-}
-
-async fn validated_archive_duration(
-    vault: &Path,
-    session: &SessionId,
-    path: PathBuf,
-) -> Result<Option<u64>> {
-    let (vault, session) = (vault.to_path_buf(), session.clone());
+    let (vault, session, directory) = (
+        vault.to_path_buf(),
+        session.clone(),
+        directory.to_path_buf(),
+    );
     tokio::task::spawn_blocking(move || {
+        let path = anlg_fs_sync_core::audio::path(&directory)?;
         let path = super::retention::validate_session_audio_path(&vault, &session, &path).ok()?;
         super::playback::decode_waveform(&path)
             .ok()

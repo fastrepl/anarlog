@@ -4410,7 +4410,7 @@ async fn startup_recovery_removes_audio_a_killed_recovery_derived_and_keeps_its_
 
 #[tokio::test]
 async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
-    let write_audio = |path: &std::path::Path, seconds: usize| {
+    let write_audio = |path: &std::path::Path, seconds: usize, sample: i16| {
         let spec = hound::WavSpec {
             channels: 2,
             sample_rate: 16_000,
@@ -4419,7 +4419,7 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         };
         let mut writer = hound::WavWriter::create(path, spec).unwrap();
         for _ in 0..16_000 * 2 * seconds {
-            writer.write_sample(0i16).unwrap();
+            writer.write_sample(sample).unwrap();
         }
         writer.finalize().unwrap();
     };
@@ -4435,6 +4435,7 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         ),
         ("unfinished part", "1000-0-1000-0.mp3", 0, false),
         ("unrelated WAV", "1000-0-1000-0.mp3", 0, false),
+        ("restored other audio", "1000-0-1000-0.mp3", 0, false),
         ("unknown append offset", "1000-0-1000-0.mp3", 0, false),
         ("later attempt", "70000-0-1000-0.mp3", 0, false),
         ("missing its first chunk", "1000-1500-2500-0.mp3", 0, false),
@@ -4445,7 +4446,7 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         let chunks = directory.join("audio-recovery");
         std::fs::create_dir_all(&chunks).unwrap();
         let chunk = chunks.join(chunk_name);
-        silent_chunk(&chunk);
+        write_audio(&chunk, 1, 1024);
         if case == "unfinished part" {
             std::fs::write(chunks.join("1000-1000-1000.part"), b"unreadable").unwrap();
         }
@@ -4454,7 +4455,15 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         } else {
             "audio.mp3"
         });
-        write_audio(&archive, 2);
+        write_audio(
+            &archive,
+            2,
+            if case == "restored other audio" {
+                0
+            } else {
+                1024
+            },
+        );
         let append = offset > 0 || case == "unknown append offset";
         let key = format!("capture_lifecycle_pending:{}", fixture.session.0);
         fixture
