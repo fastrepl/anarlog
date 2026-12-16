@@ -11,7 +11,7 @@ use desktop_gpui::{
         package::{self, AppIds},
         windows::WindowIdentity,
     },
-    ui::theme::UiFonts,
+    ui::theme::{UiFonts, radius},
 };
 use desktop_runtime::{Profile, RuntimeHandle, Startup};
 use gpui::AppContext;
@@ -181,6 +181,7 @@ fn main() -> anyhow::Result<()> {
         cx.set_global(zoom);
         cx.set_global(desktop_gpui::i18n::LocaleState::default());
         UiFonts::init(cx);
+        cx.set_corner_smoothing(radius::SMOOTHING);
         use desktop_gpui::platform::system_settings::{Installed, NativeSettings};
         match NativeSettings::for_profile(storage.channel, &login_profile) {
             Ok(native) => cx.set_global(Installed(std::sync::Arc::new(native))),

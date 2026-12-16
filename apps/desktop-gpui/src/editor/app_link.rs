@@ -435,18 +435,21 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
         }
     });
     let bounds = hitbox.bounds;
-    window.paint_quad(quad(
-        bounds,
-        radius::clamped_quad_radii(radius::FULL, bounds.size),
-        if hovered {
-            colors.accent
-        } else {
-            colors.muted.opacity(0.35)
-        },
-        px(1.),
-        colors.border.opacity(0.6),
-        BorderStyle::Solid,
-    ));
+    window.paint_quad(
+        quad(
+            bounds,
+            radius::clamped_quad_radii(radius::FULL, bounds.size),
+            if hovered {
+                colors.accent
+            } else {
+                colors.muted.opacity(0.35)
+            },
+            px(1.),
+            colors.border.opacity(0.6),
+            BorderStyle::Solid,
+        )
+        .corner_smoothing(radius::SMOOTHING),
+    );
     let middle = bounds.center().y;
     let mut x = bounds.left() + px(9.);
     let square = |x: Pixels, side: f32| {
@@ -460,14 +463,17 @@ fn paint_chip(hitbox: &Hitbox, chip: &Chip, colors: Theme, window: &mut Window, 
                 (colors.card, colors.border)
             };
             let checkbox = square(x, 20.);
-            window.paint_quad(quad(
-                checkbox,
-                radius::clamped_quad_radii(radius::SM, checkbox.size),
-                fill,
-                px(2.),
-                border,
-                BorderStyle::Solid,
-            ));
+            window.paint_quad(
+                quad(
+                    checkbox,
+                    radius::clamped_quad_radii(radius::SM, checkbox.size),
+                    fill,
+                    px(2.),
+                    border,
+                    BorderStyle::Solid,
+                )
+                .corner_smoothing(radius::SMOOTHING),
+            );
             if chip.done {
                 let _ = window.paint_svg(
                     square(x + px(3.), 14.),

@@ -4268,7 +4268,7 @@ impl ProviderView {
             } else {
                 colors.border
             })
-            .when(!ready, |view| view.border_dashed())
+            .when(!ready, |view| view.border_dashed().corner_smoothing(0.))
             .bg(colors.muted)
             .child(
                 div()
