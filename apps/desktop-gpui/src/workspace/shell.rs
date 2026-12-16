@@ -255,11 +255,7 @@ impl WorkspaceView {
     }
 
     pub(crate) fn restore_sidebar(&mut self, cx: &mut Context<Self>) {
-        let should_open = self
-            .sidebar_choice
-            .unwrap_or_else(|| !self.folders.read(cx).library().paths.is_empty());
-        if should_open && !self.sidebar.expanded {
-            self.sidebar.toggle();
+        if self.sidebar.restore_after_layout() {
             cx.notify();
         }
     }
@@ -1727,6 +1723,9 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.folders.read(cx).creating() {
+            return;
+        }
         let modifiers = event.keystroke.modifiers;
         if self.confirm_delete.is_some() {
             if event.keystroke.key == "escape" {

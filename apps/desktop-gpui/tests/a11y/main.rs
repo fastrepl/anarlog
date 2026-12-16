@@ -385,7 +385,9 @@ impl Harness {
             self.app.update(|cx| {
                 cx.update_window(window, |_, window, cx| {
                     window.draw(cx).clear(cx);
-                    window.dispatch_keystroke(gpui::Keystroke::parse(key).unwrap(), cx);
+                    let stroke =
+                        gpui::Keystroke::parse_with_os(key, cx.platform_info().os).unwrap();
+                    window.dispatch_keystroke(stroke, cx);
                 })
                 .unwrap()
             });

@@ -125,7 +125,11 @@ fn the_first_folder_reveals_navigation_after_leaving_a_custom_sidebar() {
             .receive(),
     )
     .unwrap();
-    app.settle();
+    app.until("Ideas in the folder manager", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .map(|_| ())
+    });
     app.open(Route::Home);
     app.tree()
         .find(Role::List, "Folders")
@@ -136,8 +140,30 @@ fn the_first_folder_reveals_navigation_after_leaving_a_custom_sidebar() {
             .receive(),
     )
     .unwrap();
-    app.settle();
-    app.tree().find(Role::Button, "Show sidebar");
+    app.until("collapsed after removing the last folder", |tree| {
+        tree.try_find(Role::Button, "Show sidebar").map(|_| ())
+    });
+}
+
+#[test]
+fn note_find_does_not_take_focus_from_new_folder() {
+    let app = Harness::start();
+    let note = Route::Session(SessionId("s-sync".into()));
+    app.open(note.clone());
+    app.keys(&["secondary-\\"]);
+    app.press(app.tree().find(Role::Button, "New folder").id);
+    let tree = app.tree();
+    assert_eq!(tree.focused().role(), Role::TextInput);
+    app.keys(&["secondary-f"]);
+    assert_eq!(app.tree().focus, tree.focus);
+    app.set_value(tree.focus, "Ideas");
+    app.key_press("enter");
+    app.until("Ideas in the sidebar", |tree| {
+        tree.try_find(Role::List, "Folders")?
+            .try_find(Role::Button, "Ideas")
+            .map(|_| ())
+    });
+    assert_eq!(current_route(&app), note);
 }
 
 #[test]
@@ -1063,6 +1089,22 @@ fn opening_a_note_from_home_with_the_right_panel_open_keeps_its_sidebar_hidden()
         tree.outline()
     );
     tree.find(Role::Button, "Home");
+}
+
+#[test]
+fn chat_restores_the_note_sidebar_independently_of_home() {
+    use desktop_gpui::chat::state::ChatEvent;
+    let app = Harness::start();
+    app.press(app.tree().find(Role::Button, "Hide sidebar").id);
+    app.open(Route::Session(SessionId("s-sync".into())));
+    app.keys(&["secondary-\\"]);
+    app.tree().find(Role::Navigation, "Workspace");
+    app.chat(|chat, window, cx| chat.event(ChatEvent::OpenRightPanel, window, cx));
+    assert!(app.tree().try_find(Role::Navigation, "Workspace").is_none());
+    app.chat(|chat, window, cx| chat.event(ChatEvent::Close, window, cx));
+    app.tree().find(Role::Navigation, "Workspace");
+    app.open(Route::Home);
+    app.tree().find(Role::Button, "Show sidebar");
 }
 
 #[test]

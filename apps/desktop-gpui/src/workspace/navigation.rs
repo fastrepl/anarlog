@@ -428,6 +428,7 @@ pub struct SidebarState {
     container_width: f32,
     proportion: Option<f32>,
     pub expanded: bool,
+    collapsed_by_layout: bool,
     saved_expanded: Option<bool>,
     custom: bool,
     route: Option<Route>,
@@ -441,6 +442,7 @@ impl Default for SidebarState {
             container_width: 0.,
             proportion: None,
             expanded: true,
+            collapsed_by_layout: false,
             saved_expanded: None,
             custom: false,
             route: None,
@@ -462,8 +464,17 @@ impl SidebarState {
             *saved = expanded;
         } else {
             self.expanded = expanded;
+            self.collapsed_by_layout = false;
             self.note_body_width = None;
         }
+    }
+
+    pub(super) fn restore_after_layout(&mut self) -> bool {
+        if !self.collapsed_by_layout || self.expanded {
+            return false;
+        }
+        self.toggle();
+        true
     }
 
     pub fn layout(&mut self, width: f32, route: &Route) -> Option<f32> {
@@ -488,6 +499,7 @@ impl SidebarState {
             None => (body_width < minimum_body_width).then_some(minimum_body_width - body_width),
             Some(previous) if body_width < previous && body_width < minimum_body_width => {
                 self.expanded = false;
+                self.collapsed_by_layout = true;
                 self.note_body_width = None;
                 None
             }
@@ -525,6 +537,7 @@ impl SidebarState {
         }
         self.custom = route.custom_sidebar();
         if self.custom || route.note() {
+            self.collapsed_by_layout = false;
             self.saved_expanded.get_or_insert(self.expanded);
             self.expanded = self.custom;
         } else if let Some(saved) = self.saved_expanded.take() {
@@ -535,6 +548,7 @@ impl SidebarState {
     pub fn toggle(&mut self) {
         if !self.custom {
             self.expanded = !self.expanded;
+            self.collapsed_by_layout = false;
             self.note_body_width = None;
         }
     }
