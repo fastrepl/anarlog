@@ -1,3 +1,3 @@
 [
-  { "side": "fix", "ref": "5267f1d0c5c1213902f36dcfbfb8ab3812aa2663", "expect": "pass" }
+  { "side": "menu", "ref": "7a7f52382a7296fdc685565f8170f756fef2dfb5", "script": "menu", "expect": "pass" }
 ]

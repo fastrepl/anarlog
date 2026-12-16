@@ -15,6 +15,7 @@ using System.Runtime.InteropServices;
 public static class W {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int ht, bool r);
 }
 "@
@@ -80,15 +81,23 @@ Shot '02-about-selected'
 Send '{ENTER}'
 Start-Sleep -Seconds 2
 Shot '03-about-dialog'
-$condition = [System.Windows.Automation.PropertyCondition]::new($UIA::NameProperty, 'About Anarlog')
-$dialog = $UIA::RootElement.FindFirst($Scope::Children, $condition)
-if ($dialog) {
-  $text = @($dialog.FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name } | Where-Object { $_ })
-  Set-Content (Join-Path $Out 'about.txt') $text
-  if (($text -join ' ') -match 'App Version: \S+' -and ($text -join ' ') -match 'SHA:') {
-    Check 'about' 'PASS' "About Anarlog opened: $($text -join ' | ')"
+$dialog = [W]::FindWindow('#32770', 'About Anarlog')
+if ($dialog -ne [IntPtr]::Zero) {
+  Set-Clipboard -Value 'waiting for About'
+  [W]::SetForegroundWindow($dialog) | Out-Null
+  Start-Sleep -Milliseconds 500
+  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  $deadline = (Get-Date).AddSeconds(10)
+  do {
+    Start-Sleep -Milliseconds 500
+    $text = Get-Clipboard -Raw
+  } while ($text -eq 'waiting for About' -and (Get-Date) -lt $deadline)
+  $short = $env:SOURCE_SHA.Substring(0, 7)
+  if ($text -match 'App Name: Anarlog' -and $text -match 'App Version: \S+' -and $text -match "SHA:\s+$short") {
+    Set-Content (Join-Path $Out 'about.txt') $text
+    Check 'about' 'PASS' 'Help > About Anarlog copied the version and expected build SHA'
   } else {
-    Check 'about' 'FAIL' 'The dialog did not report a version and SHA'
+    Check 'about' 'FAIL' 'Copy did not report a version and the expected build SHA'
   }
 } else {
   Check 'about' 'FAIL' 'no About Anarlog window after Help > About Anarlog'

@@ -156,6 +156,7 @@ jobs:
         env:
           SCRIPT: ${{ matrix.script }}
           CHANNEL: ${{ matrix.channel }}
+          SOURCE_SHA: ${{ steps.ref.outputs.sha }}
         run: |
           $folder = if ($env:CHANNEL -eq 'stable') { 'anarlog' } else { 'com.hyprnote.staging' }
           $profile = Join-Path $env:APPDATA $folder
