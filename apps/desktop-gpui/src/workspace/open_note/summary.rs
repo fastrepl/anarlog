@@ -15,7 +15,7 @@ use tokio_util::sync::DropGuard;
 
 use super::{NoteEvent, NoteView, icon, neutral};
 use crate::ui::a11y::Accessible;
-use crate::ui::components::{Button, ButtonVariant};
+use crate::ui::components::{Button, ButtonVariant, floating};
 use crate::{
     contracts::{ProductRoute, WorkspaceEvent},
     editor::holds::{EditorRevisions, NoteHolds},
@@ -24,7 +24,7 @@ use crate::{
     },
     ui::{
         input::{InputEvent, TextInput},
-        theme::{Theme, radius},
+        theme::{Theme, inset, radius},
     },
     workspace::{
         resource_list::Glyph,
@@ -2039,7 +2039,7 @@ impl NoteView {
                 .flex_shrink_0()
                 .w_full()
                 .px_3()
-                .rounded(radius::FULL)
+                .rounded(floating::inner_radius(inset::MENU))
                 .flex()
                 .items_center()
                 .gap(px(6.))
@@ -2133,7 +2133,7 @@ impl NoteView {
                     .flex_shrink_0()
                     .w_full()
                     .px_3()
-                    .rounded(radius::FULL)
+                    .rounded(floating::inner_radius(inset::MENU))
                     .flex()
                     .items_center()
                     .gap(px(6.))
@@ -2179,21 +2179,14 @@ impl NoteView {
         let clear_search = crate::i18n::t_resolved("Clear search", cx);
         let see_all = crate::i18n::t_resolved("See all templates", cx);
         Some(
-            div()
+            floating::ring(colors)
                 .id("summary-template-picker")
                 .a11y_group(gpui::Role::Menu, templates_label.text)
                 .a11y_language(templates_label.locale)
                 .w(px(320.))
                 .occlude()
-                .p(px(2.))
                 .pb_0()
-                .rounded(radius::XL)
                 .overflow_hidden()
-                .border_1()
-                .border_color(colors.app_floating_border)
-                .bg(colors.app_floating_chrome)
-                .shadow_lg()
-                .text_color(colors.popover_foreground)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| {
                     this.picker = None;
@@ -2207,14 +2200,10 @@ impl NoteView {
                     }
                 }))
                 .child(
-                    div()
+                    floating::panel(colors)
                         .flex()
                         .flex_col()
-                        .rounded(radius::LG)
                         .overflow_hidden()
-                        .border_1()
-                        .border_color(colors.app_floating_border)
-                        .bg(colors.app_floating_panel)
                         .child(
                             div().border_b_1().border_color(colors.border).py_1().child(
                                 div()
@@ -2266,7 +2255,7 @@ impl NoteView {
                                 .id("summary-template-results")
                                 .max_h(px(320.))
                                 .overflow_y_scroll()
-                                .p_1()
+                                .p(inset::MENU)
                                 .flex()
                                 .flex_col()
                                 .children(rows),
@@ -2284,6 +2273,7 @@ impl NoteView {
                         .gap_1()
                         .px_3()
                         .py(px(6.))
+                        .rounded_b(floating::panel_radius())
                         .text_xs()
                         .line_height(px(16.))
                         .font_weight(crate::ui::theme::MEDIUM)

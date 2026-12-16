@@ -902,12 +902,21 @@ impl ProviderView {
     }
 
     pub fn new(services: ProviderServices, cx: &mut Context<Self>) -> Self {
-        let model = cx.new(|cx| TextInput::new(crate::i18n::t("Select a model", cx), cx).inline());
+        let model = cx.new(|cx| {
+            TextInput::new(crate::i18n::t("Select a model", cx), cx)
+                .inline()
+                .label(crate::i18n::t("Model", cx))
+        });
         let search =
             cx.new(|cx| TextInput::new(crate::i18n::t("Search providers...", cx), cx).inline());
-        let base = cx.new(|cx| TextInput::new(crate::i18n::t("Base URL", cx), cx));
-        let secret =
-            cx.new(|cx| TextInput::new(crate::i18n::t("Enter your API key", cx), cx).secret());
+        let base = cx.new(|cx| {
+            TextInput::new(crate::i18n::t("Base URL", cx), cx).label(crate::i18n::t("Base URL", cx))
+        });
+        let secret = cx.new(|cx| {
+            TextInput::new(crate::i18n::t("Enter your API key", cx), cx)
+                .secret()
+                .label(crate::i18n::t("API Key", cx))
+        });
         let subscription_input = cx.new(|cx| TextInput::new("Paste the authorization code", cx));
         let subscription_secret_input =
             cx.new(|cx| TextInput::new("Kimi Code API key", cx).secret());
@@ -941,17 +950,25 @@ impl ProviderView {
         subscriptions.push(cx.subscribe(&search, |_, _, _: &InputEvent, cx| cx.notify()));
         subscriptions.push(cx.observe_global::<crate::i18n::LocaleState>(|this, cx| {
             let model_ph = crate::i18n::t("Select a model", cx);
-            this.model
-                .update(cx, |input, _| input.set_placeholder(model_ph));
+            let model_label = crate::i18n::t("Model", cx);
+            this.model.update(cx, |input, _| {
+                input.set_placeholder(model_ph);
+                input.set_label(model_label);
+            });
             let search_ph = crate::i18n::t("Search providers...", cx);
             this.search
                 .update(cx, |input, _| input.set_placeholder(search_ph));
             let base_ph = crate::i18n::t("Base URL", cx);
-            this.base
-                .update(cx, |input, _| input.set_placeholder(base_ph));
+            this.base.update(cx, |input, _| {
+                input.set_placeholder(base_ph);
+                input.set_label(base_ph);
+            });
             let secret_ph = crate::i18n::t("Enter your API key", cx);
-            this.secret
-                .update(cx, |input, _| input.set_placeholder(secret_ph));
+            let secret_label = crate::i18n::t("API Key", cx);
+            this.secret.update(cx, |input, _| {
+                input.set_placeholder(secret_ph);
+                input.set_label(secret_label);
+            });
             cx.notify();
         }));
         let mut view = Self {

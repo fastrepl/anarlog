@@ -16,6 +16,7 @@ use gpui::{
 use super::{mutations::failure, resource_list::Glyph};
 use crate::ui::a11y::Accessible;
 use crate::ui::{
+    components::floating,
     input::{InputEvent, TextInput},
     theme::{Theme, inset, radius, theme},
 };
@@ -149,6 +150,7 @@ pub struct FolderPicker {
     current: Arc<str>,
     highlighted: Option<Row>,
     error: Option<String>,
+    radius: Pixels,
     _search: Subscription,
     _locale_subscription: Subscription,
 }
@@ -156,7 +158,7 @@ pub struct FolderPicker {
 impl EventEmitter<FolderPickerEvent> for FolderPicker {}
 
 impl FolderPicker {
-    pub fn new(runtime: RuntimeHandle, cx: &mut Context<Self>) -> Self {
+    pub fn new(runtime: RuntimeHandle, radius: Pixels, cx: &mut Context<Self>) -> Self {
         let placeholder = crate::i18n::t("Search or create folder", cx);
         let search = cx.new(|cx| TextInput::new(placeholder, cx).inline());
         let subscription = cx.subscribe(&search, |this, _, event, cx| {
@@ -184,6 +186,7 @@ impl FolderPicker {
             current: "".into(),
             highlighted: None,
             error: None,
+            radius,
             _search: subscription,
             _locale_subscription: locale_subscription,
         }
@@ -339,7 +342,7 @@ impl FolderPicker {
             .items_center()
             .gap_2()
             .px(ROW_PADDING)
-            .rounded(radius::FULL)
+            .rounded(radius::nested(self.radius, floating::BORDER + inset::MENU))
             .text_size(px(13.))
             .line_height(px(20.))
             .text_color(colors.foreground)
@@ -373,11 +376,8 @@ impl Render for FolderPicker {
             .flex_col()
             .capture_key_down(cx.listener(Self::key))
             .child(
-                div()
-                    .rounded(radius::LG)
-                    .border_1()
-                    .border_color(colors.app_floating_border)
-                    .bg(colors.app_floating_panel)
+                floating::panel(colors)
+                    .rounded(self.radius)
                     .overflow_hidden()
                     .child(
                         div()
@@ -451,7 +451,7 @@ impl Render for FolderPicker {
                     .gap_1()
                     .px_3()
                     .py(px(6.))
-                    .rounded_b(radius::LG)
+                    .rounded_b(self.radius)
                     .text_xs()
                     .line_height(px(16.))
                     .font_weight(crate::ui::theme::MEDIUM)
