@@ -1,10 +1,6 @@
 # Diagnostic only (ANAR-125): starts a recording against a loopback transcription endpoint, kills
 # the app mid-recording, relaunches it, opens Settings and checks that a new recording starts.
-# When the runner can't record, it seeds the interrupted recording (pending marker + 60 s stereo
-# chunk) a kill leaves instead. Saves screenshots, UI trees, the audio-recovery folder and logs.
-#
-#   repro.ps1 <exe> <out-dir> <audio.wav> <mode: words|stall> <fake_providers dir>
-param([string]$Exe, [string]$Out, [string]$Audio, [string]$Mode, [string]$Providers)
+param([string]$Exe, [string]$Out, [string]$Mode, [string]$Providers)
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Force $Out | Out-Null
 $log = Join-Path $Out 'log.txt'
@@ -46,7 +42,10 @@ function Launch($tag) {
     if ($script:proc.MainWindowHandle -ne [IntPtr]::Zero) { $script:hwnd = $script:proc.MainWindowHandle; break }
   }
   Note "$tag pid=$($script:proc.Id) hwnd=$($script:hwnd)"
-  if ($script:hwnd -ne [IntPtr]::Zero) { [W]::MoveWindow($script:hwnd, 20, 20, 1200, 800, $true) | Out-Null }
+  if ($script:hwnd -ne [IntPtr]::Zero) {
+    [W]::MoveWindow($script:hwnd, 10, 10, 1000, 710, $true) | Out-Null
+    Names | Out-Null
+  }
   return ($script:hwnd -ne [IntPtr]::Zero)
 }
 function StopApp() {
@@ -82,15 +81,22 @@ function Dump($name) {
   Note "uia $name`: $($names.Count) names"
   return $names
 }
-function Press($text) {
-  try {
-    $all = $UIA::FromHandle($script:hwnd).FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
-    foreach ($e in $all) {
-      if ($e.Current.Name -eq $text) {
-        try { $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); return "invoked '$text'" } catch { return "found '$text' but no invoke: $_" }
+function Press($text, $seconds = 12) {
+  $deadline = (Get-Date).AddSeconds($seconds)
+  do {
+    try {
+      $all = $UIA::FromHandle($script:hwnd).FindAll($Scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+      foreach ($e in $all) {
+        if ($e.Current.Name -ne $text) { continue }
+        $pattern = $null
+        if ($e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+          $pattern.Invoke()
+          return "invoked '$text'"
+        }
       }
-    }
-  } catch { return "uia failed: $_" }
+    } catch { Note "waiting for ${text}: $_" }
+    Start-Sleep -Milliseconds 400
+  } while ((Get-Date) -lt $deadline)
   return "not found"
 }
 function Recovery($tag) {
@@ -104,12 +110,23 @@ function Recovery($tag) {
 function SettingsState($names) {
   if ($names -contains 'Loading settings…' -or ($names | Where-Object { $_ -like 'Loading settings*' })) { return 'loading' }
   if ($names | Where-Object { $_ -like '*did not start*' -or $_ -like '*failed to start*' }) { return 'failed' }
-  return 'other'
+  if ($names -contains 'Search settings' -and $names -contains 'General' -and $names -contains 'Voice') { return 'loaded' }
+  return 'unknown'
 }
 
 function RecordStarts($tag) {
-  $new = Press 'New'
+  if ((Names) -contains 'Go home') {
+    Note "press Go home: $(Press 'Go home')"
+  }
+  $new = Press 'New' 8
   Note "press New: $new"
+  if ($new -notlike 'invoked*') {
+    [W]::SetForegroundWindow($script:hwnd) | Out-Null
+    [System.Windows.Forms.SendKeys]::SendWait('%f')
+    Start-Sleep -Seconds 1
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Note 'sent File > New Note'
+  }
   Start-Sleep -Seconds 3
   $record = Press 'Record'
   Note "press Record: $record"
@@ -145,18 +162,19 @@ if (Launch 'record') {
 }
 StopApp
 if ($recorded) { Check 'baseline-record' 'PASS' 'a recording started on a clean launch' } else { Check 'baseline-record' 'FAIL' 'a recording did not start on a clean launch, so record checks are inconclusive' }
-if ((Seed pending $db.FullName $Out) -eq 0) {
-  Note 'interrupted recording: real'
+if ((Seed pending $db.FullName $Out) -eq 0 -and @(Recovery 'killed' | Where-Object { $_.Extension -eq '.mp3' -and $_.Length -gt 0 }).Count -gt 0) {
+  Check 'interrupted' 'PASS' 'a real marker and recorded audio survived the kill'
 } else {
-  Seed interrupted $db.FullName $Audio $Out | Out-Null
-  Note 'interrupted recording: seeded'
+  Check 'interrupted' 'FAIL' 'no real interrupted recording'
+  exit 1
 }
-Recovery 'killed' | Out-Null
+$before = @(Select-String -Path (Join-Path $Out 'mock.log') -Pattern ' POST ' -ErrorAction SilentlyContinue).Count
+New-Item -ItemType File -Path (Join-Path $Out 'mock.log.relaunched') | Out-Null
 
 if (-not (Launch 'recover-1')) { Check 'launch' 'FAIL' 'no main window'; exit 1 }
 Start-Sleep -Seconds 4
 Shot '03-relaunch'
-$pressed = Press 'Settings'
+$pressed = Press 'Settings' 2
 Note "press Settings: $pressed"
 if ($pressed -notlike 'invoked*') { [System.Windows.Forms.SendKeys]::SendWait('^,'); Note 'sent Ctrl+,' }
 Start-Sleep -Seconds 4
@@ -171,7 +189,9 @@ Shot '06-settings-80s'
 $late = SettingsState (Dump 'settings-80s')
 Recovery 'running' | Out-Null
 Note "settings states: early=$early 50s=$mid 80s=$late"
-if ($mid -eq 'loading' -or $late -ne 'other') { Check 'settings' 'FAIL' "Settings did not load (early=$early, 50s=$mid, 80s=$late)" } else { Check 'settings' 'PASS' "Settings loaded (early=$early, 50s=$mid, 80s=$late)" }
+if ($early -eq 'loaded' -and $mid -eq 'loaded' -and $late -eq 'loaded') { Check 'settings' 'PASS' "Settings loaded (early=$early, 50s=$mid, 80s=$late)" } else { Check 'settings' 'FAIL' "Settings did not load (early=$early, 50s=$mid, 80s=$late)" }
+$after = @(Select-String -Path (Join-Path $Out 'mock.log') -Pattern ' POST ' -ErrorAction SilentlyContinue).Count
+if ($after -gt $before) { Check 'recovery' 'PASS' 'relaunch reached the loopback provider' } else { Check 'recovery' 'FAIL' 'no recovery request on relaunch' }
 $again = RecordStarts 'after-relaunch'
 if ($again) { Check 'record-after-relaunch' 'PASS' 'a new recording started after the relaunch' }
 elseif ($recorded) { Check 'record-after-relaunch' 'FAIL' 'a new recording did not start after the relaunch' }

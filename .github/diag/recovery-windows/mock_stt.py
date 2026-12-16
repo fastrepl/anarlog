@@ -9,6 +9,7 @@ import json
 import sys
 import time
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 sys.path.insert(0, sys.argv[1])
 import fake_providers  # noqa: E402
@@ -42,7 +43,7 @@ class Handler(fake_providers.Handler):
         length = int(self.headers.get("content-length") or 0)
         self.rfile.read(length)
         note(f"POST {self.path} {length} bytes ({MODE})")
-        if MODE == "stall":
+        if MODE == "stall" or not Path(LOG + ".relaunched").exists():
             time.sleep(3600)
             return
         body = json.dumps(
