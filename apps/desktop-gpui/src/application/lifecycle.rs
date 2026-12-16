@@ -4050,6 +4050,21 @@ mod tests {
         cx.run_until_parked();
         cx.read(|cx| assert!(!fixture.app_entity.read(cx).meeting_host.floating_open()));
 
+        let closed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let _subscription = cx.update(|cx| {
+            let closed = closed.clone();
+            cx.on_window_closed(move |_, _| closed.set(true))
+        });
+        cx.update(|cx| {
+            for window in [fixture.detached_window, fixture.main_window] {
+                cx.update_window(window, |_, window, _| window.activate_window())
+                    .unwrap();
+            }
+        });
+        cx.run_until_parked();
+        assert!(!closed.get(), "a stale blur must not flash a floating bar");
+        cx.read(|cx| assert!(!fixture.app_entity.read(cx).meeting_host.floating_open()));
+
         activate(fixture.detached_window, cx);
         cx.read(|cx| {
             let app = fixture.app_entity.read(cx);

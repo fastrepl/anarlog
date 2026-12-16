@@ -678,6 +678,11 @@ pub(crate) fn apply_dark_mode(hwnd: windows::Win32::Foundation::HWND, dark: bool
     win32::apply_dark_mode(hwnd, dark);
 }
 
+#[cfg(target_os = "windows")]
+pub(crate) use win32::{
+    prepare_floating_panel, raise_floating_panel, resize_floating_panel, show_floating_panel,
+};
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::cell::RefCell;
@@ -1136,22 +1141,29 @@ mod win32 {
     use windows::{
         Win32::{
             Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-            Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+            Graphics::{
+                Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
+                Gdi::{
+                    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
+                    MonitorFromWindow, UpdateWindow,
+                },
+            },
             UI::{
-                HiDpi::GetDpiForWindow,
+                HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI},
                 Input::KeyboardAndMouse::{
                     GetAsyncKeyState, ReleaseCapture, VK_LBUTTON, VK_RBUTTON,
                 },
                 Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
                 WindowsAndMessaging::{
-                    GWL_EXSTYLE, GetClientRect, GetCursorPos, GetSystemMetrics, GetWindowLongPtrW,
-                    GetWindowRect, HTCAPTION, IsIconic, IsWindow, IsWindowVisible, IsZoomed,
-                    MA_NOACTIVATE, MINMAXINFO, PostMessageW, SC_MOVE, SHOW_WINDOW_CMD,
-                    SM_SWAPBUTTON, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW, SWP_NOACTIVATE,
-                    SWP_NOSIZE, SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW,
-                    SetWindowPos, ShowWindow, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE,
-                    WM_GETMINMAXINFO, WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SYSCOMMAND,
-                    WS_EX_NOACTIVATE,
+                    GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetCursorPos, GetSystemMetrics,
+                    GetWindowLongPtrW, GetWindowRect, HTCAPTION, HWND_TOPMOST, IsIconic, IsWindow,
+                    IsWindowVisible, IsZoomed, MA_NOACTIVATE, MINMAXINFO, PostMessageW, SC_MOVE,
+                    SHOW_WINDOW_CMD, SM_SWAPBUTTON, SW_HIDE, SW_MAXIMIZE, SW_RESTORE, SW_SHOW,
+                    SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+                    SWP_NOZORDER, SetWindowDisplayAffinity, SetWindowLongPtrW, SetWindowPos,
+                    ShowWindow, ShowWindowAsync, WDA_EXCLUDEFROMCAPTURE, WM_GETMINMAXINFO,
+                    WM_MOUSEACTIVATE, WM_NCDESTROY, WM_SYSCOMMAND, WS_CAPTION, WS_EX_NOACTIVATE,
+                    WS_POPUP,
                 },
             },
         },
@@ -1175,6 +1187,92 @@ mod win32 {
             return Err(unavailable());
         };
         Ok(HWND(handle.hwnd.get() as *mut _))
+    }
+
+    pub(crate) fn prepare_floating_panel(
+        native: HWND,
+        bounds: gpui::Bounds<Pixels>,
+        display: Option<gpui::DisplayId>,
+    ) -> windows::core::Result<()> {
+        unsafe {
+            let mut dpi = GetDpiForWindow(native);
+            if let Some(display) = display {
+                let monitor = HMONITOR(u64::from(display) as _);
+                let mut dpi_y = 0;
+                GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y)?;
+            }
+            let bounds = bounds.to_device_pixels(dpi as f32 / 96.);
+            let style = GetWindowLongPtrW(native, GWL_STYLE);
+            SetWindowLongPtrW(
+                native,
+                GWL_STYLE,
+                (style & !(WS_CAPTION.0 as isize)) | WS_POPUP.0 as isize,
+            );
+            SetWindowPos(
+                native,
+                Some(HWND_TOPMOST),
+                bounds.origin.x.0,
+                bounds.origin.y.0,
+                bounds.size.width.0,
+                bounds.size.height.0,
+                SWP_FRAMECHANGED | SWP_NOACTIVATE,
+            )
+        }
+    }
+
+    pub(crate) fn show_floating_panel(native: HWND) {
+        unsafe {
+            let _ = ShowWindow(native, SW_SHOWNOACTIVATE);
+            let _ = UpdateWindow(native);
+        }
+    }
+
+    pub(crate) fn raise_floating_panel(native: HWND) {
+        if let Err(error) = unsafe {
+            SetWindowPos(
+                native,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            )
+        } {
+            tracing::warn!(%error, "Could not raise floating panel");
+        }
+    }
+
+    pub(crate) fn resize_floating_panel(native: HWND, size: gpui::Size<gpui::DevicePixels>) {
+        let mut rect = RECT::default();
+        unsafe {
+            if GetWindowRect(native, &mut rect).is_err() {
+                return;
+            }
+            let mut left = rect.left + (rect.right - rect.left - size.width.0) / 2;
+            let mut top = rect.bottom - size.height.0;
+            let monitor = MonitorFromWindow(native, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if GetMonitorInfoW(monitor, &mut info).as_bool() {
+                let work = info.rcWork;
+                left = left.min(work.right - size.width.0).max(work.left);
+                top = top.min(work.bottom - size.height.0).max(work.top);
+            }
+            if let Err(error) = SetWindowPos(
+                native,
+                None,
+                left,
+                top,
+                size.width.0,
+                size.height.0,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            ) {
+                tracing::warn!(%error, "Could not resize floating panel");
+            }
+        }
     }
 
     pub fn configure_floating_panel(window: &Window) {
@@ -1366,7 +1464,12 @@ mod win32 {
                 // SAFETY: Runs synchronously on the UI thread ahead of GPUI's deferred
                 // `activate()` task, preventing `SetForegroundWindow` from racing `ShowWindowAsync`.
                 if unsafe { IsWindow(Some(native)) }.as_bool() {
-                    let command = if unsafe { IsIconic(native) }.as_bool() {
+                    let command = if unsafe { GetWindowLongPtrW(native, GWL_EXSTYLE) }
+                        & WS_EX_NOACTIVATE.0 as isize
+                        != 0
+                    {
+                        SW_SHOWNOACTIVATE
+                    } else if unsafe { IsIconic(native) }.as_bool() {
                         SW_RESTORE
                     } else {
                         SW_SHOW
