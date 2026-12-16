@@ -977,7 +977,7 @@ impl OnboardingView {
                                             gpui::svg()
                                                 .path("workspace/CheckIcon.svg")
                                                 .size(px(12.))
-                                                .text_color(colors.primary_foreground),
+                                                .text_color(Theme::light().primary_foreground),
                                         )
                                     }),
                             )

@@ -450,7 +450,7 @@ pub fn gate(window: &mut Window, cx: &mut App) -> Option<Div> {
                                         .justify_center()
                                         .border_1()
                                         .border_color(if focus.quit.is_focused(window) {
-                                            colors.ring
+                                            colors.muted_foreground
                                         } else {
                                             colors.primary
                                         })
