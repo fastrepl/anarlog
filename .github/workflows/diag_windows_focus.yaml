@@ -1,0 +1,52 @@
+name: diag_windows_focus
+on:
+  push:
+    branches: [diag/recording-bar-focus]
+    paths: [.github/workflows/diag_windows_focus.yaml, .github/diag/focus/**]
+permissions:
+  contents: read
+jobs:
+  focus:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - side: baseline
+            commit: f0b80f1177f4ec9e3293d766126b0d1812601989
+    env:
+      TARGET: x86_64-pc-windows-msvc
+      ANARLOG_CHANNEL: staging
+      VITE_API_URL: http://127.0.0.1:18089
+      VITE_APP_URL: http://127.0.0.1:18089
+      ANARLOG_DISABLE_SENTRY: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.commit }}
+          persist-credentials: false
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: binary
+        with:
+          path: apps/desktop-gpui/target/${{ env.TARGET }}/release/desktop-gpui.exe
+          key: diag-focus-${{ matrix.commit }}-v1
+      - if: steps.binary.outputs.cache-hit != 'true'
+        uses: $/.github/actions/rust_install
+        with:
+          platform: windows
+      - if: steps.binary.outputs.cache-hit != 'true'
+        shell: bash
+        working-directory: apps/desktop-gpui
+        env:
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "0"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+          cargo build --locked --release --target "$TARGET"
+      - if: steps.binary.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: apps/desktop-gpui/target/${{ env.TARGET }}/release/desktop-gpui.exe
+          key: diag-focus-${{ matrix.commit }}-v1
