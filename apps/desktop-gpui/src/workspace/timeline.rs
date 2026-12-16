@@ -453,19 +453,6 @@ impl Timeline {
             }))
     }
 
-    /// The heading of the bucket a row belongs to.
-    pub fn heading_for(&self, row: usize) -> Option<(usize, &Arc<str>)> {
-        self.rows
-            .get(..=row.min(self.rows.len().checked_sub(1)?))?
-            .iter()
-            .enumerate()
-            .rev()
-            .find_map(|(index, row)| match row {
-                Row::Heading { label, .. } => Some((index, label)),
-                _ => None,
-            })
-    }
-
     pub fn label_for(&self, row: usize) -> Option<(usize, &Arc<str>)> {
         self.rows
             .get(..=row.min(self.rows.len().checked_sub(1)?))?
@@ -481,16 +468,6 @@ impl Timeline {
             .enumerate()
             .skip(row + 1)
             .find_map(|(index, row)| row.label().map(|label| (index, label)))
-    }
-
-    /// Shipping's sticky bucket heading while `row` is the first visible row: the heading's row,
-    /// its label and the row where the next bucket starts and pushes it out.
-    pub fn sticky(&self, row: usize) -> Option<(usize, &Arc<str>, Option<usize>)> {
-        let (index, label) = self.heading_for(row)?;
-        let end = (index + 1..self.rows.len())
-            .find(|next| matches!(self.rows[*next], Row::Heading { .. }));
-        end.is_none_or(|end| row < end)
-            .then_some((index, label, end))
     }
 
     /// When the clock next changes what the timeline shows: the next minute, or sooner when an
@@ -1333,13 +1310,15 @@ mod tests {
             ]
         );
         let sticky = |row| {
-            timeline
-                .sticky(row)
-                .map(|(index, label, end)| (index, label.to_string(), end))
+            let (index, label) = timeline.label_for(row).unwrap();
+            (
+                label.to_string(),
+                timeline.label_after(index).map(|(i, _)| i),
+            )
         };
-        assert_eq!(sticky(1), None);
-        assert_eq!(sticky(3), Some((2, "Yesterday".into(), Some(4))));
-        assert_eq!(sticky(5), Some((4, "4 days ago".into(), None)));
+        assert_eq!(sticky(1), ("Upcoming".into(), Some(2)));
+        assert_eq!(sticky(3), ("Yesterday".into(), Some(4)));
+        assert_eq!(sticky(5), ("4 days ago".into(), None));
     }
 
     #[test]

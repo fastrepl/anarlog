@@ -1,6 +1,6 @@
 use desktop_gpui::workspace::navigation::Route;
 use desktop_runtime::SessionId;
-use gpui::{Role, TouchPhase};
+use gpui::Role;
 
 use crate::Harness;
 
@@ -357,13 +357,24 @@ fn scroll_to_top_shows_past_a_screen_of_notes_and_takes_the_keyboard_back_to_the
         tree.outline()
     );
 
+    let calendar = tree
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    app.scroll(-100.);
+    app.tree().find(Role::Button, "Open calendar");
     // The first wheel lays out the rows the second one scrolls through.
     app.scroll(-2000.);
     app.scroll(-2000.);
     let tree = app.tree();
     assert!(tree.try_find(Role::Heading, "Upcoming").is_none());
     let timeline = tree.find(Role::List, "Timeline").id;
-    let button = tree.find(Role::Button, "Scroll to top").id;
+    assert!(tree.try_find(Role::Button, "Open calendar").is_none());
+    let back = tree.find(Role::Button, "Scroll to top");
+    let bounds = back.raw().bounds().unwrap();
+    assert_eq!((bounds.x1, bounds.y0), (calendar.x1, calendar.y0));
+    let button = back.id;
     // Tab reaches it from the timeline, and Enter takes Home back to the top.
     app.focus(timeline);
     app.keys(&["tab"]);
@@ -401,6 +412,27 @@ fn enter_on_scroll_to_top_leaves_the_selected_note_closed() {
     app.key_press("enter");
     assert_eq!(current_route(&app), Route::Home);
     app.tree().find(Role::Heading, "Upcoming");
+}
+
+#[test]
+fn clicking_scroll_to_top_does_not_open_the_note_under_it() {
+    let app = Harness::start();
+    app.scroll(-800.);
+    app.scroll(-800.);
+    let button = app
+        .tree()
+        .find(Role::Button, "Scroll to top")
+        .raw()
+        .bounds()
+        .unwrap();
+    let point = center(button);
+    scroll_until(&app, point, |tree| note_at(tree, point).is_some());
+    app.click(point);
+    assert_eq!(current_route(&app), Route::Home);
+    let tree = app.tree();
+    tree.find(Role::Heading, "Upcoming");
+    tree.find(Role::Button, "Open calendar");
+    assert!(tree.try_find(Role::Button, "Scroll to top").is_none());
 }
 
 #[test]
@@ -595,18 +627,10 @@ fn a_double_click_on_the_empty_top_row_acts_like_the_macos_title_bar() {
     app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
     assert_eq!(app.title_bar_double_clicks(), 2);
 
-    app.wheel(center(timeline), 100.);
-    app.wheel(center(timeline), 20.);
-    let calendar = app
-        .tree()
-        .find(Role::Button, "Open calendar")
-        .raw()
-        .bounds()
-        .unwrap();
-    app.double_click(gpui::point(
-        gpui::px((calendar.x1 + 40.) as f32),
-        center(calendar).y,
-    ));
+    app.scroll(-2000.);
+    app.scroll(-2000.);
+    app.tree().find(Role::Button, "Scroll to top");
+    app.double_click(beside((timeline.x0 + timeline.x1) / 2.));
     assert_eq!(app.title_bar_double_clicks(), 3);
 }
 
@@ -616,6 +640,10 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     let app = Harness::start();
     let bounds = |role, label| app.tree().find(role, label).raw().bounds().unwrap();
     let toggle = bounds(Role::Button, "Hide sidebar");
+    let calendar = bounds(Role::Button, "Open calendar");
+    let timeline = bounds(Role::List, "Timeline");
+    assert_eq!(center(calendar).y, center(toggle).y);
+    assert!(calendar.x0 > (timeline.x0 + timeline.x1) / 2.);
     let upcoming = bounds(Role::Heading, "Upcoming");
     assert!(upcoming.y0 < toggle.y1, "{upcoming:?} beside {toggle:?}");
     let row = f32::from(
@@ -646,6 +674,11 @@ fn home_starts_in_the_title_row_only_clear_of_its_controls() {
     let toggle = bounds(Role::Button, "Show sidebar");
     let upcoming = bounds(Role::Heading, "Upcoming");
     assert!(upcoming.y0 >= toggle.y1, "{upcoming:?} under {toggle:?}");
+    assert!(bounds(Role::Button, "Open calendar").y0 >= toggle.y1);
+    let notes = center(bounds(Role::List, "Timeline"));
+    app.wheel(notes, -2000.);
+    app.wheel(notes, -2000.);
+    assert!(bounds(Role::Button, "Scroll to top").y0 >= toggle.y1);
 }
 
 /// The app moves the macOS window itself, and only from empty title-bar space: a drag from there
@@ -703,17 +736,28 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
             .unwrap(),
     );
 
+    let middle = gpui::point(below.x, center(toggle).y);
+    let calendar = app
+        .tree()
+        .find(Role::Button, "Open calendar")
+        .raw()
+        .bounds()
+        .unwrap();
+    drag(center(calendar), below);
+    assert_eq!(window.borrow().moves, 0);
+    drag(middle, below);
+    assert_eq!(window.borrow().moves, 1);
     drag(empty, below);
-    assert_eq!(window.borrow().moves, 1);
+    assert_eq!(window.borrow().moves, 2);
     drag(center(toggle), empty);
-    assert_eq!(window.borrow().moves, 1);
+    assert_eq!(window.borrow().moves, 2);
     // Control held as the button comes up turns its release into a right-button one.
     app.pointer([
         down(MouseButton::Left, empty),
         up(MouseButton::Right, empty),
     ]);
     drag(center(toggle), empty);
-    assert_eq!(window.borrow().moves, 1);
+    assert_eq!(window.borrow().moves, 2);
 
     app.open(Route::Settings("ai".into()));
     let add = app
@@ -723,7 +767,7 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .bounds()
         .unwrap();
     drag(center(add), below);
-    assert_eq!(window.borrow().moves, 1);
+    assert_eq!(window.borrow().moves, 2);
 
     // Zoomed out, the traffic lights' corner is taller than Settings' header, above its search.
     let dir = tempfile::tempdir().unwrap();
@@ -738,7 +782,7 @@ fn only_a_drag_from_empty_macos_title_bar_space_moves_the_window() {
         .bounds()
         .unwrap();
     drag(center(search), below);
-    assert_eq!(window.borrow().moves, 1);
+    assert_eq!(window.borrow().moves, 2);
 }
 
 fn current_route(app: &Harness) -> Route {
@@ -850,27 +894,12 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
         );
     }
 
-    // Open calendar hides until Home scrolls on past its top, then opens the calendar, whose
-    // sidebar leads back to Home. Scrolling down hides it again.
-    let notes = center(tree.find(Role::List, "Timeline").raw().bounds().unwrap());
-    let open_calendar = |app: &Harness| {
-        app.tree()
-            .try_find(Role::Button, "Open calendar")
-            .map(|node| node.id)
-    };
-    assert!(open_calendar(&app).is_none());
-    app.wheel(notes, 100.);
-    assert!(
-        open_calendar(&app).is_none(),
-        "a scroll on past the top isn't a firm pull"
-    );
-    app.wheel(notes, 20.);
     let calendar = app
         .tree()
         .find(Role::Button, "Open calendar")
         .raw()
         .bounds()
-        .expect("Open calendar after a firm pull past the top");
+        .unwrap();
     let bar = app
         .tree()
         .find(Role::Button, "Ask anything")
@@ -881,24 +910,11 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     app.tree().find(Role::Complementary, "Chat");
     app.click(center(calendar));
     assert_eq!(current_route(&app), Route::Home);
-    app.press(open_calendar(&app).expect("Open calendar after a firm pull past the top"));
+    app.click(center(calendar));
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(current_route(&app), Route::Home);
-    assert!(open_calendar(&app).is_none());
-    // A flick's coast into the top doesn't count, only distance pulled with the fingers down.
-    app.swipe(notes, 40., TouchPhase::Started);
-    app.swipe(notes, 0., TouchPhase::Ended);
-    app.wheel(notes, 400.);
-    assert!(
-        open_calendar(&app).is_none(),
-        "a flick coasting past the top doesn't pop it"
-    );
-    app.swipe(notes, 0., TouchPhase::Started);
-    app.wheel(notes, 120.);
-    assert!(open_calendar(&app).is_some());
-    app.wheel(notes, -20.);
-    assert!(open_calendar(&app).is_none(), "scrolling down hides it");
+    app.tree().find(Role::Button, "Open calendar");
 
     // Clicking the open folder again goes back to Home.
     let northwind = |app: &Harness| {

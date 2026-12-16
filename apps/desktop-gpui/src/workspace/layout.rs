@@ -102,7 +102,15 @@ impl WorkspaceView {
         let colors = theme(window);
         let column = div().size_full().flex().justify_center();
         if !self.home_shows_timeline(cx) {
-            return column.items_center().child(
+            let header = div()
+                .absolute()
+                .top_0()
+                .w_full()
+                .max_w(px(HOME_COLUMN_WIDTH))
+                .px_2()
+                .h(self.library.read(cx).header_height())
+                .child(self.library.clone());
+            return column.items_center().child(header).child(
                 div()
                     .min_w(px(280.))
                     .flex()
@@ -163,7 +171,7 @@ impl WorkspaceView {
     }
 
     fn home_in_title_bar(&self, chat_width: f32, window: &Window, cx: &Context<Self>) -> bool {
-        if !cfg!(target_os = "macos") || self.shows_star_prompt() || !self.home_shows_timeline(cx) {
+        if !cfg!(target_os = "macos") || self.shows_star_prompt() {
             return false;
         }
         if self.sidebar.expanded {
