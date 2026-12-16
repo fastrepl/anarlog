@@ -39,6 +39,7 @@ pub struct LibraryView {
     focus: FocusHandle,
     title_row: Option<Pixels>,
     top_focus: FocusHandle,
+    calendar_focus: FocusHandle,
     scrolling_to_top: Option<(std::time::Instant, Pixels)>,
     menu: Option<NoteMenu>,
     menu_index: usize,
@@ -215,6 +216,7 @@ impl LibraryView {
             focus: cx.focus_handle(),
             title_row: None,
             top_focus: cx.focus_handle().tab_stop(true),
+            calendar_focus: cx.focus_handle().tab_stop(true),
             scrolling_to_top: None,
             menu: None,
             menu_index: 0,
@@ -1234,7 +1236,8 @@ impl LibraryView {
     fn sticky_heading(&self, height: Pixels, colors: Theme) -> (gpui::Div, f32) {
         let top = self.scroll.logical_scroll_top();
         let mut slot = div().flex_1().min_w_0().h_full().overflow_hidden();
-        let Some((index, mut label)) = self.timeline.label_for(top.item_ix) else {
+        let Some((index, mut label)) = self.timeline.label_for(top.item_ix.saturating_sub(1))
+        else {
             return (slot, 0.);
         };
         let mut fade = if top.item_ix == 0 {
@@ -1248,11 +1251,7 @@ impl LibraryView {
                 .bounds_for_item(index)
                 .map(|bounds| bounds.top() - self.scroll.viewport_bounds().top() + px(SECTION_GAP))
         };
-        let mut y = if index == 0 {
-            pin
-        } else {
-            line(index).unwrap_or(pin).max(pin)
-        };
+        let mut y = pin;
         let mut next = self.timeline.label_after(index);
         while let Some((index, text)) = next {
             let Some(incoming) = line(index) else { break };
@@ -1319,34 +1318,38 @@ impl LibraryView {
         window.request_animation_frame();
     }
 
-    fn title_band(&self, colors: Theme, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+    fn title_band(&self, colors: Theme, window: &mut Window, cx: &mut Context<Self>) -> gpui::Div {
         let height = self.header_height();
         let scroll_top = self.shows_scroll_top();
-        let (id, text, icon) = if scroll_top {
+        let (id, text, icon, focus, hidden) = if scroll_top {
             (
                 "timeline-scroll-top",
                 "Scroll to top",
                 "workspace/ArrowUp02Icon.svg",
+                &self.top_focus,
+                &self.calendar_focus,
             )
         } else {
             (
                 "open-calendar",
                 "Open calendar",
                 "workspace/Calendar03Icon.svg",
+                &self.calendar_focus,
+                &self.top_focus,
             )
         };
+        if hidden.is_focused(window) {
+            self.focus.focus(window, cx);
+        }
         let label = crate::i18n::t_resolved(text, cx);
         let button = Button::new(id, ButtonVariant::Outline, &colors)
             .max_w_full()
             .a11y_button(label.text)
             .child(div().min_w_0().truncate().child(label.text))
             .a11y_language(label.locale)
-            .when(scroll_top, |button| {
-                button
-                    .track_focus(&self.top_focus)
-                    .when(self.top_focus.is_focused(window), |button| {
-                        button.border_color(colors.ring)
-                    })
+            .track_focus(focus)
+            .when(focus.is_focused(window), |button| {
+                button.border_color(colors.ring)
             })
             .block_mouse_except_scroll()
             .child(
@@ -1387,7 +1390,7 @@ impl LibraryView {
             })
     }
 
-    fn tab_to_scroll_top(
+    fn tab_to_header(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
@@ -1400,14 +1403,18 @@ impl LibraryView {
             || modifiers.platform
             || modifiers.function
             || self.menu.is_some()
-            || !self.shows_scroll_top()
         {
             return;
         }
-        let next = if self.top_focus.is_focused(window) {
-            self.focus.clone()
+        let header = if self.shows_scroll_top() {
+            &self.top_focus
+        } else {
+            &self.calendar_focus
+        };
+        let next = if header.is_focused(window) {
+            &self.focus
         } else if self.focus.is_focused(window) {
-            self.top_focus.clone()
+            header
         } else {
             return;
         };
@@ -1463,9 +1470,6 @@ impl Render for LibraryView {
         self.step_scroll_to_top(window, cx);
         let colors = theme(window);
         let remaining = self.remaining_scroll();
-        if !self.shows_scroll_top() && self.top_focus.is_focused(window) {
-            self.focus.focus(window, cx);
-        }
         let timeline = div()
             .id("timeline")
             .a11y_group(gpui::Role::List, "Timeline")
@@ -1613,7 +1617,7 @@ impl Render for LibraryView {
             .relative()
             .flex()
             .flex_col()
-            .on_key_down(cx.listener(Self::tab_to_scroll_top))
+            .on_key_down(cx.listener(Self::tab_to_header))
             .child(timeline)
             .child(self.title_band(colors, window, cx))
     }

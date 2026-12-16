@@ -863,7 +863,13 @@ fn the_navigation_keeps_folders_and_settings_and_the_other_pages_open_elsewhere(
     assert_eq!(current_route(&app), Route::Calendar);
     app.press(app.tree().find(Role::Button, "Go home").id);
     assert_eq!(current_route(&app), Route::Home);
-    app.tree().find(Role::Button, "Open calendar");
+    app.focus(app.tree().find(Role::List, "Timeline").id);
+    app.keys(&["tab"]);
+    let tree = app.tree();
+    assert_eq!(tree.focus, tree.find(Role::Button, "Open calendar").id);
+    app.key_press("enter");
+    assert_eq!(current_route(&app), Route::Calendar);
+    app.press(app.tree().find(Role::Button, "Go home").id);
 
     let northwind = |app: &Harness| {
         app.tree()
