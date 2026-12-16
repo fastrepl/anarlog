@@ -1,5 +1,7 @@
+import argparse
+import hashlib
 import json
-import sys
+import re
 from html import escape
 from pathlib import Path
 
@@ -88,10 +90,25 @@ def animate(path, images, beats):
     )
 
 
-def render(recipe, raw, out):
+def compose(background, raw, spec, key):
+    frame = background
+    for source, placement in spec.get("panels", {}).get(key, [(key, {})]):
+        frame = card(frame, raw / f"{source}.png", spec | placement)
+    return frame
+
+
+def render(recipe, raw, out, changelog=None):
     out.mkdir(parents=True, exist_ok=True)
+    if changelog:
+        if not re.fullmatch(r"\d+\.\d+\.\d+\.md", changelog.name):
+            raise ValueError("Expected a stable desktop changelog file")
+        notes = changelog.read_text()
+        (out / "social").mkdir(exist_ok=True)
+        (out / "heroes").mkdir(exist_ok=True)
     snippets, previews = [], []
     for name, spec in json.loads(recipe.read_text()).items():
+        if changelog and notes.count(spec["anchor"]) != 1:
+            raise ValueError(f"{name}: expected one matching passage in {changelog}")
         background = backdrop(spec["height"], spec["colors"])
         still = spec["still"]
         beats = spec.get("beats", [])
@@ -101,27 +118,39 @@ def render(recipe, raw, out):
         for key in dict.fromkeys([still] + [b[0] for b in beats]):
             if key is None:
                 continue
-            frame = background
-            for source, placement in spec.get("panels", {}).get(key, [(key, {})]):
-                frame = card(frame, raw / f"{source}.png", spec | placement)
-            images[key] = frame
+            images[key] = compose(background, raw, spec, key)
         png = out / f"{name}.png"
-        images[still].save(png, optimize=True)
-        files = [png]
+        files = []
+        if not changelog or not beats:
+            images[still].save(png, optimize=True)
+            files.append(png)
         if beats:
             gif = out / f"{name}.gif"
             animate(gif, images, beats)
             files.append(gif)
+        alt = spec["alt"].translate(str.maketrans("‘’“”", "''\"\""))
+        if changelog:
+            hero = files.pop()
+            digest = hashlib.sha256(hero.read_bytes()).hexdigest()[:12]
+            hero = hero.replace(out / "heroes" / f"{name}-{digest}{hero.suffix}")
+            url = f"https://static.anarlog.so/changelog/desktop/{changelog.stem}/{hero.name}"
+            snippets.append(f'## {spec["heading"]}\n\n![{alt}]({url})')
+            social = out / "social" / png.name
+            compose(
+                backdrop(675, spec["colors"]), raw, spec | spec.get("social", {}), still
+            ).save(social, optimize=True)
+            files.extend([hero, social])
+        else:
+            alt = escape(alt, quote=False).replace('"', "&quot;")
+            snippets.append(
+                f'### {spec["heading"]}\n\n```xml\n<Image src="LOOPS_URL_FOR_{files[-1].name}" alt="{alt}" width="600" borderRadius="12" />\n```'
+            )
         for path in files:
             size = path.stat().st_size
-            print(path.name, background.size, size)
-            if size > 4_000_000:
+            with Image.open(path) as im:
+                print(path.relative_to(out), im.size, size)
+            if not changelog and size > 4_000_000:
                 raise ValueError(f"{path}: over Loops upload limit")
-        alt = spec["alt"].translate(str.maketrans("‘’“”", "''\"\""))
-        alt = escape(alt, quote=False).replace('"', "&quot;")
-        snippets.append(
-            f'### {spec["heading"]}\n\n```xml\n<Image src="LOOPS_URL_FOR_{files[-1].name}" alt="{alt}" width="600" borderRadius="12" />\n```'
-        )
         previews.append(
             images[still].resize(
                 (600, background.height // 2), Image.Resampling.LANCZOS
@@ -141,4 +170,9 @@ def render(recipe, raw, out):
 
 
 if __name__ == "__main__":
-    render(*(Path(arg) for arg in sys.argv[1:]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("recipe", type=Path)
+    parser.add_argument("raw", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--changelog", type=Path)
+    render(**vars(parser.parse_args()))
