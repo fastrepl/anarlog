@@ -32,14 +32,18 @@ pub fn remove_derived_recovery_audio(recovery: &std::path::Path) -> std::io::Res
             continue;
         };
         let kind = entry.file_type()?;
-        if kind.is_file() && name.starts_with(CHANNEL_FILE_PREFIX) && name.ends_with(".wav") {
-            std::fs::remove_file(entry.path())?;
-        } else if kind.is_dir() && name.starts_with(".tmp") {
-            std::fs::remove_dir_all(entry.path())?;
-        } else {
-            continue;
+        let result =
+            if kind.is_file() && name.starts_with(CHANNEL_FILE_PREFIX) && name.ends_with(".wav") {
+                std::fs::remove_file(entry.path())
+            } else if kind.is_dir() && name.starts_with(".tmp") {
+                std::fs::remove_dir_all(entry.path())
+            } else {
+                continue;
+            };
+        match result {
+            Ok(()) => removed += 1,
+            Err(error) => tracing::warn!(%error, "could not remove temporary recovery audio"),
         }
-        removed += 1;
     }
     Ok(removed)
 }

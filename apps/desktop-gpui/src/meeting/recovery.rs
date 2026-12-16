@@ -173,6 +173,7 @@ struct ParsedMarker {
     /// The build whose recovery failed in a way trying again can't fix. That build leaves the
     /// recording as it is; another one may have fixed the failure.
     failed_build: Option<String>,
+    notice_pending: bool,
     finished: bool,
     finished_offset: Option<u64>,
 }
@@ -317,6 +318,7 @@ fn parse_marker_row(row: &serde_json::Value) -> Result<ParsedMarker> {
         failed_build: marker["repairFailure"]["appVersion"]
             .as_str()
             .map(str::to_owned),
+        notice_pending: marker["repairFailure"]["noticePending"] == true,
         finished: matches!(
             marker["summaryMode"].as_str(),
             Some("regenerate" | "if_empty" | "refresh")
@@ -674,13 +676,14 @@ pub async fn prepare_startup(runtime: &RuntimeHandle, vault: PathBuf) -> Result<
         .collect())
 }
 
-pub async fn recover_sessions(
+#[cfg(test)]
+pub async fn recover_startup(
     runtime: &RuntimeHandle,
     vault: PathBuf,
     activities: Activities,
     resolver: RecoveryResolver,
-    sessions: Vec<SessionId>,
 ) -> Result<Vec<InterruptedCapture>> {
+    let sessions = prepare_startup(runtime, vault.clone()).await?;
     let mut reports = Vec::new();
     for session in sessions {
         if let Some(report) = recover_session(
@@ -698,20 +701,6 @@ pub async fn recover_sessions(
     Ok(reports)
 }
 
-#[cfg(test)]
-pub async fn recover_startup(
-    runtime: &RuntimeHandle,
-    vault: PathBuf,
-    activities: Activities,
-    resolver: RecoveryResolver,
-) -> Result<Vec<InterruptedCapture>> {
-    let sessions = prepare_startup(runtime, vault.clone()).await?;
-    recover_sessions(runtime, vault, activities, resolver, sessions).await
-}
-
-/// Resumes interrupted-capture recovery for one session after it becomes accessible (for example
-/// once a locked note is revealed). Returns `Ok(None)` if no marker exists, the note is still
-/// locked/orphaned, or another capture/upload/recovery activity already holds the session.
 pub async fn recover_session(
     runtime: &RuntimeHandle,
     vault: PathBuf,
@@ -719,11 +708,7 @@ pub async fn recover_session(
     resolver: RecoveryResolver,
     session: SessionId,
 ) -> Result<Option<InterruptedCapture>> {
-    let _lease = match activities.acquire(session.clone()) {
-        Ok(lease) => lease,
-        Err(ServiceError::Busy) => return Ok(None),
-        Err(error) => return Err(error),
-    };
+    let _lease = activities.acquire_for_recovery(&session).await?;
     let key = format!("capture_lifecycle_pending:{}", session.0);
     let rows = runtime
         .submit(move |services| async move {
@@ -776,6 +761,7 @@ async fn recover_marker_row(
         untranscribed,
         earliest,
         failed_build,
+        notice_pending,
         finished,
         finished_offset,
         ..
@@ -927,6 +913,16 @@ async fn recover_marker_row(
         }
     }
     if failed_build.as_deref() == Some(crate::platform::package::VERSION) {
+        if notice_pending {
+            return Ok(Some(InterruptedCapture {
+                session,
+                transcript,
+                title: string(&row, "title")?.to_owned().into(),
+                retained,
+                retries_next_launch: false,
+                result: Err(failure("The previous transcription attempt failed.")),
+            }));
+        }
         tracing::info!(
             session_id = %session.0,
             "leaving interrupted capture that this build can't recover"
@@ -1421,7 +1417,11 @@ async fn record_repair_failure(
         format!("capture_lifecycle_pending:{}", session.0),
         transcript.clone(),
     );
-    let failed = json!({"code": kind.as_str(), "appVersion": crate::platform::package::VERSION});
+    let failed = json!({
+        "code": kind.as_str(),
+        "appVersion": crate::platform::package::VERSION,
+        "noticePending": true,
+    });
     let recorded = async {
         runtime
             .submit(move |services| async move {
@@ -1448,6 +1448,38 @@ async fn record_repair_failure(
         );
     }
     recorded.is_ok()
+}
+
+pub async fn acknowledge_notice(
+    runtime: &RuntimeHandle,
+    activities: &Activities,
+    session: SessionId,
+    transcript: Arc<str>,
+) -> Result<()> {
+    let activity = activities.acquire(session.clone())?;
+    runtime
+        .submit(move |services| async move {
+            let _activity = activity;
+            services
+                .executor
+                .execute_transaction(vec![statement(
+                    "UPDATE app_settings SET value_json = json_remove(value_json, '$.repairFailure.noticePending') \
+                     WHERE id = ? AND json_valid(value_json) AND json_extract(value_json, '$.transcriptId') = ? \
+                     AND json_extract(value_json, '$.repairFailure.appVersion') = ? \
+                     AND json_extract(value_json, '$.repairFailure.noticePending') = 1",
+                    vec![
+                        json!(format!("capture_lifecycle_pending:{}", session.0)),
+                        json!(transcript),
+                        json!(crate::platform::package::VERSION),
+                    ],
+                    None,
+                )])
+                .await
+                .map_err(failure)?;
+            Ok(())
+        })?
+        .receive()
+        .await
 }
 
 async fn archived_ms(vault: &Path, session: &SessionId, directory: &Path) -> Result<Option<u64>> {

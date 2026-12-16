@@ -675,7 +675,7 @@ impl ApplicationView {
                             cx,
                         );
                     }
-                    this.recover_interrupted(interrupted, cx);
+                    lock::recover_interrupted(this.runtime.clone(), interrupted, cx);
                     lock::resume_deferred_recoveries(cx);
                 }
                 Err(error) => {
@@ -1635,56 +1635,6 @@ impl ApplicationView {
                     break;
                 }
             }
-        })
-        .detach();
-    }
-
-    fn recover_interrupted(&mut self, sessions: Vec<SessionId>, cx: &mut Context<Self>) {
-        let (Some(services), Some(native)) = (&self.services, &self.native) else {
-            return;
-        };
-        if sessions.is_empty() {
-            return;
-        }
-        let vault = services.vault.clone();
-        let activities = services.capture.activities.clone();
-        let (work, work_vault, work_activities, resolver) = (
-            self.runtime.clone(),
-            vault.clone(),
-            activities.clone(),
-            native.providers.recovery_resolver(),
-        );
-        let reply = self.runtime.service(move |services| async move {
-            tokio::select! {
-                _ = services.shutdown_requested.cancelled() => Ok(Vec::new()),
-                reports = recovery::recover_sessions(&work, work_vault, work_activities, resolver, sessions) => reports,
-            }
-        });
-        cx.spawn(async move |this, cx| {
-            let result = match reply {
-                Ok(reply) => reply.receive().await,
-                Err(error) => Err(error),
-            };
-            let _ = this.update(cx, |this, cx| match result {
-                Ok(reports) => {
-                    for capture in reports.into_iter().filter(|report| report.result.is_err()) {
-                        lock::offer_discard_if_open(
-                            this.runtime.clone(),
-                            vault.clone(),
-                            activities.clone(),
-                            capture,
-                            cx,
-                        );
-                    }
-                }
-                Err(error) => {
-                    tracing::error!(%error, "interrupted capture recovery failed");
-                    this.status(
-                        &format!("Interrupted recording recovery failed: {error}"),
-                        cx,
-                    );
-                }
-            });
         })
         .detach();
     }

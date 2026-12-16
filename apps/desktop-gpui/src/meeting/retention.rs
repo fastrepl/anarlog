@@ -32,6 +32,7 @@ impl SessionAudioLocks {
 pub struct Activities {
     state: Arc<Mutex<ActivityState>>,
     audio_locks: SessionAudioLocks,
+    released: Arc<tokio::sync::Notify>,
 }
 
 #[derive(Default)]
@@ -87,6 +88,16 @@ impl Activities {
             session,
         })
     }
+
+    pub(super) async fn acquire_for_recovery(&self, session: &SessionId) -> Result<Activity> {
+        loop {
+            let released = self.released.notified();
+            match self.acquire(session.clone()) {
+                Err(ServiceError::Busy) => released.await,
+                result => return result,
+            }
+        }
+    }
 }
 
 impl Activity {
@@ -102,6 +113,7 @@ impl Drop for Freeze {
             .lock()
             .unwrap_or_else(|poison| poison.into_inner())
             .frozen = false;
+        self.0.released.notify_waiters();
     }
 }
 
@@ -113,6 +125,7 @@ impl Drop for Activity {
             .unwrap_or_else(|poison| poison.into_inner())
             .sessions
             .remove(&self.session);
+        self.registry.released.notify_waiters();
     }
 }
 

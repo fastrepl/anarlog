@@ -4625,19 +4625,54 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
             )
             .await;
         let launch = async || {
-            super::recovery::recover_startup(
+            let reports = super::recovery::recover_startup(
                 &fixture.runtime,
                 fixture.directory.clone(),
                 Activities::default(),
                 fixture.providers(&server.url).recovery_resolver(),
             )
             .await
-            .unwrap()
-            .iter()
-            .filter(|report| report.result.is_err())
-            .map(|report| report.retries_next_launch)
-            .collect::<Vec<_>>()
+            .unwrap();
+            for report in reports.iter().filter(|report| !report.retries_next_launch) {
+                super::recovery::acknowledge_notice(
+                    &fixture.runtime,
+                    &Activities::default(),
+                    report.session.clone(),
+                    report.transcript.clone(),
+                )
+                .await
+                .unwrap();
+            }
+            reports
+                .iter()
+                .filter(|report| report.result.is_err())
+                .map(|report| report.retries_next_launch)
+                .collect::<Vec<_>>()
         };
+
+        if !retryable {
+            let undelivered = super::recovery::recover_session(
+                &fixture.runtime,
+                fixture.directory.clone(),
+                Activities::default(),
+                fixture.providers(&server.url).recovery_resolver(),
+                fixture.session.clone(),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(undelivered.result.is_err());
+            assert!(!undelivered.retries_next_launch);
+            drop(undelivered);
+            fixture
+                .sql(
+                    "UPDATE sessions SET locked = 1 WHERE id = ?",
+                    vec![json!(fixture.session)],
+                )
+                .await;
+            assert!(launch().await.is_empty());
+            super::access::open(&fixture.session.0);
+        }
 
         // Each failed report is a toast, saying whether the next launch retries.
         let toasts = [launch().await, launch().await];
@@ -4673,6 +4708,7 @@ async fn non_retryable_repair_failure_is_not_retried_on_next_launch() {
                 .await;
             assert_eq!(launch().await, [false]);
             assert_eq!(requests.load(Ordering::SeqCst), 2);
+            super::access::close(&fixture.session.0);
         }
         fixture.close().await;
     }
@@ -7039,6 +7075,24 @@ fn activity_exclusion_and_path_provenance() {
             .is_err()
         );
     }
+}
+
+#[tokio::test]
+async fn interrupted_recording_waits_for_the_note_and_paused_writers() {
+    let activities = Activities::default();
+    let session = SessionId("interrupted".into());
+    let freeze = activities.freeze().unwrap();
+    let waiting = activities.acquire_for_recovery(&session);
+    tokio::pin!(waiting);
+    assert!(futures::poll!(&mut waiting).is_pending());
+    drop(freeze);
+    let upload = activities.acquire(session.clone()).unwrap();
+    assert!(futures::poll!(&mut waiting).is_pending());
+    drop(upload);
+    assert!(matches!(
+        futures::poll!(&mut waiting),
+        std::task::Poll::Ready(Ok(_))
+    ));
 }
 
 struct FixtureProvider(Arc<AtomicBool>);
