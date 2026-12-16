@@ -13,6 +13,21 @@
 # No secrets, no signing; it uploads only screenshots, UI trees, folder listings and logs.
 name: diag_windows_recovery
 on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        type: string
+        description: desktop_cd run with the Windows installer
+        required: true
+      channel:
+        type: choice
+        options: [stable, staging]
+        default: stable
+        required: true
+      version:
+        type: string
+        description: Expected installer version
+        required: true
   push:
     branches: [diag/recovery-hang-windows]
     paths: [.github/workflows/diag_windows_recovery.yaml, .github/diag/recovery-windows/**]
@@ -29,7 +44,17 @@ jobs:
           persist-credentials: false
           sparse-checkout: .github/diag/recovery-windows
       - id: read
-        run: echo "targets=$(jq -c . .github/diag/recovery-windows/targets.json)" >> "$GITHUB_OUTPUT"
+        env:
+          RUN_ID: ${{ inputs.run_id }}
+          CHANNEL: ${{ inputs.channel }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            targets=$(jq -cn '[{side:"rc", run_id:env.RUN_ID, channel:env.CHANNEL, version:env.VERSION, expect:"pass"}]')
+          else
+            targets=$(jq -c . .github/diag/recovery-windows/targets.json)
+          fi
+          echo "targets=$targets" >> "$GITHUB_OUTPUT"
   repro:
     needs: plan
     name: repro (${{ matrix.side }})

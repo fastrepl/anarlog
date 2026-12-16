@@ -1,4 +1,3 @@
 [
-  { "side": "control", "ref": "b1fab836909b55b4b5067545138e369bc303015c", "expect": "fail" },
-  { "side": "menu", "ref": "7a7f52382a7296fdc685565f8170f756fef2dfb5", "script": "menu", "expect": "pass" }
+  { "side": "fix", "ref": "ee6a8c34086415c19650a4a7a59e345bbb0e58c2", "expect": "pass" }
 ]
