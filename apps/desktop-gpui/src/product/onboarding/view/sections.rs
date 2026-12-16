@@ -1101,7 +1101,7 @@ impl OnboardingView {
                     .font_weight(crate::ui::theme::MEDIUM)
                     .text_color(text_color)
                     .cursor_pointer()
-                    .map(|button| {
+                    .when(!self.state.signing_in, |button| {
                         if signed_in {
                             button.hover(move |style| style.bg(primary_foreground.opacity(0.1)))
                         } else {
