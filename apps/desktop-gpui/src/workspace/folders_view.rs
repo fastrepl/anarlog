@@ -32,6 +32,7 @@ use crate::{
 pub enum FoldersEvent {
     Back,
     SignIn,
+    HasFolders(bool),
     Navigate(crate::workspace::navigation::Route),
 }
 
@@ -194,6 +195,9 @@ impl FoldersView {
     }
 
     fn apply_library(&mut self, library: Library, cx: &mut Context<Self>) {
+        if library.paths.is_empty() != self.library.paths.is_empty() {
+            cx.emit(FoldersEvent::HasFolders(!library.paths.is_empty()));
+        }
         self.icon_overrides
             .retain(|path, icon| library.icon(path) != *icon);
         self.library = Arc::new(library);
@@ -592,7 +596,7 @@ impl FoldersView {
         );
     }
 
-    fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| TextInput::new("", cx).inline());
         let subscription = cx.subscribe(&input, |this, _, event, cx| match event {
             InputEvent::Submitted => this.submit_create(cx),
@@ -633,7 +637,9 @@ impl FoldersView {
                 match result {
                     Ok(path) => {
                         this.dialog = None;
-                        this.select(path, cx);
+                        if this.route.is_none() {
+                            this.select(path, cx);
+                        }
                     }
                     Err(_) => {
                         if let Some(Dialog::Create { error, .. }) = &mut this.dialog {
@@ -1111,6 +1117,16 @@ impl FoldersView {
             .into_any_element()
     }
 
+    pub(super) fn creating(&self) -> bool {
+        matches!(self.dialog, Some(Dialog::Create { .. }))
+    }
+
+    pub(super) fn modal(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.dialog
+            .as_ref()
+            .map(|dialog| list::modal(window, self.render_dialog(dialog, window, cx)))
+    }
+
     fn render_dialog(
         &self,
         dialog: &Dialog,
@@ -1291,9 +1307,7 @@ impl Render for FoldersView {
                         .child(self.message.clone()),
                 )
             })
-            .when_some(self.dialog.as_ref(), |view, dialog| {
-                view.child(list::modal(window, self.render_dialog(dialog, window, cx)))
-            })
+            .children(self.modal(window, cx))
             .when_some(self.sharing.as_ref(), |view, (dialog, _)| {
                 view.child(list::modal(window, dialog.clone().into_any_element()))
             })

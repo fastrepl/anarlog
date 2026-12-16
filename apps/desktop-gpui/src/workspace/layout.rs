@@ -290,6 +290,7 @@ impl Render for WorkspaceView {
             .map(|tab| tab.route.clone())
             .unwrap_or(Route::Home);
         let layout_route = route.clone();
+        let creating_folder = self.folders.read(cx).creating();
         let layout_sidebar = self.sidebar.clone();
         let chat_width = crate::chat::reserved_width(&self.chat, window, cx);
         let entity = cx.entity().downgrade();
@@ -534,6 +535,7 @@ impl Render for WorkspaceView {
             .track_focus(&self.focus)
             .when(
                 self.confirm_delete.is_none()
+                    && !creating_folder
                     && !crate::ui::a11y::is_window_input_blocked(window, cx),
                 |view| view.key_context(KEY_CONTEXT),
             )
@@ -650,6 +652,15 @@ impl Render for WorkspaceView {
                         window,
                         self.delete_confirmation(count, window, cx),
                     ))
+                },
+            )
+            .when(
+                creating_folder && !matches!(route, Route::Folder(_) | Route::Folders),
+                |view| {
+                    view.children(
+                        self.folders
+                            .update(cx, |folders, cx| folders.modal(window, cx)),
+                    )
                 },
             )
             .when(self.picker_open, |view| {

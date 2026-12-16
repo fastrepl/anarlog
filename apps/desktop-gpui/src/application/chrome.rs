@@ -757,7 +757,7 @@ mod tests {
         cx.read(|cx| {
             let app = app.read(cx);
             assert!(
-                !app.workspace.read(cx).sidebar_expanded(),
+                app.workspace.read(cx).sidebar_expanded(),
                 "the shortcut ran"
             );
             assert_eq!(app.chrome.menu, None, "and closed the menu");

@@ -156,6 +156,28 @@ impl WorkspaceView {
         matches!(route, Route::Settings(_)) || !route.custom_sidebar()
     }
 
+    fn new_folder_button(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let label = crate::i18n::t_resolved("New folder", cx);
+        chrome_button(
+            "sidebar-new-folder",
+            "workspace/FolderAddIcon.svg",
+            theme(window),
+        )
+        .flex_shrink_0()
+        .a11y_button(label.text)
+        .a11y_language(label.locale)
+        .tooltip(crate::ui::components::tooltip(label.text))
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.folders
+                .update(cx, |folders, cx| folders.open_create(window, cx));
+            cx.notify();
+        }))
+    }
+
     pub(super) fn top_row(
         &self,
         with_control: bool,
@@ -181,7 +203,11 @@ impl WorkspaceView {
                 .when(with_control, |row| {
                     row.child(self.toolbar_leading(window, cx))
                 })
-                .child(crate::platform::windows::title_area()),
+                .child(crate::platform::windows::title_area())
+                .when(
+                    with_control && self.sidebar.expanded && !self.current_route().custom_sidebar(),
+                    |row| row.pr_1().child(self.new_folder_button(window, cx)),
+                ),
         )
     }
 
@@ -202,6 +228,19 @@ impl WorkspaceView {
             .min_h_0()
             .flex()
             .flex_col()
+            .when(
+                !cfg!(target_os = "macos") && !route.custom_sidebar(),
+                |view| {
+                    view.child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .pt_1()
+                            .pr_1()
+                            .child(self.new_folder_button(window, cx)),
+                    )
+                },
+            )
             .child(
                 div()
                     .id("navigation-destinations")

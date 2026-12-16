@@ -450,6 +450,22 @@ impl Default for SidebarState {
 }
 
 impl SidebarState {
+    pub(super) fn empty() -> Self {
+        Self {
+            expanded: false,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn set_library_expanded(&mut self, expanded: bool) {
+        if let Some(saved) = &mut self.saved_expanded {
+            *saved = expanded;
+        } else {
+            self.expanded = expanded;
+            self.note_body_width = None;
+        }
+    }
+
     pub fn layout(&mut self, width: f32, route: &Route) -> Option<f32> {
         self.resize_container(width);
         if !matches!(

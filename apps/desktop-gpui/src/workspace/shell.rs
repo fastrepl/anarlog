@@ -48,6 +48,7 @@ pub enum WorkspaceAction {
 }
 
 pub(crate) const KEY_CONTEXT: &str = "Workspace";
+const SIDEBAR_EXPANDED: &str = "sidebar_expanded";
 
 gpui::actions!(
     workspace,
@@ -85,6 +86,8 @@ pub struct WorkspaceView {
     pub(super) automations: Entity<AutomationsView>,
     pub(super) navigation: Navigation,
     pub(super) sidebar: SidebarState,
+    sidebar_choice: Option<bool>,
+    sidebar_load: Option<Task<()>>,
     pub(super) query: LibraryQuery,
     pub(super) page: Option<Arc<LibraryPage>>,
     generation: Generation,
@@ -241,7 +244,65 @@ impl WorkspaceView {
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
         self.sidebar.toggle();
+        let route = self.current_route();
+        if !route.custom_sidebar() && !route.note() {
+            self.sidebar_choice = Some(self.sidebar.expanded);
+            if self.ready {
+                self.save_sidebar(self.sidebar.expanded, cx);
+            }
+        }
         cx.notify();
+    }
+
+    pub(crate) fn restore_sidebar(&mut self, cx: &mut Context<Self>) {
+        let should_open = self
+            .sidebar_choice
+            .unwrap_or_else(|| !self.folders.read(cx).library().paths.is_empty());
+        if should_open && !self.sidebar.expanded {
+            self.sidebar.toggle();
+            cx.notify();
+        }
+    }
+
+    fn save_sidebar(&self, expanded: bool, cx: &App) {
+        let setting = crate::product::local::data::setting(SIDEBAR_EXPANDED, expanded.into());
+        let write = self.runtime.submit(move |services| async move {
+            services
+                .executor
+                .execute_transaction(vec![setting])
+                .await
+                .map_err(super::mutations::failure)
+        });
+        cx.background_executor()
+            .spawn(async move {
+                crate::log_err!(async { write?.receive().await }.await);
+            })
+            .detach();
+    }
+
+    fn watch_folders(&mut self, cx: &mut Context<Self>) {
+        if let Some(expanded) = self.sidebar_choice {
+            self.save_sidebar(expanded, cx);
+            self.folders.update(cx, |folders, cx| folders.watch(cx));
+            return;
+        }
+        let runtime = self.runtime.clone();
+        self.sidebar_load = Some(cx.spawn(async move |this, cx| {
+            let choice = crate::log_err!(
+                crate::product::local::data::setting_value(&runtime, SIDEBAR_EXPANDED.into()).await
+            )
+            .flatten();
+            let _ = this.update(cx, |this, cx| {
+                if this.sidebar_choice.is_none()
+                    && let Some(serde_json::Value::Bool(expanded)) = choice
+                {
+                    this.sidebar_choice = Some(expanded);
+                    this.sidebar.set_library_expanded(expanded);
+                    cx.notify();
+                }
+                this.folders.update(cx, |folders, cx| folders.watch(cx));
+            });
+        }));
     }
 
     pub fn sidebar_expanded(&self) -> bool {
@@ -380,6 +441,12 @@ impl WorkspaceView {
                 }
             });
         let folders_subscription = cx.subscribe(&folders, |this, _, event, cx| match event {
+            FoldersEvent::HasFolders(has_folders) => {
+                if this.sidebar_choice.is_none() {
+                    this.sidebar.set_library_expanded(*has_folders);
+                    cx.notify();
+                }
+            }
             FoldersEvent::Back => this.leave_overlay(cx),
             FoldersEvent::SignIn => cx.emit(WorkspaceEvent::Product(ProductRoute::Account)),
             FoldersEvent::Navigate(route) => {
@@ -555,7 +622,7 @@ impl WorkspaceView {
                     this.picker.update(cx, |picker, cx| picker.load(cx));
                     this.watch(cx);
                     this.watch_events(cx);
-                    this.folders.update(cx, |folders, cx| folders.watch(cx));
+                    this.watch_folders(cx);
                     this.watch_star_prompt(cx);
                     this.tick(cx);
                 }
@@ -583,7 +650,9 @@ impl WorkspaceView {
             chat,
             automations,
             navigation,
-            sidebar: SidebarState::default(),
+            sidebar: SidebarState::empty(),
+            sidebar_choice: None,
+            sidebar_load: None,
             query: startup_query(),
             page: first_page,
             generation: Generation::default(),
@@ -1917,6 +1986,40 @@ mod tests {
     }
 
     #[gpui::test]
+    fn explicit_sidebar_choices_survive_relaunch_and_the_first_folder(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use futures::executor::block_on;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        workspace.update(window, |view, cx| view.toggle_sidebar(cx));
+        block_on(runtime.shutdown()).unwrap();
+
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        settle(window, |cx| {
+            workspace.read_with(cx, |view, _| view.sidebar_expanded())
+        });
+        workspace.update(window, |view, cx| view.toggle_sidebar(cx));
+        block_on(
+            crate::workspace::folders::create(&runtime, "Research".into())
+                .unwrap()
+                .receive(),
+        )
+        .unwrap();
+        let loaded =
+            |view: &WorkspaceView, cx: &App| !view.folders.read(cx).library().paths.is_empty();
+        settle(window, |cx| workspace.read_with(cx, loaded));
+        assert!(!workspace.read_with(window, |view, _| view.sidebar_expanded()));
+        block_on(runtime.shutdown()).unwrap();
+
+        let (runtime, workspace, _, window) = shortcut_workspace(cx, directory.path());
+        settle(window, |cx| workspace.read_with(cx, loaded));
+        assert!(!workspace.read_with(window, |view, _| view.sidebar_expanded()));
+        block_on(runtime.shutdown()).unwrap();
+    }
+
+    #[gpui::test]
     fn each_workspace_shortcut_runs_its_action(cx: &mut gpui::TestAppContext) {
         type Ran = fn(&WorkspaceView, bool, &App) -> bool;
         let rows: [(&str, Ran); 8] = [
@@ -1932,7 +2035,7 @@ mod tests {
                 workspace.current_route() == Route::settings("app")
             }),
             ("secondary-\\", |workspace, _, _| {
-                !workspace.sidebar_expanded()
+                workspace.sidebar_expanded()
             }),
             ("secondary-[", |workspace, _, _| {
                 workspace.current_route() == Route::settings("app")
@@ -1944,7 +2047,7 @@ mod tests {
         for (keys, ran) in rows {
             let directory = tempfile::tempdir().unwrap();
             let (runtime, workspace, started, cx) = shortcut_workspace(cx, directory.path());
-            assert!(workspace.read_with(cx, |workspace, _| workspace.sidebar_expanded()));
+            assert!(!workspace.read_with(cx, |workspace, _| workspace.sidebar_expanded()));
             assert_eq!(
                 workspace.read_with(cx, |w, _| w.current_route()),
                 Route::Home
