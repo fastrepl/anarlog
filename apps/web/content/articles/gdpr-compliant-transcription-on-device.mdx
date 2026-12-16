@@ -161,7 +161,7 @@ IT can drop `managed_settings.json` in the same directory as `app.db`. Every key
 
 The [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) includes a "fully local" recipe: Soniqo Parakeet Streaming, Ollama, `audio_retention` `none`, Cloud Sync off, telemetry off, crash reporting off. `none` still requires a live-streaming STT model, so that recipe uses Parakeet Streaming, not Batch and not On-device file.
 
-The laptop path is local SQLite, local models, OS disk encryption, and your own notice and retention policy. [Data, privacy, and retention](https://docs.anarlog.so/data-and-privacy) and [Managed deployment](https://docs.anarlog.so/enterprise/managed-deployment) list what that file can lock: telemetry, crash reporting, Cloud Sync, Transcription and Intelligence providers and custom endpoints, `audio_retention`, and `save_recordings`. The [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) is explicit that note sharing and Cloud API & Connectors are outside managed policy and can create server-side copies while signed in. Avoid those two, or stay signed out.
+The laptop path is local SQLite, local models, OS disk encryption, and your own notice and retention policy. [Data, privacy, and retention](https://docs.anarlog.so/data-and-privacy) and [Managed deployment](https://docs.anarlog.so/enterprise/managed-deployment) list what that file can lock: telemetry, crash reporting, Cloud Sync, Transcription and Intelligence providers and custom endpoints, `audio_retention`, and `save_recordings`. A locked Custom STT base URL has to be `https://`. Loopback `http://` Custom URLs, which Settings can accept for a same-machine server, fail validation and stop the app. To lock a Deepgram-compatible gateway, set `current_stt_provider` to `custom` with `ai_provider:stt:custom`; `deepgram` is not an allowed value for that key. The [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) is explicit that note sharing and Cloud API & Connectors are outside managed policy and can create server-side copies while signed in. Avoid those two, or stay signed out.
 
 ## What should a DPO check before calling a path "laptop-only"?
 
@@ -185,7 +185,7 @@ Use this as a review list, not as a finding:
 
 **If summaries run in the cloud, is the audio still "on the laptop"?** The audio can be, if STT is local. The transcript text is not. The hosted Intelligence endpoint is given that text so it can write the recap. Call that what it is.
 
-**Can a Windows or Linux fleet keep audio on the laptop with Anarlog's built-in models?** The live built-in models (Soniqo, Apple Speech) need an Apple Silicon Mac. For Windows and Linux fleets the documented local path is a Deepgram-compatible server on the machine or LAN. A BYOK EU provider means audio leaves the laptop.
+**Can a Windows or Linux fleet keep audio on the laptop with Anarlog's built-in models?** The live built-in models (Soniqo, Apple Speech) need an Apple Silicon Mac. For Windows and Linux fleets the documented local path is a Deepgram-compatible server. Run it on the same PC if the audio must stay on that laptop. A server on another LAN machine still receives the audio. A BYOK EU provider means audio leaves the laptop.
 
 **Do transcripts disappear when audio retention hits Don't save?** No. The recording goes. The note and transcript stay until someone deletes them. Write transcript retention into policy.
 
