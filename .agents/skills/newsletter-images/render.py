@@ -58,7 +58,10 @@ def pointer():
 def animate(path, images, beats):
     cursor = pointer()
     frames, durations = [], []
-    palette = next(iter(images.values())).quantize(255)
+    cover = images[beats[0][0]]
+    palette = cover.quantize(231)
+    accents = cover.quantize(24, method=Image.Quantize.MAXCOVERAGE)
+    palette.putpalette(palette.getpalette() + accents.getpalette())
     for index, (source, hold, x, y) in enumerate(beats):
         target, _, nx, ny = beats[(index + 1) % len(beats)]
         fade = source is None or target is None
@@ -94,10 +97,14 @@ def render(recipe, raw, out):
         beats = spec.get("beats", [])
         if beats and beats[0][0] != still:
             raise ValueError(f"{name}: start the GIF on the still")
-        images = {
-            key: card(background, raw / f"{key}.png", spec) if key else background
-            for key in dict.fromkeys([still] + [b[0] for b in beats])
-        }
+        images = {None: background}
+        for key in dict.fromkeys([still] + [b[0] for b in beats]):
+            if key is None:
+                continue
+            frame = background
+            for source, placement in spec.get("panels", {}).get(key, [(key, {})]):
+                frame = card(frame, raw / f"{source}.png", spec | placement)
+            images[key] = frame
         png = out / f"{name}.png"
         images[still].save(png, optimize=True)
         files = [png]
@@ -110,7 +117,8 @@ def render(recipe, raw, out):
             print(path.name, background.size, size)
             if size > 4_000_000:
                 raise ValueError(f"{path}: over Loops upload limit")
-        alt = escape(spec["alt"], quote=True)
+        alt = spec["alt"].translate(str.maketrans("‘’“”", "''\"\""))
+        alt = escape(alt, quote=False).replace('"', "&quot;")
         snippets.append(
             f'### {spec["heading"]}\n\n```xml\n<Image src="LOOPS_URL_FOR_{files[-1].name}" alt="{alt}" width="600" borderRadius="12" />\n```'
         )

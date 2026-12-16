@@ -1,7 +1,7 @@
 {
   "updates": {
     "heading": "Updates that stay out of your way",
-    "alt": "Anarlog 2.0.16 is ready to install, with options to restart now or choose Later.",
+    "alt": "Anarlog 2.0.17 is ready to install, with options to restart now or choose Later.",
     "still": "toast",
     "crop": [1151, 931, 634, 234],
     "width": 960,
@@ -17,7 +17,7 @@
   },
   "home": {
     "heading": "A simpler Home and sidebar",
-    "alt": "Home shows upcoming meetings above yesterday’s notes, with folders in the sidebar.",
+    "alt": "Home shows upcoming meetings above yesterday's notes, with folders in the sidebar.",
     "still": "home",
     "crop": [0, 81, 1220, 660],
     "width": 1300,
@@ -28,16 +28,31 @@
   },
   "recording": {
     "heading": "Recording that keeps going",
-    "alt": "A saved recording without a transcript offers Transcribe now, Open Settings or Upload transcript.",
-    "still": "audio",
-    "crop": [448, 533, 924, 435],
-    "width": 943,
+    "alt": "Stop the Design review recording, then press Record in Studio standup while the first recording saves.",
+    "still": "handoff",
+    "crop": [0, 81, 1060, 99],
+    "width": 1000,
     "height": 540,
-    "colors": ["#ffc8c6", "#fff4d8", "#ee91ae"]
+    "radius": 23,
+    "colors": ["#ffc8c6", "#fff4d8", "#ee91ae"],
+    "panels": {
+      "handoff": [["first", { "left": 60, "top": 128 }], ["record", { "left": 140, "top": 301 }]],
+      "finishing": [["saving", { "left": 60, "top": 128 }], ["record", { "left": 140, "top": 301 }]],
+      "started": [["saving", { "left": 60, "top": 128 }], ["second", { "left": 140, "top": 301 }]]
+    },
+    "beats": [
+      ["handoff", 920, 782, 235],
+      ["handoff", 200, 933, 183],
+      ["finishing", 160, 933, 183],
+      ["finishing", 230, 1017, 356],
+      ["started", 750, 1017, 356],
+      ["started", 1250, 830, 418],
+      [null, 150, 790, 296]
+    ]
   },
   "people": {
     "heading": "Find notes by who was there",
-    "alt": "Searching for “pip” finds Pip Example under People and two notes from meetings they attended.",
+    "alt": "Searching for 'pip' finds Pip Example under People and two notes from meetings they attended.",
     "still": "pip",
     "crop": [438, 264, 952, 508],
     "width": 986,
@@ -56,10 +71,10 @@
   },
   "privacy": {
     "heading": "Privacy and control",
-    "alt": "Cloud Sync setup explains that a recovery key encrypts synced notes before they leave the device.",
-    "still": "setup",
-    "crop": [595, 277, 630, 327],
-    "width": 842,
+    "alt": "A palette image and Print brief.txt both show 'Syncing...' as Cloud Sync backs up the note's attachments.",
+    "still": "backup",
+    "crop": [0, 170, 1060, 444],
+    "width": 1010,
     "height": 540,
     "colors": ["#a4e8dc", "#effbd3", "#58bfc5"]
   }
