@@ -683,6 +683,18 @@ pub(crate) use win32::{
     prepare_floating_panel, raise_floating_panel, resize_floating_panel, show_floating_panel,
 };
 
+#[cfg(any(windows, test))]
+fn fit_floating_panel(
+    (x, y): (i32, i32),
+    size: gpui::Size<gpui::DevicePixels>,
+    [left, top, right, bottom]: [i32; 4],
+) -> (i32, i32) {
+    (
+        x.min(right - size.width.0).max(left),
+        y.min(bottom - size.height.0).max(top),
+    )
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use std::cell::RefCell;
@@ -1189,6 +1201,22 @@ mod win32 {
         Ok(HWND(handle.hwnd.get() as *mut _))
     }
 
+    fn panel_origin(
+        monitor: HMONITOR,
+        origin: (i32, i32),
+        size: gpui::Size<gpui::DevicePixels>,
+    ) -> (i32, i32) {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if !unsafe { GetMonitorInfoW(monitor, &mut info) }.as_bool() {
+            return origin;
+        }
+        let work = info.rcWork;
+        super::fit_floating_panel(origin, size, [work.left, work.top, work.right, work.bottom])
+    }
+
     pub(crate) fn prepare_floating_panel(
         native: HWND,
         bounds: gpui::Bounds<Pixels>,
@@ -1196,12 +1224,17 @@ mod win32 {
     ) -> windows::core::Result<()> {
         unsafe {
             let mut dpi = GetDpiForWindow(native);
-            if let Some(display) = display {
+            let monitor = if let Some(display) = display {
                 let monitor = HMONITOR(u64::from(display) as _);
                 let mut dpi_y = 0;
                 GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y)?;
-            }
+                monitor
+            } else {
+                MonitorFromWindow(native, MONITOR_DEFAULTTONEAREST)
+            };
             let bounds = bounds.to_device_pixels(dpi as f32 / 96.);
+            let (left, top) =
+                panel_origin(monitor, (bounds.origin.x.0, bounds.origin.y.0), bounds.size);
             let style = GetWindowLongPtrW(native, GWL_STYLE);
             SetWindowLongPtrW(
                 native,
@@ -1211,8 +1244,8 @@ mod win32 {
             SetWindowPos(
                 native,
                 Some(HWND_TOPMOST),
-                bounds.origin.x.0,
-                bounds.origin.y.0,
+                left,
+                top,
                 bounds.size.width.0,
                 bounds.size.height.0,
                 SWP_FRAMECHANGED | SWP_NOACTIVATE,
@@ -1249,18 +1282,10 @@ mod win32 {
             if GetWindowRect(native, &mut rect).is_err() {
                 return;
             }
-            let mut left = rect.left + (rect.right - rect.left - size.width.0) / 2;
-            let mut top = rect.bottom - size.height.0;
+            let left = rect.left + (rect.right - rect.left - size.width.0) / 2;
+            let top = rect.bottom - size.height.0;
             let monitor = MonitorFromWindow(native, MONITOR_DEFAULTTONEAREST);
-            let mut info = MONITORINFO {
-                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                ..Default::default()
-            };
-            if GetMonitorInfoW(monitor, &mut info).as_bool() {
-                let work = info.rcWork;
-                left = left.min(work.right - size.width.0).max(work.left);
-                top = top.min(work.bottom - size.height.0).max(work.top);
-            }
+            let (left, top) = panel_origin(monitor, (left, top), size);
             if let Err(error) = SetWindowPos(
                 native,
                 None,
@@ -3113,6 +3138,17 @@ mod tests {
         }
         drop(superview);
         drop(s_state);
+    }
+
+    #[test]
+    fn restored_recording_controls_stay_visible_after_a_display_shrinks() {
+        let bar = size(px(108.), px(67.)).to_device_pixels(1.25);
+        let saved = (1852, 2045);
+        assert_eq!(fit_floating_panel(saved, bar, [0, 0, 3840, 2140]), saved);
+        assert_eq!(
+            fit_floating_panel(saved, bar, [0, 0, 1920, 1040]),
+            (1785, 956)
+        );
     }
 
     #[test]
