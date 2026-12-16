@@ -53,7 +53,7 @@ fn field(window: &Window) -> Div {
     let colors = theme(window);
     div()
         .min_h(px(FIELD_HEIGHT))
-        .rounded(radius::LG)
+        .rounded(radius::WRAPPING_FIELD)
         .pl_4()
         .border_1()
         .border_color(colors.border.opacity(0.7))
@@ -162,7 +162,7 @@ pub fn dock_button(
         .min_h(px(FIELD_HEIGHT))
         .pl(px(14.))
         .pr_4()
-        .rounded(radius::LG)
+        .rounded(radius::FULL)
         .border_1()
         .border_color(edge.opacity(if dark { 0.6 } else { 0.35 }))
         .bg(rest)
@@ -391,14 +391,6 @@ pub fn overlay(
             };
             let (raised, sunk) = relief(edge, gpui::white().opacity(highlight), dark);
             let with_field = mode == ChatMode::FloatingClosed;
-            let with_button = button.is_some();
-            let button = button.map(|button| {
-                if with_field {
-                    button.rounded_l(radius::FULL)
-                } else {
-                    button.rounded(radius::FULL)
-                }
-            });
             let cta = if matches!(route, Route::Task(_)) {
                 crate::i18n::t_resolved("Work on this task", cx)
             } else {
@@ -425,8 +417,6 @@ pub fn overlay(
                             .when(with_field, |bar| {
                                 bar.block_mouse_except_scroll().child(
                                     field(window)
-                                        .rounded_r(radius::FULL)
-                                        .when(!with_button, |field| field.rounded_l(radius::FULL))
                                         .id("chat-cta")
                                         .a11y_button(cta.text)
                                         .a11y_language(cta.locale)
@@ -1689,6 +1679,7 @@ impl ChatView {
         });
         let surface = if right {
             field(window)
+                .rounded(radius::LG)
                 .flex()
                 .flex_col()
                 .pt_3()
