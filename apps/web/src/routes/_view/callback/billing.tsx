@@ -92,7 +92,7 @@ function Component() {
           <button
             onClick={handleDeeplink}
             className={cn([
-              "flex h-12 w-full cursor-pointer items-center justify-center text-base font-medium transition-all",
+              "flex h-12 w-full cursor-pointer items-center justify-center text-base font-medium transition-transform",
               "rounded-full bg-linear-to-t from-stone-600 to-stone-500 text-white shadow-md hover:scale-[102%] hover:shadow-lg active:scale-[98%]",
             ])}
           >
@@ -102,7 +102,7 @@ function Component() {
           <button
             onClick={handleCopy}
             className={cn([
-              "flex w-full cursor-pointer flex-col items-center gap-3 p-4 text-left transition-all",
+              "flex w-full cursor-pointer flex-col items-center gap-3 p-4 text-left transition-[scale,background-color]",
               "rounded-lg border border-stone-100 bg-stone-50 hover:bg-stone-100 active:scale-[99%]",
             ])}
           >

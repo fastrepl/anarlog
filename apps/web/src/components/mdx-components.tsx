@@ -121,7 +121,7 @@ function Clip({ src }: { src: string }) {
             onClick={() => setLoadRequested(true)}
             className={cn([
               "rounded-full border border-neutral-200 bg-white px-4 py-2",
-              "text-sm text-neutral-700 duration-75 hover:bg-neutral-50",
+              "text-sm text-neutral-700 transition-colors hover:bg-neutral-50",
             ])}
           >
             Load video

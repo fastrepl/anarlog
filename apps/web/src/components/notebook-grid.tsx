@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 
 import { cn } from "@anlg/utils";
 
+import { useMotionInView } from "@/hooks/use-motion-in-view";
 import { useMountEffect } from "@/hooks/useMountEffect";
 
 const TARGET_CELL_SIZE = 40;
@@ -28,6 +29,7 @@ function CellPattern() {
 
 export function NotebookGrid({ className }: { className?: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const playing = useMotionInView(containerRef);
   const [grid, setGrid] = useState({ cols: 0, cellSize: TARGET_CELL_SIZE });
   const [rotations, setRotations] = useState<number[]>([]);
   const currentCell = useRef(-1);
@@ -41,10 +43,12 @@ export function NotebookGrid({ className }: { className?: string }) {
       const cellSize = width / cols;
       const rows = cellSize > 0 ? Math.ceil(height / cellSize) : 0;
       setGrid({ cols, cellSize });
-      setRotations(
+      setRotations((previous) =>
         Array.from(
           { length: cols * rows },
-          () => ROTATIONS[Math.floor(Math.random() * ROTATIONS.length)],
+          (_, i) =>
+            previous[i] ??
+            ROTATIONS[Math.floor(Math.random() * ROTATIONS.length)],
         ),
       );
       currentCell.current = -1;
@@ -81,7 +85,7 @@ export function NotebookGrid({ className }: { className?: string }) {
         className,
       ])}
       style={{ gridTemplateColumns: `repeat(${grid.cols || 1}, 1fr)` }}
-      onPointerMove={rotateCellUnderPointer}
+      onPointerMove={playing ? rotateCellUnderPointer : undefined}
       onPointerLeave={() => {
         currentCell.current = -1;
       }}
@@ -93,8 +97,15 @@ export function NotebookGrid({ className }: { className?: string }) {
           style={{ boxShadow: "0px 0px 0px 0.5px var(--color-border)" }}
         >
           <div
-            className="absolute inset-0 transition-transform duration-75"
-            style={{ transform: `rotate(${rotation}deg)` }}
+            className={cn([
+              "duration-base absolute inset-0 transition-[rotate]",
+              index % 3 === 0 && "motion-safe:animate-notebook-turn",
+            ])}
+            style={{
+              rotate: `${rotation}deg`,
+              animationDelay: `${-index * 1.27}s`,
+              animationPlayState: playing ? "running" : "paused",
+            }}
           >
             <CellPattern />
           </div>

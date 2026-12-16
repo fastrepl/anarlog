@@ -1,9 +1,11 @@
 import "./dictation-section.css";
 
 import { Link } from "@tanstack/react-router";
-import { useReducedMotion } from "motion/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
+import { cn } from "@anlg/utils";
+
+import { useMotionInView } from "@/hooks/use-motion-in-view";
 import { useMountEffect } from "@/hooks/useMountEffect";
 
 const rawSpeechParts = [
@@ -52,16 +54,7 @@ const polishedSpeech =
   "Thanks for making time today. The standup notes are in Anarlog, and the client liked the direction. We should make the next version easier to get started with. Let’s simplify the first screen and put the main action at the top. People should know what to do without reading a whole guide. I’ll send the updated proposal tomorrow morning. Please add your feedback before Thursday so we can review it together. If anything is unclear, leave a comment next to the relevant section. After that, we can share the final plan with the team and get started. ";
 
 const rawSpeech = rawSpeechParts.map((part) => part.text).join("");
-const streamCopies = 3;
-const rawSpeechStreamParts = Array.from(
-  { length: streamCopies },
-  (_, repeatIndex) =>
-    rawSpeechParts.map((part, partIndex) => ({
-      ...part,
-      id: `${repeatIndex}-${partIndex}`,
-    })),
-).flat();
-const polishedSpeechStream = polishedSpeech.repeat(streamCopies);
+const cycleMs = 75000;
 
 export function DictationSection() {
   return (
@@ -80,25 +73,13 @@ export function DictationSection() {
 
 function SpeechFlowVisual() {
   const id = useId();
-  const reducedMotion = useReducedMotion();
   const stageRef = useRef<HTMLDivElement>(null);
+  const playing = useMotionInView(stageRef);
   const svgRef = useRef<SVGSVGElement>(null);
   const [edges, setEdges] = useState({ left: -80, right: 1180 });
-  const rawRef = useRef<SVGTextElement>(null);
-  const polishedRef = useRef<SVGTextElement>(null);
-  const rawPathRef = useRef<SVGPathElement>(null);
-  const [lengths, setLengths] = useState({ raw: 0, polished: 0, path: 0 });
 
   useMountEffect(() => {
-    let active = true;
     const measure = () => {
-      if (
-        !active ||
-        !rawRef.current ||
-        !polishedRef.current ||
-        !rawPathRef.current
-      )
-        return;
       if (stageRef.current && svgRef.current) {
         const scale = svgRef.current.clientWidth / 1180;
         const stage = stageRef.current.getBoundingClientRect();
@@ -112,41 +93,15 @@ function SpeechFlowVisual() {
             : { left, right },
         );
       }
-      const next = {
-        raw: rawRef.current.getComputedTextLength() / streamCopies,
-        polished: polishedRef.current.getComputedTextLength() / streamCopies,
-        path: rawPathRef.current.getTotalLength(),
-      };
-      setLengths((previous) =>
-        previous.raw === next.raw &&
-        previous.polished === next.polished &&
-        previous.path === next.path
-          ? previous
-          : next,
-      );
     };
-    void document.fonts.ready.then(measure);
     const observer = new ResizeObserver(measure);
     observer.observe(document.documentElement);
     if (svgRef.current) observer.observe(svgRef.current);
     if (stageRef.current) observer.observe(stageRef.current);
-    return () => {
-      active = false;
-      observer.disconnect();
-    };
+    return () => observer.disconnect();
   });
 
-  useEffect(() => {
-    if (rawPathRef.current) {
-      const path = rawPathRef.current.getTotalLength();
-      setLengths((previous) => ({ ...previous, path }));
-    }
-  }, [edges.left]);
-
-  const rawStart = lengths.path - lengths.raw * 2;
-  const polishedStart = -lengths.polished;
   const ribbonTail = edges.right - 1180;
-  const animated = !reducedMotion && lengths.raw > 0 && lengths.polished > 0;
 
   return (
     <div
@@ -165,7 +120,6 @@ function SpeechFlowVisual() {
         aria-hidden="true"
       >
         <path
-          ref={rawPathRef}
           id={`${id}-raw`}
           d={`M${edges.left} 226 H-80 C -10 226 20 184 90 184 C 160 184 170 266 240 250 C 310 234 330 156 400 166 C 442 172 466 176 500 176`}
         />
@@ -174,46 +128,17 @@ function SpeechFlowVisual() {
           className="speech-flow-ribbon"
           d={`M650 176 C 730 176 750 204 820 196 C 890 188 910 132 980 124 C 1050 116 1110 144 1180 96 C ${1180 + ribbonTail / 3} ${96 - (ribbonTail * 48) / 210} ${1180 + (2 * ribbonTail) / 3} ${96 - ribbonTail / 2} ${edges.right} ${96 - ribbonTail * 0.65}`}
         />
-        <text
-          ref={rawRef}
-          className="speech-flow-text speech-flow-text--raw"
-          x={lengths.raw > 0 ? rawStart : -120}
-        >
-          <textPath href={`#${id}-raw`}>
-            {rawSpeechStreamParts.map((part) => (
-              <tspan
-                key={part.id}
-                className={part.filler ? "speech-flow-filler" : undefined}
-              >
-                {part.text}
-              </tspan>
-            ))}
-          </textPath>
-          {animated && (
-            <animate
-              attributeName="x"
-              dur="75s"
-              values={`${rawStart};${rawStart + lengths.raw}`}
-              repeatCount="indefinite"
-            />
-          )}
-        </text>
-        <text
-          ref={polishedRef}
-          className="speech-flow-text speech-flow-text--polished"
-          x={polishedStart}
-        >
-          <textPath href={`#${id}-polished`}>{polishedSpeechStream}</textPath>
-          {animated && (
-            <animate
-              attributeName="x"
-              begin="0.8s"
-              dur="75s"
-              values={`${polishedStart};0`}
-              repeatCount="indefinite"
-            />
-          )}
-        </text>
+        <SpeechStream
+          key={`raw-${edges.left}-${playing}`}
+          pathId={`${id}-raw`}
+          raw
+          playing={playing}
+        />
+        <SpeechStream
+          key={`polished-${edges.right}-${playing}`}
+          pathId={`${id}-polished`}
+          playing={playing}
+        />
       </svg>
 
       <Link className="speech-flow-control" to="/download/">
@@ -227,5 +152,130 @@ function SpeechFlowVisual() {
         </span>
       </Link>
     </div>
+  );
+}
+
+function pathTransforms(path: SVGPathElement, distance: number) {
+  const steps = Math.ceil(distance / 12);
+  return Array.from({ length: steps + 1 }, (_, i) => {
+    const d = (distance * i) / steps;
+    const point = path.getPointAtLength(d);
+    const a = path.getPointAtLength(d - 1);
+    const b = path.getPointAtLength(d + 1);
+    const angle = Math.atan2(b.y - a.y, b.x - a.x);
+    return `translate(${point.x}px, ${point.y}px) rotate(${angle}rad)`;
+  });
+}
+
+function SpeechStream({
+  pathId,
+  raw = false,
+  playing,
+}: {
+  pathId: string;
+  raw?: boolean;
+  playing: boolean;
+}) {
+  const source = useRef<SVGTextElement>(null);
+  const stream = useRef<HTMLDivElement>(null);
+  const parts = raw
+    ? rawSpeechParts
+    : [{ text: polishedSpeech, filler: false }];
+
+  useMountEffect(() => {
+    if (!playing) return;
+    let cancelled = false;
+    let timer: number;
+    const start = () => {
+      const text = source.current;
+      const group = stream.current;
+      const path = document.getElementById(pathId);
+      if (cancelled || !text || !group || !(path instanceof SVGPathElement))
+        return;
+
+      const length = text.getComputedTextLength();
+      const distance = path.getTotalLength();
+      if (
+        !distance ||
+        distance >= length ||
+        text.getNumberOfChars() !== text.textContent?.length
+      )
+        return;
+      const transform = pathTransforms(path, distance);
+      const duration = (distance / length) * cycleMs;
+      const glyphs: { glyph: HTMLSpanElement; next: number }[] = [];
+      let advance = raw ? distance : 0;
+      let index = 0;
+      const fragment = document.createDocumentFragment();
+      for (const part of parts) {
+        for (const character of part.text) {
+          const width = text.getSubStringLength(index++, 1);
+          advance += width;
+          if (character === " ") continue;
+          const glyph = document.createElement("span");
+          glyph.textContent = character;
+          if (part.filler) glyph.classList.add("speech-flow-filler");
+          fragment.appendChild(glyph);
+          const offset = (((advance - width / 2) % length) / length) * cycleMs;
+          glyphs.push({
+            glyph,
+            next: offset < duration ? -offset : cycleMs - offset,
+          });
+        }
+      }
+      group.appendChild(fragment);
+      text.style.visibility = "hidden";
+      const origin = performance.now();
+      const schedule = () => {
+        const elapsed = performance.now() - origin;
+        for (const item of glyphs) {
+          if (item.next > elapsed + 2000) continue;
+          const animation = item.glyph.animate(
+            { transform, opacity: [1, 1] },
+            { duration },
+          );
+          animation.startTime = origin + item.next;
+          item.next += cycleMs;
+        }
+        timer = window.setTimeout(schedule, 1000);
+      };
+      schedule();
+    };
+    void document.fonts.ready.then(() => {
+      if (!cancelled) timer = window.setTimeout(start, raw ? 0 : 800);
+    });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  });
+
+  return (
+    <g
+      className={cn([
+        "speech-flow-text",
+        raw ? "speech-flow-text--raw" : "speech-flow-text--polished",
+      ])}
+    >
+      <text
+        ref={source}
+        style={{ whiteSpace: "pre" }}
+        textAnchor={raw ? "end" : "start"}
+      >
+        <textPath href={`#${pathId}`} startOffset={raw ? "100%" : "0%"}>
+          {parts.map((part, i) => (
+            <tspan
+              key={i}
+              className={part.filler ? "speech-flow-filler" : undefined}
+            >
+              {part.text}
+            </tspan>
+          ))}
+        </textPath>
+      </text>
+      <foreignObject width="1180" height="360" overflow="visible">
+        <div ref={stream} className="speech-flow-stream" />
+      </foreignObject>
+    </g>
   );
 }
