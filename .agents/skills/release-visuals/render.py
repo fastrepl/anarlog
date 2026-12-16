@@ -5,21 +5,12 @@ import re
 from html import escape
 from pathlib import Path
 
-import numpy as np
-from PIL import Image, ImageColor, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
+
+from notebook_arcs import NotebookArcs
 
 
-def backdrop(height, colors):
-    sky, light, dusk = [np.array(ImageColor.getrgb(c)) for c in colors]
-    y, x = np.mgrid[0 : 1 : complex(height), 0:1:1200j]
-    curve = y + 0.33 * np.sin(x * 4 - 0.8)
-    glow = np.exp(-((curve - 0.14) ** 2) / 0.13)
-    shade = np.exp(-((curve - 1.08) ** 2) / 0.17 - (x - 0.2) ** 2)
-    rgb = sky + glow[..., None] * (light - sky) + shade[..., None] * (dusk - sky)
-    return Image.fromarray(np.clip(rgb, 0, 255).astype("uint8"))
-
-
-def card(background, source, spec):
+def card(frame, source, spec):
     with Image.open(source) as raw:
         x, y, w, h = spec["crop"]
         if min(x, y) < 0 or x + w > raw.width or y + h > raw.height:
@@ -27,25 +18,28 @@ def card(background, source, spec):
         width = spec["width"]
         tile = raw.crop((x, y, x + w, y + h)).convert("RGB")
         tile = tile.resize((width, round(h * width / w)), Image.Resampling.LANCZOS)
-    radius = spec.get("radius", 28)
+    radius = spec.get("radius", 16)
     mask = Image.new("L", (tile.width * 3, tile.height * 3))
     ImageDraw.Draw(mask).rounded_rectangle(
         (0, 0, mask.width - 1, mask.height - 1), radius * 3, 255
     )
     mask = mask.resize(tile.size, Image.Resampling.LANCZOS)
-    frame = background.copy()
     left = spec.get("left", (frame.width - width) // 2)
     top = spec.get("top", (frame.height - tile.height) // 2)
-    for offset, blur, opacity in [(24, 30, 0.22), (4, 6, 0.12)]:
-        shadow = Image.new("L", frame.size)
-        shadow.paste(mask, (left, top + offset))
-        frame.paste(
-            "#28213c",
-            (0, 0, *frame.size),
-            shadow.filter(ImageFilter.GaussianBlur(blur)).point(lambda v: v * opacity),
-        )
-    frame.paste(tile, (left, top), mask)
-    return frame
+    shadow = Image.new("L", frame.size)
+    shadow.paste(mask, (left, top + 10))
+    layer = Image.new("RGBA", frame.size)
+    layer.putalpha(
+        shadow.filter(ImageFilter.GaussianBlur(15)).point(lambda v: v * 0.08)
+    )
+    frame.alpha_composite(layer)
+    edge = Image.new("RGBA", (width + 2, tile.height + 2))
+    ImageDraw.Draw(edge).rounded_rectangle(
+        (0, 0, width + 1, tile.height + 1), radius + 1, fill=(51, 45, 35, 38)
+    )
+    frame.alpha_composite(edge, (left - 1, top - 1))
+    tile.putalpha(mask)
+    frame.alpha_composite(tile, (left, top))
 
 
 def pointer():
@@ -57,29 +51,41 @@ def pointer():
     return image.resize((40, 52), Image.Resampling.LANCZOS)
 
 
-def animate(path, images, beats):
+def composite(grid, layer, phase=0):
+    image = grid.frame(phase)
+    image.paste(layer, (0, 0), layer)
+    return image
+
+
+def animate(path, grid, images, beats):
     cursor = pointer()
     frames, durations = [], []
-    cover = images[beats[0][0]]
+    cover = composite(grid, images[beats[0][0]])
     palette = cover.quantize(231)
     accents = cover.quantize(24, method=Image.Quantize.MAXCOVERAGE)
     palette.putpalette(palette.getpalette() + accents.getpalette())
+    intervals = []
     for index, (source, hold, x, y) in enumerate(beats):
-        target, _, nx, ny = beats[(index + 1) % len(beats)]
-        fade = source is None or target is None
-        steps = 5 if fade else (1 if (x, y) == (nx, ny) else 10)
+        _, _, nx, ny = beats[(index + 1) % len(beats)]
+        move = 360 if (x, y) != (nx, ny) else 0
+        intervals.append((source, hold, move, x, y, nx, ny))
+    total = sum(hold + move for _, hold, move, *_ in intervals)
+    elapsed = 0
+    for source, hold, move, x, y, nx, ny in intervals:
+        duration = hold + move
+        steps = max(1, round(duration / 50))
         for step in range(steps):
-            t = step / steps
+            start = 10 * round(step * duration / (10 * steps))
+            end = 10 * round((step + 1) * duration / (10 * steps))
+            t = max(0, start - hold) / move if move else 0
             t = t * t * (3 - 2 * t)
-            frame = (
-                Image.blend(images[source], images[target], t)
-                if fade
-                else images[source].copy()
-            )
+            phase = 1 if elapsed + end == total else (elapsed + start) / total
+            frame = composite(grid, images[source], phase)
             pos = (round(x + t * (nx - x)), round(y + t * (ny - y)))
             frame.paste(cursor, pos, cursor)
             frames.append(frame.quantize(palette=palette, dither=Image.Dither.NONE))
-            durations.append(hold if not step else 40)
+            durations.append(end - start)
+        elapsed += duration
     frames[0].save(
         path,
         save_all=True,
@@ -90,10 +96,10 @@ def animate(path, images, beats):
     )
 
 
-def compose(background, raw, spec, key):
-    frame = background
+def compose(grid, raw, spec, key):
+    frame = Image.new("RGBA", grid.size)
     for source, placement in spec.get("panels", {}).get(key, [(key, {})]):
-        frame = card(frame, raw / f"{source}.png", spec | placement)
+        card(frame, raw / f"{source}.png", spec | placement)
     return frame
 
 
@@ -109,24 +115,27 @@ def render(recipe, raw, out, changelog=None):
     for name, spec in json.loads(recipe.read_text()).items():
         if changelog and notes.count(spec["anchor"]) != 1:
             raise ValueError(f"{name}: expected one matching passage in {changelog}")
-        background = backdrop(spec["height"], spec["colors"])
+        seed = changelog.stem if changelog else "newsletter"
+        grid = NotebookArcs(spec["height"], seed)
         still = spec["still"]
         beats = spec.get("beats", [])
         if beats and beats[0][0] != still:
             raise ValueError(f"{name}: start the GIF on the still")
-        images = {None: background}
-        for key in dict.fromkeys([still] + [b[0] for b in beats]):
-            if key is None:
-                continue
-            images[key] = compose(background, raw, spec, key)
+        if beats and (beats[-1][0] != still or beats[-1][2:] != beats[0][2:]):
+            raise ValueError(f"{name}: end on the first state and cursor position")
+        images = {
+            key: compose(grid, raw, spec, key)
+            for key in dict.fromkeys([still] + [b[0] for b in beats])
+        }
+        cover = composite(grid, images[still])
         png = out / f"{name}.png"
         files = []
         if not changelog or not beats:
-            images[still].save(png, optimize=True)
+            cover.save(png, optimize=True)
             files.append(png)
         if beats:
             gif = out / f"{name}.gif"
-            animate(gif, images, beats)
+            animate(gif, grid, images, beats)
             files.append(gif)
         alt = spec["alt"].translate(str.maketrans("‘’“”", "''\"\""))
         if changelog:
@@ -136,9 +145,11 @@ def render(recipe, raw, out, changelog=None):
             url = f"https://static.anarlog.so/changelog/desktop/{changelog.stem}/{hero.name}"
             snippets.append(f'## {spec["heading"]}\n\n![{alt}]({url})')
             social = out / "social" / png.name
-            compose(
-                backdrop(675, spec["colors"]), raw, spec | spec.get("social", {}), still
-            ).save(social, optimize=True)
+            social_grid = NotebookArcs(675, seed)
+            social_card = compose(
+                social_grid, raw, spec | spec.get("social", {}), still
+            )
+            composite(social_grid, social_card).save(social, optimize=True)
             files.extend([hero, social])
         else:
             alt = escape(alt, quote=False).replace('"', "&quot;")
@@ -149,12 +160,10 @@ def render(recipe, raw, out, changelog=None):
             size = path.stat().st_size
             with Image.open(path) as im:
                 print(path.relative_to(out), im.size, size)
-            if not changelog and size > 4_000_000:
-                raise ValueError(f"{path}: over Loops upload limit")
+            if size >= 4_000_000:
+                raise ValueError(f"{path}: over release visual size limit")
         previews.append(
-            images[still].resize(
-                (600, background.height // 2), Image.Resampling.LANCZOS
-            )
+            cover.resize((600, cover.height // 2), Image.Resampling.LANCZOS)
         )
     (out / "sections.md").write_text("\n\n".join(snippets) + "\n")
     sheet = Image.new(

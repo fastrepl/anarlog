@@ -7,11 +7,10 @@
     "height": 640,
     "width": 930,
     "crop": [411, 0, 899, 205],
-    "colors": ["#b6c8fa", "#ffe7e0", "#8876e5"],
     "panels": {
       "pages": [
-        ["voice", { "left": 85, "top": 76 }],
-        ["intelligence", { "left": 185, "top": 340 }]
+        ["voice", { "left": 74, "top": 73 }],
+        ["intelligence", { "left": 196, "top": 355 }]
       ]
     }
   },
@@ -21,14 +20,13 @@
     "alt": "The bottom bar starts with New on Home, Record in a note and Stop while recording.",
     "still": "steps",
     "height": 640,
-    "width": 1130,
+    "width": 1080,
     "crop": [0, 1067, 990, 133],
-    "colors": ["#9fdfea", "#f4fbd5", "#59bcc6"],
     "panels": {
       "steps": [
-        ["new", { "crop": [0, 1055, 990, 133], "left": 100, "top": 53 }],
-        ["record", { "left": 183, "top": 242 }],
-        ["stop", { "left": 266, "top": 431 }]
+        ["new", { "crop": [0, 1055, 990, 133], "left": 146, "top": 57 }],
+        ["record", { "left": 242, "top": 247 }],
+        ["stop", { "left": 338, "top": 437 }]
       ]
     }
   },
@@ -39,16 +37,15 @@
     "still": "three",
     "height": 432,
     "width": 845,
-    "radius": 44,
-    "crop": [1151, 1071, 390, 95],
-    "colors": ["#ffbf9f", "#fff1c9", "#ec8c90"],
+    "crop": [1156, 1071, 380, 90],
     "beats": [
       ["three", 1000, 380, 251],
       ["two", 640, 380, 251],
       ["one", 480, 422, 236],
       ["cancelled", 930, 422, 236],
       ["ready", 500, 389, 274],
-      ["ready", 190, 333, 233]
+      ["ready", 190, 333, 233],
+      ["three", 80, 380, 251]
     ]
   }
 }
