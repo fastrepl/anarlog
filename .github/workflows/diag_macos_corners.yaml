@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   CONTROL_REF: bc0b2d6fd2a8d6b96313fc25efc9854554b2b98c
-  SQUIRCLE_REF: 8aed78366ff72a2ffd0825840e31237eca37b73e
+  SQUIRCLE_REF: 112fc676f354f8ac79ceb52dce0b21b11b120f15
 jobs:
   shots:
     strategy:
@@ -75,8 +75,8 @@ jobs:
       - if: ${{ matrix.side == 'squircle' }}
         working-directory: apps/desktop-gpui
         run: |
-          checkout=("${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/zed-*/fa1070c*)
-          test "$(git -C "${checkout[0]}" rev-parse HEAD)" = fa1070ce8b67949f856587a67aa8dea64940acd7
+          checkout=("${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/zed-*/8f2f133*)
+          test "$(git -C "${checkout[0]}" rev-parse HEAD)" = 8f2f1337a96cbe87af8ba3da9fb50b2c27308ce6
           git -C "${checkout[0]}" diff --exit-code
           grep -c corner_smoothing "${checkout[0]}/crates/gpui_apple/src/shaders.metal"
       - working-directory: apps/desktop-gpui
