@@ -133,7 +133,7 @@ foreach ($theme in @('light', 'dark')) {
   SetTheme ($theme -eq 'dark')
   if (-not (Launch $theme)) { Check "$theme-launch" 'FAIL' 'no main window'; continue }
   Start-Sleep -Seconds 8
-  [W]::MoveWindow($script:hwnd, 20, 20, 1200, 800, $true) | Out-Null
+  [W]::MoveWindow($script:hwnd, 12, 12, 980, 690, $true) | Out-Null
   Start-Sleep -Seconds 3
   Dump "$theme-home"
   Shot "home-$theme"

@@ -1,7 +1,3 @@
-# Diagnostic only (diag/corner-renders, ANAR-116): builds the macOS desktop app for main, the
-# concentric radii branch, and that branch with GPUI's corner smoothing patch, with no secrets and
-# no signing identity, installs each build and shoots Home, a note with its More menu and Move to
-# open, and Settings in light and dark appearance. Uploads only the renders.
 name: diag_macos_corners
 on:
   push:
@@ -10,18 +6,14 @@ on:
 permissions:
   contents: read
 env:
-  # main at the base of fix/concentric-corners.
-  CONTROL_REF: 275b15e88db0a065c9760a4601f035980ed1e612
-  # fix/concentric-corners.
-  CONCENTRIC_REF: 1dc5817716838bfb1ad81058030a82e89364e232
-  # proto/concentric-squircle: fix/concentric-corners plus cx.set_corner_smoothing(0.6).
-  SQUIRCLE_REF: b3ea146ccdfe78727b5c22efc83c5a2f6eb4bd45
+  CONTROL_REF: d9196675d1977790c26590902d09f938cf4db0df
+  SQUIRCLE_REF: 701c4c15e86a17bbd9bfbed06c4d4df0b32e149e
 jobs:
   shots:
     strategy:
       fail-fast: false
       matrix:
-        side: [control, concentric, squircle]
+        side: [control, squircle]
     runs-on: macos-26
     timeout-minutes: 120
     defaults:
@@ -36,7 +28,7 @@ jobs:
       - id: ref
         env:
           GH_TOKEN: ${{ github.token }}
-          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || matrix.side == 'concentric' && env.CONCENTRIC_REF || env.SQUIRCLE_REF }}
+          REF: ${{ matrix.side == 'control' && env.CONTROL_REF || env.SQUIRCLE_REF }}
         run: |
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$REF" --jq .sha)
           if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -80,14 +72,13 @@ jobs:
           codesign --verify --strict --verbose=2 "$CLOUDSYNC_DYLIB"
       - working-directory: apps/desktop-gpui
         run: cargo fetch --locked
-      # Cargo doesn't fingerprint git dependencies' sources, so the patched crates are cleaned.
       - if: ${{ matrix.side == 'squircle' }}
         working-directory: apps/desktop-gpui
         run: |
-          checkout=$(ls -d "$HOME"/.cargo/git/checkouts/zed-*/053d91c*)
-          git -C "$checkout" apply "$GITHUB_WORKSPACE/.diag/.github/diag/corners/gpui-corner-smoothing.patch"
-          git -C "$checkout" diff --stat
-          cargo clean --locked -p gpui -p gpui_apple -p gpui_macos -p gpui_platform
+          checkout=("${CARGO_HOME:-$HOME/.cargo}"/git/checkouts/zed-*/e92bc49*)
+          test "$(git -C "${checkout[0]}" rev-parse HEAD)" = e92bc49be84336da75624032c8397f60c41bd2fd
+          git -C "${checkout[0]}" diff --exit-code
+          grep -c corner_smoothing "${checkout[0]}/crates/gpui_apple/src/shaders.metal"
       - working-directory: apps/desktop-gpui
         env:
           ANARLOG_CHANNEL: ${{ env.RELEASE_CHANNEL }}
