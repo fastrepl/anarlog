@@ -4278,7 +4278,7 @@ mod tests {
         }
     }
 
-    fn expired_claude_credential() -> String {
+    fn expired_credential() -> String {
         serialize(&Credential {
             kind: "oauth".into(),
             refresh: "refresh-1".into(),
@@ -4292,18 +4292,19 @@ mod tests {
 
     #[tokio::test]
     async fn refresh_in_flight_at_quit_still_saves_the_rotated_credential() {
-        let (token_url, arrived, release, server_task) = serve_one_gated_response(
-            "200 OK",
-            json!({
-                "access_token": "access-2",
-                "refresh_token": "refresh-2",
-                "expires_in": 28800
-            })
-            .to_string(),
-        )
-        .await;
+        let rotated = json!({
+            "access_token": "access-2",
+            "refresh_token": "refresh-2",
+            "expires_in": 28800
+        })
+        .to_string();
+        let (claude_url, claude_arrived, claude_release, claude_server) =
+            serve_one_gated_response("200 OK", rotated.clone()).await;
+        let (chatgpt_url, chatgpt_arrived, chatgpt_release, chatgpt_server) =
+            serve_one_gated_response("200 OK", rotated).await;
         let endpoints = OAuthEndpoints {
-            claude_token_url: token_url,
+            claude_token_url: claude_url,
+            chatgpt_token_url: chatgpt_url,
             strict_verification_hosts: false,
             ..OAuthEndpoints::default()
         };
@@ -4315,7 +4316,7 @@ mod tests {
         ready.receive().await.unwrap();
         let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> = Default::default();
         let services = memory_services(&runtime, &secrets);
-        let expired = expired_claude_credential();
+        let expired = expired_credential();
         let legacy_row = json!({ "type": "llm", "api_key": expired }).to_string();
         runtime
             .submit(move |runtime_services| async move {
@@ -4333,6 +4334,10 @@ mod tests {
             .receive()
             .await
             .unwrap();
+        secrets
+            .lock()
+            .unwrap()
+            .insert((ProviderKind::Llm, "chatgpt".into()), expired.clone());
 
         let meeting_ai = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
@@ -4340,28 +4345,42 @@ mod tests {
             .build()
             .unwrap();
         meeting_ai.spawn({
-            let services = services.clone();
+            let (services, expired, endpoints) =
+                (services.clone(), expired.clone(), endpoints.clone());
             async move { resolve_with_endpoints(&services, "claude", expired, &endpoints).await }
         });
-        tokio::time::timeout(Duration::from_secs(20), arrived.notified())
-            .await
-            .expect("the token request never arrived");
+        let _discovery = runtime
+            .abandonable_service(move |runtime_services| async move {
+                resolve_in_service(&services, &runtime_services, "chatgpt", expired, &endpoints)
+                    .await
+            })
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(20), async {
+            claude_arrived.notified().await;
+            chatgpt_arrived.notified().await;
+        })
+        .await
+        .expect("the token requests never arrived");
         meeting_ai.shutdown_background();
         let quit = runtime.shutdown();
         tokio::pin!(quit);
         assert!(futures::poll!(&mut quit).is_pending());
-        release.notify_one();
+        claude_release.notify_one();
+        chatgpt_release.notify_one();
         quit.await.unwrap();
-        server_task.await.unwrap();
+        claude_server.await.unwrap();
+        chatgpt_server.await.unwrap();
 
-        let stored = secrets
-            .lock()
-            .unwrap()
-            .get(&(ProviderKind::Llm, "claude".into()))
-            .and_then(|raw| parse(raw))
-            .unwrap();
-        assert_eq!(stored.refresh, "refresh-2");
-        assert_eq!(stored.access, "access-2");
+        for provider in ["claude", "chatgpt"] {
+            let stored = secrets
+                .lock()
+                .unwrap()
+                .get(&(ProviderKind::Llm, provider.into()))
+                .and_then(|raw| parse(raw))
+                .unwrap();
+            assert_eq!(stored.refresh, "refresh-2", "{provider}");
+            assert_eq!(stored.access, "access-2", "{provider}");
+        }
     }
 
     #[tokio::test]
@@ -4376,7 +4395,7 @@ mod tests {
         ready.receive().await.unwrap();
         let secrets: Arc<Mutex<HashMap<(ProviderKind, String), String>>> = Default::default();
         let services = memory_services(&runtime, &secrets);
-        let expired = expired_claude_credential();
+        let expired = expired_credential();
         secrets
             .lock()
             .unwrap()
