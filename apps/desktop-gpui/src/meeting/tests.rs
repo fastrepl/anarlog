@@ -3985,6 +3985,7 @@ async fn retention_honors_activity_and_preserves_non_audio_data() {
     fixture.sql("INSERT INTO session_attachments (id, session_id, source_type, source_id) VALUES ('audio', ?, 'session_audio', 'primary')", vec![json!(fixture.session)]).await;
     let activities = Activities::default();
     let lease = activities.acquire(fixture.session.clone()).unwrap();
+    assert!(activities.freeze().is_err());
     assert!(
         super::retention::cleanup(
             &fixture.runtime,
@@ -4433,6 +4434,13 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
             false,
         ),
         ("unfinished part", "1000-0-1000-0.mp3", 0, true, false),
+        (
+            "missing its first chunk",
+            "1000-1500-2500-0.mp3",
+            0,
+            false,
+            false,
+        ),
     ] {
         let fixture = Fixture::new().await;
         let directory =
@@ -4489,6 +4497,17 @@ async fn a_capture_shipping_finished_is_settled_without_transcribing_again() {
         assert_eq!(reports[0].result.is_ok(), settled, "{case}");
         assert_eq!(chunk.exists(), !settled, "{case}");
         assert!(directory.join("audio.wav").exists(), "{case}");
+        assert_eq!(
+            fixture
+                .sql(
+                    "SELECT id FROM session_attachments WHERE session_id = ?",
+                    vec![json!(fixture.session)],
+                )
+                .await
+                .is_empty(),
+            !settled,
+            "{case}"
+        );
         assert_eq!(
             fixture
                 .sql("SELECT id FROM app_settings WHERE id = ?", vec![json!(key)])
@@ -6994,9 +7013,9 @@ async fn cleanup_preserves_audio_owned_by_durable_finalization_marker() {
 #[test]
 fn activity_exclusion_and_path_provenance() {
     let activities = Activities::default();
-    let held = activities.acquire(SessionId("session".into())).unwrap();
+    let frozen = activities.freeze().unwrap();
     assert!(activities.acquire(SessionId("session".into())).is_err());
-    drop(held);
+    drop(frozen);
     assert!(activities.acquire(SessionId("session".into())).is_ok());
     for unsafe_id in ["", "..", "../another", "/outside", "x\\y"] {
         assert!(

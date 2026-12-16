@@ -37,7 +37,10 @@ pub struct Activities {
 #[derive(Default)]
 struct ActivityState {
     sessions: HashSet<SessionId>,
+    frozen: bool,
 }
+
+pub struct Freeze(Activities);
 
 pub struct Activity {
     registry: Activities,
@@ -65,17 +68,18 @@ impl Activities {
             .is_some_and(|lock| Arc::strong_count(lock) > 2)
     }
 
-    pub fn is_idle(&self) -> bool {
-        self.state
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .sessions
-            .is_empty()
+    pub fn freeze(&self) -> Result<Freeze> {
+        let mut state = self.state.lock().map_err(failure)?;
+        if state.frozen || !state.sessions.is_empty() {
+            return Err(ServiceError::Busy);
+        }
+        state.frozen = true;
+        Ok(Freeze(self.clone()))
     }
 
     pub fn acquire(&self, session: SessionId) -> Result<Activity> {
         let mut state = self.state.lock().map_err(failure)?;
-        if !state.sessions.insert(session.clone()) {
+        if state.frozen || !state.sessions.insert(session.clone()) {
             return Err(ServiceError::Busy);
         }
         Ok(Activity {
@@ -88,6 +92,16 @@ impl Activities {
 impl Activity {
     pub(crate) fn session_audio_locks(&self) -> SessionAudioLocks {
         self.registry.session_audio_locks()
+    }
+}
+
+impl Drop for Freeze {
+    fn drop(&mut self) {
+        self.0
+            .state
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .frozen = false;
     }
 }
 

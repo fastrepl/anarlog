@@ -140,6 +140,7 @@ pub struct ApplicationView {
     storage_root: PathBuf,
     editor_vault: PathBuf,
     writers_paused: bool,
+    activities_frozen: Option<retention::Freeze>,
     #[cfg(test)]
     host_effects: Arc<Effects>,
     background_cancel: desktop_runtime::CancellationToken,
@@ -761,6 +762,7 @@ impl ApplicationView {
             storage_root,
             editor_vault,
             writers_paused: false,
+            activities_frozen: None,
             #[cfg(test)]
             host_effects,
             background_cancel: desktop_runtime::CancellationToken::new(),
@@ -1121,6 +1123,7 @@ impl ApplicationView {
 
     pub(super) fn resume_writers(&mut self, cx: &mut Context<Self>) {
         self.writers_paused = false;
+        self.activities_frozen = None;
         self.sync_input_blocked(cx);
         if self.closing || self.drained || self.shutdown_begun() {
             cx.notify();
@@ -1419,12 +1422,20 @@ impl ApplicationView {
                     s.capture.take_update(u64::MAX).phase,
                     Phase::Loading | Phase::Listening | Phase::Finalizing
                 ) || !s.capture.saving_in_background().is_empty()
-                    || !s.capture.activities.is_idle()
             })
             || !self.can_flush_drafts(cx)
         {
             return Box::pin(async { Err(ServiceError::Busy) });
         }
+        let Ok(frozen) = self
+            .services
+            .as_ref()
+            .map(|services| services.capture.activities.freeze())
+            .transpose()
+        else {
+            return Box::pin(async { Err(ServiceError::Busy) });
+        };
+        self.activities_frozen = frozen;
         self.writers_paused = true;
         self.sync_input_blocked(cx);
         self.background_cancel.cancel();

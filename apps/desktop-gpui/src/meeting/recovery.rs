@@ -902,7 +902,7 @@ async fn recover_marker_row(
             vault,
             activities,
             &session,
-            &transcript,
+            &primary,
             untranscribed,
             offset,
         )
@@ -934,13 +934,7 @@ async fn recover_marker_row(
     let mut failed_kind = None;
     let result = async {
         let directory = session_directory(vault, &session)?;
-        if let Err(error) = remove_derived_audio(&directory).await {
-            tracing::warn!(
-                session_id = %session.0,
-                %error,
-                "audio a stopped recovery derived was not removed"
-            );
-        }
+        remove_derived_audio(&directory).await?;
         let store = TranscriptStore(runtime.clone());
         let mut prepared = HashSet::new();
         let mut deleted_targets = HashSet::new();
@@ -1156,7 +1150,7 @@ async fn recover_marker_row(
                     // Until its archive is cataloged, the chunks are this audio's only copy.
                     match cataloged {
                         Ok(true) => {
-                            let archived_ms = archived_ms(&directory).await?;
+                            let archived_ms = archived_ms(vault, &session, &directory).await?;
                             // Startup turns an unfinished part into a chunk that can run past
                             // what the archive saved. An attempt whose chunks the archive doesn't
                             // all cover keeps every one, so a retry measures from the same first
@@ -1283,12 +1277,13 @@ async fn settle_finished(
     vault: &Path,
     activities: &Activities,
     session: &SessionId,
-    transcript: &Arc<str>,
+    primary: &CaptureTarget,
     untranscribed: bool,
     offset: u64,
 ) -> Result<Option<bool>> {
     let directory = session_directory(vault, session)?;
     let _audio_guard = activities.lock_session_audio(session.0.as_ref()).await;
+    remove_derived_audio(&directory).await?;
     if has_partial(&directory).await? {
         tracing::info!(
             session_id = %session.0,
@@ -1306,41 +1301,38 @@ async fn settle_finished(
         cursor = Some((last.capture_started_at, last.start_ms));
         chunks.extend(page);
     }
-    let Some(first) = chunks.iter().map(|chunk| chunk.start_ms).min() else {
+    if chunks.is_empty() {
         return Ok(None);
-    };
-    if !catalog_retained_archive(runtime, vault, session, &directory, untranscribed).await? {
-        tracing::info!(
-            session_id = %session.0,
-            "leaving a finished capture without a valid archive"
-        );
-        return Ok(Some(false));
     }
-    let archived = archived_ms(&directory).await?;
+    let archived = archived_ms(vault, session, &directory).await?;
+    let owned = chunks
+        .iter()
+        .all(|chunk| resolve_chunk_target(chunk, primary, &[]).is_some());
     let one_attempt = chunks
         .windows(2)
         .all(|pair| pair[0].capture_started_at == pair[1].capture_started_at);
     let covered = chunks.iter().all(|chunk| {
-        let end = offset.saturating_add(chunk.end_ms.saturating_sub(first));
-        archived.is_some_and(|archived| end <= archived)
+        archived.is_some_and(|archived| offset.saturating_add(chunk.end_ms) <= archived)
     });
-    if !one_attempt || !covered {
+    if !owned || !one_attempt || !covered {
         tracing::info!(
             session_id = %session.0,
             "leaving a finished capture whose archive doesn't hold all its chunks"
         );
         return Ok(Some(false));
     }
+    if !catalog_retained_archive(runtime, vault, session, &directory, untranscribed).await? {
+        return Ok(Some(false));
+    }
     for chunk in chunks {
         release(&directory, chunk.id).await?;
     }
-    remove_derived_audio(&directory).await?;
     cleanup_recovery_artifacts(directory.clone(), false).await?;
     super::upload::mark_session_audio_transcription_complete(runtime, session.clone()).await?;
     finalize_marker(
         runtime,
         session.clone(),
-        transcript.clone(),
+        primary.transcript.clone(),
         FinalizeMarkerOptions {
             extra_closed_transcript: None,
             primary_transcript: PrimaryTranscriptClose::CloseIfPresent,
@@ -1419,14 +1411,18 @@ async fn record_repair_failure(
 }
 
 /// How much audio the session's archive holds, or None when it can't be read.
-async fn archived_ms(directory: &Path) -> Result<Option<u64>> {
-    let directory = directory.to_path_buf();
+async fn archived_ms(vault: &Path, session: &SessionId, directory: &Path) -> Result<Option<u64>> {
+    let (vault, session, directory) = (
+        vault.to_path_buf(),
+        session.clone(),
+        directory.to_path_buf(),
+    );
     tokio::task::spawn_blocking(move || {
-        anlg_fs_sync_core::audio::path(&directory).and_then(|path| {
-            super::playback::decode_waveform(&path)
-                .ok()
-                .map(|(_, duration)| duration.as_millis() as u64)
-        })
+        let path = anlg_fs_sync_core::audio::path(&directory)?;
+        let path = super::retention::validate_session_audio_path(&vault, &session, &path).ok()?;
+        super::playback::decode_waveform(&path)
+            .ok()
+            .map(|(_, duration)| duration.as_millis() as u64)
     })
     .await
     .map_err(failure)
