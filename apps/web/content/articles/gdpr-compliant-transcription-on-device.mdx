@@ -1,0 +1,201 @@
+---
+meta_title: "GDPR-Compliant Call Transcription When Audio Stays on the Laptop (2026)"
+display_title: "Is Call Transcription GDPR-Compliant If the Audio Never Leaves Your Laptop?"
+meta_description: "On-device transcription removes the vendor from the audio path, not your controller duties. Check lawful basis, notice, DPIA, retention, and access."
+author:
+  - "John Jeong"
+featured: false
+category: "Guides"
+date: "2026-12-16"
+---
+
+**Keeping call audio on an EU team's laptop can take the transcription vendor, and a Chapter V transfer of that audio, out of the meeting-content path. It does not, by itself, make anyone GDPR-compliant.** Collection, recording, and storage of speech on a workstation are still processing. The organization that sets the purposes and means is still the controller.
+
+This page is for DPOs, InfoSec, and works-council reviewers who searched for GDPR-compliant call transcription, on-device transcription GDPR, or DSGVO-konforme Transkription after being told that a local speech model is "automatic" compliance. It is also for engineers who want a setup where meeting audio stays on the laptop, and who need an honest map of every hop that can still leave it.
+
+I help build [Anarlog](/), Fastrepl's MIT-licensed desktop notetaker. A transcript that lives in SQLite on a managed Mac is the architecture I argue for. That is a product preference, not a legal finding.
+
+On 16 December 2026 I opened the GDPR text on [EUR-Lex](https://eur-lex.europa.eu/eli/reg/2016/679/oj), [EDPB Guidelines 07/2020](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-072020-concepts-controller-and-processor-gdpr_en) on controller and processor, [EDPB Guidelines 4/2019](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-42019-article-25-data-protection-design-and_en) on Article 25, Anarlog's [data and privacy](https://docs.anarlog.so/data-and-privacy), [offline](https://docs.anarlog.so/offline), [models and providers](https://docs.anarlog.so/models-and-providers), [managed deployment](https://docs.anarlog.so/enterprise/managed-deployment), and [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) docs, a researcher's write-up of a meetings database with no tenant isolation, and public Hacker News threads on local recording. This is not legal advice.
+
+The CLOUD Act and works-council angle is in [GDPR-compliant AI notetaker](/blog/gdpr-compliant-ai-notetaker/). Stage-by-stage cloud hops are in [Can you transcribe meetings without sending data to the cloud?](/blog/can-you-transcribe-meetings-without-sending-data-to-cloud/). Linux limits are in [Linux offline AI meeting notetaker](/blog/linux-offline-ai-meeting-notetaker/). Keys you bring yourself are in [BYOK AI notetaker](/blog/byok-ai-notetaker/). The longer IT questionnaire is [AI notetaker security review](/blog/ai-notetaker-security-review/).
+
+## Does on-device transcription make call transcription GDPR-compliant?
+
+**No. Recording a call on a laptop is still processing of personal data. Local speech-to-text changes who receives the audio. It does not retire the controller's duties.**
+
+[Article 4(2)](https://eur-lex.europa.eu/eli/reg/2016/679/oj) of the GDPR defines processing as any operation performed on personal data, "whether or not by automated means, such as collection, recording, organisation, structuring, storage" and the rest of that list. A meeting recording and a transcript of identifiable voices sit inside that definition even when the files never leave the employee's disk.
+
+[Article 4(7)](https://eur-lex.europa.eu/eli/reg/2016/679/oj) defines the controller as the body which, "alone or jointly with others, determines the purposes and means of the processing of personal data." If the employer decides that calls will be transcribed, for which purposes, on which tools, and for how long, that employer is the controller. Putting the model on the laptop does not move that role onto the vendor, and it does not move it onto the employee as a private hobby.
+
+What local processing does change is the meeting-content path:
+
+- If no transcription vendor receives the audio, that vendor is not a processor of that audio. [EDPB Guidelines 07/2020](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-072020-concepts-controller-and-processor-gdpr_en) treat a processor as someone who processes personal data on the controller's behalf. No audio, no processing of that audio on anyone's behalf.
+- If the audio never leaves the EEA workstation, there is no third-country transfer of that audio to assess under Chapter V. [Article 44](https://eur-lex.europa.eu/eli/reg/2016/679/oj) restricts transfers of personal data that "are undergoing processing or are intended for processing after transfer to a third country." No transfer of the meeting content means that article does not attach to that content.
+
+Those two points are a big deal for an EU team. They are not a certificate. Lawful basis, transparency, retention, security, and access requests still apply to the copy on the laptop. Anarlog's own [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) states that Fastrepl does not currently claim ISO 27001, SOC 2, or HIPAA certification. Neither does a local model.
+
+## What actually leaves the laptop in a "local" transcription setup?
+
+**A local speech-to-text model with a hosted summary model is not a local setup.** Transcription and intelligence are separate selections. So are storage, sync, sharing, calendar, chat web search, and telemetry.
+
+Walk the stages, not the marketing word "on-device":
+
+| Stage | What it is | Local only if |
+| --- | --- | --- |
+| Capture | Microphone and computer audio written to disk | The recorder is the computer already in the call, not a vendor bot or a hosted media pipe |
+| Speech-to-text | Audio becomes a transcript | The model runs on the machine (or on a server you run on that machine or your own network) |
+| Summary LLM | Transcript and notes become a recap or chat answer | The model runs locally (LM Studio, Ollama, Unsloth, or eligible Apple Intelligence) |
+| Storage | Notes, transcripts, optional audio | Canonical records stay in local SQLite and local files |
+| Sync | Copies to other devices | Cloud Sync is off |
+| Sharing | A link another person can open | Share links are not used |
+| Calendar | Upcoming events and associations | Calendar connectors are off, or you accept that event metadata goes to that calendar provider |
+| Chat web search | A query plus retrieved pages | Unused. [The Chat search box posts that string to a hosted research service](https://docs.anarlog.so/offline), including when Transcription and Intelligence are both on-device |
+| Telemetry and crash reports | Product analytics and sanitized errors | Both locked off |
+
+Anarlog documents this split on the [data-and-privacy](https://docs.anarlog.so/data-and-privacy) page and the [offline](https://docs.anarlog.so/offline) page. A hosted Transcription provider is sent the audio it needs for a transcript. If Intelligence is hosted, that provider is sent the transcript text plus the prompt for the recap or chat turn. [Cloud API & Connectors](https://docs.anarlog.so/data-and-privacy), when enabled, uploads a server-readable duplicate covering the meeting title, the memo, the recap, attendees, action items, and the transcript.
+
+Hosted Anarlog Cloud is operated in the US. Fastrepl does not offer a certified European cloud SKU. If any of those hosted hops is on, "the audio never leaves the laptop" is the wrong sentence.
+
+## Do you still need a DPA if transcription runs on the device?
+
+**Article 28 attaches where a processor processes personal data on the controller's behalf. If the vendor never receives meeting content, there is no processor for that content. That is not the same as "no DPA exists anywhere in the relationship."**
+
+[Article 4(8)](https://eur-lex.europa.eu/eli/reg/2016/679/oj) defines a processor as a body "which processes personal data on behalf of the controller." [Article 28(1)](https://eur-lex.europa.eu/eli/reg/2016/679/oj) then requires the controller to use only processors that provide sufficient guarantees, and Article 28(3) requires a binding contract covering subject-matter, duration, nature, purpose, types of data, and the processor's obligations.
+
+Apply that to the path, not to the brand:
+
+- **Meeting audio and transcript, fully local.** If Fastrepl never receives that content, Fastrepl is not processing that content on your behalf. There is no Article 28 contract to sign for a copy that does not exist on Fastrepl's systems.
+- **Hosted speech-to-text, hosted LLM, or BYOK.** The provider you route audio or text to is processing personal data for you. That provider needs a DPA (and, if the endpoint is outside the EEA, a Chapter V mechanism). [Bring-your-own-key](/blog/byok-ai-notetaker/) changes whose contract governs the hop. It does not keep the hop on the laptop.
+- **Account, licence, and support data.** Signing in, seat counts, or billing can still involve the app vendor as a processor of account data even when meeting audio stays local. That is a narrower processing, and it is still processing.
+
+Confirm the mapping with your DPO. Do not treat a "local transcription" checkbox as a substitute for that mapping. The [security page](/security/) and the [EU evaluation page](/eu/) are the public starting points for Fastrepl's own processor list and DPA request path.
+
+## Do you still need consent or notice to record a call?
+
+**Yes, you still need a GDPR lawful basis and transparency. National criminal law on recording speech can apply on top of that. Local capture does not settle either question.**
+
+[Article 6](https://eur-lex.europa.eu/eli/reg/2016/679/oj) says processing is lawful only if at least one listed ground applies (consent, contract, legal obligation, vital interests, public task, or legitimate interests). [Article 13](https://eur-lex.europa.eu/eli/reg/2016/679/oj) requires the controller, at the time data are obtained, to tell the data subject who the controller is, the purposes and legal basis, recipients, retention, and the rest of that list. Those articles do not contain an exception for "the file stayed on a laptop."
+
+Separately, Member State rules on recording non-public speech can apply. Anarlog's [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) notes Germany's section 201 StGB as an example of that overlay, and states that because Anarlog captures system audio locally without adding a bot, "the user and organization remain responsible for participant notice and consent." This page does not give a per-country rule.
+
+Public threads make the same split without any vendor in the room. On 10 December 2026 a [Hacker News commenter](https://news.ycombinator.com/item?id=50843447) wrote that all their work calls are "privately recorded with a local transcription tool I made." A [reply](https://news.ycombinator.com/item?id=50843540) said "that sounds fairly illegal." Other commenters answered ["That entirely depends on where you live"](https://news.ycombinator.com/item?id=50843662) and ["Depends on the state; one-party consent is a thing. Probably against company policy though."](https://news.ycombinator.com/item?id=50843677) Local tool, unsettled consent, possible policy breach: three different questions.
+
+On 15 June 2026 a [commenter in Germany](https://news.ycombinator.com/item?id=48537604) wrote they "would need to only record my own voice due to privacy laws." That is one person's reading of their own jurisdiction. It is not a substitute for counsel. It is a reminder that "on-device" is not the same as "everyone in the call agreed."
+
+Anarlog can help with notice. It cannot take the duty:
+
+- A local recording indicator shows capture state to the user of the app.
+- **Anarlog Camera**, on supported macOS builds under **Settings > Meetings > Camera**, overlays a visible badge on the user's video feed when that virtual camera is selected in Zoom or another video app.
+- **Post recording disclosure in meeting chat** (`consent_auto_send_chat`) is off by default. Today that toggle talks only to native Slack Huddle chat on a Mac. Zoom chat, Google Meet, Microsoft Teams, and Webex are not surfaces it can write to.
+
+Treat those as notice aids. Spoken notice, calendar language, and a documented lawful basis remain the organization's work.
+
+## Is a DPIA required for AI meeting transcription?
+
+**Article 35(1) requires a DPIA where processing is "likely to result in a high risk." Many DPOs run one for meeting AI. This page does not assert that one is always required, or that local processing always avoids one.**
+
+[Article 35(1)](https://eur-lex.europa.eu/eli/reg/2016/679/oj) says: "Where a type of processing in particular using new technologies, and taking into account the nature, scope, context and purposes of the processing, is likely to result in a high risk to the rights and freedoms of natural persons, the controller shall, prior to the processing, carry out an assessment of the impact of the envisaged processing operations on the protection of personal data."
+
+Voice recordings of colleagues, customers, or candidates, plus an AI recap, is the kind of processing many DPOs put through that assessment. Local storage changes the risk picture (no vendor workspace, no third-country audio transfer). It does not automatically make the residual risk "not high." Supervisory lists and your own context decide.
+
+Anarlog publishes a [DPIA reference table](https://docs.anarlog.so/enterprise/eu-gdpr-packet) in the EU packet: data minimization via local records and lockable audio retention, six retention windows, OS disk encryption for confidentiality, subprocessor control in local-only or EU BYOK modes while signed out with MDM lockdown, and export/deletion notes. Use it as technical input. Do not paste it in as a finished DPIA.
+
+## How long should audio and transcripts be kept?
+
+**As long as the purpose needs, and no longer. Article 5(1)(e) is storage limitation. Article 25(2) is data protection by default, including the storage period. Audio retention and transcript retention are not the same control.**
+
+[Article 5(1)(e)](https://eur-lex.europa.eu/eli/reg/2016/679/oj) requires personal data to be "kept in a form which permits identification of data subjects for no longer than is necessary for the purposes for which the personal data are processed" ("storage limitation"). [Article 25(2)](https://eur-lex.europa.eu/eli/reg/2016/679/oj) requires measures so that, "by default, only personal data which are necessary for each specific purpose of the processing are processed." That obligation "applies to the amount of personal data collected, the extent of their processing, the period of their storage and their accessibility." [EDPB Guidelines 4/2019](https://www.edpb.europa.eu/our-work-tools/our-documents/guidelines/guidelines-42019-article-25-data-protection-design-and_en) unpack Article 25.
+
+In Anarlog, open **Settings > Meetings** and find **Audio file retention** under Audio. The picker offers Don't save, then windows of a day, three days, a week, or a month, plus Forever.
+
+[Data, privacy, and retention](https://docs.anarlog.so/data-and-privacy) is explicit: once the period passes, the recording is gone, and the meeting note and transcript remain. **Don't save** (managed key `audio_retention`: `none`) deletes audio after transcription and needs a live-streaming transcription model. Batch-only models and **On-device file** need a retention window such as 1 day. The [EU packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) repeats that constraint and warns that shortening retention also sweeps eligible recordings already on disk.
+
+Set a transcript and note retention rule in your own policy. Anarlog does not auto-delete those the way it sweeps audio. People delete them, or you write that into process.
+
+## Is a laptop safer than a cloud notetaker for meeting data?
+
+**It is a different risk, not a free pass under Article 32.** Local data lives behind OS disk encryption and device management. A stolen laptop without FileVault or BitLocker is a breach scenario. A multi-tenant cloud workspace is a different one.
+
+[Article 32](https://eur-lex.europa.eu/eli/reg/2016/679/oj) requires the controller and the processor to "implement appropriate technical and organisational measures to ensure a level of security appropriate to the risk," taking into account state of the art, cost, nature, scope, context, purposes, and likelihood and severity. Encryption of personal data is listed. So is the ability to restore availability after an incident.
+
+Anarlog's [EU packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) states that local data relies on OS disk encryption (FileVault / BitLocker). That is the honest security story for a laptop-only path: MDM, full-disk encryption, screen lock, and a known inventory of which machines hold transcripts.
+
+The other side of the trade-off is a shared vendor database. In August 2026 a security researcher published that tl;dv's Firestore `meetings` collection had no tenant isolation, so any authenticated user could query meeting records across accounts. The researcher wrote that the issue was [reported on 28 January 2026](https://bobdahacker.com/blog/tldv-hack). The write-up describes meeting metadata (creator email, conference ID, provider, recording status, timestamps) as queryable that way. A [Hacker News discussion](https://news.ycombinator.com/item?id=49242739) followed. This page states only what that write-up says, attributed to the researcher. It does not name any organization whose meetings appear there, and it does not speculate on later fixes or legal consequences.
+
+Access requests follow the data. Transcripts are personal data of the people speaking. [Article 15](https://eur-lex.europa.eu/eli/reg/2016/679/oj) gives the data subject the right to obtain confirmation of processing and access to the personal data. If the canonical copy lives on employee laptops, you need to know which laptops. The EU packet lists default Stable directories:
+
+| Platform | Default Stable database directory |
+| --- | --- |
+| macOS | `~/Library/Application Support/anarlog/` (upgraded installs may still use a legacy `hyprnote` or `com.hyprnote.stable` folder) |
+| Windows | `%APPDATA%\anarlog\` |
+| Linux | `~/.local/share/anarlog/` (or `$XDG_DATA_HOME/anarlog/`) |
+
+Do not query `app.db` while the app is running. The packet and the [privacy docs](https://docs.anarlog.so/data-and-privacy) both say to use Anarlog's export tools or the `anarlog` CLI for portable copies.
+
+## How do you set up transcription that keeps audio on the laptop in Anarlog?
+
+**Only a fully local configuration keeps meeting audio on the laptop.** On-device speech-to-text is built in on Apple Silicon Macs. Windows, Linux, and Intel Macs do not have that built-in path. Pair local transcription with local intelligence, then turn off the hosted hops.
+
+### Apple Silicon Mac
+
+1. **Settings > Transcription.** Choose **Soniqo > Parakeet Streaming** (live, 25 European languages) or **Soniqo > Parakeet Batch** (after recording, speaker labels, the better fit for long calls, same language set). **Apple Speech** appears when macOS 26 reports the system assets, live, one supported language at a time. **On-device file** runs a whisper.cpp `.bin` you pick, after recording. Download the Soniqo model first. transcribe.cpp `.gguf` files are not supported.
+2. **Settings > Intelligence.** Choose LM Studio, Ollama, Unsloth, or eligible Apple Intelligence. Start the local server before the call. Anarlog does not silently fall through to Anarlog Cloud if the local server is down; it reports a connection error.
+3. Confirm both **Model being used** rows point at those local selections. One local row does not make the other local.
+4. Avoid Cloud Sync, share links, Cloud API & Connectors, hosted providers, and Chat web search.
+5. Run a short test recording before a sensitive call. Quality depends on the machine.
+
+The current on-device table lives in [Models and providers](https://docs.anarlog.so/models-and-providers). Offline prep is in [Use Anarlog offline](https://docs.anarlog.so/offline).
+
+### Windows, Linux, and Intel Macs
+
+Built-in on-device transcription is not available. Options that still keep audio on your machine or your network:
+
+- Point **Custom**, or Deepgram's **Advanced** base URL, at a Deepgram-compatible endpoint running on the same PC or on a private LAN. Audio stays on that machine or network. Anarlog accepts `http://` on loopback and private addresses for these servers.
+- Bring your own key to an EU speech provider. Audio then leaves the laptop to a provider you contract with. That is no longer "never leaves the laptop." It can still be an EEA processing path under your DPA with that provider. Say the difference out loud in the DPIA.
+
+[Windows and Linux clients remain beta](https://docs.anarlog.so/desktop-installation). Do not plan a fleet as if those builds were the macOS client. More Linux detail is in [Linux offline AI meeting notetaker](/blog/linux-offline-ai-meeting-notetaker/).
+
+### Fleets
+
+IT can drop `managed_settings.json` in the same directory as `app.db`. Every key in the file is locked. A malformed file refuses to start the app rather than falling back to open defaults. See [Managed deployment and MDM](https://docs.anarlog.so/enterprise/managed-deployment).
+
+The [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet) includes a "fully local" recipe: Soniqo Parakeet Streaming, Ollama, `audio_retention` `none`, Cloud Sync off, telemetry off, crash reporting off. `none` still requires a live-streaming STT model, so that recipe uses Parakeet Streaming, not Batch and not On-device file.
+
+Anarlog does not currently claim ISO 27001, SOC 2, or HIPAA. Self-hosted Docker sync, self-hosted E2EE sync/auth, and a certified EU cloud SKU are not what this laptop path is. The laptop path is: local SQLite, local models, locked outbound features, OS encryption, and your own notice and retention policy.
+
+## What should a DPO check before calling a path "laptop-only"?
+
+Use this as a review list, not as a finding:
+
+1. **Controller.** Who decided that calls are transcribed, for what purpose, on which devices?
+2. **Lawful basis and notice.** Article 6 ground, Article 13 information, plus any national recording rule. Bot-free capture is not notice.
+3. **Audio path.** Which STT selection is locked? Apple Silicon on-device, local Deepgram-compatible server, or a provider endpoint? If a provider endpoint, audio leaves the laptop.
+4. **Text path.** Which Intelligence selection is locked? A local STT model plus a hosted LLM is not local.
+5. **Hosted Anarlog hops.** Cloud Sync, share links, Cloud API & Connectors, Chat web search, telemetry, crash reports.
+6. **Transfers.** If meeting content never leaves the EEA workstation, Article 44 does not attach to that content. Account data and any BYOK endpoint still need their own map. Hosted Anarlog Cloud is US-hosted.
+7. **DPA scope.** No meeting-content processor where no meeting content is received. DPAs still belong with any provider that does receive audio or text, and possibly for account data. Confirm with the DPO.
+8. **DPIA.** Run or skip Article 35 against your own risk, using the EU packet table as technical input.
+9. **Retention.** Audio window (Don't save needs live STT) and a separate rule for transcripts and notes.
+10. **Security and access.** FileVault or BitLocker, MDM, inventory of machines that hold transcripts, export path for Article 15. No direct `app.db` queries.
+11. **Certifications.** Anarlog does not claim ISO 27001, SOC 2, or HIPAA. Do not write those onto a local-model slide.
+
+## Frequently asked questions
+
+**Does local transcription mean you can skip a DPA?** Not as a blanket rule. If the vendor never receives meeting content, there is no processor for that content. Hosted STT, hosted LLM, BYOK providers, and account data are separate questions. Ask the DPO to map each one.
+
+**If summaries run in the cloud, is the audio still "on the laptop"?** The audio can be, if STT is local. The transcript text is not. The hosted Intelligence endpoint is given that text so it can write the recap. Call that what it is.
+
+**Can a Windows or Linux fleet keep audio on the laptop with Anarlog's built-in models?** No. Built-in on-device STT is Apple Silicon only. Use a Deepgram-compatible local server if the audio must stay on your machines, or an EU provider under your key if the audio may leave the laptop.
+
+**Do transcripts disappear when audio retention hits Don't save?** No. The recording goes. The note and transcript stay until someone deletes them. Write transcript retention into policy.
+
+**Where should we send people for Fastrepl's own security facts?** [anarlog.so/security](/security/), [anarlog.so/eu](/eu/), and the [EU GDPR packet](https://docs.anarlog.so/enterprise/eu-gdpr-packet).
+
+A local model can take Fastrepl out of the audio path. It cannot take your organization out of the controller seat. If that is the trade you want, configure both selections as local, lock the hosted hops, and do the notice and retention work that the statute still asks for.
+
+<CtaCard
+  href="/download/"
+  title="Transcribe on the laptop, then decide what the statute still requires"
+  description="Anarlog is MIT-licensed. Canonical notes live in local SQLite. Built-in on-device STT exists only on Apple Silicon; Windows and Linux clients remain beta. Pair Soniqo or a local Deepgram-compatible endpoint with Ollama, LM Studio, or Unsloth, and keep Cloud Sync off."
+  cta="Download Anarlog"
+/>
