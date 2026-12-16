@@ -4436,6 +4436,7 @@ impl EditorPane {
                         gpui::img(source)
                             .size_full()
                             .rounded(crate::ui::theme::radius::MD)
+                            .corner_smoothing(0.)
                             .bg(colors.card)
                             .object_fit(gpui::ObjectFit::Contain),
                     )

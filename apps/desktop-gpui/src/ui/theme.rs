@@ -29,6 +29,7 @@ pub mod radius {
     pub fn pill_fill(bounds: Bounds<Pixels>, background: impl Into<Background>) -> PaintQuad {
         PaintQuad {
             corner_radii: clamped_quad_radii(FULL, bounds.size),
+            corner_smoothing: SMOOTHING,
             ..fill(bounds, background)
         }
     }

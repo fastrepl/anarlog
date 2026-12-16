@@ -1043,6 +1043,7 @@ impl AutomationsView {
                     .rounded(radius::XL)
                     .border_1()
                     .border_dashed()
+                    .corner_smoothing(0.)
                     .border_color(colors.border)
                     .bg(colors.muted.opacity(0.2))
                     .child(
@@ -1498,6 +1499,7 @@ impl AutomationsView {
             .rounded(radius::LG)
             .border_1()
             .border_dashed()
+            .corner_smoothing(0.)
             .border_color(colors.border)
             .bg(colors.muted.opacity(0.2))
             .child(

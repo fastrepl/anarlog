@@ -834,14 +834,17 @@ pub fn paint_code_pills(
     window: &mut Window,
 ) {
     for rect in code_pill_rects(layout, code_ranges) {
-        window.paint_quad(gpui::quad(
-            rect,
-            radius::clamped_quad_radii(radius::SM, rect.size),
-            pill.background,
-            px(1.),
-            pill.border,
-            gpui::BorderStyle::Solid,
-        ));
+        window.paint_quad(
+            gpui::quad(
+                rect,
+                radius::clamped_quad_radii(radius::SM, rect.size),
+                pill.background,
+                px(1.),
+                pill.border,
+                gpui::BorderStyle::Solid,
+            )
+            .corner_smoothing(radius::SMOOTHING),
+        );
     }
 }
 

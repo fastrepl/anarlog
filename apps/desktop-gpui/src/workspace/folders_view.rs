@@ -1052,6 +1052,7 @@ impl FoldersView {
                 tile()
                     .id("add-material")
                     .border_dashed()
+                    .corner_smoothing(0.)
                     .text_color(colors.muted_foreground)
                     .cursor_pointer()
                     .when(self.busy, |tile| tile.opacity(0.5))
